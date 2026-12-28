@@ -296,7 +296,7 @@ type ServerConfig struct {
 	HostSecret string
 	// MCPPrivate lets the MCP servers owners add be at private and loopback addresses.
 	MCPPrivate bool
-	// OpenAIAPIKey gives the server a small model (internal/llm); LLMModel picks it.
+	// OpenAIAPIKey gives the server a small model (server/llm); LLMModel picks it.
 	OpenAIAPIKey string
 	LLMModel     string
 	// GitHub and Google OAuth apps people sign in to the dashboard with; with neither, the server has

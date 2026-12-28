@@ -112,6 +112,8 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h sdk.Host) {
 	mux.HandleFunc("POST /api/agents/{name}/apps/{kind}", h.Web(e.handleWebAddApp))
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
+	mux.HandleFunc("GET /api/agents/{name}/parked", h.Web(e.handleWebParkedList))
+	mux.HandleFunc("POST /api/agents/{name}/parked", h.Web(e.handleWebArchiveParked))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
 	mux.HandleFunc("GET /api/agent-credentials", h.Web(e.handleWebCreds))
 	mux.HandleFunc("PUT /api/agent-credentials", h.Web(e.handleWebSaveCreds))

@@ -142,7 +142,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	// A mod reads as nobody in particular, which a personal hire refuses.
 	origin := &pool.Origin{}
 	if c.mod == nil {
-		origin = &pool.Origin{Machine: c.machine}
+		origin = &pool.Origin{Machine: c.machine, Sender: c.machineSource(), Owner: s.store.Owner(c.org, c.machine)}
 	}
 	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions, Origin: origin})
 	if perr != nil {
@@ -572,6 +572,7 @@ func (s *Server) sendToAgent(r *http.Request, c caller, id, replyTo string, in p
 		if pool.IsAgentMachine(machine) {
 			// A hire binds the person behind the sending agent to the turn the message starts.
 			origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)
+			origin.Sender = c.machineSource()
 		}
 	}
 	raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: c.sender(in.From), ReplyTo: replyTo, Origin: origin})

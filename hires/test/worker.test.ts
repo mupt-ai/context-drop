@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { openModels } from "../src/models.ts";
+import { type Body, LIST_TOOL, listen, orgServer, PNG, scriptedModel, workerFixture } from "./fakes.ts";
+
+const w = await workerFixture("shared");
+const NOT_PNG = Buffer.from("<html>sign in to Slack</html>").toString("base64");
+const MSG_TOOL = { name: "message_agent", description: "Message an agent.", schema: { type: "object", required: ["id", "text"], properties: { id: { type: "string" }, text: { type: "string" } } } };
+
+test("turn lifecycle: empty read, tools, idempotency, warm open, cold status/recovery, and paged read", async (t) => {
+	const org = await orgServer(t, { list_agents: () => "laptop/cc-1 working" });
+	const model = await scriptedModel(t, [{ call: ["list_agents", { machine: "laptop" }] }, { say: "first answer" }, { say: "second answer" }, { say: "third answer" }]);
+	t.after(() => w.forget("acme", "ops"));
+	const readReq = { org: "acme", agent: "ops", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } };
+
+	assert.deepEqual([(await w.post("/v1/read", readReq)).body, (await w.post("/v1/read", readReq)).body, org.log.length], [{ entries: [] }, { entries: [] }, 0]);
+	const t1 = await w.turn(w.req(org, model), t);
+	assert.deepEqual([t1.status, t1.body.failed, org.calls.map((c) => [c.tool, c.args, c.turn])], [200, "", [["list_agents", { machine: "laptop" }, "job-1"]]]);
+	assert.ok(org.log.length > 0 && org.log.every((e) => JSON.parse(e.data).format === "pi-durable-writes/1"));
+	assert.match(JSON.stringify(model.seen[0]), /You are the ops agent.*who is working\?.*list_agents/);
+
+	assert.deepEqual([(await w.turn(w.req(org, model), t)).body.failed, model.seen.length], ["", 2]);
+	const last = org.log.at(-1)!;
+	org.opens.length = 0;
+	assert.equal((await w.turn(w.req(org, model, { id: "job-2", text: "and now?" }), t)).body.failed, "");
+	assert.deepEqual([org.opens[0].seq, org.opens[0].id], [last.seq, last.id]);
+	assert.match(JSON.stringify(model.seen.at(-1)), /first answer/);
+
+	w.forget("acme", "ops");
+	const before = [org.log.length, model.seen.length];
+	assert.deepEqual([(await w.post("/v1/turn/status", { ...readReq, id: "job-1" })).body.status, (await w.post("/v1/turn/status", { ...readReq, id: "other" })).body.status, org.log.length, model.seen.length], ["done", "unknown", ...before]);
+	assert.equal((await w.turn(w.req(org, model, { id: "job-3", text: "and later?" }), t)).body.failed, "");
+	assert.match(JSON.stringify(model.seen.at(-1)), /who is working\?.*second answer/);
+	w.forget("acme", "ops");
+	org.opens.length = 0;
+	const read = await w.post("/v1/read", readReq);
+	assert.ok(read.status === 200 && org.opens.length > 2);
+	assert.ok(read.body.entries.some((e: Body) => e.role === "user" && e.text.includes("who is working?")));
+	assert.ok(read.body.entries.some((e: Body) => e.role === "tool" && e.name === "list_agents" && e.result?.includes("laptop/cc-1")));
+	assert.deepEqual(read.body.entries.filter((e: Body) => e.role === "assistant" && e.text).map((e: Body) => e.text), ["first answer", "second answer", "third answer"]);
+});
+
+test("auth refusal, denied org tool, 409 log conflict, turn limit, and model and key checks", async (t) => {
+	assert.equal((await w.post("/v1/check", {}, "wrong")).status, 401);
+	const org = await orgServer(t, { list_agents: () => "working" });
+	const deniedModel = await scriptedModel(t, [{ call: ["message_agent", { id: "x/y", text: "hi" }] }, (b) => ({ say: `told: ${JSON.stringify(b.messages.at(-1)).slice(0, 200)}` })]);
+	t.after(() => { for (const a of ["denied", "loop", "conflict"]) w.forget("acme-err", a); });
+	assert.equal((await w.turn(w.req(org, deniedModel, { org: "acme-err", agent: "denied", tools: [LIST_TOOL, MSG_TOOL] }), t)).body.failed, "");
+	assert.match(JSON.stringify(deniedModel.seen.at(-1)), /you were not given message_agent/);
+
+	const loopOrg = await orgServer(t, { list_agents: () => "working" }), conflictOrg = await orgServer(t);
+	const limited = await w.turn(w.req(loopOrg, await scriptedModel(t, [{ call: ["list_agents", {}] }]), { org: "acme-err", agent: "loop" }), t);
+	assert.ok(/turn_limit/.test(limited.body.failed) && loopOrg.calls.length < 60);
+	conflictOrg.log.push({ seq: 1, id: "other", data: "[]" });
+	conflictOrg.hideFromOpen();
+	assert.equal((await w.turn(w.req(conflictOrg, await scriptedModel(t, [{ say: "never" }]), { org: "acme-err", agent: "conflict" }), t)).status, 409);
+
+	const model = await scriptedModel(t, [{ say: "OK" }, { say: "OK" }]);
+	assert.deepEqual([(await w.post("/v1/check", { model: { provider: "custom", model: "fake", base_url: model.url }, key: "k" })).body, (await w.post("/v1/check", { model: { provider: "dari", model: "dari/routing", base_url: model.url }, key: "dari_k" })).body], [{ failed: "" }, { failed: "" }]);
+	assert.ok(model.seen[1].model === "dari/routing" && model.headers[1].authorization === "Bearer dari_k" && !!model.headers[1]["x-session-affinity"]);
+	const endpoint = await listen((req, res) => {
+		if (req.url === "/unexpected") assert.fail("followed a redirect");
+		if (req.url === "/redirect/models") res.writeHead(302, { Location: "/unexpected" });
+		else if (req.headers.authorization !== "Bearer synthetic") res.statusCode = 401;
+		res.end(JSON.stringify({ data: [{ id: "one" }] }));
+	}, t);
+	const keyCheck = async (path: string, key: string) =>
+		(await w.post("/v1/credentials/check", { model: { provider: "custom", model: "", base_url: `${endpoint.url}/${path}` }, key })).body;
+	assert.deepEqual(await keyCheck("v1", "synthetic"), { checked: true });
+	assert.match((await keyCheck("v1", "wrong")).failed, /did not accept/);
+	assert.deepEqual(await keyCheck("redirect", "synthetic"), { checked: false });
+});
+
+test("Dari compaction, image filtering/limits, computer billing, and models.json catalog", async (t) => {
+	for (const [prompt, compacts] of [[260_000, true], [211_000, false]] as const) {
+		await w.checkCompaction(t, prompt, compacts, (base_url) => ({ org: "acme-window", agent: `w-${prompt}`, key: "dari_k", model: { provider: "dari", model: "dari/routing", base_url } }));
+	}
+
+	const model = await scriptedModel(t, [{ say: "OK" }, { say: "seen" }, { say: "big" }]);
+	t.after(() => { for (const a of ["vision", "novision", "big"]) w.forget("acme-img", a); });
+	assert.equal((await w.turn(w.req(await orgServer(t), model, { org: "acme-img", agent: "vision", model: { provider: "dari", model: "dari/routing", base_url: model.url }, images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }] }), t)).body.failed, "");
+	assert.ok(JSON.stringify(model.seen[0].messages).includes(`data:image/png;base64,${PNG}`));
+	const org2 = await orgServer(t);
+	assert.equal((await w.turn(w.req(org2, model, { org: "acme-img", agent: "novision", text: "this", images: [{ data: PNG, mime_type: "image/png", name: "shot.png" }, { data: NOT_PNG, mime_type: "image/png", name: "fake.png" }] }), t)).body.failed, "");
+	const kept = org2.log.map((e) => e.data).join("\n"), sent = JSON.stringify(model.seen[1]);
+	assert.ok(kept.includes(PNG) && !kept.includes(NOT_PNG) && sent.includes("this") && !sent.includes(PNG) && /image omitted: model does not support images/.test(sent) && /cannot be prepared for the model and was left out/.test(sent));
+	assert.ok(!JSON.stringify((await w.post("/v1/read", { org: "acme-img", agent: "novision", api: org2.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } })).body).includes(PNG));
+	const large = Buffer.alloc(5 << 20, 1).toString("base64");
+	const big = await w.turn(w.req(await orgServer(t), model, { org: "acme-img", agent: "big", id: "big-1", text: "these", images: [0, 1].map((i) => ({ data: large, mime_type: "image/png", name: `big${i}.png` })) }), t);
+	assert.ok(big.status === 200 && big.body.failed === "" && /cannot be prepared for the model and was left out/.test(JSON.stringify(model.seen[2])));
+
+	const bash = [{ call: ["bash", { command: "echo hi" }] as [string, object] }, { say: "done" }];
+	const pcOrg = await orgServer(t), pcModel = await scriptedModel(t, [...bash, ...bash, { say: "idle" }, ...bash, ...bash]);
+	t.after(() => { for (const o of ["acme-pc", "acme-bill", "acme-down", "acme-own"]) w.forget(o, "ops"); });
+	assert.equal((await w.turn(w.req(pcOrg, pcModel, { org: "acme-pc", tools: [LIST_TOOL, MSG_TOOL, { name: "bash" }, { name: "read" }], computer: { error: "no sandbox key" } }), t)).body.failed, "");
+	assert.deepEqual([pcModel.seen[0].tools.map((x: Body) => x.function.name).sort(), pcOrg.calls], [["bash", "list_agents", "message_agent", "read"], []]);
+	assert.match(JSON.stringify(pcModel.seen[1]), /your computer is not available: no sandbox key/);
+	const { useProvider } = await import("../src/sandbox/index.ts"), events: string[] = [];
+	useProvider({
+		home: "/home/user", check: async () => {}, kill: async () => {}, pause: async (who) => void events.push(`pause ${who.org}`),
+		open: async (who) => {
+			events.push(`open ${who.org}`);
+			if (who.org === "acme-down") throw new Error("sandbox is down");
+			return { read: async () => new Uint8Array(), write: async () => {}, exists: async () => true, info: async (p) => ({ name: p, path: p, kind: "file", size: 0 }), run: async (_c, o) => { await new Promise((r) => setTimeout(r, 20)); o.onOutput?.("hi\n", "stdout"); return 0; } };
+		},
+	});
+	t.after(() => useProvider());
+	const metered = { key: "fake_server", metered: true };
+	const pc = (org: string, id: string, computer: Body) => w.turn(w.req(pcOrg, pcModel, { org, id, tools: [{ name: "bash" }], computer }), t).then((r) => r.body.computer_seconds);
+	assert.deepEqual([await pc("acme-bill", "b1", metered), await pc("acme-bill", "b2", metered), await pc("acme-down", "d1", metered), await pc("acme-own", "o1", { key: "fake_theirs" })], [1, 0, 0, undefined]);
+	assert.deepEqual(events, ["open acme-bill", "pause acme-bill", "open acme-down", "pause acme-down", "open acme-own"]);
+
+	const catalog: { providers: { id: string; models: { id: string }[] }[] } = JSON.parse(readFileSync(new URL("../../core/hireapi/models.json", import.meta.url), "utf8"));
+	assert.ok(catalog.providers.some((p) => p.models.length > 0));
+	assert.deepEqual(catalog.providers.flatMap((p) => p.models.filter(({ id }) => !openModels({ provider: p.id, model: id }, "key").getModel(p.id, id)).map(({ id }) => `${p.id}/${id}`)), []);
+});

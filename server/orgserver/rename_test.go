@@ -3,11 +3,11 @@ package orgserver
 import (
 	"context"
 	"net/http"
-	"strings"
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
 )
 
 func TestRenamePreservesAgentAndRoutes(t *testing.T) {
@@ -17,35 +17,25 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 	key := makeKey(t, o.c, "ops", "billing")
 	old := o.app(t, "acme", "ops", key.Key)
 	status, first := old.send("customer", "request", "ready?")
-	if status != http.StatusAccepted {
-		t.Fatal(status)
-	}
+	requiretest.Equal(t, status, http.StatusAccepted)
 	rename := func(from, to string) error {
 		return o.c.Post(ctx, "agents/rename", map[string]string{"name": from, "new_name": to}, nil)
 	}
-	if err := rename("ops", "triage"); err != nil {
-		t.Fatal(err)
-	}
-	if err := rename("triage", "dispatch"); err != nil {
-		t.Fatal(err)
-	}
+	requiretest.NoError(t, rename("ops", "triage"))
+	requiretest.NoError(t, rename("triage", "dispatch"))
 	for _, name := range []string{"ops", "triage", "dispatch"} {
 		// Every name reaches the same agent at once; the address it goes by follows as its session hears of
 		// the rename.
 		waitFor(t, name+" to read the agent at its new address", func() bool {
 			res, err := o.c.Read(ctx, "agent-"+name, pool.ReadOptions{})
-			if err != nil || res.Agent.ID != id {
-				t.Fatalf("%s: %+v %v", name, res.Agent, err)
-			}
+			requiretest.That(t, err == nil && res.Agent.ID == id, "%s: %+v %v", name, res.Agent, err)
 			return res.Agent.Address() == "agent-dispatch"
 		})
 		app := o.app(t, "acme", name, key.Key)
 		if got := replies(app.done("customer", first.Message), first.Message); len(got) != 1 || got[0] != "you said: ready?" {
 			t.Fatalf("%s: %v", name, got)
 		}
-		if err := o.c.Post(ctx, "agents/create", hireapi.Settings{Name: name}, nil); code(err) != "exists" {
-			t.Fatalf("reuse %s: %v", name, err)
-		}
+		requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{Name: name}, nil)), "exists")
 	}
 	waitFor(t, "preferred address in the fleet", func() bool {
 		rows, err := o.c.List(ctx, pool.Selector{})
@@ -64,18 +54,10 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 	}
 	said(t, o.c, id, "still here")
 	tell(t, o.c, id, "tell agent-triage: loop")
-	if got := said(t, o.c, id, "tool message_agent:"); !strings.Contains(got, "that is you") {
-		t.Fatalf("message to own alias: %s", got)
-	}
-	if err := rename("dispatch", "ops"); err != nil {
-		t.Fatal(err)
-	}
-	if err := o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "dispatch", Machines: []string{"laptop"}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	requiretest.Contains(t, said(t, o.c, id, "tool message_agent:"), "that is you")
+	requiretest.NoError(t, rename("dispatch", "ops"))
+	requiretest.NoError(t, o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "dispatch", Machines: []string{"laptop"}}, nil))
+	requiretest.NoError(t, o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil))
 	var list hireapi.List
 	if err := o.c.Post(ctx, "agents/list", map[string]string{"revoke": "triage"}, &list); err != nil || list.RetiredID != id {
 		t.Fatalf("revocation target: %q %v", list.RetiredID, err)
@@ -90,15 +72,9 @@ func TestRenamePermissionsAndCollisions(t *testing.T) {
 	ctx := context.Background()
 	in := map[string]string{"name": "ops", "new_name": "dispatch"}
 	ask, done := asking(t, laptop.Client, func(c pool.Client) error { return c.Post(ctx, "agents/rename", in, nil) })
-	if got := decide(l.ada, ask, true); got != 204 {
-		t.Fatal(got)
-	}
-	if err := finished(t, "rename", done); err != nil {
-		t.Fatal(err)
-	}
-	if err := laptop.Post(ctx, "agents/rename", map[string]string{"name": "bob", "new_name": "mine"}, nil); code(err) != "forbidden" {
-		t.Fatal(err)
-	}
+	requiretest.Equal(t, decide(l.ada, ask, true), 204)
+	requiretest.NoError(t, finished(t, "rename", done))
+	requiretest.Equal(t, code(laptop.Post(ctx, "agents/rename", map[string]string{"name": "bob", "new_name": "mine"}, nil)), "forbidden")
 	for _, tc := range []struct {
 		b        *browser
 		from, to string
@@ -106,9 +82,7 @@ func TestRenamePermissionsAndCollisions(t *testing.T) {
 	}{
 		{l.bob, "dispatch", "other", 403}, {l.ada, "bob", "other", 403}, {l.bob, "bob", "ops", 409}, {l.bob, "bob", "dispatch", 409}, {l.bob, "bob", "BAD", 400}, {l.bob, "bob", "helper", 200}, {l.ada, "ops", "stale", 409},
 	} {
-		if got := tc.b.call("POST", "agents/"+tc.from+"/rename?org=lab", true, map[string]string{"new_name": tc.to}, nil); got != tc.want {
-			t.Fatalf("%s to %s: %d", tc.from, tc.to, got)
-		}
+		requiretest.Equal(t, tc.b.call("POST", "agents/"+tc.from+"/rename?org=lab", true, map[string]string{"new_name": tc.to}, nil), tc.want)
 	}
 	if a := consoleAgents(t, l.bob); !a["helper"].CanEdit || a["dispatch"].CanEdit {
 		t.Fatal("ownership changed")

@@ -3,11 +3,12 @@ package orgserver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -23,26 +24,18 @@ func TestALogIsReadAPageAtATime(t *testing.T) {
 		"e", "f", "g", "h", "i", strings.Repeat("é", 50), "k",
 	}
 	for i, data := range sizes {
-		if err := store.AppendLog("log", "acme", sdk.Entry{Seq: int64(i + 1), ID: fmt.Sprintf("id%d", i+1), Data: data}); err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, store.AppendLog("log", "acme", sdk.Entry{Seq: int64(i + 1), ID: fmt.Sprintf("id%d", i+1), Data: data}))
 	}
 	// Another log, and the same log for another org, are not read.
 	for _, other := range [][2]string{{"other", "acme"}, {"log", "globex"}} {
-		if err := store.AppendLog(other[0], other[1], sdk.Entry{Seq: 12, ID: "x", Data: "x"}); err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, store.AppendLog(other[0], other[1], sdk.Entry{Seq: 12, ID: "x", Data: "x"}))
 	}
 	page := func(from int64, maxBytes, maxEntries int) (seqs []int64, more bool) {
 		t.Helper()
 		es, more, err := store.LogPage("log", "acme", from, maxBytes, maxEntries)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, err)
 		for _, e := range es {
-			if e.ID != fmt.Sprintf("id%d", e.Seq) || e.Data != sizes[e.Seq-1] {
-				t.Fatalf("entry %d came back as %q %q", e.Seq, e.ID, e.Data)
-			}
+			requiretest.That(t, e.ID == fmt.Sprintf("id%d", e.Seq) && e.Data == sizes[e.Seq-1], "entry %d came back as %q %q", e.Seq, e.ID, e.Data)
 			seqs = append(seqs, e.Seq)
 		}
 		return seqs, more
@@ -78,114 +71,73 @@ type openedLog struct {
 }
 
 // A cold worker reads a conversation longer than a page a page at a time, each page asked for from the last entry
-// of the one before, and ends with exactly the log the server holds. A worker with a
-// copy reads only what follows it, and one whose copy is not this log's starts again.
+// of the one before, and ends with exactly the log the server holds. A worker with a copy reads only what follows
+// it, and one whose copy is not this log's starts again.
+// The log is one from before scopes, which a worker still reads and cannot append to.
 func TestAColdWorkerReadsALongConversationAPageAtATime(t *testing.T) {
 	ext := newAgents(t, t.TempDir())
-	worker := fakeWorkerOf(t, ext)
 	o := staffedOrg(t, ext)
 	ctx := context.Background()
 	ops := o.ops(t)
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "hello"}); err != nil {
-		t.Fatal(err)
-	}
-	said(t, o.c, ops, "hello")
-	waitFor(t, "the hire to finish the message", func() bool { return waiting(o.c) == 0 })
-	turns := worker.given()
-	as := pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turns[len(turns)-1].Token}}
-	open := func(in map[string]any) openedLog {
+	tell(t, o.c, ops, "hello")
+	waitFor(t, "the hire to finish the message", func() bool { return handledOnce(o.c, ops, "hello") && waiting(o.c) == 0 })
+	as := asHire(o.org, fakeWorkerOf(t, ext).Given()[0])
+	open := func(seq int64, id string) (out openedLog) {
 		t.Helper()
-		var out openedLog
-		if err := as.Post(ctx, "agents/log/open", in, &out); err != nil {
-			t.Fatal(err)
-		}
+		must(t, as, "agents/log/open", map[string]any{"seq": seq, "id": id}, &out)
 		return out
 	}
-	whole := open(map[string]any{"seq": 0}).Entries
-	last := whole[len(whole)-1].Seq
-
-	// A long conversation: many small commits, more than a page holds by number, and large ones, more than a page
-	// holds by size, one of them larger than a page by itself.
-	var big int64
-	commit := func(data string) {
+	_, session, _ := pool.SplitID(ops)
+	var log []sdk.Entry
+	add := func(data string) {
 		t.Helper()
-		last++
-		if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": last, "id": fmt.Sprintf("c%d", last), "data": data}, nil); err != nil {
-			t.Fatal(err)
+		e := sdk.Entry{Seq: int64(len(log) + 1), ID: fmt.Sprintf("c%d", len(log)+1), Data: data}
+		requiretest.NoError(t, o.server.store.AppendLog("agents-log/ops/"+session, "acme", e))
+		log = append(log, e)
+	}
+	for i := range 700 { // more entries than a page holds
+		add(fmt.Sprint(i))
+	}
+	for range 6 { // more bytes than a page holds
+		add(strings.Repeat("b", 3<<19))
+	}
+	add(strings.Repeat("z", 5<<20)) // larger than a page by itself
+	big := len(log)
+	add("last")
+	if err := as.Post(ctx, "agents/log/commit", map[string]any{"seq": len(log) + 1, "id": "new", "data": "{}"}, nil); err == nil {
+		t.Fatal("a scoped worker appended to the log from before scopes")
+	}
+
+	// A worker with no copy, or one up to an entry in the middle, to the largest entry, or to the end.
+	for _, tc := range []struct{ from, pages int }{{0, 5}, {301, 4}, {big, 1}, {len(log), 1}} {
+		var got []sdk.Entry
+		at, pages := sdk.Entry{}, 0
+		if tc.from > 0 {
+			at = log[tc.from-1]
 		}
-		whole = append(whole, sdk.Entry{Seq: last, ID: fmt.Sprintf("c%d", last), Data: data})
-	}
-	for i := range 700 {
-		commit(fmt.Sprintf(`[["INSERT INTO t VALUES (?)",[%d]]]`, i))
-	}
-	for i := range 6 {
-		commit(fmt.Sprintf(`[["INSERT INTO t VALUES (?)",[%q]]]`, strings.Repeat(string(rune('a'+i)), 3<<19)))
-	}
-	commit(`[["INSERT INTO t VALUES (?)",["` + strings.Repeat("z", 5<<20) + `"]]]`)
-	big = last
-	for i := range 3 {
-		commit(fmt.Sprintf(`[["INSERT INTO t VALUES (?)",["after %d"]]]`, i))
-	}
-
-	// read reads the log a page at a time after a copy that ends at an entry, as the worker does.
-	read := func(seq int64, id string) (got []sdk.Entry, pages int) {
-		t.Helper()
-		for {
-			page := open(map[string]any{"seq": seq, "id": id})
-			pages++
-			if page.Reset {
-				t.Fatalf("page %d after %d was a reset", pages, seq)
-			}
+		for more := true; more; pages++ {
+			page := open(at.Seq, at.ID)
 			size := 0
 			for _, e := range page.Entries {
 				size += len(e.Data)
 			}
-			if len(page.Entries) > 512 || (len(page.Entries) > 1 && size > 4<<20) {
-				t.Fatalf("page %d after %d: %d entries, %d bytes", pages, seq, len(page.Entries), size)
-			}
-			if page.More && len(page.Entries) == 0 {
-				t.Fatalf("page %d after %d is empty, and says there is more", pages, seq)
+			if page.Reset || len(page.Entries) > 512 || (len(page.Entries) > 1 && size > 4<<20) || (page.More && len(page.Entries) == 0) {
+				t.Fatalf("a page after %d: %d entries, %d bytes, more=%v reset=%v", at.Seq, len(page.Entries), size, page.More, page.Reset)
 			}
 			got = append(got, page.Entries...)
-			if !page.More {
-				return got, pages
-			}
-			seq, id = got[len(got)-1].Seq, got[len(got)-1].ID
-		}
-	}
-	same := func(what string, got, want []sdk.Entry) {
-		t.Helper()
-		if len(got) != len(want) {
-			t.Fatalf("%s: %d entries, want %d", what, len(got), len(want))
-		}
-		for i := range want {
-			if got[i] != want[i] {
-				t.Fatalf("%s: entry %d is %d %q (%d bytes), want %d %q (%d bytes)", what, i, got[i].Seq, got[i].ID, len(got[i].Data), want[i].Seq, want[i].ID, len(want[i].Data))
+			if more = page.More; more {
+				at = got[len(got)-1]
 			}
 		}
+		if !slices.Equal(got, log[tc.from:]) || pages < tc.pages {
+			t.Fatalf("the log after a copy up to %d: %d entries in %d pages, want %d in at least %d", tc.from, len(got), pages, len(log)-tc.from, tc.pages)
+		}
 	}
-
-	got, pages := read(0, "")
-	same("the log read a page at a time", got, whole)
-	if pages < 5 {
-		t.Fatalf("the log came in %d pages", pages)
-	}
-
-	// A copy up to an entry in the middle reads the rest; one up to the entry larger than a page reads what follows it.
-	mid := whole[300]
-	got, _ = read(mid.Seq, mid.ID)
-	same("the log after a copy up to an entry in the middle", got, whole[301:])
-	got, _ = read(big, fmt.Sprintf("c%d", big))
-	same("the log after a copy up to the largest entry", got, whole[big:])
-	if got, pages := read(last, fmt.Sprintf("c%d", last)); len(got) != 0 || pages != 1 {
-		t.Fatalf("a copy of the whole log: %d entries in %d pages", len(got), pages)
-	}
-
-	// A copy that is not a beginning of this log starts again from nothing: the reset carries no entries, as
-	// the worker asks for the first page itself.
-	for _, at := range []map[string]any{{"seq": mid.Seq, "id": "another conversation's"}, {"seq": last + 5, "id": "ahead"}} {
-		if got := open(at); !got.Reset || len(got.Entries) != 0 || got.More {
-			t.Fatalf("an open of a copy that is not this log's (%v): reset=%v, %d entries, more=%v", at, got.Reset, len(got.Entries), got.More)
+	// A copy that is not a beginning of this log starts again from nothing: the reset carries no entries, as the
+	// worker asks for the first page itself.
+	for id, seq := range map[string]int64{"another conversation's": 301, "ahead": int64(len(log) + 5)} {
+		if got := open(seq, id); !got.Reset || len(got.Entries) != 0 || got.More {
+			t.Fatalf("an open of a copy that is %s: reset=%v, %d entries, more=%v", id, got.Reset, len(got.Entries), got.More)
 		}
 	}
 }

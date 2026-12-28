@@ -124,7 +124,7 @@ func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read sd
 	}
 	// Turn restrictions apply to the originating call, not unrelated later turns.
 	for _, t := range []sdk.ToolSpec{tool, read} {
-		if !c.permitsExtension(t) || (fingerprint != "" && c.mayCallNow(t.Name, "") != "") {
+		if !c.permitsExtension(t) || (fingerprint != "" && c.mayCallNow(t.Name) != "") {
 			return false
 		}
 	}

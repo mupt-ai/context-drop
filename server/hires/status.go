@@ -3,11 +3,17 @@ package hires
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
+
+// parkedNotice is shown on a hire with a parked message (see parked.go).
+const parkedNotice = "A conversation is paused because delivery or authorization could not be confirmed. Check provider activity. " +
+	"An authorized editor can archive the unresolved input without retrying it."
 
 // status is a hire as it is shown.
 func (e *Ext) status(ctx context.Context, org string, c hire) (hireapi.Status, error) {
@@ -44,6 +50,9 @@ func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, all
 		Tools: allowed, Denied: orEmpty(tools.denied(c)), Prompt: c.Prompt, Front: c.Front,
 		Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), Failed: c.Failed, By: c.By, At: c.At,
+	}
+	if slices.ContainsFunc(c.Pending, func(j job) bool { return j.Parked }) {
+		out.Failed = strings.TrimSpace(out.Failed + " " + parkedNotice)
 	}
 	if out.SenderPlan {
 		out.KeyFrom = ""

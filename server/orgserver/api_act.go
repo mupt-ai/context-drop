@@ -94,7 +94,11 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request, c apiCaller) 
 
 // apiOrigin is what a machine is told of the person a key belongs to.
 func (s *Server) apiOrigin(c apiCaller, machine string) *pool.Origin {
-	return &pool.Origin{Person: c.name, Owner: c.user, SameOwner: s.store.Owns(c.org, c.user, machine)}
+	origin := &pool.Origin{Person: c.name, Owner: c.user, SameOwner: s.store.Owns(c.org, c.user, machine)}
+	if pool.IsAgentMachine(machine) {
+		origin.APIKey = c.key
+	}
+	return origin
 }
 
 func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiCaller) {

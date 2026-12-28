@@ -82,7 +82,7 @@ func (e *Ext) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller,
 		e.handleRead(w, r, c)
 	case "api":
 		e.handleAPI(w, r, c)
-	case "message_slack", "read_slack":
+	case "message_slack", "read_slack", reactSlack:
 		e.handleHireToolMethod(w, r, c, method)
 	default:
 		return false

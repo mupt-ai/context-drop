@@ -49,6 +49,9 @@ func (st *orgState) clearFront() {
 
 // hire is one hire and everything it was given.
 type hire struct {
+	// scopePolicy is bindPolicy's, from the same state the record was read in. It is never stored.
+	scopePolicy string
+
 	Name  string   `json:"name"`
 	Names []string `json:"names,omitempty"` // Preferred name first, then all previous addresses.
 	// Session is its session on its machine, made with it: one made again under the same name is another
@@ -74,9 +77,18 @@ type hire struct {
 	SharedPlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// A named personal slot is also bound to its consent, without making it transferable to a shared hire.
 	PersonalPlanAt time.Time `json:"personal_plan_at,omitzero"`
-	Unsettled      string    `json:"unsettled,omitempty"`
-	By             string    `json:"by,omitempty"`
-	At             time.Time `json:"at,omitzero"`
+	// Unsettled is a sender-paid message, and its scope, that the worker was given and has not confirmed the end of.
+	Unsettled      string `json:"unsettled,omitempty"`
+	UnsettledScope string `json:"unsettled_scope,omitempty"`
+	// Scopes are the scopes it has a conversation in (see scope.go), and ScopeGeneration, by scope, the parked message
+	// that scope was left behind with. Archived are the messages archived with one (see parked.go).
+	Scopes          []string          `json:"scopes,omitempty"`
+	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
+	Archived        []job             `json:"archived_parked,omitempty"`
+	// PaidHistory is, by person, the scopes of the messages their subscription paid for lately.
+	PaidHistory map[string]paidHistory `json:"paid_history,omitempty"`
+	By          string                 `json:"by,omitempty"`
+	At          time.Time              `json:"at,omitzero"`
 	// Empty means no machine access, including after a restart.
 	Machines      []string                       `json:"machines"`
 	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
@@ -106,7 +118,7 @@ type hire struct {
 	// Failed is why its model could not answer the last message it had, if it could not.
 	Failed string `json:"failed,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
-	// middle of one leaves it for the next to pick up. The first is the one it is working on.
+	// middle of one leaves it for the next to pick up.
 	Pending []job `json:"pending,omitempty"`
 	// Turn is the message it is working on now, by its ID: an app's message (see api.go) is answered only
 	// while it is.
@@ -131,7 +143,11 @@ type job struct {
 	At    time.Time    `json:"at"`
 	// Steer names the turn this message was offered to, until it settles.
 	Steer string `json:"steer,omitempty"`
-	// Tries counts the times a server started on it.
+	// Scope is the conversation it is worked on in, once it is started or offered to a turn.
+	Scope string `json:"scope,omitempty"`
+	// Parked is set when nobody can say what became of it (see parked.go).
+	Parked bool `json:"parked,omitempty"`
+	// Tries counts the times the worker was given it, which tells one attempt from another. It is no limit.
 	Tries int `json:"tries,omitempty"`
 	// API is set for a message an app sent over the API: where its answers go.
 	API *apiRef `json:"api,omitempty"`
@@ -143,11 +159,13 @@ type job struct {
 	// when the server knew of nobody in particular.
 	Requester   string `json:"requester,omitempty"`
 	MemberSince string `json:"member_since,omitempty"`
+	// Sender is where it came from, as whoever took it authenticated that (pool.Origin.Sender). It keeps
+	// conversations apart, and grants nothing.
+	Sender string `json:"sender,omitempty"`
+	// OrgKey is the ID of the org API key it was sent with, and KeyOwner whose key that is.
+	OrgKey   string `json:"org_key,omitempty"`
+	KeyOwner string `json:"key_owner,omitempty"`
 }
-
-// maxTries is how many times a message is started before it is given up on: one that stops the server
-// every time must not stop it forever.
-const maxTries = 5
 
 // maxPending is how many unfinished messages a hire holds; more are refused.
 const maxPending = 200
@@ -174,6 +192,7 @@ func (e *Ext) get(org, name string) (hire, error) {
 	if c == nil {
 		return hire{}, errNoAgent
 	}
+	e.bindPolicy(st, c)
 	return *c, nil
 }
 
@@ -186,6 +205,23 @@ func (e *Ext) update(org, name string, fn func(*hire) error) error {
 		}
 		return fn(c)
 	})
+}
+
+// updateInbox wakes the lease owner after commit, including on another server.
+func (e *Ext) updateInbox(ctx context.Context, org, name string, fn func(*hire) error) error {
+	var st orgState
+	err := e.host.UpdateAndSignal(ctx, Name, org, &st, inboxTopic(org, name), func() error {
+		c := st.Agents[name]
+		if c == nil {
+			return errNoAgent
+		}
+		e.bindPolicy(st, c)
+		return fn(c)
+	})
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	return err
 }
 
 // change changes the org's hires.
@@ -251,7 +287,12 @@ func (c hire) logName() string {
 
 // forgetSession deletes a hire's conversation.
 func (e *Ext) forgetSession(org string, c hire) error {
-	return e.host.Trim(c.logName(), org, math.MaxInt64)
+	for _, scope := range append(slices.Clone(c.Scopes), "") {
+		if err := e.host.Trim(c.scopedLog(scope), org, math.MaxInt64); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UnmarshalJSON reads a hire, giving one stored before permissions were kept, as a person's own or the org's, what it

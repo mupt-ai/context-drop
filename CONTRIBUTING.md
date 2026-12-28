@@ -6,7 +6,7 @@ Thanks for contributing to Context Drop!
 
 - `cmd/` — the programs; `client/` — `cdrop` and the agents it finds; `server/` — the org server; `web/` — the dashboard; `core/` — what the client and server share
 - `extensions/` — Slack, Linear and GitHub, and the SDK they are written with; `billing/` — the billing service
-- `hires-worker/` — Node/TypeScript worker service for hires
+- `hires/` — Node/TypeScript worker service for hires; `hires-sandbox/` — the E2B computers it may give them
 - `docs/` — Mintlify documentation site
 - `mods/` — The mods service, and example mods in `mods/service/examples/`
 - `deploy/terraform/` — Google Cloud Run / Cloud SQL / GCS Terraform deployment
@@ -42,7 +42,7 @@ Each multiplexer gets a server of its own, started by the test with none of your
 ### Hires Worker
 
 ```sh
-cd hires-worker
+cd hires
 npm ci --ignore-scripts
 npm run check
 npm test

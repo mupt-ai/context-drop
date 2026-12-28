@@ -50,6 +50,12 @@ type Origin struct {
 	// message starts, and starts agents on another person's machine only with that person's approval.
 	// Empty when the server knows of nobody in particular.
 	Requester string `json:"requester,omitempty"`
+	// Sender is an authenticated source and conversation identity, never tool authority.
+	Sender string `json:"sender,omitempty"`
+	// APIKey identifies the authenticated org API key, not its secret.
+	APIKey string `json:"api_key,omitempty"`
+	// ConsoleRead marks a read authenticated as a person by the web console.
+	ConsoleRead bool `json:"console_read,omitempty"`
 	// MemberSince binds a console message to one uninterrupted org membership.
 	MemberSince string `json:"member_since,omitempty"`
 }

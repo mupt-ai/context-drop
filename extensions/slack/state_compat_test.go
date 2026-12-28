@@ -77,7 +77,7 @@ func TestPreMoveBundledSlackStateUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Exact pre-move JSON schema written by internal/extensions/slack into extension_state.
+	// Exact JSON schema extension_state held before the extension moved out of the core.
 	fixtureJSON := map[string]any{
 		"installs": []any{map[string]any{
 			"org":          "acme",

@@ -9,7 +9,7 @@ import (
 
 func TestEmbeddedSkillMatchesStandalone(t *testing.T) {
 	if !fileHas("../../skills/context-drop/SKILL.md", cliSkill) {
-		t.Fatal("refresh the embedded skill with go generate ./internal/cli")
+		t.Fatal("refresh the embedded skill with go generate ./client/cli")
 	}
 }
 

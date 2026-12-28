@@ -939,7 +939,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	opts := pool.ReadOptions{Last: in.Last, Tools: pool.ToolsShown}
 	origin := &pool.Origin{Machine: c.machine}
 	if c.user != nil {
-		origin = &pool.Origin{Person: c.user.Name, Owner: c.user.ID}
+		origin = &pool.Origin{Person: c.user.Name, Owner: c.user.ID, ConsoleRead: true}
 	}
 	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: origin})
 	if perr != nil {

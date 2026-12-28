@@ -12,14 +12,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/server/llm"
-
 	"github.com/coder/websocket"
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/db"
+	"contextdrop.dev/context-drop/server/llm"
 	"contextdrop.dev/context-drop/server/mcpremote"
 )
 
@@ -383,6 +382,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	host         string // fingerprint of the authenticated hosted machine credential
 	org, machine string
+	joinedAt     time.Time // when the machine joined; zero for a hosted one
 	// node is the tailnet device a machine is bound to, or empty.
 	node string
 	mod  *mods.Grant
@@ -494,11 +494,19 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 				writeError(w, http.StatusUnauthorized, "unauthorized", "this credential works only from the tailnet device "+m.Name+" joined from, while its person is in org "+m.Org)
 				return
 			}
-			h(w, r, caller{org: m.Org, machine: m.Name, node: m.Node})
+			h(w, r, caller{org: m.Org, machine: m.Name, node: m.Node, joinedAt: m.JoinedAt})
 			return
 		}
 		writeError(w, http.StatusUnauthorized, "unauthorized", "this credential is not a member of org "+r.PathValue("org"))
 	}
+}
+
+// machineSource names the caller's machine as it joined the org, not a later one that joins under the same name.
+func (c caller) machineSource() string {
+	if c.joinedAt.IsZero() {
+		return ""
+	}
+	return "machine/" + c.machine + "/" + c.joinedAt.UTC().Format(time.RFC3339Nano)
 }
 
 // actor is who the activity log says sent a message: the sending agent, else the machine or mod.

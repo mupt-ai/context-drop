@@ -25,6 +25,7 @@ import (
 	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/server/orgserver/workertest"
 )
 
 // ── Shared binary build cache (built once per `go test` run) ────────────────
@@ -85,7 +86,7 @@ func requireDenoAndBinaries(t *testing.T) builtBinaries {
 			return
 		}
 
-		// The repository root is two levels up from internal/e2e.
+		// The repository root is the folder above e2e.
 		cliDir, err := filepath.Abs(filepath.Join(".."))
 		if err != nil {
 			binErr = err
@@ -292,7 +293,7 @@ const (
 	testModsSecret    = "e2e-mods-shared-secret"
 	testHostSecret    = "e2e-ext-host-signing-secret"
 	testLinearWebhook = "e2e-linear-app-webhook-secret"
-	testWorkerSecret  = "e2e-agents-worker-secret"
+	testWorkerSecret  = workertest.WorkerSecret
 )
 
 type e2eStack struct {
@@ -304,7 +305,7 @@ type e2eStack struct {
 	github *logintest.Provider
 	slack  *fakeSlackAPI
 	linear *fakeLinearAPI
-	worker *fakeAgentsWorker
+	worker *workertest.FakeWorker
 
 	coreURL string
 	modsURL string
@@ -328,8 +329,7 @@ func startStack(t *testing.T, managed bool) *e2eStack {
 		fLinear = newFakeLinearAPI()
 		t.Cleanup(fLinear.Close)
 	}
-	fWorker := newFakeAgentsWorker(testWorkerSecret)
-	t.Cleanup(fWorker.Close)
+	fWorker := workertest.NewFakeWorker(t, "message_slack", "read_slack")
 
 	corePort := freePort(t)
 	modsPort := freePort(t)

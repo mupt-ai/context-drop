@@ -175,7 +175,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		// A channel message no agent is waiting on, and not said to the app: pull only, unless a hire
 		// given the channel overhears it, which through the org's app is in auto mode.
 		if !threaded && modeOf(inst) == ModeAuto {
-			e.overhear(ctx, org, cl, ev, nil)
+			e.overhear(ctx, org, team, cl, ev, nil)
 		}
 		return
 	}
@@ -220,7 +220,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	text = pool.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
 	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
-	// answer says it.
+	// answer says it. Nor does one for a hire, which reacts only by choice (see reactSlack).
 	react := func(ctx context.Context, method, name string) {
 		_, _ = cl.Call(ctx, "reactions."+method, map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": name})
 	}
@@ -234,10 +234,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	}
 	watch := sdk.Watch{Message: watched(ev.Channel, ev.TS, ""), Conversation: watched(ev.Channel, ev.ThreadTS, "")}
 	// A question for someone else is not one for the agents' copies to answer.
-	ask := note == "" && e.asks(ctx, org, inst, ev.Text)
-	if !ask {
-		handOff(ctx)
-	}
+	ask := note == "" && slices.ContainsFunc(agents, func(id string) bool { return !hireAgent(id) }) && e.asks(ctx, org, inst, ev.Text)
 	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
 		member.Name, where, content(ev))
 	question = pool.WithStyle(question, style) // a copy answers in the org's style too
@@ -255,16 +252,23 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 			defer wg.Done()
 			// The org's front agent answers with its own tools, so it gets the message itself, as it was said,
 			// and the images of one said to it.
-			prompt, asked := text, ask
+			hire := hireAgent(id)
+			prompt, asked := text, ask && !hire
 			var files []pool.Attachment
 			if e.host.AsApp(org, id) {
 				given := ev
 				if dm || mentioned {
 					files = give(&given, team, "", shared)
 				}
-				prompt, asked = frontText(member, opened, note, given), false
+				prompt, asked = frontText(member, opened, note, "org", given), false
 			}
-			queued, perr := e.reach(e.asPerson(ctx, org, ev), cl, ev, threaded, org, id, asked, question, prompt, who, watch, handOff, files)
+			mark, watch := handOff, watch
+			if hire {
+				mark = nil
+				// The 📨 for the other agents does not wait for what comes of the hire's.
+				watch.Message = hireWatch + watch.Message
+			}
+			queued, perr := e.reach(e.asPerson(ctx, org, team, ev), cl, ev, threaded, org, id, asked, question, prompt, who, watch, mark, files)
 			results[i] = reached{queued, perr}
 		}()
 	}
@@ -276,7 +280,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	queued := 0
 	for i, id := range agents {
 		perr := results[i].err
-		if perr == nil && results[i].queued {
+		if perr == nil && results[i].queued && !hireAgent(id) {
 			queued++
 		}
 		switch {
@@ -309,6 +313,15 @@ const (
 	reactRead      = "eyes"
 )
 
+// hireWatch opens the name of a message as a Watch has it for a hire, in a conversation other agents hear too.
+const hireWatch = "hire/"
+
+// hireAgent reports whether an agent, by its full ID, is a hire.
+func hireAgent(id string) bool {
+	machine, _, ok := pool.SplitID(id)
+	return ok && pool.IsAgentMachine(machine)
+}
+
 // watched names a Slack message, or the conversation it is in, for a Watch: its channel and timestamp
 // (a conversation's thread, "" for none), and the app of the agent's own bot when it was said to one,
 // which is who marks it and answers there.
@@ -329,8 +342,8 @@ func unwatched(s string) (channel, ts, app string) {
 // Receipts tells people what came of their messages: 👀 on a message when an agent takes it in, and,
 // once in a conversation, that an agent is slow to, or ended before it did. 📨 goes once every agent
 // has done one or the other, when any took it in. What was said to an agent's own bot is marked and
-// answered by that bot, under its name. A message watched with no conversation, one an agent overheard,
-// gets 👀 alone, beside the 📨 it keeps.
+// answered by that bot, under its name. A hire's message gets no mark. One watched with no conversation, which the
+// hire overheard, tells nobody anything.
 func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 	// The org's app, or a bot by its app: nil where it has no token to speak with.
 	type speaker struct {
@@ -371,7 +384,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 	slow := map[string][]sdk.Receipt{}
 	var convs []string
 	for _, r := range rs {
-		channel, ts, app := unwatched(r.Message)
+		channel, ts, app := unwatched(strings.TrimPrefix(r.Message, hireWatch))
 		s := as(app)
 		if s == nil {
 			continue
@@ -379,13 +392,16 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 		react := func(method, name string) {
 			_, _ = s.cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
 		}
+		hire := hireAgent(r.Agent)
 		if s.name != "" {
 			// People know a bot's agent by the bot's name.
 			r.Agent = s.name
 		}
 		switch r.State {
 		case sdk.ReceiptRead:
-			react("add", reactRead)
+			if !hire {
+				react("add", reactRead)
+			}
 		case sdk.ReceiptSlow:
 			if r.Conversation == "" {
 				continue // said to nobody, as a message an agent overheard: there is no one to tell
@@ -438,9 +454,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 				_ = post(r.Conversation, unseenNotice(r.Agent, len(left) == 0))
 			}
 		}
-		// 📨 stays on an overheard message: it was added after the hand-over, so it may land after this,
-		// and taken off here it could stay on for good.
-		if r.Waiting == 0 && r.Read > 0 && r.Conversation != "" {
+		if !hire && r.Waiting == 0 && r.Read > 0 && r.Conversation != "" {
 			react("remove", reactDelivered)
 		}
 	}
@@ -493,7 +507,7 @@ func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string)
 
 // reach asks one agent's copy, when ask is set, and posts its answer; otherwise, or when the copy
 // can't answer or the answer can't be posted, it queues the message for the agent itself, after
-// handOff marks the message as handed over. It reports whether it queued it.
+// handOff, when set, marks the message as handed over. It reports whether it queued it.
 func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch sdk.Watch, handOff func(context.Context), files []pool.Attachment) (bool, *pool.Error) {
 	if ask {
 		actx, cancel := context.WithTimeout(ctx, pool.AskWait)
@@ -516,7 +530,9 @@ func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org
 	// A fresh deadline: a long ask must not leave the message nowhere.
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	handOff(dctx)
+	if handOff != nil {
+		handOff(dctx)
+	}
 	// It may answer where it was asked. That is so before the message is handed over: a hire
 	// can be answering before the hand-over returns, and its answer must not be refused.
 	e.host.Reached(org, id, ev.Channel)
@@ -547,8 +563,8 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 // frontText is a person's message as the org's front agent gets it. The front agent answers with its
 // own tools rather than a command, so it is given what those take: the channel, and the thread an
 // answer belongs in. A message in a channel is answered in a thread under it, and a DM in the DM. note,
-// when set, says the message is addressed to someone else.
-func frontText(m Member, opened, note string, ev event) string {
+// when set, says the message is addressed to someone else, and as is the app it came through, as react_slack takes it.
+func frontText(m Member, opened, note, as string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
 	if ev.ChannelType != "im" {
 		where = "<#" + ev.Channel + ">"
@@ -564,7 +580,7 @@ func frontText(m Member, opened, note string, ev event) string {
 	if thread != "" {
 		fmt.Fprintf(&b, "thread: %s\n", thread)
 	}
-	fmt.Fprintf(&b, "ts: %s\n", ev.TS)
+	fmt.Fprintf(&b, "ts: %s\nslack app: %s\n", ev.TS, as)
 	if opened != "" {
 		fmt.Fprintf(&b, "Agent %s last messaged this person in this DM, and may be waiting on this answer.\n", opened)
 	}

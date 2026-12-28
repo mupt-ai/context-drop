@@ -31,7 +31,7 @@ import (
 // the job each tool call is made for, which must be that one; nothing the model writes names it, so no
 // message can steer an answer to another app or conversation. The agent works on an app's message as on any
 // other, with what it was given, and answers with message_app, as it answers a Slack message with Slack's
-// tool. The key is checked on every call: revoked, its message in progress loses the tools at once, and is stopped (watchKey).
+// tool. The key is checked on every call: revoked, its message in progress loses the tools at once, and is given up (see runTurn).
 //
 // The answers are kept as events in a log of their own for each conversation, which the app reads by
 // place: "reply" for what the agent said, and "done" once it finished with a message. A message sent again
@@ -138,15 +138,10 @@ func (e *Ext) turnTools(ctx context.Context, org string, c hire, j job) (names [
 	return all, ""
 }
 
-// mayCallNow refuses a tool call the message the hire is working on does not allow. turn is the
-// message the worker made the call for: a call made for another than the one the agent is on now outlived its
-// message, and is refused whatever the tool. message_app answers only an app. turn is empty for a call that is not the
-// worker's own, as one an extension makes for the hire is.
-func (c hire) mayCallNow(tool, turn string) string {
+// mayCallNow is why the message the hire is working on does not allow a tool, or empty: message_app answers only an
+// app, and an app's message has no tool once its key is revoked.
+func (c hire) mayCallNow(tool string) string {
 	j := c.turnJob()
-	if turn != "" && turn != c.Turn {
-		return "the message this call was made for is no longer the one you are working on; nothing was done"
-	}
 	if j == nil || j.API == nil {
 		if tool == appTool {
 			return "message_app answers only the app whose message you are working on, and this message is not from an app"
@@ -297,11 +292,12 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if !queued {
 		j := job{ID: ref.Message, Text: apiHeading(k, ref, now) + "\n\n" + in.Text, At: now, API: &ref}
-		err := e.update(org, cur.Name, func(c *hire) error {
+		same := func(p job) bool { return p.ID == j.ID }
+		err := e.updateInbox(context.Background(), org, cur.Name, func(c *hire) error {
 			switch {
 			case c.key(k.ID) == nil:
 				return errNoAgent
-			case slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID }), slices.Contains(c.APIDone, j.ID):
+			case slices.ContainsFunc(c.Pending, same), slices.ContainsFunc(c.Archived, same), slices.Contains(c.APIDone, j.ID):
 				return errNoChange
 			case len(c.Pending) >= maxPending:
 				w.Header().Set("Retry-After", "30")
@@ -319,9 +315,6 @@ func (e *Ext) handleAPIMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		e.queued(org, cur.Name, k.ID, in.Conversation, in.RequestID)
 		e.forget(org)
-		if run := e.runner(org, cur.Name); run != nil {
-			run.poke()
-		}
 	}
 	sdk.WriteJSON(w, http.StatusAccepted, map[string]any{"message_id": ref.Message, "conversation": in.Conversation,
 		"request_id": in.RequestID, "duplicate": dup})
@@ -337,32 +330,20 @@ func (c hire) keyIDs() []string {
 }
 
 // appReply is message_app: an answer to the app whose message the hire is working on.
-//
-// Revoking a key takes it off the record, then deletes its conversations. An answer that raced it is
-// deleted either way: written before the deletion, the deletion takes it; written after, the record read
-// here after writing it has no key, as the revocation was written before the deletion began. Only the key
-// itself reads its conversation, and every read checks the key first, so no request made after the
-// revocation sees the answer; one that checked the key just before may see what was written until then.
-func (e *Ext) appReply(org string, c hire, text string) (string, error) {
+func (e *Ext) appReply(ctx context.Context, auth, org string, c hire, text string) (string, error) {
 	j := c.turnJob()
 	switch {
 	case j == nil || j.API == nil:
 		return "", errors.New("message_app answers only the app whose message you are working on, and this message is not from an app")
 	case c.key(j.API.Key) == nil:
-		return "", errors.New("the API key this app's message came with was revoked; nothing was sent")
+		return "", errAppKeyGone
 	case strings.TrimSpace(text) == "":
 		return "", errors.New("the answer is empty")
 	case len(text) > maxAPIText || !utf8.ValidString(text):
 		return "", fmt.Errorf("an answer is at most %d bytes of UTF-8; send a long one in parts", maxAPIText)
 	}
-	if err := e.event(org, c.Name, *j.API, apiEvent{Type: "reply", Text: text}); err != nil {
+	if err := e.writeAppEvent(ctx, auth, org, c.Name, c.session(org), *j, apiEvent{Type: "reply", Text: text}); err != nil {
 		return "", err
-	}
-	// A key revoked while the answer was written has its conversations deleted already: this one goes too.
-	// Not knowing is no reason to delete an app's conversation: a log a revoked key left is read by nobody.
-	if now, err := e.get(org, c.Name); err == nil && now.key(j.API.Key) == nil {
-		e.dropLogs(org, c.Name, []string{convKey(j.API.Key, j.API.Conversation)}, false)
-		return "", errors.New("the API key this app's message came with was revoked; nothing was sent")
 	}
 	return "Sent to the app, in its conversation " + j.API.Conversation + ".", nil
 }

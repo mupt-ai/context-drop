@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -72,16 +73,10 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 	h := &fakeRepoHost{connected: false, tools: fakeRepoTools()}
 	e := Ext{host: h}
 	c := hire{}
-	if err := e.apply("org", &c, hireapi.Settings{Repos: []string{"Team/Docs", "team/docs"}}, false); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(c.Repos, []string{"team/docs"}) {
-		t.Fatal(c.Repos)
-	}
+	requiretest.NoError(t, e.apply("org", &c, hireapi.Settings{Repos: []string{"Team/Docs", "team/docs"}}, false))
+	requiretest.Slice(t, c.Repos, []string{"team/docs"})
 	// Disconnected repo extension hides its tools even when repos are granted.
-	if slices.Contains(e.agentTools(context.Background(), "org", c), "git_list") {
-		t.Fatal("git_list exposed while disconnected")
-	}
+	requiretest.That(t, !slices.Contains(e.agentTools(context.Background(), "org", c), "git_list"), "git_list exposed while disconnected")
 	// Connected repo extension exposes read tools (safe) and hides default-denied writes.
 	h.connected = true
 	avail := e.agentTools(context.Background(), "org", c)
@@ -90,9 +85,7 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 	}
 	specs := e.toolsFor(context.Background(), "org", avail)
 	for _, s := range specs {
-		if s.Name == "git_list" && (!s.Safe || s.Schema == nil) {
-			t.Fatalf("git_list spec = %+v", s)
-		}
+		requiretest.That(t, !(s.Name == "git_list" && (!s.Safe || s.Schema == nil)), "git_list spec = %+v", s)
 	}
 	if err := e.apply("org", &c, hireapi.Settings{}, false); err != nil || len(c.Repos) != 1 {
 		t.Fatal(c.Repos)
@@ -114,28 +107,20 @@ func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 	e := Ext{E2BKey: "test", host: h}
 	for _, fresh := range []bool{true, false} {
 		c := hire{Repos: []string{"*"}, Denied: []string{"bash"}}
-		if err := e.apply("org", &c, hireapi.Settings{}, fresh); err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, e.apply("org", &c, hireapi.Settings{}, fresh))
 		tool := "git_comment"
 		if e.agentHas(ctx, "org", c, tool) || !slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
 			t.Fatal(fresh, tool)
 		}
-		if err := e.apply("org", &c, hireapi.Settings{Allow: []string{tool}}, fresh); err != nil {
-			t.Fatal(err)
-		}
-		if !e.agentHas(ctx, "org", c, tool) || slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
-			t.Fatal("not enabled", tool)
-		}
+		requiretest.NoError(t, e.apply("org", &c, hireapi.Settings{Allow: []string{tool}}, fresh))
+		requiretest.That(t, e.agentHas(ctx, "org", c, tool) && !slices.Contains(e.catalog(ctx, "org").denied(c), tool), "not enabled: %s", tool)
 		if err := e.apply("org", &c, hireapi.Settings{}, false); err != nil || !e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("unrelated edit lost grant")
 		}
 		if err := e.apply("org", &c, hireapi.Settings{Allow: []string{tool}, Deny: []string{tool}}, false); err != nil || e.agentHas(ctx, "org", c, tool) {
 			t.Fatal("deny must win")
 		}
-		if !slices.Contains(e.catalog(ctx, "org").denied(c), "bash") || !e.agentHas(ctx, "org", c, "git_read_pr") {
-			t.Fatal("existing tool settings changed")
-		}
+		requiretest.That(t, slices.Contains(e.catalog(ctx, "org").denied(c), "bash") && e.agentHas(ctx, "org", c, "git_read_pr"), "existing tool settings changed")
 	}
 }
 
@@ -146,13 +131,9 @@ func TestAppDefaultsSurviveReload(t *testing.T) {
 		h.tools[1].Tool.HireDefault = false
 		e := Ext{E2BKey: "test", host: h}
 		c := hire{Repos: []string{"team/docs"}}
-		if err := e.apply("org", &c, hireapi.Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh); err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, e.apply("org", &c, hireapi.Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh))
 		b, err := json.Marshal(c)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, err)
 		// A server from before the change reads the row, checks its old policy,
 		// then writes it back without preserving any new fields.
 		var old struct {
@@ -161,28 +142,20 @@ func TestAppDefaultsSurviveReload(t *testing.T) {
 			Repos         []string `json:"repos"`
 			Sandbox       bool     `json:"sandbox"`
 		}
-		if err := json.Unmarshal(b, &old); err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, json.Unmarshal(b, &old))
 		if slices.Contains(old.Denied, "git_list") != fresh || !slices.Contains(old.Denied, "git_read_pr") || !slices.Contains(old.EnabledWrites, "git_comment") {
 			t.Fatalf("legacy policy: %+v", old)
 		}
 		b, err = json.Marshal(old)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, err)
 		var saved hire
-		if err := json.Unmarshal(b, &saved); err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, json.Unmarshal(b, &saved))
 		h.connected = true
 		h.tools[0].Tool.HireDefault = true
 		next := h.tools[0]
 		next.Tool.Name = "git_new"
 		h.tools = append(h.tools, next)
-		if err := e.apply("org", &saved, hireapi.Settings{People: hireapi.PeopleOwner}, false); err != nil {
-			t.Fatal(err)
-		}
+		requiretest.NoError(t, e.apply("org", &saved, hireapi.Settings{People: hireapi.PeopleOwner}, false))
 		for tool, want := range map[string]bool{"git_list": !fresh, "git_new": !fresh, "git_comment": true, "git_read_pr": false, "call_mod": true, "bash": true} {
 			if e.agentHas(t.Context(), "org", saved, tool) != want || e.agentPermits(t.Context(), "org", saved, tool) != want {
 				t.Errorf("fresh=%t %s: want %t after reload", fresh, tool, want)

@@ -1,13 +1,13 @@
 // make.swift draws the PNGs in this folder, which cdrop shows in terminals that can draw images
-// (icons.go). Run it on a Mac, from the cli folder:
+// (icons.go). Run it on a Mac, from the repository root:
 //
-//	swift internal/cli/icons/make.swift
+//	swift client/cli/icons/make.swift
 //
 // Each agent's mark is its glyph (glyphs/, black shapes on clear) in that agent's color from
 // harnessMarks.
 import AppKit
 
-let dir = "internal/cli/icons"
+let dir = "client/cli/icons"
 
 func color(_ hex: UInt32) -> CGColor {
     CGColor(srgbRed: CGFloat(hex >> 16 & 0xff) / 255, green: CGFloat(hex >> 8 & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)

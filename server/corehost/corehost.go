@@ -45,6 +45,14 @@ type Hosting struct {
 // ErrHeld means another server is running a hosted machine.
 var ErrHeld = errors.New("another server runs it")
 
+// LockedLog is available only within the hosting/state transaction. It cannot
+// read or write a log other than the one authorized by the state callback.
+type LockedLog interface {
+	Append(sdk.Entry) error
+	Entries(from int64) ([]sdk.Entry, error)
+	Page(from int64, maxBytes, maxEntries int) ([]sdk.Entry, bool, error)
+}
+
 // Movable is a hosted machine a server may take from the server a deploy is replacing, while that one
 // is still alive.
 type Movable interface {
@@ -54,15 +62,23 @@ type Movable interface {
 }
 
 // CheckMembership checks and locks one membership epoch until the update ends.
-type CheckMembership func(userID, since string) (bool, error)
+type CheckMembership func(userID, since, messageKey string) (bool, error)
 
 // CoreHost extends sdk.Host with internal-only server hosting hooks used by built-in core
 // components such as hires.
 type CoreHost interface {
 	sdk.Host
 	MachineAccessHost
-	// UpdateWithMembership is Update with a membership check on the same transaction.
-	UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(CheckMembership) error) error
+	// UpdateAsHost checks the hosting lease and membership within the state transaction.
+	UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(CheckMembership) error) error
+	// FencedLog authorizes and accesses a log under the same lease and state locks.
+	FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(CheckMembership) (string, error), op func(LockedLog) error) error
+	// UpdateAndSignal publishes a wake-up to all servers when the state update commits.
+	// The signal holds no data; receivers read the committed state.
+	UpdateAndSignal(ctx context.Context, name, org string, v any, topic string, fn func() error) error
+	// WatchSignal subscribes until stop is called. Wake-ups may coalesce. Read durable state
+	// after subscribing and after each wake-up (including after the Postgres listener reconnects).
+	WatchSignal(topic string) (wake <-chan struct{}, stop func())
 	// AgentMachines are the org's machines as c, a hire, reaches them and starts agents on
 	// them, with where it starts them on each machine that lets it, which is asked.
 	AgentMachines(ctx context.Context, org string, c sdk.ToolCaller) []AgentMachine
@@ -77,4 +93,5 @@ type CoreHost interface {
 	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
 	// is taken to have left the org because the store could not be asked.
 	Member(org, userID string) (name, since string, ok bool, err error)
+	OrgMessageKey(org, userID, keyID string) (epoch string, err error)
 }

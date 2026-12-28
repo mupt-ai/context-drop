@@ -107,7 +107,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		case b.TeamID != "" && env.TeamID != b.TeamID:
 			e.count(org, viaBot, notOtherWorkspace)
 		default:
-			e.overhear(ctx, org, cl, ev, &b)
+			e.overhear(ctx, org, env.TeamID, cl, ev, &b)
 		}
 		return
 	}
@@ -169,7 +169,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
 			files = give(&shown, team, appID, env.ExtShared || env.TeamID != team)
 		}
-		msg = frontText(member, "", note, shown)
+		msg = frontText(member, "", note, appID, shown)
 	} else {
 		text := content(shown)
 		if note != "" {
@@ -186,8 +186,11 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 	}
 	// 📨 says it was handed over; 👀 takes its place when the agent takes it in (see Receipts), which for
-	// an agent in the middle of something is when it gets to it.
-	_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+	// an agent in the middle of something is when it gets to it. A hire reacts only by choice (see reactSlack).
+	hire := hireAgent(b.Agent)
+	if !hire {
+		_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+	}
 	thread := root
 	if dm {
 		thread = "" // a notice in a DM is not threaded, as above
@@ -200,8 +203,10 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	if perr := e.host.DeliverWatched(e.asPerson(ctx, org, ev), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
-		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+	if perr := e.host.DeliverWatched(e.asPerson(ctx, org, env.TeamID, ev), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
+		if !hire {
+			_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
+		}
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))
 			return
