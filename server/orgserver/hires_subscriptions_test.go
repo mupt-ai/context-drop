@@ -322,6 +322,7 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 	// Transient provider outage keeps using the still-valid token.
 	s.set(func(s *fakeSubs) { s.unlisted, s.lasts, s.down = false, 10*time.Minute, 1 })
 	signIn(t, l.ada, s)
+	waitFor(t, "the last message to be finished with", func() bool { return hireOf(t, l.ada, "ops").Waiting == 0 })
 	labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, subSol), nil, 200)
 	say(t, l, "three")
 	wantSubToken(t, w, 2, "at-3")
