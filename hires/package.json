@@ -23,5 +23,8 @@
     "@types/node": "24.19.4",
     "@types/ws": "8.18.1",
     "typescript": "7.0.2"
+  },
+  "optionalDependencies": {
+    "e2b": "2.63.0"
   }
 }

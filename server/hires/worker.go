@@ -72,7 +72,7 @@ type turnRequest struct {
 // computerSpec is the E2B account a hire's computer is in, and the template it is made from (empty for
 // E2B's base image), or why the server has no key for it.
 type computerSpec struct {
-	Repos    []sdk.RepoClone `json:"github,omitempty"`
+	Repos    []sdk.RepoClone `json:"repos,omitempty"`
 	Key      string          `json:"key,omitempty"`
 	Template string          `json:"template,omitempty"`
 	Error    string          `json:"error,omitempty"`

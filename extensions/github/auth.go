@@ -268,7 +268,9 @@ func (e *Ext) Clone(ctx context.Context, org, agent string, scope []string) ([]C
 		if err != nil {
 			return nil, err
 		}
-		grants = append(grants, Clone{Repos: batch, Token: token})
+		for _, n := range batch {
+			grants = append(grants, Clone{Name: n, URL: "https://github.com/" + n + ".git", Username: "x-access-token", Token: token})
+		}
 	}
 	return grants, nil
 }

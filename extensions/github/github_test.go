@@ -16,7 +16,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,8 +151,8 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	if err != nil || len(grant) != 1 {
 		t.Fatal(grant, err)
 	}
-	if !slices.Equal(grant[0].Repos, []string{"octo/one"}) || !reflect.DeepEqual(minted[1], map[string]any{"permissions": map[string]any{"contents": "read"}, "repositories": []any{"one"}}) {
-		t.Fatal(minted, grant[0].Repos)
+	if grant[0].Name != "octo/one" || grant[0].URL != "https://github.com/octo/one.git" || !reflect.DeepEqual(minted[1], map[string]any{"permissions": map[string]any{"contents": "read"}, "repositories": []any{"one"}}) {
+		t.Fatal(minted, grant[0])
 	}
 	again, err := e.Clone(t.Context(), "acme", "agent-id", []string{"octo/one"})
 	if err != nil || again[0].Token != grant[0].Token || len(minted) != 2 {

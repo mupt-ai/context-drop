@@ -363,10 +363,13 @@ type Reach struct {
 	Member bool
 }
 
-// RepoClone is a scoped repository clone credential minted for a hire's sandbox.
+// RepoClone is a repository for a hire's computer to have, and the short-lived, read-only sign-in
+// that downloads it. Name is its folder there, as owner/repo.
 type RepoClone struct {
-	Repos []string `json:"repos"`
-	Token string   `json:"token"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Username string `json:"username"`
+	Token    string `json:"token"`
 }
 
 // RepoProvider is an extension that provides repository-scoped git access and read-only clone

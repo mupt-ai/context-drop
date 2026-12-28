@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Sandbox } from "e2b";
-import { e2b } from "./src/e2b.ts";
+import { e2b } from "../src/sandbox/e2b.ts";
 
 test("a sandbox preserves files on resume and is removed on kill", { skip: !process.env.E2B_API_KEY }, async (t) => {
 	const who = { org: "acme-live", agent: `live-${process.pid}/scope/default`, key: process.env.E2B_API_KEY };

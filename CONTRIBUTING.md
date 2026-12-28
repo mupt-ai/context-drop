@@ -6,7 +6,7 @@ Thanks for contributing to Context Drop!
 
 - `cmd/` — the programs; `client/` — `cdrop` and the agents it finds; `server/` — the org server; `web/` — the dashboard; `core/` — what the client and server share
 - `extensions/` — Slack, Linear and GitHub, and the SDK they are written with; `billing/` — the billing service
-- `hires/` — Node/TypeScript worker service for hires; `hires-sandbox/` — the E2B computers it may give them
+- `hires/` — Node/TypeScript worker service for hires, with the E2B computers it may give them in `hires/src/sandbox/`
 - `docs/` — Mintlify documentation site
 - `mods/` — The mods service, and example mods in `mods/service/examples/`
 - `deploy/terraform/` — Google Cloud Run / Cloud SQL / GCS Terraform deployment
