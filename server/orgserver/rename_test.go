@@ -2,7 +2,6 @@ package orgserver
 
 import (
 	"context"
-	"net/http"
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
@@ -14,10 +13,8 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 	o := staffedOrg(t)
 	id := o.ops(t)
 	ctx := context.Background()
-	key := makeKey(t, o.c, "ops", "billing")
-	old := o.app(t, "acme", "ops", key.Key)
-	status, first := old.send("customer", "request", "ready?")
-	requiretest.Equal(t, status, http.StatusAccepted)
+	key, _ := o.console(o.c).hireKey("keys?", "ops", "billing")
+	app := app{t, o.srv.URL, key.Key}
 	rename := func(from, to string) error {
 		return o.c.Post(ctx, "agents/rename", map[string]string{"name": from, "new_name": to}, nil)
 	}
@@ -31,10 +28,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 			requiretest.That(t, err == nil && res.Agent.ID == id, "%s: %+v %v", name, res.Agent, err)
 			return res.Agent.Address() == "agent-dispatch"
 		})
-		app := o.app(t, "acme", name, key.Key)
-		if got := replies(app.done("customer", first.Message), first.Message); len(got) != 1 || got[0] != "you said: ready?" {
-			t.Fatalf("%s: %v", name, got)
-		}
+		said1(t, app.answers(app.send(appMessage{To: name, Text: "ready?"})), "you said: ready?")
 		requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{Name: name}, nil)), "exists")
 	}
 	waitFor(t, "preferred address in the fleet", func() bool {

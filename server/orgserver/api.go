@@ -30,15 +30,26 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/agents/{id}/messages", s.apiAuthed(canMessage, s.handleAPIMessage))
 	mux.HandleFunc("GET /v1/approvals", s.apiApproves(s.handleAPIApprovals))
 	mux.HandleFunc("POST /v1/approvals/{id}/answer", s.apiApproves(s.handleAPIDecide))
-	mux.HandleFunc("GET /v1/messages", s.apiAuthed(canRead, s.handleAPIMessages))
-	mux.HandleFunc("POST /v1/messages", s.apiAuthed(canMessage, s.handleAPISend))
-	mux.HandleFunc("GET /api/keys", s.webAPI(person, s.handleWebKeys))
-	mux.HandleFunc("POST /api/keys", s.webAPI(person, s.handleWebMakeKey))
-	mux.HandleFunc("DELETE /api/keys/{id}", s.webAPI(person, s.handleWebRevokeKey))
+	mux.HandleFunc("GET /v1/messages", s.keyAuthed(canRead, s.handleAPIMessages))
+	mux.HandleFunc("POST /v1/messages", s.keyAuthed(canMessage, s.handleAPISend))
+	mux.HandleFunc("GET /api/keys", s.webAPI(signedIn, s.handleWebKeys))
+	mux.HandleFunc("POST /api/keys", s.webAPI(signedIn, s.handleWebMakeKey))
+	mux.HandleFunc("DELETE /api/keys/{id}", s.webAPI(signedIn, s.handleWebRevokeKey))
 }
 
 // apiAuthed admits a call that carries a person's API key, made to do at least need.
 func (s *Server) apiAuthed(need string, h func(http.ResponseWriter, *http.Request, apiCaller)) http.HandlerFunc {
+	return s.keyAuthed(need, func(w http.ResponseWriter, r *http.Request, c apiCaller) {
+		if c.only != "" {
+			writeError(w, http.StatusForbidden, "not_allowed", "this key messages one hire and reads its answers, at /v1/messages, and nothing else")
+			return
+		}
+		h(w, r, c)
+	})
+}
+
+// keyAuthed admits a call that carries any API key, a person's or an app's to one hire, made to do at least need.
+func (s *Server) keyAuthed(need string, h func(http.ResponseWriter, *http.Request, apiCaller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		c, ok, err := s.store.apiKey(bearer(r))

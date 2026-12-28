@@ -78,10 +78,6 @@ type Ext struct {
 	ready bool
 	kick  chan struct{}
 
-	// rates counts each API key's messages this minute (see api.go).
-	rateMu sync.Mutex
-	rates  map[string]rate
-
 	// refreshing holds one lock for each subscription being renewed, by where it is kept (see subLock).
 	refreshing sync.Map
 
@@ -139,17 +135,11 @@ func (e *Ext) Register(mux *http.ServeMux, h sdk.Host) error {
 	mux.HandleFunc("POST /v1/{org}/agents/tool", h.Authed(e.handleTool))
 	mux.HandleFunc("POST /v1/{org}/agents/log/open", h.Authed(e.handleLogOpen))
 	mux.HandleFunc("POST /v1/{org}/agents/log/commit", h.Authed(e.handleLogCommit))
-	mux.HandleFunc("POST /v1/{org}/agents/keys/create", h.Authed(e.handleKeyCreate))
-	mux.HandleFunc("POST /v1/{org}/agents/keys/list", h.Authed(e.handleKeyList))
-	mux.HandleFunc("POST /v1/{org}/agents/keys/revoke", h.Authed(e.handleKeyRevoke))
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/list", h.Authed(e.handleCredsList))
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/set", h.Authed(e.handleCredsSet))
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/remove", h.Authed(e.handleCredsRemove))
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/connect", h.Authed(e.handleSubConnect))
 	mux.HandleFunc("POST /v1/{org}/agents/credentials/connect/finish", h.Authed(e.handleSubFinish))
-	// Apps call these with an API key of the hire's, not a machine's credential (see api.go).
-	mux.HandleFunc("POST /v1/{org}/agents/{name}/api/messages", e.handleAPIMessage)
-	mux.HandleFunc("GET /v1/{org}/agents/{name}/api/conversations/{conversation}/events", e.handleAPIEvents)
 	e.registerWeb(mux, h)
 	e.ready = true
 	return nil

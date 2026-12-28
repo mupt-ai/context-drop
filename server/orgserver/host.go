@@ -401,26 +401,36 @@ func (h host) WatchSignal(topic string) (<-chan struct{}, func()) {
 	return h.s.store.signals.watch(topic)
 }
 
-// checkMembership checks within tx: a separate query would deadlock on SQLite's single connection.
-func checkMembership(tx *db.Tx, org string) corehost.CheckMembership {
-	return func(userID, since, keyID string) (bool, error) {
-		if keyID != "" {
-			var user string
-			err := tx.QueryRow(`SELECT user_id FROM keys WHERE org = ? AND id = ? AND can IN (?, ?, ?)`+tx.ForUpdate(), org, keyID, canMessage, canStart, canManage).Scan(&user)
-			if db.NoRows(err) {
-				return false, nil
-			}
-			if err != nil || userID != user {
-				return false, err
-			}
+// held is the transaction in which a server changes the state of a machine it hosts (corehost.Held). Everything here
+// goes through tx: a separate query would deadlock on SQLite's single connection.
+type held struct {
+	tx  *db.Tx
+	org string
+}
+
+func (h held) Current(userID, since, keyID string) (bool, error) {
+	now, err := speaksSince(h.tx, h.org, userID, keyID, h.tx.ForUpdate())
+	return now != "" && now == since, err
+}
+
+func (h held) Answer(agent, name, keyID string, at pool.App, a corehost.Answer) error {
+	m := Message{Kind: kindDone, From: Member{ID: agent, Name: name, Kind: pool.Pi}, To: Member{ID: keyID, Kind: kindApp}, ReplyTo: at.Message, Thread: at.Thread}
+	if !a.Done {
+		if perr := checkText(a.Text); perr != nil {
+			return perr
 		}
-		var epoch string
-		err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
-		if db.NoRows(err) {
-			return false, nil
-		}
-		return err == nil && epoch == since, err
+		m.Kind, m.Text = kindSend, a.Text
+	} else if a.Error != "" {
+		m.Error = pool.Errorf("failed", "%s", a.Error)
 	}
+	err := h.tx.QueryRow(`SELECT label FROM keys WHERE org = ? AND id = ? AND only_hire = ?`+h.tx.ForUpdate(), h.org, keyID, agent).Scan(&m.To.Name)
+	if db.NoRows(err) {
+		return corehost.ErrKeyRevoked
+	}
+	if err == nil {
+		_, err = insertMessage(h.tx, h.org, m, keyID, "")
+	}
+	return err
 }
 
 // checkHosting fails with ErrHeld unless lease still holds the machine, and locks it until tx ends.
@@ -433,7 +443,7 @@ func checkHosting(tx *db.Tx, org, machine, lease string) error {
 	return err
 }
 
-func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(corehost.CheckMembership) error) error {
+func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(corehost.Held) error) error {
 	who, lease, ok := h.s.hostedCredential(credential)
 	if !ok || who.org != org || who.name != machine {
 		return corehost.ErrHeld
@@ -442,11 +452,11 @@ func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential s
 		if err := checkHosting(tx, org, machine, lease); err != nil {
 			return err
 		}
-		return fn(checkMembership(tx, org))
+		return fn(held{tx, org})
 	})
 }
 
-func (h host) FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(corehost.CheckMembership) (string, error), op func(corehost.LockedLog) error) error {
+func (h host) FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(corehost.Held) (string, error), op func(corehost.LockedLog) error) error {
 	who, lease, ok := h.s.hostedCredential(credential)
 	if !ok || who.org != org || who.name != machine {
 		return corehost.ErrHeld
@@ -468,7 +478,7 @@ func (h host) FencedLog(ctx context.Context, name, org, machine, credential stri
 		if err := json.Unmarshal([]byte(data), v); err != nil {
 			return err
 		}
-		log, err := authorize(checkMembership(tx, org))
+		log, err := authorize(held{tx, org})
 		if err != nil {
 			return err
 		}

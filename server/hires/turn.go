@@ -25,17 +25,14 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 	if j.Scope == "" || st.inputScope(j) != j.Scope {
 		return a, "the input’s authorization context changed", nil
 	}
-	if j.Requester != "" || j.OrgKey != "" {
-		if ok, err := r.e.currentMember(r.org, j); err != nil {
-			return a, "", err
-		} else if !ok {
-			return a, membershipChanged, nil
-		}
+	if ok, err := r.e.currentMember(r.org, j); err != nil {
+		return a, "", err
+	} else if !ok && j.App != nil {
+		return a, keyRevoked, nil
+	} else if !ok {
+		return a, membershipChanged, nil
 	}
-	tools, refused := r.e.turnTools(ctx, r.org, st, j)
-	if refused != "" {
-		return a, refused, nil
-	}
+	tools := r.e.turnTools(ctx, r.org, st, j)
 	var model hireapi.Model
 	var key string
 	sender := st.ModelFrom == senderPlan || j.Grant != nil
@@ -64,7 +61,7 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 		a.hold = ""
 		return a, refused, err
 	}
-	if !sender && j.API == nil {
+	if !sender && j.App == nil {
 		for _, p := range st.runnable() {
 			if p.ID == j.ID {
 				continue
@@ -121,7 +118,7 @@ func (r *runner) computer(ctx context.Context, st hire, j job, tools []string) (
 	}
 	spec = &computerSpec{Key: key, Template: r.e.E2BTemplate, Metered: hold != ""}
 	usesComputer := slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) })
-	if connected, _ := r.e.host.RepoConnected(r.org); !connected || j.API != nil || len(st.Repos) == 0 || !usesComputer {
+	if connected, _ := r.e.host.RepoConnected(r.org); !connected || j.App != nil || len(st.Repos) == 0 || !usesComputer {
 		return spec, hold
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)

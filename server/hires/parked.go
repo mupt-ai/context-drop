@@ -1,12 +1,14 @@
 package hires
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // A message is parked when nobody can say what became of it: a model request that may have been sent, or a sender
@@ -38,7 +40,7 @@ func (c hire) runnable() []job {
 }
 
 func (r *runner) park(j job) error {
-	return r.update(func(c *hire) error {
+	return r.updateHosted(context.Background(), r.curToken(), false, func(c *hire, held corehost.Held) error {
 		head := c.turnJob()
 		if head == nil || head.ID != j.ID || head.Tries != j.Tries || head.Scope != j.Scope {
 			return errNoAgent
@@ -47,7 +49,7 @@ func (r *runner) park(j job) error {
 		if j.Grant != nil && c.Unsettled == j.ID && c.UnsettledScope == j.Scope && j.Scope != "" {
 			c.Unsettled, c.UnsettledScope = "", ""
 		}
-		return nil
+		return c.closeApp(held, r.org, j, "nobody can say what became of this message, so it is not tried again")
 	})
 }
 

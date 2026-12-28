@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -37,7 +36,7 @@ func (tools toolCatalog) names() []string {
 }
 
 // agentTools returns the tools a hire is allowed to use in org (core tools plus
-// connected registry extension tools, filtered by Deny/Allow/Sandbox/Repos/APIKeys).
+// connected registry extension tools, filtered by Deny/Allow/Sandbox/Repos).
 // An extension that provides per-agent apps (Source, e.g. an agent's own Slack bot) is also
 // active for this agent when the agent has an installed app of its own at that source.
 func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
@@ -101,7 +100,7 @@ func (c hire) permitsExtension(t sdk.ToolSpec) bool {
 func (c hire) tools() []string {
 	out := []string{}
 	for _, t := range hireapi.Tools {
-		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) || (t == appTool && len(c.APIKeys) == 0) {
+		if slices.Contains(c.Denied, t) || (!c.Sandbox && slices.Contains(sandboxTools, t)) {
 			continue
 		}
 		out = append(out, t)
@@ -114,21 +113,11 @@ func (c hire) has(tool string) bool { return slices.Contains(c.tools(), tool) }
 // AuthorizeFollowUp requires the worker fingerprint at issue only. Later
 // calls authenticate the sealed instance ID, never the current worker.
 func (e *Ext) AuthorizeFollowUp(org, id, fingerprint, repo string, tool, read sdk.ToolSpec) bool {
-	machine, _, ok := pool.SplitID(id)
-	if !ok || !pool.IsAgentMachine(machine) {
+	c, err := e.byID(org, id)
+	if err != nil || c.Session == "" || (fingerprint != "" && !c.matchesHost(fingerprint)) {
 		return false
 	}
-	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
-	if err != nil || c.Session == "" || c.id(org) != id || (fingerprint != "" && !c.matchesHost(fingerprint)) {
-		return false
-	}
-	// Turn restrictions apply to the originating call, not unrelated later turns.
-	for _, t := range []sdk.ToolSpec{tool, read} {
-		if !c.permitsExtension(t) || (fingerprint != "" && c.mayCallNow(t.Name) != "") {
-			return false
-		}
-	}
-	return repo == "" || slices.Contains(c.Repos, "*") || slices.Contains(c.Repos, repo)
+	return c.permitsExtension(tool) && c.permitsExtension(read) && (repo == "" || slices.Contains(c.Repos, "*") || slices.Contains(c.Repos, repo))
 }
 
 func (c *hire) setAppDefaults(tools []sdk.RegisteredTool) {

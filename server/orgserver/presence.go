@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -172,11 +171,6 @@ func (s *Store) Holding(server string) (map[string]bool, error) {
 // Agents returns every agent the org's machines last reported; agents of a machine with no live
 // connection are offline.
 func (s *Store) Agents(org string) ([]pool.Agent, error) { return agentsOf(s.db, org) }
-
-// querier is the database, or a transaction on it.
-type querier interface {
-	Query(q string, args ...any) (*sql.Rows, error)
-}
 
 func agentsOf(q querier, org string) ([]pool.Agent, error) {
 	rows, err := q.Query(`SELECT p.agents, CASE WHEN v.seen > ? THEN 1 ELSE 0 END FROM presence p

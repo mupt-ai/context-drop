@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // The API's calls that do something: message, start, and stop an agent. Each needs a key made for it
@@ -29,29 +30,38 @@ const (
 	apiSendKept = 24 * time.Hour
 )
 
-const apiSendSchema = `
-CREATE TABLE IF NOT EXISTS api_sends (
+const onceSchema = `
+CREATE TABLE IF NOT EXISTS sent_once (
 	id TEXT PRIMARY KEY,
 	org TEXT NOT NULL,
 	text_hash TEXT NOT NULL,
 	delivered BOOLEAN NOT NULL DEFAULT FALSE,
+	message TEXT NOT NULL DEFAULT '',
 	at BIGINT NOT NULL
 )`
 
-// claimSend takes a message's Idempotency-Key, as id. When it is taken already, mine is false, same says
-// whether by a message with this text, and delivered whether that one is known to have arrived.
-func (s *Store) claimSend(id, org, text string) (mine, same, delivered bool, err error) {
-	res, err := s.db.Exec(`INSERT INTO api_sends (id, org, text_hash, at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+// sentOnce is the message sent before under an Idempotency-Key: whether it said the same, whether it is known to have
+// arrived, and its ID, when it went to one member and was kept.
+type sentOnce struct {
+	same, delivered bool
+	message         string
+}
+
+// claimSend takes a message's Idempotency-Key, as id. When it is taken already, mine is false and was is the message
+// it was taken by.
+func (s *Store) claimSend(id, org, text string) (mine bool, was sentOnce, err error) {
+	res, err := s.db.Exec(`INSERT INTO sent_once (id, org, text_hash, at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
 		id, org, hash(text), time.Now().UnixMilli())
 	if err != nil {
-		return false, false, false, err
+		return false, was, err
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 1 {
-		return err == nil, true, false, err
+		return err == nil, was, err
 	}
-	var was string
-	err = s.db.QueryRow(`SELECT text_hash, delivered FROM api_sends WHERE id = ?`, id).Scan(&was, &delivered)
-	return false, was == hash(text), delivered, err
+	var said string
+	err = s.db.QueryRow(`SELECT text_hash, delivered, message FROM sent_once WHERE id = ?`, id).Scan(&said, &was.delivered, &was.message)
+	was.same = said == hash(text)
+	return false, was, err
 }
 
 // apiStarting is the status of an agent that was just started and has not reported one yet.
@@ -101,9 +111,14 @@ func (s *Server) apiOrigin(c apiCaller, machine string) *pool.Origin {
 	return o
 }
 
-// keyAuthor is the person whose key made a call, sending their own words. A hire may start agents as them, but
-// only when the key can.
+// keyAuthor is who a call sends as: the person whose key it is, in their own words, or the app that holds a key to
+// one hire. A hire may start agents as the person, but only when the key can.
 func (s *Server) keyAuthor(r *http.Request, c apiCaller) (author, error) {
+	if c.only != "" {
+		return author{org: c.org, Member: Member{ID: c.key, Name: c.label, Kind: kindApp}, from: fmt.Sprintf("the app %q", c.label), only: c.only,
+			caller: sdk.NewCaller(c.org, "", "", nil), request: r, via: viaCdrop,
+			origin: func(string) *pool.Origin { return &pool.Origin{APIKey: c.key} }}, nil
+	}
 	a, err := s.personAuthor(r, c.org, c.user)
 	a.origin = func(machine string) *pool.Origin {
 		o := s.apiOrigin(c, machine)
@@ -202,32 +217,36 @@ func (s *Server) recordAPI(r *http.Request, c apiCaller, target, kind string, pe
 }
 
 // claimOnce takes a message's idempotency key before the message is sent. send is whether to send it: not
-// when it arrived already, and it fails when that cannot be ruled out.
-func (s *Server) claimOnce(once, org, text string) (send bool, perr *pool.Error) {
-	mine, same, delivered, err := s.store.claimSend(once, org, text)
+// when it arrived already, as message, and it fails when that cannot be ruled out.
+func (s *Server) claimOnce(once, org, text string) (send bool, message string, perr *pool.Error) {
+	mine, was, err := s.store.claimSend(once, org, text)
 	switch {
 	case err != nil:
 		s.log.Warn("claiming an Idempotency-Key", "err", err)
-		return false, pool.Errorf("unavailable", "the server could not check this Idempotency-Key just now, so nothing was sent; try again")
+		return false, "", pool.Errorf("unavailable", "the server could not check this Idempotency-Key just now, so nothing was sent; try again")
 	case mine:
-		return true, nil
-	case !same:
-		return false, pool.Errorf("conflict", "this Idempotency-Key was used for a message that says something else; use a new one for a new message")
-	case delivered:
-		return false, nil
+		return true, "", nil
+	case !was.same:
+		return false, "", pool.Errorf("conflict", "this Idempotency-Key was used for a message that says something else; use a new one for a new message")
+	case was.delivered:
+		return false, was.message, nil
 	}
-	return false, pool.Errorf("unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again")
+	return false, "", pool.Errorf("unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again")
 }
 
 // settleOnce keeps or frees a claimed key by how its send went; once is empty for a send without one.
-func (s *Server) settleOnce(once string, perr *pool.Error) {
+func (s *Server) settleOnce(once string, sent []pool.SendResult, perr *pool.Error) {
 	switch {
 	case once == "":
 	case perr == nil:
-		_, _ = s.store.db.Exec(`UPDATE api_sends SET delivered = TRUE WHERE id = ?`, once)
+		message := ""
+		if len(sent) == 1 {
+			message = sent[0].Message
+		}
+		_, _ = s.store.db.Exec(`UPDATE sent_once SET delivered = TRUE, message = ? WHERE id = ?`, message, once)
 	// One that timed out may have arrived, so its key stays taken: the same message is not sent twice.
 	case perr.Code != "timeout":
-		_, _ = s.store.db.Exec(`DELETE FROM api_sends WHERE id = ?`, once)
+		_, _ = s.store.db.Exec(`DELETE FROM sent_once WHERE id = ?`, once)
 	}
 }
 

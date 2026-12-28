@@ -120,13 +120,9 @@ type hire struct {
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
 	// middle of one leaves it for the next to pick up.
 	Pending []job `json:"pending,omitempty"`
-	// Turn is the message it is working on now, by its ID: an app's message (see api.go) is answered only
+	// Turn is the message it is working on now, by its ID: an app's message (see app.go) is answered only
 	// while it is.
 	Turn string `json:"turn,omitempty"`
-	// APIKeys are the keys apps message it with over the API, and APIDone the apps' messages it finished
-	// lately, newest last, so one sent again is not queued again.
-	APIKeys []apiKey `json:"api_keys,omitempty"`
-	APIDone []string `json:"api_done,omitempty"`
 }
 
 // maxPeerText is the longest message one hire sends another, in bytes.
@@ -149,8 +145,8 @@ type job struct {
 	Parked bool `json:"parked,omitempty"`
 	// Tries counts the times the worker was given it, which tells one attempt from another. It is no limit.
 	Tries int `json:"tries,omitempty"`
-	// API is set for a message an app sent over the API: where its answers go.
-	API *apiRef `json:"api,omitempty"`
+	// App is set for a message an app sent with a key to this hire alone (OrgKey): where its answers go.
+	App *pool.App `json:"api,omitempty"`
 	// Files are the files it came with, which its server fetches when it starts on it (see attachments.go):
 	// which files they are, never their bytes.
 	Files []pool.Attachment `json:"files,omitempty"`
@@ -162,7 +158,7 @@ type job struct {
 	// Sender is where it came from, as whoever took it authenticated that (pool.Origin.Sender). It keeps
 	// conversations apart, and grants nothing.
 	Sender string `json:"sender,omitempty"`
-	// OrgKey is the ID of the org API key it was sent with, and KeyOwner whose key that is.
+	// OrgKey is the ID of the org API key it was sent with, and KeyOwner whose key that is, empty for an app's.
 	OrgKey   string `json:"org_key,omitempty"`
 	KeyOwner string `json:"key_owner,omitempty"`
 }
@@ -194,6 +190,16 @@ func (e *Ext) get(org, name string) (hire, error) {
 	}
 	e.bindPolicy(st, c)
 	return *c, nil
+}
+
+// byID is the hire with this full ID, or errNoAgent, even when another has its name now.
+func (e *Ext) byID(org, id string) (hire, error) {
+	machine, _, _ := pool.SplitID(id)
+	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	if err == nil && c.id(org) != id {
+		return hire{}, errNoAgent
+	}
+	return c, err
 }
 
 // update changes one hire; it fails with errNoAgent when the hire is gone.
@@ -237,6 +243,19 @@ func (e *Ext) change(org string, fn func(*orgState) error) error {
 		return nil
 	}
 	return err
+}
+
+// turnJob is the message the hire is working on now, or nil.
+func (c hire) turnJob() *job {
+	if c.Turn == "" {
+		return nil
+	}
+	for i := range c.Pending {
+		if c.Pending[i].ID == c.Turn {
+			return &c.Pending[i]
+		}
+	}
+	return nil
 }
 
 // session is the hire's session on its machine.
@@ -296,8 +315,7 @@ func (e *Ext) forgetSession(org string, c hire) error {
 }
 
 // UnmarshalJSON reads a hire, giving one stored before permissions were kept, as a person's own or the org's, what it
-// had then. An empty list of machines stored since is no machines, never all of them. An API key
-// stored without tools stopped working, and is dropped here so that it is never taken for one that has them.
+// had then. An empty list of machines stored since is no machines, never all of them.
 func (c *hire) UnmarshalJSON(data []byte) error {
 	type record hire
 	var in struct {
@@ -309,7 +327,6 @@ func (c *hire) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
 	}
-	c.APIKeys = slices.DeleteFunc(c.APIKeys, func(k apiKey) bool { return !k.Tools })
 	if in.Policy != nil {
 		if string(in.Policy) == "null" {
 			return errors.New("missing hire permissions")

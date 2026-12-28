@@ -30,6 +30,8 @@ func (e *hiresExt) Address(_, address string) (string, bool, *sdk.Error) {
 func (e *hiresExt) AgentOwners(string) map[string]string {
 	return map[string]string{"agent-ops": e.owner}
 }
+func (e *hiresExt) KeyTo(sdk.WebCaller, string) error { return nil }
+func (e *hiresExt) KeyRevoked(string, string)         {}
 func (e *hiresExt) PrivateTo(_, machine string) (string, error) {
 	if machine != "agent-ops" {
 		return "", nil

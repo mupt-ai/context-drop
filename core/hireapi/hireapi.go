@@ -175,16 +175,6 @@ type HireApp struct {
 	Failed string `json:"failed,omitempty"`
 }
 
-// KeyInfo is an API key as it is listed: never its secret.
-type KeyInfo struct {
-	ID    string    `json:"id"`
-	Label string    `json:"label"`
-	By    string    `json:"by,omitempty"`
-	At    time.Time `json:"at"`
-	// Key is the key itself, only in the answer to making it.
-	Key string `json:"key,omitempty"`
-}
-
 // RenameRequest is `hire rename`: Agent, when given, is the full ID the caller knows the hire by.
 type RenameRequest struct {
 	Name    string `json:"name"`

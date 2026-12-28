@@ -52,7 +52,6 @@ const (
 	actAgentRename = "agents.rename"
 	actAgentEdit   = "agents.edit"
 	actAgentRemove = "agents.remove"
-	actAgentKey    = "agents.key"
 	// Adding or removing a remote extension for the org.
 	actExtensionAdd    = "extension.add"
 	actExtensionRemove = "extension.remove"
@@ -82,8 +81,6 @@ func (c change) phrase() string {
 		return "changing a hire"
 	case actAgentRemove:
 		return "removing a hire"
-	case actAgentKey:
-		return "making a hire's API key, which has the agent's tools, or revoking one,"
 	case actExtensionAdd:
 		return "adding extension " + c.subject
 	case actExtensionRemove:

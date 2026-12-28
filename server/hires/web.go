@@ -124,9 +124,6 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h sdk.Host) {
 	mux.HandleFunc("POST /api/agent-credentials/mine/{kind}/usage", h.Web(e.handleWebSubUsage))
 	e.registerPhoto(mux, h)
 	e.registerMachineAccess(mux, h)
-	mux.HandleFunc("GET /api/agents/{name}/keys", h.Web(e.handleWebKeys))
-	mux.HandleFunc("POST /api/agents/{name}/keys", h.Web(e.handleWebMakeKey))
-	mux.HandleFunc("DELETE /api/agents/{name}/keys/{id}", h.Web(e.handleWebRevokeKey))
 }
 
 // Creator-only editing protects the payer's credentials. Otherwise an administrator must edit.

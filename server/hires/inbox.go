@@ -51,10 +51,10 @@ type workerInputFrame struct {
 // inboxTopic is signalled when a hire has a new message, or lost what one of its messages needs.
 func inboxTopic(org, name string) string { return "hires/" + org + "/" + name }
 
-// input is a message with the files it came with. An app's message never fetches any.
+// input is a message with the files it came with.
 func (r *runner) input(ctx context.Context, j job) inputSpec {
 	s := inputSpec{ID: j.ID, Text: j.Text}
-	if len(j.Files) > 0 && j.API == nil {
+	if len(j.Files) > 0 {
 		var notes []string
 		s.Images, notes = r.e.attached(ctx, r.org, r.id(), j)
 		s.Text = withNotes(s.Text, notes)
@@ -215,8 +215,10 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 			return none, nil, err
 		case !st.hosts(token) || st.Turn != j.ID:
 			return none, nil, errNoAgent
-		case j.API != nil && st.key(j.API.Key) == nil:
-			return none, nil, errors.New("API key revoked while input is unresolved")
+		case j.App != nil:
+			if ok, err := r.e.currentMember(r.org, j); err != nil || !ok {
+				return none, nil, errors.New("API key revoked while input is unresolved")
+			}
 		}
 		offers, err := r.steerOffers(ctx, st, token, j.ID, sent)
 		if err != nil {

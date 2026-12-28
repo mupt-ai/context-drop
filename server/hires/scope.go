@@ -35,8 +35,8 @@ func (c hire) baseInputScope(j job) string {
 	switch {
 	case j.Grant != nil:
 		auth = []any{"subscription", j.Requester, j.Grant, j.ID}
-	case j.API != nil:
-		auth = []any{"app", j.API.Key, j.API.Conversation, c.key(j.API.Key) != nil}
+	case j.App != nil:
+		auth = []any{"app", j.OrgKey, j.App.Thread}
 	case j.OrgKey != "":
 		auth = []any{"org-api", j.KeyOwner, j.MemberSince, j.OrgKey}
 	case j.Requester != "" && j.MemberSince != "":

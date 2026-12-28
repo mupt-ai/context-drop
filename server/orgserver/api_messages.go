@@ -7,9 +7,10 @@ import (
 )
 
 // A person's own program reads the messages to them, and sends as them, with their API key. It is how someone
-// is reached by an app of their own rather than a browser or Slack.
+// is reached by an app of their own rather than a browser or Slack. An app with a key to one hire reads the hire's
+// answers, and messages it, the same way.
 
-// handleAPIMessages is a person's inbox, oldest first. after, the ID of a message, says they have those up to it,
+// handleAPIMessages is a person's inbox, or an app's, oldest first. after, the ID of a message, says they have those up to it,
 // which marks them read; without it they get the oldest they have not.
 func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c apiCaller) {
 	q := r.URL.Query()
@@ -31,12 +32,12 @@ func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c api
 			writeError(w, http.StatusBadRequest, "bad_request", "after is the ID of a message")
 			return
 		}
-		if err := s.store.MarkRead(c.org, c.user, "", "", after); err != nil {
+		if err := s.store.MarkRead(c.org, c.reader(), "", "", after); err != nil {
 			storeError(w, err)
 			return
 		}
 	}
-	msgs, err := s.store.Inbox(c.org, c.user, limit+1)
+	msgs, err := s.store.Inbox(c.org, c.reader(), limit+1)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -45,12 +46,13 @@ func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c api
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs[:min(len(msgs), limit)], "more": more})
 }
 
-// handleAPISend sends as the person whose key it is: to whoever to names, or as the answer to a message of theirs.
+// handleAPISend sends as whoever's key it is: to whoever to names, or as the answer to a message to them.
 func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request, c apiCaller) {
 	var in struct {
 		To      string `json:"to"`
 		Text    string `json:"text"`
 		ReplyTo string `json:"reply_to"`
+		Thread  string `json:"thread"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -60,7 +62,7 @@ func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request, c apiCall
 		storeError(w, err)
 		return
 	}
-	sent, perr := s.sendTo(r.Context(), a, in.To, Message{Text: in.Text, ReplyTo: in.ReplyTo}, c.once(r))
+	sent, perr := s.sendTo(r.Context(), a, in.To, Message{Text: in.Text, ReplyTo: in.ReplyTo, Thread: in.Thread}, c.once(r))
 	if perr != nil {
 		fail(w, perr)
 		return
@@ -68,11 +70,11 @@ func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request, c apiCall
 	writeJSON(w, http.StatusOK, sent)
 }
 
-// Inbox is the oldest messages to a person that they have not read, whole.
-func (s *Store) Inbox(org, userID string, limit int) ([]Message, error) {
-	cond, args := readable(org, userID)
+// Inbox is the oldest messages to a person or an app's key that they have not read, whole.
+func (s *Store) Inbox(org, reader string, limit int) ([]Message, error) {
+	cond, args := readable(org, reader)
 	rows, err := s.db.Query(`SELECT `+messageColumns("")+` FROM messages WHERE `+cond+` AND recipient = ? AND read_at = 0 ORDER BY id LIMIT ?`,
-		append(append(cutTo(1<<30), args...), userID, limit)...)
+		append(append(cutTo(1<<30), args...), reader, limit)...)
 	if err != nil {
 		return nil, err
 	}

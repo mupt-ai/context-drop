@@ -2,6 +2,7 @@ package hires
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -272,7 +273,7 @@ func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t co
 		}
 		if turn != "" {
 			j := c.turnJob()
-			if j == nil || j.ID != turn || j.API != nil || j.Requester != actor || j.MemberSince != since || !c.has(requestMachineAccess) {
+			if j == nil || j.ID != turn || j.App != nil || j.Requester != actor || j.MemberSince != since || !c.has(requestMachineAccess) {
 				return errAccessForbidden
 			}
 		}
@@ -283,7 +284,7 @@ func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t co
 			req = *old
 			return nil
 		}
-		req = machineAccessRequest{ID: newSecret(), Scope: scope, Status: "pending", Expires: time.Now().UTC().Add(machineAccessTTL),
+		req = machineAccessRequest{ID: rand.Text(), Scope: scope, Status: "pending", Expires: time.Now().UTC().Add(machineAccessTTL),
 			Requester: actor, RequesterSince: m.Since, Owner: t.Owner, OwnerSince: t.OwnerSince}
 		if p.Target != t.ID {
 			p.Grant = nil
@@ -437,7 +438,7 @@ func (e *Ext) webRevokeMachineAccess(w http.ResponseWriter, r *http.Request, vie
 
 func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool) (string, error) {
 	j := c.turnJob()
-	if j == nil || j.API != nil || j.ID != in.Turn || j.MemberSince == "" || j.Requester == "" {
+	if j == nil || j.App != nil || j.ID != in.Turn || j.MemberSince == "" || j.Requester == "" {
 		return "", errors.New("a signed-in person's current message is required to request access; use the hire's Settings in the console")
 	}
 	var input machineAccessInput

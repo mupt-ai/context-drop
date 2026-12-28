@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 )`
 
 // schemas are the statements that make the tables.
-var schemas = []string{schema, goneSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, dropSchema, styleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, apiSendSchema}
+var schemas = []string{schema, goneSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, dropSchema, styleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, onceSchema}
 
 // OpenStore opens the store at addr: a postgres:// URL or DSN, or a SQLite file.
 func OpenStore(addr string) (*Store, error) {
@@ -354,12 +354,14 @@ func (s *Store) AppendLog(name, org string, e sdk.Entry) error {
 	return nil
 }
 
-type logDB interface {
+// querier is the database, or a transaction on it.
+type querier interface {
 	Exec(string, ...any) (sql.Result, error)
 	Query(string, ...any) (*sql.Rows, error)
+	QueryRow(string, ...any) *sql.Row
 }
 
-func appendLog(q logDB, name, org string, e sdk.Entry) error {
+func appendLog(q querier, name, org string, e sdk.Entry) error {
 	res, err := q.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
 	if err != nil {
 		return err
@@ -377,7 +379,7 @@ func (s *Store) LogEntries(name, org string, from int64) ([]sdk.Entry, error) {
 	return logEntries(s.db, name, org, from)
 }
 
-func logEntries(q logDB, name, org string, from int64) ([]sdk.Entry, error) {
+func logEntries(q querier, name, org string, from int64) ([]sdk.Entry, error) {
 	rows, err := q.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
 	if err != nil {
 		return nil, err
@@ -403,7 +405,7 @@ func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) 
 	return logPage(s.db, s.db.PG, name, org, from, maxBytes, maxEntries)
 }
 
-func logPage(q logDB, pg bool, name, org string, from int64, maxBytes, maxEntries int) ([]sdk.Entry, bool, error) {
+func logPage(q querier, pg bool, name, org string, from int64, maxBytes, maxEntries int) ([]sdk.Entry, bool, error) {
 	for range 3 {
 		es, more, want, err := readLogPage(q, pg, name, org, from, maxBytes, maxEntries)
 		if err != nil || len(es) == want {
@@ -413,7 +415,7 @@ func logPage(q logDB, pg bool, name, org string, from int64, maxBytes, maxEntrie
 	return nil, false, errors.New("the log kept changing while it was read")
 }
 
-func readLogPage(q logDB, pg bool, name, org string, from int64, maxBytes, maxEntries int) (_ []sdk.Entry, more bool, taken int, _ error) {
+func readLogPage(q querier, pg bool, name, org string, from int64, maxBytes, maxEntries int) (_ []sdk.Entry, more bool, taken int, _ error) {
 	size := "length(CAST(data AS BLOB))"
 	if pg {
 		size = "octet_length(data)" // read from the stored value's header: the data itself is not fetched
@@ -713,7 +715,7 @@ func (s *Store) Sweep() error {
 		{"trends", "at", trendKept},
 		{"agent_starters", "at", starterKept},
 		{"pending_starts", "at", pendingKept},
-		{"api_sends", "at", apiSendKept},
+		{"sent_once", "at", apiSendKept},
 		{"extension_once", "at", onceTTL},
 	} {
 		if _, err := s.db.Exec(`DELETE FROM `+old.table+` WHERE `+old.column+` < ?`, time.Now().Add(-old.kept).UnixMilli()); err != nil {

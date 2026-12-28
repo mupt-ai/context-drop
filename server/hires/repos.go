@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // AgentRepos reads the live repository grants, including changes since the calling turn or mod started.
@@ -29,8 +30,10 @@ func (e *Ext) AgentRepoScope(org, machine, host, directTool string) ([]string, e
 	if !e.agentPermits(context.Background(), org, c, directTool) {
 		return nil, pool.Errorf("forbidden", "agent was not given %s", directTool)
 	}
-	if why := c.mayCallNow(directTool); why != "" {
-		return nil, pool.Errorf("forbidden", "%s", why)
+	if j := c.turnJob(); j != nil && j.App != nil {
+		if ok, err := e.currentMember(org, *j); err != nil || !ok {
+			return nil, corehost.ErrKeyRevoked
+		}
 	}
 	return c.Repos, nil
 }

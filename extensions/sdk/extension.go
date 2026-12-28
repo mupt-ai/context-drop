@@ -227,6 +227,10 @@ type Keeper interface {
 	// PrivateTo is the person who alone reads what the agent on machine says and hears, or "" for one
 	// anyone in the org may read.
 	PrivateTo(org, machine string) (userID string, err error)
+	// KeyTo is why c may not make, see, or revoke the API keys programs message an agent with, or nil.
+	KeyTo(c WebCaller, agent string) error
+	// KeyRevoked is told that one of those keys stopped working.
+	KeyRevoked(org, agent string)
 }
 
 // Overhearer is an extension whose agents may hear what people say in a channel without addressing

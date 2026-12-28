@@ -29,7 +29,7 @@ func TestFencedLogRejectsOldLeaseAfterTakeover(t *testing.T) {
 	appendAs := func(credential, id string) error {
 		var state map[string]any
 		return (host{s: o.server}).FencedLog(ctx, "agents", "acme", "agent-team", credential, &state,
-			func(corehost.CheckMembership) (string, error) { return "synthetic-scoped-log", nil },
+			func(corehost.Held) (string, error) { return "synthetic-scoped-log", nil },
 			func(log corehost.LockedLog) error { return log.Append(sdk.Entry{Seq: 1, ID: id, Data: "{}"}) })
 	}
 	old := credential("old")

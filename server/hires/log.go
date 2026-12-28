@@ -58,14 +58,14 @@ func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, op
 	}
 	var st orgState
 	auth := r.Header.Get("Authorization")
-	return e.host.FencedLog(r.Context(), Name, c.Org, c.Machine, auth, &st, func(check corehost.CheckMembership) (string, error) {
+	return e.host.FencedLog(r.Context(), Name, c.Org, c.Machine, auth, &st, func(held corehost.Held) (string, error) {
 		h := st.Agents[strings.TrimPrefix(c.Machine, pool.AgentPrefix)]
 		if h == nil || !h.hosts(auth) {
 			return "", errLogAuthority
 		}
 		e.bindPolicy(st, h)
 		member := func(user, since, key string) error {
-			if ok, err := check(user, since, key); err != nil {
+			if ok, err := held.Current(user, since, key); err != nil {
 				return err
 			} else if !ok {
 				return errLogAuthority
@@ -136,7 +136,7 @@ func machineSource(source string) bool {
 func (c hire) turnLog(st orgState, a logAccess, write bool, member func(user, since, key string) error) (string, error) {
 	j := c.turnJob()
 	if (write && a.Scope == "") || j == nil || j.ID != a.Turn || j.Scope != a.Scope ||
-		(a.Scope != "" && c.inputScope(*j) != a.Scope) || (j.API != nil && c.key(j.API.Key) == nil) ||
+		(a.Scope != "" && c.inputScope(*j) != a.Scope) ||
 		(write && c.ModelFrom == senderPlan && a.Turn != c.Unsettled) {
 		return "", errLogAuthority
 	}

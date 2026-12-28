@@ -14,8 +14,8 @@ import (
 )
 
 // Messages are what the org's members said to each other through Context Drop, whatever carried it: every
-// message to or from a person, and every message and question one agent sent another. The rows addressed to a
-// person are their inbox. What a machine or a mod sends an agent is not kept, as nobody in particular said it.
+// message to or from a person or an app with a key to one hire, and every message and question one agent sent
+// another. The rows addressed to a person, or an app's key, are their inbox. What a machine or a mod sends an agent is not kept, as nobody in particular said it.
 //
 // Unlike the activity log, these rows hold what was said, so they are kept a shorter time (MessagesKept).
 
@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	other_reader TEXT NOT NULL,
 	human BOOLEAN NOT NULL,
 	reply_to TEXT NOT NULL,
+	thread TEXT NOT NULL,
 	body TEXT NOT NULL,
 	answer TEXT NOT NULL,
 	answer_at BIGINT NOT NULL,
@@ -60,8 +61,9 @@ const goneSchema = `
 DROP TABLE IF EXISTS chat_messages;
 DROP TABLE IF EXISTS receipts;
 DROP TABLE IF EXISTS api_keys;
-DELETE FROM extension_state WHERE name = 'api';
-DELETE FROM extension_log WHERE name LIKE 'api/%'`
+DROP TABLE IF EXISTS api_sends;
+DELETE FROM extension_state WHERE name = 'api' OR name LIKE 'agents-api/%';
+DELETE FROM extension_log WHERE name LIKE 'api/%' OR name LIKE 'agents-api/%'`
 
 // DefaultMessagesKept is how long a server keeps messages unless it is told otherwise, and the longest one
 // told to keep none holds a message its person has not read.
@@ -71,6 +73,8 @@ const DefaultMessagesKept = 30 * 24 * time.Hour
 const (
 	kindSend = "send"
 	kindAsk  = "ask"
+	// kindDone tells an app that a hire is done with its message, or, with an error, gave up on it.
+	kindDone = "done"
 )
 
 // What a member is when it is no agent; an agent's kind is its harness.
@@ -78,10 +82,11 @@ const (
 	kindPerson  = "person"
 	kindMachine = "machine"
 	kindMod     = "mod"
+	kindApp     = "app"
 )
 
-// Member is who a message is from or to: an agent's org ID, a person's ID, or for a sender that is neither, the
-// name of its machine or mod. The name and kind are the ones it had when the message was sent, so the
+// Member is who a message is from or to: an agent's org ID, a person's ID, an app's key, or for a sender that is
+// none of them, the name of its machine or mod. The name and kind are the ones it had when the message was sent, so the
 // conversation still reads after an agent's session has ended.
 type Member struct {
 	ID   string `json:"id"`
@@ -98,7 +103,7 @@ type Message struct {
 	// Conv is the conversation it belongs to: the two members, whichever sent it.
 	Conv string `json:"conv"`
 	At   int64  `json:"at"` // Unix milliseconds
-	// Kind is send, or ask for a question a copy of the recipient answered.
+	// Kind is send, ask for a question a copy of the recipient answered, or done from a hire to an app.
 	Kind string `json:"kind"`
 	From Member `json:"from"`
 	To   Member `json:"to"`
@@ -107,6 +112,8 @@ type Message struct {
 	Human bool `json:"human,omitempty"`
 	// ReplyTo is the message it answers, by its ID.
 	ReplyTo string `json:"reply_to,omitempty"`
+	// Thread is an app's own name for the conversation with a hire that the message is in.
+	Thread string `json:"thread,omitempty"`
 	// Answer is what a question came back with, and AnswerAt when. Pending is set while it is still
 	// being answered.
 	Answer   string `json:"answer,omitempty"`
@@ -183,17 +190,19 @@ func clip(s string, n int) string {
 // keepsMessages reports whether this server keeps messages, beyond the ones people have yet to read.
 func (s *Server) keepsMessages() bool { return s.MessagesKept > 0 }
 
-// readers are who alone may read a message: the people at its ends, or else the people whose hires at its
+// alone is id when it is a person's or an app's key, who alone read what they send and get, and else "".
+func alone(id string) string {
+	if pool.IsPersonID(id) || strings.HasPrefix(id, keyPrefix) {
+		return id
+	}
+	return ""
+}
+
+// readers are who alone may read a message: the people and apps at its ends, or else the people whose hires at its
 // ends keep what they say and hear to themselves. With only one of them it is reader, and reader is empty for a
 // message anyone in the org may read (see readable).
 func (s *Server) readers(org string, m Message) (reader, other string, err error) {
-	var a, b string
-	if pool.IsPersonID(m.From.ID) {
-		a = m.From.ID
-	}
-	if pool.IsPersonID(m.To.ID) {
-		b = m.To.ID
-	}
+	a, b := alone(m.From.ID), alone(m.To.ID)
 	if a+b == "" {
 		if a, err = s.privateTo(org, m.From.ID); err == nil {
 			b, err = s.privateTo(org, m.To.ID)
@@ -211,46 +220,47 @@ func (s *Server) privateTo(org, agent string) (string, error) {
 	if !ok || !pool.IsAgentMachine(machine) {
 		return "", nil
 	}
-	for _, e := range s.Extensions {
-		if k, ok := e.(sdk.Keeper); ok {
-			if who, err := k.PrivateTo(org, machine); who != "" || err != nil {
-				return who, err
-			}
-		}
+	if k := s.keeper(); k != nil {
+		return k.PrivateTo(org, machine)
 	}
 	return "", nil
 }
 
-// keepMessage keeps a message and returns its ID, or "" when it was not kept. One to a person always is, for
-// them to read; one to an agent, when a person or an agent sent it and the server keeps messages.
+// keepMessage keeps a message and returns its ID, or "" when it was not kept. One to a person or an app always is,
+// for them to read; one to an agent, when one of them or an agent sent it and the server keeps messages.
 func (s *Server) keepMessage(org string, m Message) (string, error) {
-	if !pool.IsPersonID(m.To.ID) && !(s.keepsMessages() && (pool.IsPersonID(m.From.ID) || isAgent(m.From.ID))) {
+	if alone(m.To.ID) == "" && !(s.keepsMessages() && (alone(m.From.ID) != "" || isAgent(m.From.ID))) {
 		return "", nil
 	}
 	reader, other, err := s.readers(org, m)
 	if err != nil {
 		return "", err
 	}
+	id, err := insertMessage(s.store.db, org, m, reader, other)
+	if err == nil {
+		s.store.changed.Store(true)
+	}
+	return id, err
+}
+
+// insertMessage writes a message that reader and other alone may read, or anyone when they are empty.
+func insertMessage(q querier, org string, m Message, reader, other string) (string, error) {
 	// The ID is made when the message is kept, not when it was sent, so a reader that asks for what is
 	// newer than the last message it saw never misses one that took a while to deliver.
 	at := time.Now()
-	m.ID, m.At, m.Conv = messageID(at), at.UnixMilli(), conversationID(m.From.ID, m.To.ID)
+	m.ID, m.At, m.Conv = cmp.Or(m.ID, messageID(at)), at.UnixMilli(), conversationID(m.From.ID, m.To.ID)
 	var code, msg string
 	if m.Error != nil {
 		code, msg = m.Error.Code, m.Error.Message
 	}
-	_, err = s.store.db.Exec(`INSERT INTO messages (id, org, conv, at, kind, sender, sender_name, sender_kind, sender_main,
-			recipient, recipient_name, recipient_kind, recipient_main, reader, other_reader, human, reply_to,
+	_, err := q.Exec(`INSERT INTO messages (id, org, conv, at, kind, sender, sender_name, sender_kind, sender_main,
+			recipient, recipient_name, recipient_kind, recipient_main, reader, other_reader, human, reply_to, thread,
 			body, answer, answer_at, batch, batch_size, via, error_code, error, receipt, read_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, org, m.Conv, m.At, m.Kind, m.From.ID, m.From.Name, m.From.Kind, m.From.main,
-		m.To.ID, m.To.Name, m.To.Kind, m.To.main, reader, other, m.Human, m.ReplyTo,
+		m.To.ID, m.To.Name, m.To.Kind, m.To.main, reader, other, m.Human, m.ReplyTo, m.Thread,
 		m.Text, m.Answer, m.AnswerAt, m.Batch, m.BatchSize, m.Via, code, msg, m.Receipt, m.ReadAt)
-	if err != nil {
-		return "", err
-	}
-	s.store.changed.Store(true)
-	return m.ID, nil
+	return m.ID, err
 }
 
 // keepSent keeps a message that was handed to an agent as text, or refused, as res says, and returns its ID. It
@@ -289,13 +299,13 @@ func (s *Server) answerMessage(org, id, answer string, perr *pool.Error) {
 	s.store.changed.Store(true)
 }
 
-// sweepMessages forgets messages older than kept. A server that keeps none has only what people have yet to
+// sweepMessages forgets messages older than kept. A server that keeps none has only what people and apps have yet to
 // read, which it holds for DefaultMessagesKept at most.
 func (s *Store) sweepMessages(kept time.Duration) error {
 	if kept > 0 {
 		_, err := s.db.Exec(`DELETE FROM messages WHERE at < ?`, time.Now().Add(-kept).UnixMilli())
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM messages WHERE at < ? OR read_at > 0 OR recipient_kind <> ?`, time.Now().Add(-DefaultMessagesKept).UnixMilli(), kindPerson)
+	_, err := s.db.Exec(`DELETE FROM messages WHERE at < ? OR read_at > 0 OR recipient_kind NOT IN (?, ?)`, time.Now().Add(-DefaultMessagesKept).UnixMilli(), kindPerson, kindApp)
 	return err
 }

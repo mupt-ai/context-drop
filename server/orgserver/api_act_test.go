@@ -156,7 +156,7 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 
 	// A try whose answer never came is not said to have arrived.
 	slow := hash(strings.Join([]string{"lab", l.keyID(key), "c", "desk/cc-00000001"}, "\x00"))
-	if mine, _, _, err := l.server.store.claimSend(slow, "lab", "Slow"); !mine || err != nil {
+	if mine, _, err := l.server.store.claimSend(slow, "lab", "Slow"); !mine || err != nil {
 		t.Fatal(mine, err)
 	}
 	if status, _, code := l.do(key, "POST", path, map[string]string{"text": "Slow"}, "Idempotency-Key", "c"); status != http.StatusConflict || code != "unconfirmed" {

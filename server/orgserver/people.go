@@ -33,17 +33,23 @@ func (s *Store) MachineOwners(org string) (map[string]string, error) {
 	return out, rows.Err()
 }
 
+// keeper is the extension that keeps the org's hires, or nil on a server without one.
+func (s *Server) keeper() sdk.Keeper {
+	for _, e := range s.Extensions {
+		if k, ok := e.(sdk.Keeper); ok {
+			return k
+		}
+	}
+	return nil
+}
+
 // owners returns who each agent in an org belongs to, by user ID ("" for nobody), reading what it needs once:
 // a hire's person; else whoever it, or the agent it runs inside, was started for from another
 // machine, which a start for nobody makes nobody; else whoever added its machine.
 func (s *Server) owners(org string) func(a pool.Agent) string {
 	kept := map[string]string{}
-	for _, e := range s.Extensions {
-		if k, ok := e.(sdk.Keeper); ok {
-			for machine, user := range k.AgentOwners(org) {
-				kept[machine] = user
-			}
-		}
+	if k := s.keeper(); k != nil {
+		kept = k.AgentOwners(org)
 	}
 	started, err := s.store.Starters(org)
 	if err != nil {

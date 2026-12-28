@@ -91,7 +91,7 @@ func (r *runner) reader(origin *pool.Origin) (reader job, known bool, err error)
 	}
 	switch {
 	case origin.APIKey != "":
-		epoch, err := r.e.host.OrgMessageKey(r.org, origin.Owner, origin.APIKey)
+		epoch, err := r.e.host.KeySince(r.org, origin.Owner, origin.APIKey)
 		return job{OrgKey: origin.APIKey, KeyOwner: origin.Owner, MemberSince: epoch}, err == nil && epoch != "", err
 	case origin.Machine != "":
 		if !strings.HasPrefix(origin.Sender, "machine/"+origin.Machine+"/") {

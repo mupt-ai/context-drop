@@ -23,7 +23,7 @@ import (
 
 // steerable reports whether waiting may join the turn the hire is on, for all that is known of who sent the two.
 func steerable(turn, waiting job) bool {
-	return turn.Grant == nil && waiting.Grant == nil && turn.API == nil && waiting.API == nil &&
+	return turn.Grant == nil && waiting.Grant == nil && turn.App == nil && waiting.App == nil &&
 		waiting.OrgKey == turn.OrgKey && waiting.KeyOwner == turn.KeyOwner &&
 		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince &&
 		waiting.Sender == turn.Sender && waiting.Tries == 0 &&
@@ -41,7 +41,7 @@ func (c hire) taken(j job) bool { return j.Tries > 0 || c.steered(j) }
 func (c *hire) opensSteering(turn string) bool {
 	t := c.turnJob()
 	return t != nil && t.Scope != "" && c.inputScope(*t) == t.Scope && turn == c.Turn &&
-		c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
+		c.ModelFrom != senderPlan && t.Grant == nil && t.App == nil
 }
 
 // steer offers the turn the messages that may join it, marking them, and returns up to limit of those the worker
@@ -98,14 +98,14 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 		return nil, nil
 	}
 	fenced := func(mark bool) error {
-		return r.updateHosted(ctx, token, false, func(p *hire, check corehost.CheckMembership) error {
+		return r.updateHosted(ctx, token, false, func(p *hire, held corehost.Held) error {
 			t := p.turnJob()
 			if !p.opensSteering(turn) || t.Scope != given[0].Scope {
 				return errNoAgent
 			}
 			// All that join share the turn's sender and epoch: this locks that membership until the marks are kept.
 			if t.MemberSince != "" {
-				if ok, err := check(cmp.Or(t.KeyOwner, t.Requester), t.MemberSince, t.OrgKey); err != nil {
+				if ok, err := held.Current(cmp.Or(t.KeyOwner, t.Requester), t.MemberSince, t.OrgKey); err != nil {
 					return err
 				} else if !ok {
 					return errNoAgent

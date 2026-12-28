@@ -13,6 +13,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
+	"contextdrop.dev/context-drop/server/db"
 )
 
 // A hosted machine is one the server runs itself, for an agent that lives on the server: an org's
@@ -251,15 +252,12 @@ func (h host) Member(org, userID string) (name, since string, ok bool, err error
 	return name, since, err == nil, err
 }
 
-// OrgMessageKey returns only a current messaging key owner's membership epoch.
-func (h host) OrgMessageKey(org, userID, keyID string) (string, error) {
-	var epoch string
-	err := h.s.store.db.QueryRow(`SELECT m.added_at FROM keys k JOIN org_members m ON m.org = k.org AND m.user_id = k.user_id
-		WHERE k.org = ? AND k.id = ? AND k.user_id = ? AND k.can IN (?, ?, ?)`, org, keyID, userID, canMessage, canStart, canManage).Scan(&epoch)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return epoch, err
+func (h host) KeySince(org, userID, keyID string) (string, error) {
+	return speaksSince(h.s.store.db, org, userID, keyID, "")
+}
+
+func (h host) ForgetKeys(org, agent string) error {
+	return h.s.store.db.InTx(context.Background(), func(tx *db.Tx) error { return revokeKeys(tx, org, `only_hire = ?`, agent) })
 }
 
 func (h host) CallTool(ctx context.Context, org string, c sdk.ToolCaller, name string, args json.RawMessage) (string, error) {

@@ -47,16 +47,20 @@ func messageColumns(t string) string {
 	}
 	return strings.ReplaceAll(`T.id, T.conv, T.at, T.kind, T.sender, T.sender_name, T.sender_kind, T.recipient, T.recipient_name, T.recipient_kind,
 	substr(T.body, 1, ?), CASE WHEN length(T.body) > ? THEN 1 ELSE 0 END, substr(T.answer, 1, ?), CASE WHEN length(T.answer) > ? THEN 1 ELSE 0 END,
-	T.human, T.reply_to, T.answer_at, T.batch, T.batch_size, T.via, T.error_code, T.error, T.receipt, T.read_at`, "T.", t)
+	T.human, T.reply_to, T.thread, T.answer_at, T.batch, T.batch_size, T.via, T.error_code, T.error, T.receipt, T.read_at`, "T.", t)
 }
 
 // cutTo is messageColumns' arguments for showing at most n characters.
 func cutTo(n int) []any { return []any{n, n, n, n} }
 
 // readable is the condition that picks the messages of an org that reader may read, for every query that shows
-// any: what anyone in the org may read, and what is theirs alone. reader is a person's ID, or "" for
-// anyone and anything else, such as a machine, an agent, or a hire. See Server.readers.
+// any: what anyone in the org may read, and what is theirs alone. An app's key reads only the latter. reader is a
+// person's ID or a key's, or "" for anyone and anything else, such as a machine, an agent, or a hire. See
+// Server.readers.
 func readable(org, reader string) (cond string, args []any) {
+	if strings.HasPrefix(reader, keyPrefix) {
+		return `org = ? AND ? IN (reader, other_reader)`, []any{org, reader}
+	}
 	return `org = ? AND (reader = '' OR (? <> '' AND ? IN (reader, other_reader)))`, []any{org, reader, reader}
 }
 
@@ -68,7 +72,7 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 	var cutText, cutAnswer int
 	var code, msg string
 	dest := append(before, &m.ID, &m.Conv, &m.At, &m.Kind, &m.From.ID, &m.From.Name, &m.From.Kind, &m.To.ID, &m.To.Name, &m.To.Kind,
-		&m.Text, &cutText, &m.Answer, &cutAnswer, &m.Human, &m.ReplyTo, &m.AnswerAt, &m.Batch, &m.BatchSize, &m.Via, &code, &msg, &m.Receipt, &m.ReadAt)
+		&m.Text, &cutText, &m.Answer, &cutAnswer, &m.Human, &m.ReplyTo, &m.Thread, &m.AnswerAt, &m.Batch, &m.BatchSize, &m.Via, &code, &msg, &m.Receipt, &m.ReadAt)
 	if err := row.Scan(dest...); err != nil {
 		return m, err
 	}

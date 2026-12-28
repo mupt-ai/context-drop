@@ -58,7 +58,7 @@ func hireCommand(env hireEnv) *cobra.Command {
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
 	cmd.AddCommand(hireRenameCommand(env), hireAppCommand(env))
-	cmd.AddCommand(hireCreateCommand(env), hireEditCommand(env), hireListCommand(env), startHereCommand(env), hireCredentialsCommand(env), hireKeyCommand(env), hireRemoveCommand(env))
+	cmd.AddCommand(hireCreateCommand(env), hireEditCommand(env), hireListCommand(env), startHereCommand(env), hireCredentialsCommand(env), hireRemoveCommand(env))
 	return cmd
 }
 

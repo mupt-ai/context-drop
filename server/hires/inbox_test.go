@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -51,7 +52,24 @@ func (h *inboxHost) Member(_, _ string) (string, string, bool, error) {
 	defer h.mu.Unlock()
 	return "member", "epoch", !h.revoked, nil
 }
-func (h *inboxHost) UpdateAsHost(_ context.Context, _, _, _, cred string, v any, fn func(corehost.CheckMembership) error) error {
+func (h *inboxHost) KeySince(string, string, string) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.revoked {
+		return "", nil
+	}
+	return "epoch", nil
+}
+
+// inboxHeld is the host while it holds the hire, whose apps hear nothing here.
+type inboxHeld struct{ *inboxHost }
+
+func (h inboxHeld) Current(string, string, string) (bool, error) { return !h.revoked, nil }
+func (h inboxHeld) Answer(string, string, string, pool.App, corehost.Answer) error {
+	return corehost.ErrKeyRevoked
+}
+
+func (h *inboxHost) UpdateAsHost(_ context.Context, _, _, _, cred string, v any, fn func(corehost.Held) error) error {
 	h.mu.Lock()
 	h.updates++
 	if h.failOnce {
@@ -64,7 +82,7 @@ func (h *inboxHost) UpdateAsHost(_ context.Context, _, _, _, cred string, v any,
 		return corehost.ErrHeld
 	}
 	v.(*orgState).Agents = map[string]*hire{"team": &h.agent}
-	err := fn(func(string, string, string) (bool, error) { return !h.revoked, nil })
+	err := fn(inboxHeld{h})
 	after := h.afterUpdate
 	h.mu.Unlock()
 	if after != nil {
@@ -190,14 +208,13 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		t.Run("revocation/"+kind, func(t *testing.T) {
 			j := job{ID: "private", Requester: "member", MemberSince: "epoch"}
 			if kind == "app" {
-				j = job{ID: "private", API: &apiRef{Key: "key", Conversation: "private", Message: "m"}}
+				j = job{ID: "private", OrgKey: "key", MemberSince: "epoch", App: &pool.App{Thread: "private", Message: "m"}}
 			}
 			w := newInboxWorker(t, j, job{ID: "next", Sender: "other"})
-			w.agent.APIKeys = []apiKey{{ID: "key"}}
 			w.dial()
 			w.read("input", "private")
 			w.mu.Lock()
-			w.agent.APIKeys, w.revoked = nil, true
+			w.revoked = true
 			w.mu.Unlock()
 			if kind == "member" {
 				w.CloseNow()
@@ -291,9 +308,9 @@ func TestSenderRecovery(t *testing.T) {
 }
 
 func TestSteerHandoffAndParkedScope(t *testing.T) {
-	app := &apiRef{Key: "k1", Conversation: "c1"}
+	app := &pool.App{Thread: "c1"}
 	for _, tc := range [][2]job{
-		{{ID: "a", API: app}, {ID: "b", API: app}}, {{ID: "a", Grant: &senderGrant{}}, {ID: "b", Steer: "a"}},
+		{{ID: "a", App: app}, {ID: "b", App: app}}, {{ID: "a", Grant: &senderGrant{}}, {ID: "b", Steer: "a"}},
 		{{ID: "a"}, {ID: "b", Grant: &senderGrant{}, Steer: "a"}}, {{ID: "a", MemberSince: "now"}, {ID: "b", MemberSince: "then", Steer: "a"}},
 		{{ID: "a", MemberSince: "now"}, {ID: "b"}}, {{ID: "a"}, {ID: "b"}},
 		{{ID: "a", Sender: "extension/x/a"}, {ID: "b", Sender: "extension/x/b"}},
@@ -313,9 +330,9 @@ func TestSteerHandoffAndParkedScope(t *testing.T) {
 	if st := (hire{Pending: []job{active, wait, {ID: "other", Sender: "different"}}}); handoffNeeded(st, active, nil) || !handoffNeeded(st, active, []string{wait.ID}) {
 		t.Fatal("handoffNeeded queue-head rule failed")
 	}
-	appJob := job{ID: "app", API: app}
+	appJob := job{ID: "app", App: app}
 	appJob.Scope = (&hire{}).inputScope(appJob)
-	wait.API = app
+	wait.App = app
 	requiretest.That(t, !handoffNeeded(hire{Pending: []job{appJob, wait}}, appJob, nil), "same app conversation triggered handoff")
 	for _, invalid := range [][]string{{"a", "a"}, {"b", "a"}, {"unknown"}} {
 		requiretest.That(t, !validReceipt([]string{"a"}, []string{"a", "b"}, invalid), "accepted invalid receipt %v", invalid)

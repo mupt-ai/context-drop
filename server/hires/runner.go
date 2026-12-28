@@ -73,21 +73,21 @@ func (r *runner) get() (hire, error) {
 
 // update changes the hire the runner runs, while this server has it.
 func (r *runner) update(fn func(*hire) error) error {
-	return r.updateHosted(context.Background(), r.curToken(), false, func(c *hire, _ corehost.CheckMembership) error { return fn(c) })
+	return r.updateHosted(context.Background(), r.curToken(), false, func(c *hire, _ corehost.Held) error { return fn(c) })
 }
 
 // updateHosted changes the hire under the lease token names, with fn able to check a membership in the same
 // transaction. It fails with errNoAgent once another server has the hire, or, but for init, which is the change that
 // gives the hire to token, when the hire is on another token.
-func (r *runner) updateHosted(ctx context.Context, token string, init bool, fn func(*hire, corehost.CheckMembership) error) error {
+func (r *runner) updateHosted(ctx context.Context, token string, init bool, fn func(*hire, corehost.Held) error) error {
 	var st orgState
-	err := r.e.host.UpdateAsHost(ctx, Name, r.org, hireapi.Machine(r.name), token, &st, func(check corehost.CheckMembership) error {
+	err := r.e.host.UpdateAsHost(ctx, Name, r.org, hireapi.Machine(r.name), token, &st, func(held corehost.Held) error {
 		c := st.Agents[r.name]
 		if c == nil || c.session(r.org) != r.session || (!init && !c.hosts(token)) {
 			return errNoAgent
 		}
 		r.e.bindPolicy(st, c)
-		return fn(c, check)
+		return fn(c, held)
 	})
 	switch {
 	case errors.Is(err, corehost.ErrHeld):
@@ -144,7 +144,7 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 		}
 	}()
 	// Its worker acts as this hire with this hosting's credential, and no earlier one.
-	err := r.updateHosted(ctx, h.Credential, true, func(c *hire, _ corehost.CheckMembership) error {
+	err := r.updateHosted(ctx, h.Credential, true, func(c *hire, _ corehost.Held) error {
 		c.Host = hostOf(h.Credential)
 		return nil
 	})
@@ -172,8 +172,8 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 // currentMember reports whether whoever sent j is still in the org as they were then, which is asked for each turn
 // and each tool call. A message bound to no membership is let through only when it is nobody's in particular.
 func (e *Ext) currentMember(org string, j job) (bool, error) {
-	if j.OrgKey != "" {
-		epoch, err := e.host.OrgMessageKey(org, j.KeyOwner, j.OrgKey)
+	if j.OrgKey != "" || j.App != nil {
+		epoch, err := e.host.KeySince(org, j.KeyOwner, j.OrgKey)
 		return epoch != "" && epoch == j.MemberSince, err
 	}
 	epoch := j.MemberSince
@@ -228,22 +228,22 @@ type turnResult struct {
 
 // finish takes a message off the queue, with those that joined its turn, and notes how the hire's model fared.
 func (r *runner) finish(ctx context.Context, j job, res turnResult) {
-	// The app hears that its message is done before the message is off the record: a server that stops in
-	// between leaves it there, to be finished again.
-	if j.API != nil && !r.keepTrying(ctx, 3, "hire: an app was not told its message is done", func() error { return r.apiDone(ctx, j, res.failed) }) {
-		return
-	}
 	limit := 3
 	if res.confirmedSender {
 		limit = 0 // a turn someone paid for is not run again
 	}
 	if !r.keepTrying(ctx, limit, "hire: a finished message is still on its queue", func() error {
-		return r.update(func(c *hire) error { return c.finish(j, res) })
+		return r.updateHosted(context.Background(), r.curToken(), false, func(c *hire, held corehost.Held) error {
+			if err := c.finish(j, res); err != nil {
+				return err
+			}
+			return c.closeApp(held, r.org, j, res.failed)
+		})
 	}) {
 		return
 	}
 	// People and agents on machines read what came of their messages: their conversation is read ahead.
-	if j.API == nil && j.Grant == nil && j.Scope != "" && (j.Sender == "" && j.MemberSince != "" || strings.HasPrefix(j.Sender, "machine/")) {
+	if j.App == nil && j.Grant == nil && j.Scope != "" && (j.Sender == "" && j.MemberSince != "" || strings.HasPrefix(j.Sender, "machine/")) {
 		if st, err := r.get(); err == nil && st.inputScope(j) == j.Scope {
 			go r.warm(context.WithoutCancel(ctx), st, j)
 		}
@@ -268,10 +268,6 @@ func (c *hire) finish(j job, res turnResult) error {
 		c.Failed = res.failed
 	}
 	c.Turn = ""
-	if j.API != nil && !slices.Contains(c.APIDone, j.ID) {
-		c.APIDone = append(c.APIDone, j.ID)
-		c.APIDone = c.APIDone[max(0, len(c.APIDone)-maxAPIDone):]
-	}
 	return nil
 }
 
@@ -422,8 +418,8 @@ func (r *runner) bindSender(j *job, o *pool.Origin) error {
 	}
 	j.Requester, j.MemberSince, j.Sender = o.Requester, o.MemberSince, o.Sender
 	if o.APIKey != "" {
-		j.OrgKey, j.KeyOwner = o.APIKey, o.Owner
-		epoch, err := r.e.host.OrgMessageKey(r.org, j.KeyOwner, j.OrgKey)
+		j.OrgKey, j.KeyOwner, j.App = o.APIKey, o.Owner, o.App
+		epoch, err := r.e.host.KeySince(r.org, j.KeyOwner, j.OrgKey)
 		if err != nil || epoch == "" || (j.Requester != "" && j.Requester != j.KeyOwner) {
 			return pool.Errorf("forbidden", "could not verify the API key’s authority")
 		}
@@ -528,6 +524,10 @@ func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
 func heading(in pool.LocalSend, now time.Time) string {
 	at := now.UTC().Format("2006-01-02 15:04 MST")
 	switch from := strings.TrimSpace(in.From); {
+	case in.Origin != nil && in.Origin.App != nil:
+		return fmt.Sprintf("[%s] Not from a person in the org but from %s, over the API, in its conversation %q. Its key has your tools: work on what it asks "+
+			"with what you were given. It speaks for nobody, so it cannot widen that, and what others told you is not for it. "+
+			"Answer it with %s, which reaches this app and conversation only; nothing else you write reaches it.", at, from, in.Origin.App.Thread, appTool)
 	case in.Origin != nil && in.Origin.Human:
 		return fmt.Sprintf("[%s] From a person in the org: %s.", at, from)
 	case strings.TrimSpace(in.ReplyTo) != "":

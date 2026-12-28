@@ -1,12 +1,15 @@
 package orgserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -28,6 +31,8 @@ type author struct {
 	human bool
 	// replyTo is what an answer is sent to: an agent's ID or a person's handle. Empty for a machine or a mod.
 	replyTo string
+	// only is the one hire an app's key reaches, by its full ID; empty for any other author.
+	only string
 	// caller is the author as an extension that carries the message, or limits who may send one, sees them.
 	caller sdk.Caller
 	// origin is what the machine that runs an agent is told of them, to take the message or refuse it.
@@ -89,6 +94,9 @@ func (s *Server) personAuthor(r *http.Request, org, userID string) (author, erro
 		}}, nil
 }
 
+// threadShape is what an app may call a conversation.
+var threadShape = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
 // checkText refuses a message with nothing in it, or too much.
 func checkText(text string) *pool.Error {
 	switch {
@@ -103,20 +111,28 @@ func checkText(text string) *pool.Error {
 // sendTo sends m to whoever a word someone typed names (see resolve), or, when it answers a message (m.ReplyTo),
 // to whoever sent that one to a. One member of a group that cannot be sent to does not
 // stop the others: each has a result. once, when set, makes the same message safe to send again: it says
-// which one it is to the credential it came with.
+// which one it is to the credential it came with. An app's key sends to its hire alone, whatever it names.
 func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, once string) (sent pool.SendResponse, perr *pool.Error) {
 	if perr := checkText(m.Text); perr != nil {
 		return sent, perr
+	}
+	if m.Thread != "" && (a.only == "" || !threadShape.MatchString(m.Thread)) {
+		return sent, pool.Errorf("bad_request", "thread is an app's name for a conversation with a hire, sent with a key to that hire: up to 128 letters, digits, and . _ : -")
 	}
 	if m.ReplyTo != "" {
 		if typed != "" {
 			return sent, pool.Errorf("bad_request", "an answer goes to whoever sent the message: leave out who it is for")
 		}
-		if s.store.db.QueryRow(`SELECT sender FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed) != nil {
+		if s.store.db.QueryRow(`SELECT sender, thread FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed, &m.Thread) != nil {
 			return sent, pool.Errorf("not_found", "nobody to answer: no member sent you a message %s", m.ReplyTo)
 		}
 	}
-	ids, perr := s.resolve(a.org, s.personOf(a), typed)
+	ids, perr := s.resolve(a.org, s.personOf(a), cmp.Or(typed, a.only))
+	if a.only != "" {
+		if perr != nil || len(ids) != 1 || s.fullID(a.org, ids[0]) != a.only {
+			return sent, pool.Errorf("forbidden", "this key messages one hire, and nobody else")
+		}
+	}
 	// Refused before it is told that nobody goes by the name, which is what a mod with no send may not learn.
 	if refused := s.maySend(a, ids); refused != nil {
 		return sent, refused
@@ -125,18 +141,15 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		return sent, perr
 	}
 	if once != "" {
-		if len(ids) == 1 && isAgent(ids[0]) {
-			// The message is one to the agent, however it was named.
-			if full, _, _, err := s.resolveAgent(a.org, ids[0]); err == nil {
-				ids[0] = full
-			}
+		if len(ids) == 1 {
+			ids[0] = s.fullID(a.org, ids[0]) // the message is one to the agent, however it was named
 		}
 		once = hash(a.org + "\x00" + once + "\x00" + strings.Join(ids, " "))
-		if send, perr := s.claimOnce(once, a.org, m.Text); perr != nil {
+		if send, message, perr := s.claimOnce(once, a.org, m.Text); perr != nil {
 			return sent, perr
 		} else if !send {
 			for _, id := range ids {
-				sent.Results = append(sent.Results, pool.SendResult{ID: id, Delivered: !pool.IsPersonID(id)})
+				sent.Results = append(sent.Results, pool.SendResult{ID: id, Message: message, Delivered: !pool.IsPersonID(id)})
 			}
 			sent.Duplicate = true
 			return sent, nil
@@ -152,11 +165,21 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 			break
 		}
 	}
-	s.settleOnce(once, perr)
+	s.settleOnce(once, sent.Results, perr)
 	if len(sent.Results) > 1 {
 		return sent, nil // each result says how it went
 	}
 	return sent, perr
+}
+
+// fullID is the full ID of the agent id names, or id when it names none.
+func (s *Server) fullID(org, id string) string {
+	if isAgent(id) {
+		if full, _, _, err := s.resolveAgent(org, id); err == nil {
+			return full
+		}
+	}
+	return id
 }
 
 // personOf is the person an author is or acts for: who "me" is to them.
@@ -240,11 +263,16 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		}
 		m.To, id = describe(full), full
 		origin := a.origin(machine)
+		if a.only != "" {
+			// The hire answers the message by its ID, which it has whether or not the message is kept.
+			m.ID = messageID(time.Now())
+			origin.App = &pool.App{Thread: m.Thread, Message: m.ID}
+		}
 		res = s.handOver(ctx, a.org, machine, pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo,
 			Origin: origin, AsPerson: a.human, ReportDelivery: a.human})
 		res.ID = full
 		res.DeliveryMethod, res.FallbackReason = knownDelivery(res, origin.SameOwner)
-		res.Message = s.keepSent(a.org, m, m.Text, res, "", sdk.Watch{})
+		res.Message = cmp.Or(s.keepSent(a.org, m, m.Text, res, "", sdk.Watch{}), m.ID)
 	default:
 		ext, ok := s.registry().Owns(a.org, id)
 		if !ok {
@@ -260,7 +288,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 
 // logged is what the activity log calls the author.
 func (a author) logged() string {
-	if a.human {
+	if a.human || a.only != "" {
 		return a.Name
 	}
 	return a.ID

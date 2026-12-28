@@ -73,11 +73,6 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify the sender's membership")
 		return
 	}
-	// An app's message gives the hire only what its key was given (see api.go).
-	if why := ch.mayCallNow(in.Tool); why != "" {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", why)
-		return
-	}
 	// A tool may wait on a machine for longer than the server gives a request to answer: an ask, a
 	// message waiting on its reply, a start. Cut off, the agent would never hear what came of it.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(e.host.ToolWait()))
@@ -271,12 +266,8 @@ func pretty(raw json.RawMessage) string {
 
 // AllowsStart rechecks durable grants before a deferred machine approval runs.
 func (e *Ext) AllowsStart(org, id, machine string) bool {
-	name, _, ok := pool.SplitID(id)
-	if !ok {
-		return false
-	}
-	c, err := e.get(org, strings.TrimPrefix(name, pool.AgentPrefix))
-	if err != nil || c.id(org) != id || !c.has("start_agent") {
+	c, err := e.byID(org, id)
+	if err != nil || !c.has("start_agent") {
 		return false
 	}
 	tc := e.toolCaller(org, c)

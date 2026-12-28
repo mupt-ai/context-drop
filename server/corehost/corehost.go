@@ -61,8 +61,26 @@ type Movable interface {
 	Idle() bool
 }
 
-// CheckMembership checks and locks one membership epoch until the update ends.
-type CheckMembership func(userID, since, messageKey string) (bool, error)
+// Held is what a server may check and do in the transaction that changes the state of a machine it hosts.
+type Held interface {
+	// Current reports whether userID's membership of the org, or keyID's authority to speak for them, is still the one
+	// it was since, and keeps it so until the transaction ends.
+	Current(userID, since, keyID string) (bool, error)
+	// Answer keeps a message from agent, called name, to the program whose key is keyID, as the answer to at. It
+	// fails with ErrKeyRevoked once the key is.
+	Answer(agent, name, keyID string, at pool.App, a Answer) error
+}
+
+// Answer is what an agent tells a program: its words, or that it is Done with the program's message, with Error
+// saying why when it gave up.
+type Answer struct {
+	Text  string
+	Done  bool
+	Error string
+}
+
+// ErrKeyRevoked is a program's key that no longer works.
+var ErrKeyRevoked = errors.New("the API key this app's message came with was revoked; nothing was sent")
 
 // CoreHost extends sdk.Host with internal-only server hosting hooks used by built-in core
 // components such as hires.
@@ -70,9 +88,9 @@ type CoreHost interface {
 	sdk.Host
 	MachineAccessHost
 	// UpdateAsHost checks the hosting lease and membership within the state transaction.
-	UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(CheckMembership) error) error
+	UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(Held) error) error
 	// FencedLog authorizes and accesses a log under the same lease and state locks.
-	FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(CheckMembership) (string, error), op func(LockedLog) error) error
+	FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(Held) (string, error), op func(LockedLog) error) error
 	// UpdateAndSignal publishes a wake-up to all servers when the state update commits.
 	// The signal holds no data; receivers read the committed state.
 	UpdateAndSignal(ctx context.Context, name, org string, v any, topic string, fn func() error) error
@@ -98,5 +116,9 @@ type CoreHost interface {
 	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
 	// is taken to have left the org because the store could not be asked.
 	Member(org, userID string) (name, since string, ok bool, err error)
-	OrgMessageKey(org, userID, keyID string) (epoch string, err error)
+	// KeySince is since when an API key has spoken for userID, or with no userID, for the program of its own that
+	// holds it. It is empty for a key that does not, or may not message agents.
+	KeySince(org, userID, keyID string) (since string, err error)
+	// ForgetKeys revokes the keys programs message agent with, and deletes what they were told.
+	ForgetKeys(org, agent string) error
 }

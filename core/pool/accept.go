@@ -57,8 +57,17 @@ type Origin struct {
 	MemberSince string `json:"member_since,omitempty"`
 	// Sender names the machine or outside conversation it came from. It grants nothing.
 	Sender string `json:"sender,omitempty"`
-	// APIKey is the ID of the API key it came with, never its secret.
+	// APIKey is the ID of the API key it came with, never its secret. App is set when that key reaches one hire
+	// alone: a program of someone's sent it, which speaks for nobody.
 	APIKey string `json:"api_key,omitempty"`
+	App    *App   `json:"app,omitempty"`
+}
+
+// App says where the answer to a program's message goes: to the key it came with, as the answer to Message, in
+// Thread, which is the program's own name for the conversation.
+type App struct {
+	Thread  string `json:"thread,omitempty"`
+	Message string `json:"message"`
 }
 
 // ErrRevoked means the server no longer accepts this machine's credential: it left or was removed.

@@ -295,7 +295,10 @@ func disown(tx *db.Tx, org, userID string) error {
 	if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
 		return err
 	}
-	for _, q := range []string{`DELETE FROM keys WHERE org = ? AND user_id = ?`, `DELETE FROM links WHERE org = ? AND user_id = ?`,
+	if err := revokeKeys(tx, org, `user_id = ?`, userID); err != nil {
+		return err
+	}
+	for _, q := range []string{`DELETE FROM links WHERE org = ? AND user_id = ?`,
 		`DELETE FROM names WHERE org = ? AND member = ?`, `DELETE FROM group_members WHERE org = ? AND member = ?`} {
 		if _, err := tx.Exec(q, org, userID); err != nil {
 			return err
@@ -425,7 +428,7 @@ func (s *Store) Owners(org string) ([]string, error) {
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
 	"presence", "relay", "extension_state", "org_mcp_servers", "extension_keys", "extension_log", "audit", "messages", "message_receipts", "names", "group_members", "links", "machine_photos", "org_photos", "agent_photos", "org_names", "org_styles", "drop_policies",
-	"trends", "agent_starters", "pending_starts", "keys", "api_agents", "api_sends"}
+	"trends", "agent_starters", "pending_starts", "keys", "api_agents", "sent_once"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what

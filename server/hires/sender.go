@@ -93,7 +93,7 @@ type paidHistory struct {
 }
 
 func (c *hire) recordPaidHistory(input job) {
-	if input.Grant == nil || input.Grant.Since == "" || input.Requester == "" || input.Scope == "" || input.API != nil {
+	if input.Grant == nil || input.Grant.Since == "" || input.Requester == "" || input.Scope == "" || input.App != nil {
 		return
 	}
 	if c.PaidHistory == nil {
@@ -170,7 +170,7 @@ func (r *runner) checkGrant(ctx context.Context, a hire, j job) error {
 // Each attempt resolves the authenticated sender independently. Never mutate
 // the hire, expose the account in shared errors or consult an alternate key.
 func (r *runner) senderConfig(ctx context.Context, a hire, j job) (hireapi.Model, string, error) {
-	if j.Grant == nil || j.API != nil {
+	if j.Grant == nil || j.App != nil {
 		return hireapi.Model{}, "", errors.New(needConsent)
 	}
 	if a.Unsettled != "" && a.Unsettled != j.ID {

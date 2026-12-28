@@ -115,7 +115,7 @@ var (
 	readRE    = regexp.MustCompile(`^read (\S+)$`)
 	startRE   = regexp.MustCompile(`^start (\S+) on (\S+?)(?: in (\S+))?(?: as ([^:]+))?: (.*)$`)
 	listRE    = regexp.MustCompile(`^sessions on (\S+)$`)
-	fromApp   = regexp.MustCompile(`From the app "[^"]*" over the API`)
+	fromApp   = regexp.MustCompile(`from the app "[^"]*", over the API`)
 	tellRE    = regexp.MustCompile(`^tell (\S+): (.*)$`)
 )
 
