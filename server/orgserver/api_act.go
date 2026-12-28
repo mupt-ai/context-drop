@@ -94,7 +94,25 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request, c apiCaller) 
 
 // apiOrigin is what a machine is told of the person a key belongs to.
 func (s *Server) apiOrigin(c apiCaller, machine string) *pool.Origin {
-	return &pool.Origin{Person: c.name, Owner: c.user, SameOwner: s.store.Owns(c.org, c.user, machine)}
+	return &pool.Origin{Person: c.name, Owner: c.user, SameOwner: s.store.Owns(c.org, c.user, machine), Human: true}
+}
+
+// keyAuthor is the person whose key made a call, sending their own words. A hire may start agents as them, but
+// only when the key can.
+func (s *Server) keyAuthor(r *http.Request, c apiCaller) (author, error) {
+	a, err := s.personAuthor(r, c.org, c.user)
+	if !c.may(canStart) {
+		a.origin = func(machine string) *pool.Origin { return s.apiOrigin(c, machine) }
+	}
+	return a, err
+}
+
+// once is a call's Idempotency-Key, which is its key's own, or "".
+func (c apiCaller) once(r *http.Request) string {
+	if k := r.Header.Get("Idempotency-Key"); k != "" {
+		return c.key + "\x00" + k
+	}
+	return ""
 }
 
 func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiCaller) {
@@ -108,43 +126,27 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("text is the message, at most %d KB", maxAPIText>>10))
 		return
 	}
-	a, session, ok := s.apiTarget(w, r, c)
+	a, _, ok := s.apiTarget(w, r, c)
 	if !ok {
 		return
 	}
 	id := r.PathValue("id")
-	once := ""
-	if k := r.Header.Get("Idempotency-Key"); k != "" {
-		once = hash(c.key + "\x00" + id + "\x00" + k)
-		switch send, status, code, message := s.claimOnce(once, c.org, in.Text); {
-		case send:
-		case status == 0:
-			writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
-			return
-		default:
-			writeError(w, status, code, message)
-			return
-		}
+	from, err := s.keyAuthor(r, c)
+	if err != nil {
+		storeError(w, err)
+		return
 	}
-	// No name to say it is from: the agent sees the person's words as they wrote them.
-	msg := pool.LocalSend{ID: session, Text: in.Text, AsPerson: true, ReportDelivery: true, Origin: s.apiOrigin(c, a.Machine)}
-	if pool.IsAgentMachine(a.Machine) {
-		// A hire answers many people, so it is told who this is.
-		msg.From = c.name
-		// And may start agents as them, which only a key that can start lets it do.
-		if c.can == canStart {
-			msg.Origin.Requester = c.user
-		}
-	}
-	raw, perr := s.call(r.Context(), c.org, a.Machine, "send", msg)
-	s.recordAPI(r, c, a.ID, "send", perr)
-	s.settleOnce(once, perr)
-	if perr != nil {
+	sent, perr := s.sendTo(r.Context(), from, id, Message{Text: in.Text}, c.once(r))
+	switch {
+	case perr != nil:
 		apiFail(w, a.Machine, perr)
+		return
+	case sent.Duplicate:
+		writeJSON(w, http.StatusOK, map[string]any{"agent": id, "status": "delivered", "duplicate": true})
 		return
 	}
 	out := map[string]any{"agent": id, "status": "delivered"}
-	method, fallback := apiDelivery(raw, msg.Origin.SameOwner)
+	method, fallback := apiDelivery(sent.Results[0], s.store.Owns(c.org, c.user, a.Machine))
 	if method != "" {
 		out["delivery_method"] = method
 	}
@@ -156,9 +158,8 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 
 // apiDelivery forwards only the categories the API documents, never anything else a daemon says.
 // Missing or unfamiliar metadata does not turn an already delivered message into a failed send.
-func apiDelivery(raw json.RawMessage, own bool) (method, fallback string) {
-	var sent pool.SendResult
-	if json.Unmarshal(raw, &sent) != nil || !sent.Delivered {
+func apiDelivery(sent pool.SendResult, own bool) (method, fallback string) {
+	if !sent.Delivered {
 		return "", ""
 	}
 	switch sent.DeliveryMethod {
@@ -193,21 +194,21 @@ func (s *Server) recordAPI(r *http.Request, c apiCaller, target, kind string, pe
 }
 
 // claimOnce takes a message's idempotency key before the message is sent. send is whether to send it: not
-// when it arrived already (status is 0 then), nor when that cannot be ruled out (status and code say why).
-func (s *Server) claimOnce(once, org, text string) (send bool, status int, code, message string) {
+// when it arrived already, and it fails when that cannot be ruled out.
+func (s *Server) claimOnce(once, org, text string) (send bool, perr *pool.Error) {
 	mine, same, delivered, err := s.store.claimSend(once, org, text)
 	switch {
 	case err != nil:
 		s.log.Warn("claiming an Idempotency-Key", "err", err)
-		return false, http.StatusServiceUnavailable, "unavailable", "the server could not check this Idempotency-Key just now, so nothing was sent; try again"
+		return false, pool.Errorf("unavailable", "the server could not check this Idempotency-Key just now, so nothing was sent; try again")
 	case mine:
-		return true, 0, "", ""
+		return true, nil
 	case !same:
-		return false, http.StatusConflict, "conflict", "this Idempotency-Key was used for a message that says something else; use a new one for a new message"
+		return false, pool.Errorf("conflict", "this Idempotency-Key was used for a message that says something else; use a new one for a new message")
 	case delivered:
-		return false, 0, "", ""
+		return false, nil
 	}
-	return false, http.StatusConflict, "unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again"
+	return false, pool.Errorf("unconfirmed", "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again")
 }
 
 // settleOnce keeps or frees a claimed key by how its send went; once is empty for a send without one.

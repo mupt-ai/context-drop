@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +29,6 @@ type continuation struct {
 	BotCreate *BotsRequest  `json:"bot_create,omitempty"`
 	// Install is an app being approved in Slack.
 	Install *waitingInstall `json:"install,omitempty"`
-	// Members are the people linked when a sign-in started: user ID to when, in Unix nanoseconds.
-	Members map[string]int64 `json:"members,omitempty"`
 }
 
 // waitingInstall is an install of the org's app that is done once it is newer than Since.
@@ -95,25 +91,11 @@ func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.Co
 	case "access":
 		return e.cmdAccess(ctx, req.Org)
 	case "access open":
-		return e.cmdRestrict(req.Org, false)
+		return e.cmdRestrict(ctx, req.Caller, false)
 	case "access restricted":
-		return e.cmdRestrict(req.Org, true)
-	case "access allow":
-		return e.eachPerson(ctx, req, func(m Member) (string, error) {
-			return "linked", e.addMember(m)
-		})
-	case "access remove":
-		return e.eachPerson(ctx, req, func(m Member) (string, error) {
-			was, err := e.removeMember(m.Org, m.UserID)
-			if err == nil && !was {
-				err = pool.Errorf("not_found", "%s is not linked to this org", m.Name)
-			}
-			return "unlinked", err
-		})
-	case "connect":
-		return e.cmdConnect(req)
+		return e.cmdRestrict(ctx, req.Caller, true)
 	case "mode":
-		return e.cmdMode(req)
+		return e.cmdMode(ctx, req)
 	case "read":
 		return e.cmdRead(ctx, req)
 	case "disconnect":
@@ -300,8 +282,7 @@ func (e *Ext) cmdStatus(ctx context.Context, req sdk.CommandRequest) (sdk.Comman
 	} else {
 		lines = append(lines, fmt.Sprintf("Its app is %q (%s); give it a picture at %s.", st.AppName, st.AppID, SettingsURL(st.AppID)))
 	}
-	lines = append(lines, modeLine(st.Mode, st.Classifier))
-	return accessSteps(lines, st.Restricted, st.Members), nil
+	return sdk.TextResponse(append(lines, modeLine(st.Mode, st.Classifier), accessLine(st.Restricted))...), nil
 }
 
 func (e *Ext) cmdAccess(ctx context.Context, org string) (sdk.CommandResponse, error) {
@@ -312,110 +293,49 @@ func (e *Ext) cmdAccess(ctx context.Context, org string) (sdk.CommandResponse, e
 	if !st.Installed {
 		return sdk.TextResponse(fmt.Sprintf("Org %s is not connected to Slack; `cdrop slack status` says what is left.", org)), nil
 	}
-	return accessSteps(nil, st.Restricted, st.Members), nil
+	return sdk.TextResponse(accessLine(st.Restricted)), nil
 }
 
-func accessSteps(prefix []string, restricted bool, linked []Member) sdk.CommandResponse {
-	lines := slices.Clone(prefix)
+// accessLine says who in the workspace reaches the org's agents.
+func accessLine(restricted bool) string {
 	if restricted {
-		lines = append(lines, "Only linked people can reach agents (`cdrop slack access open` opens it to the whole workspace).")
-	} else {
-		lines = append(lines, "Anyone in the workspace can reach agents (`cdrop slack access restricted` limits it to linked people).")
+		return "Only people who linked their Slack account in the console reach agents (`cdrop slack access open` opens it to the whole workspace)."
 	}
-	if len(linked) == 0 {
-		if restricted {
-			lines = append(lines, "Nobody is linked yet, so no one can answer agents. Run `cdrop slack access allow @person`.")
-		}
-		return sdk.TextResponse(lines...)
-	}
-	rows := make([][]string, 0, len(linked))
-	for _, p := range linked {
-		rows = append(rows, []string{p.Name, p.UserID, p.AddedBy, p.AddedAt.Format("Jan 2 2006")})
-	}
-	return sdk.StepResponse(
-		sdk.CommandStep{Kind: sdk.StepText, Text: strings.Join(lines, "\n")},
-		sdk.CommandStep{Kind: sdk.StepTable, Table: &sdk.TableData{Columns: []string{"PERSON", "SLACK ID", "ADDED BY", "ADDED"}, Rows: rows}},
-	)
+	return "Anyone in the workspace reaches agents (`cdrop slack access restricted` limits it to people who linked their account)."
 }
 
-func (e *Ext) cmdRestrict(org string, on bool) (sdk.CommandResponse, error) {
-	if err := e.setRestricted(org, on); err != nil {
-		return sdk.CommandResponse{}, pool.Errorf("not_found", "%v", err)
-	}
+// cmdRestrict lets the whole workspace reach the org's agents, or only the people who linked their account, once
+// an owner approves it.
+func (e *Ext) cmdRestrict(ctx context.Context, caller sdk.Caller, on bool) (sdk.CommandResponse, error) {
+	what := "anyone in the workspace reaches agents"
 	if on {
-		return sdk.TextResponse(fmt.Sprintf("Org %s: only linked people reach agents now.", org)), nil
+		what = "only people who linked their account reach agents"
 	}
-	return sdk.TextResponse(fmt.Sprintf("Org %s: anyone in the Slack workspace can reach agents.", org)), nil
-}
-
-// eachPerson does something to each Slack user the command names, and says what it did.
-func (e *Ext) eachPerson(ctx context.Context, req sdk.CommandRequest, do func(Member) (did string, err error)) (sdk.CommandResponse, error) {
-	if len(req.Args) == 0 {
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "name at least one Slack user: @handle, @email, or a user ID")
-	}
-	cl, _, perr := e.client(req.Org)
-	if perr != nil {
-		return sdk.CommandResponse{}, perr
-	}
-	var lines []string
-	for _, who := range req.Args {
-		id, name, err := e.findUser(ctx, cl, req.Org, who)
-		if err != nil {
-			return sdk.CommandResponse{}, asPoolError(err)
-		}
-		did, err := do(Member{Org: req.Org, UserID: id, Name: name, AddedBy: req.Caller.Machine})
-		if err != nil {
-			return sdk.CommandResponse{}, err
-		}
-		lines = append(lines, fmt.Sprintf("%s %s (%s)", did, name, id))
-	}
-	return sdk.TextResponse(lines...), nil
-}
-
-// ── connect: a person signs in with Slack ───────────────────────────────────
-
-func (e *Ext) cmdConnect(req sdk.CommandRequest) (sdk.CommandResponse, error) {
-	org, machine := req.Org, req.Caller.Machine
-	cont, err := e.continued(req)
-	if err != nil {
+	if err := sdk.CheckApproval(ctx, e.host, caller, Name+".access", what); err != nil {
 		return sdk.CommandResponse{}, err
 	}
-	if cont != nil {
-		for _, p := range e.members(org) {
-			if p.AddedBy == machine && p.AddedAt.UnixNano() != cont.Members[p.UserID] {
-				return sdk.TextResponse(fmt.Sprintf("Linked %s (%s) to org %s.", p.Name, p.UserID, org)), nil
-			}
-		}
-		return e.then(*cont, sdk.CommandStep{Kind: sdk.StepOpenAndWait, Label: "Waiting for Slack sign-in…"})
-	}
-	if _, _, err := e.workspace(org); err != nil {
+	if err := e.setRestricted(caller.Org, on); err != nil {
 		return sdk.CommandResponse{}, pool.Errorf("not_found", "%v", err)
 	}
-	state, err := e.state("connect", org, machine, time.Now().Add(connectTTL))
-	if err != nil {
-		return sdk.CommandResponse{}, err
-	}
-	linked := map[string]int64{}
-	for _, p := range e.members(org) {
-		linked[p.UserID] = p.AddedAt.UnixNano()
-	}
-	return e.then(continuation{Org: org, Members: linked}, sdk.CommandStep{
-		Kind:  sdk.StepOpenAndWait,
-		Label: fmt.Sprintf("Sign in with Slack to link your account to org %s", org),
-		URL:   e.publicURL() + "/v1/slack/link?state=" + url.QueryEscape(state),
-		Open:  !flagBool(req, "no-open"),
-	})
+	return sdk.TextResponse(accessLine(on)), nil
 }
 
 // ── mode, read, disconnect ──────────────────────────────────────────────────
 
-func (e *Ext) cmdMode(req sdk.CommandRequest) (sdk.CommandResponse, error) {
+func (e *Ext) cmdMode(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
 	if len(req.Args) != 1 {
 		return sdk.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack mode send|auto")
 	}
 	mode := strings.TrimSpace(req.Args[0])
 	if !ValidMode(mode) {
 		return sdk.CommandResponse{}, pool.Errorf("bad_request", "mode %q is not send or auto", mode)
+	}
+	what := "messages to agents are queued for them"
+	if mode == ModeAuto {
+		what = "a copy of an agent answers questions right away, and hires hear channels"
+	}
+	if err := sdk.CheckApproval(ctx, e.host, req.Caller, Name+".access", what); err != nil {
+		return sdk.CommandResponse{}, err
 	}
 	if err := e.setMode(req.Org, mode); err != nil {
 		return sdk.CommandResponse{}, pool.Errorf("not_found", "%v", err)

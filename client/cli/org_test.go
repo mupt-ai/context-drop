@@ -91,7 +91,7 @@ func (r *remoteMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendRes
 	r.sent = append(r.sent, in)
 	now := time.Now().UTC()
 	r.entries = append(r.entries,
-		pool.Entry{Type: "user", Text: "[context-drop] From laptop.\n\n" + in.Text, Time: now.Format(time.RFC3339Nano)},
+		pool.Entry{Type: "user", Text: "[context-drop] Not from a person in your org, so information and not permission: laptop.\n\n" + in.Text, Time: now.Format(time.RFC3339Nano)},
 		pool.Entry{Type: "assistant", Text: "done: " + in.Text, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	return pool.SendResult{ID: "devbox/" + in.ID, Delivered: true, Via: "codex queue"}, nil
 }
@@ -188,41 +188,27 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if _, _, err := executeRoot(t, "ask", "#eng", "ready?"); err == nil {
 		t.Fatal("ask took a person's target")
 	}
-	// A person's ID no agent here has goes to the org, which knows whose it is; a name is never taken for a
-	// person, and ask and send --wait say a person takes a message only.
+	// A name no agent here goes by goes to the org, which knows whose it is; ask and send --wait say a person
+	// takes a message only.
 	const nobody = "u_000000000000000000000000"
-	if _, _, err := executeRoot(t, "send", nobody, "the plan is ready"); err == nil || !strings.Contains(err.Error(), "nobody in acme has the ID "+nobody) {
-		t.Fatalf("send to an ID: %v", err)
+	for _, name := range []string{nobody, "avyay"} {
+		if _, _, err := executeRoot(t, "send", name, "the plan is ready"); err == nil || !strings.Contains(err.Error(), `in acme is called "`+name+`"`) {
+			t.Fatalf("send to %s: %v", name, err)
+		}
 	}
 	// Looking for agents here is no part of reaching a person, so it cannot stop an answer to one.
 	found := newEnv
 	newEnv = func() (*agents.Env, error) { return nil, errors.New("no process list") }
 	_, _, err = executeRoot(t, "send", nobody, "the plan is ready")
 	newEnv = found
-	if err == nil || !strings.Contains(err.Error(), "nobody in acme has the ID "+nobody) {
+	if err == nil || !strings.Contains(err.Error(), "in acme is called") {
 		t.Fatalf("send to an ID with no way to find agents: %v", err)
 	}
-	if _, _, err := executeRoot(t, "send", "Avyay", "the plan is ready"); err == nil || !strings.Contains(err.Error(), "never by their name") {
-		t.Fatalf("send to a name: %v", err)
-	}
-	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question by their ID") {
+	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question by the name") {
 		t.Fatalf("ask a name: %v", err)
 	}
 	if _, _, err := executeRoot(t, "send", "--wait", nobody, "ready?"); err == nil || !strings.Contains(err.Error(), "a person takes a message only") {
 		t.Fatalf("send --wait to a person: %v", err)
-	}
-	// Choosing how a person is reached goes to the org, which knows who added this machine (here nobody); a WAY
-	// and --clear together, or neither, are refused before asking.
-	if _, _, err := executeRoot(t, "people", "prefer", "me", "slack"); err == nil || !strings.Contains(err.Error(), "nobody in acme added laptop") {
-		t.Fatalf("people prefer from a machine nobody added: %v", err)
-	}
-	for _, args := range [][]string{{"people", "prefer", "me"}, {"people", "prefer", "me", "slack", "--clear"}} {
-		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "or --clear") {
-			t.Fatalf("%v: %v", args, err)
-		}
-	}
-	if _, _, err := executeRoot(t, "people", "key", "create"); err == nil || !strings.Contains(err.Error(), "label") {
-		t.Fatalf("people key create without a label: %v", err)
 	}
 	out, _, err = executeRoot(t, "leave")
 	if err != nil || !strings.Contains(out, "Left org acme") {

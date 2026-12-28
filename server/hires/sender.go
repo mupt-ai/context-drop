@@ -81,7 +81,7 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.Web
 		return
 	}
 	now := time.Now().UTC()
-	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them"}
+	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them", Origin: &pool.Origin{Human: true}}
 	j := job{ID: newID(), At: now, Text: heading(from, now) + "\n\n" + text, Requester: c.UserID, Grant: &grant}
 	err = e.update(c.Org, a.Name, func(cur *hire) error {
 		if cur.Session != a.Session || cur.thinking() != a.thinking() || !mayMessage(c, *cur) {
@@ -97,6 +97,7 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.Web
 		sdk.WriteError(w, http.StatusConflict, "busy", "Could not queue this message. Reload the hire and try again.")
 		return
 	}
+	e.host.KeepWords(c.Org, c.UserID, a.id(c.Org), text)
 	e.forget(c.Org)
 	if run := e.runner(c.Org, a.Name); run != nil {
 		run.poke()

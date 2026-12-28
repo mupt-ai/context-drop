@@ -13,7 +13,7 @@ import (
 )
 
 // said is what the org's console shows its agents said to each other, oldest first.
-func (c teammate) said() []orgserver.ChatMessage {
+func (c teammate) said() []orgserver.Message {
 	c.t.Helper()
 	link, err := c.WebLogin(context.Background())
 	if err != nil {
@@ -44,9 +44,9 @@ func (c teammate) said() []orgserver.ChatMessage {
 	_, token, _ := strings.Cut(link, "#login=")
 	call("POST", "session", map[string]string{"token": token}, nil)
 	var page struct {
-		Messages []orgserver.ChatMessage `json:"messages"`
+		Messages []orgserver.Message `json:"messages"`
 	}
-	call("GET", "chat/messages", nil, &page)
+	call("GET", "messages", nil, &page)
 	return page.Messages
 }
 

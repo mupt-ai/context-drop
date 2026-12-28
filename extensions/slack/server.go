@@ -108,7 +108,6 @@ func (e *Ext) Register(mux *http.ServeMux, h sdk.Host) error {
 	e.Public(mux)
 	// A person's browser opens these, and that person can reach the server: on a tailnet, they are on it.
 	mux.HandleFunc("GET /v1/slack/oauth", e.handleOAuth)
-	mux.HandleFunc("GET /v1/slack/link", e.handleLink)
 	mux.HandleFunc("POST /v1/{org}/slack/setup", h.Authed(e.handleSetup))
 	mux.HandleFunc("POST /v1/{org}/slack/status", h.Authed(e.handleStatus))
 	mux.HandleFunc("POST /v1/{org}/slack/bots", h.Authed(e.handleBots))

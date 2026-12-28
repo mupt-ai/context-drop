@@ -44,9 +44,9 @@ export const ALL = "all";
 export const phone = matchMedia("(max-width: 860px)");
 export const roomy = matchMedia("(min-width: 1320px)");
 
-export function readChat(path, params) {
+export function readChat(path, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value)).toString();
-  return api("GET", inOrg("chat" + path + (query && "?" + query)));
+  return api("GET", inOrg(path + (query && "?" + query)));
 }
 
 export const chatHref = (at, id) => "#messages" + (at ? "/" + at : "") + (id ? "/" + id : "");
@@ -117,7 +117,7 @@ export const doingWord = (id) => STATUSES[doingNow(id)] || "Ended";
 
 // whatIs says in words what a picture shows: what the agent is and the machine it runs on.
 const chatKind = (agent) => KINDS[agent.kind] || "Agent";
-export const whatIs = (agent) => chatKind(agent) + " on " + machineOf(agent.id);
+export const whatIs = (agent) => agent.kind === "person" ? "A person" : chatKind(agent) + " on " + machineOf(agent.id);
 export const kindAndID = (agent) => chatKind(agent) + " · " + agent.id;
 
 // agentPicture is an agent's picture: its machine, with what the agent is in a badge at the lower right.
@@ -135,7 +135,7 @@ export function agentPicture(agent, saysStatus) {
 export const faces = () => state.machines.map((m) => [m.name, m.photo, m.photo_source]);
 
 // kept says how long messages are, for the end of a sentence.
-export const kept = () => (state.chat_days ? "kept for " + plural(state.chat_days, "day") : "");
+export const kept = () => (state.message_days ? "kept for " + plural(state.message_days, "day") : "");
 
 export function chatFail(text) {
   $("chat-error").textContent = text;

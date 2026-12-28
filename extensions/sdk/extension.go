@@ -224,34 +224,9 @@ type Keeper interface {
 	// AgentOwners maps the machine of each of the extension's agents in org (agent-ops) to its person's user
 	// ID. An agent that is nobody's is left out.
 	AgentOwners(org string) map[string]string
-}
-
-// Contacter is an extension people in an org are reached through: it knows, of the org's people, the send
-// target (one it Owns) that reaches each of them there.
-type Contacter interface {
-	// Contacts returns a Contact for each of people the extension reaches, in their order; someone it does
-	// not reach is left out.
-	Contacts(ctx context.Context, org string, people []PersonInfo) []Contact
-}
-
-// PersonInfo is a person in an org, as an extension is told of them to say how it reaches them.
-type PersonInfo struct {
-	UserID string
-	Name   string
-	Email  string
-	// Machines are the machines they added to the org.
-	Machines []string
-}
-
-// Contact is how an extension reaches one person.
-type Contact struct {
-	UserID string `json:"user_id"`
-	// Target is the send target that reaches them, like @U0123ABCD, and Handle what they are called there.
-	Target string `json:"target"`
-	Handle string `json:"handle,omitempty"`
-	// Linked is set when the person linked their account there themselves, so what they answer reaches the
-	// agent whatever the org's rules for people nobody linked.
-	Linked bool `json:"linked"`
+	// PrivateTo is the person who alone reads what the agent on machine says and hears, or "" for one
+	// anyone in the org may read.
+	PrivateTo(org, machine string) (userID string, err error)
 }
 
 // Overhearer is an extension whose agents may hear what people say in a channel without addressing
@@ -273,9 +248,8 @@ type Listener struct {
 
 // Sender is a person who said something to the org's app.
 type Sender struct {
-	// Machine is the machine the person linked their account from, which says who they are in the org;
-	// empty when they never linked one.
-	Machine string
+	// Person is their user ID in the org, from the account they linked; empty for someone who linked none.
+	Person string
 	// Channel is the conversation they said it in.
 	Channel string
 	// Invited is set when an agent's own bot heard it: the agent alone may hear it, the invitation
@@ -302,6 +276,21 @@ func WithRequester(ctx context.Context, userID string) context.Context {
 func RequesterOf(ctx context.Context) string {
 	id, _ := ctx.Value(requesterKey{}).(string)
 	return id
+}
+
+// wordsKey keys what a person wrote in a context (see WithWords).
+type wordsKey struct{}
+
+// WithWords gives what a person wrote, without what the extension puts around it for the agent it is
+// delivered to: the org's record of messages keeps it as they wrote it.
+func WithWords(ctx context.Context, words string) context.Context {
+	return context.WithValue(ctx, wordsKey{}, words)
+}
+
+// WordsOf is what WithWords put in ctx, or "".
+func WordsOf(ctx context.Context) string {
+	words, _ := ctx.Value(wordsKey{}).(string)
+	return words
 }
 
 // messageKey keys what one message is called in a context (see WithMessage).
@@ -352,9 +341,9 @@ type Reach struct {
 	// Tool is the hire tool name being checked (e.g. "message_slack" or "read_slack").
 	Tool string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
-	// UserMachine is the machine that person linked their account from, which says who they are in the
-	// org; empty when they never linked one.
-	Channel, User, UserMachine string
+	// Person is that person's user ID in the org, from the account they linked; empty for someone who
+	// linked none.
+	Channel, User, Person string
 	// Read is set for a read, rather than a post.
 	Read bool
 	// Overheard is set for a post in the thread under a message the machine's agent overheard through a bot
@@ -609,6 +598,12 @@ type Host interface {
 	Listeners(org string, from Sender) []Listener
 	// MayReach returns an error, meant for the caller, when an extension limits machine from reaching r.
 	MayReach(org, machine string, r Reach) error
+	// LinkAccount adds the account at address, a send target the extension Owns, to the ways a person is
+	// reached, called label, and sends it a test message. They open its link, signed in, to say it is
+	// theirs: until then the account is nobody's.
+	LinkAccount(r *http.Request, org, userID, address, label string) error
+	// LinkedPerson is the user ID of the person in the org whose account at address is, or "".
+	LinkedPerson(org, address string) string
 	// Person returns the person who added a machine to the org: their user ID and name.
 	Person(org, machine string) (userID, name string)
 	Owns(org, userID, machine string) bool
@@ -716,7 +711,7 @@ func StatusFor(e *Error) int {
 		return http.StatusGatewayTimeout
 	case "unsupported", "bad_request":
 		return http.StatusBadRequest
-	case "refused":
+	case "refused", "conflict", "unconfirmed":
 		return http.StatusConflict
 	case "unavailable":
 		return http.StatusServiceUnavailable

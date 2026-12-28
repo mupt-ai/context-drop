@@ -19,7 +19,8 @@ const extensionTitle = (name) => state?.integrations?.find((i) => i.name === nam
 
 // change says what a machine asked to do, as the parts of a sentence; with an org, where.
 export function change(action, subject, where) {
-  const [, extension, verb] = /^(.*)\.(connect|disconnect)$/.exec(action) || [];
+  const [, extension, verb] = /^(.*)\.(connect|disconnect|access)$/.exec(action) || [];
+  if (verb === "access") return ["change " + extensionTitle(extension) + " so that " + subject, where && " in " + where].filter(Boolean);
   const [words, to] = CHANGES[action]
     || (extension ? [verb + " " + extensionTitle(extension), verb === "connect" ? " to " : " from "] : [action + " ", " in "]);
   return [words, subject && (action === "mod.deploy" ? el("code", {}, subject) : subject), where && to + where].filter(Boolean);

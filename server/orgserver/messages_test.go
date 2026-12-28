@@ -25,7 +25,7 @@ func (o *org) console(c pool.Client) *browser {
 	return b
 }
 
-type chatList struct {
+type conversationsPage struct {
 	Seen          string            `json:"seen"`
 	Latest        string            `json:"latest"`
 	Total         int               `json:"total"`
@@ -34,15 +34,15 @@ type chatList struct {
 	Conversations []Conversation    `json:"conversations"`
 }
 
-type chatPageOf struct {
-	Messages     []ChatMessage `json:"messages"`
+type messagesPage struct {
+	Messages     []Message     `json:"messages"`
 	Conversation *Conversation `json:"conversation"`
 	Older        bool          `json:"older"`
 	Newer        bool          `json:"newer"`
 }
 
-// chatOrg is an org with two machines and three agents, and a console open on it.
-func chatOrg(t *testing.T) (o *org, laptop, devbox pool.Client, b *browser) {
+// messagesOrg is an org with two machines and three agents, and a console open on it.
+func messagesOrg(t *testing.T) (o *org, laptop, devbox pool.Client, b *browser) {
 	t.Helper()
 	o = newOrg(t)
 	named := agent("laptop", "cc-00000001", "/work/app", "main", "", "")
@@ -56,15 +56,15 @@ func chatOrg(t *testing.T) (o *org, laptop, devbox pool.Client, b *browser) {
 }
 
 func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
-	o, laptop, devbox, b := chatOrg(t)
+	o, laptop, devbox, b := messagesOrg(t)
 	ctx := context.Background()
 
 	// A person at a terminal, with no agent named, is not an agent talking to an agent.
 	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "from a person"}); err != nil {
 		t.Fatal(err)
 	}
-	var list chatList
-	if code := b.call("GET", "chat", true, nil, &list); code != http.StatusOK || list.Total != 0 || len(list.Conversations) != 0 {
+	var list conversationsPage
+	if code := b.call("GET", "conversations", true, nil, &list); code != http.StatusOK || list.Total != 0 || len(list.Conversations) != 0 {
 		t.Fatalf("after a person's message: %d %+v", code, list)
 	}
 
@@ -88,13 +88,13 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 		t.Fatalf("group send: %+v %v", res, err)
 	}
 
-	b.call("GET", "chat", true, nil, &list)
+	b.call("GET", "conversations", true, nil, &list)
 	if list.Total != 6 || len(list.Conversations) != 3 || list.Latest == "" {
 		t.Fatalf("conversations = %+v", list)
 	}
 	// Nothing newer: the console is told so, and sends nothing else.
-	var again chatList
-	if b.call("GET", "chat?since="+url.QueryEscape(list.Seen), true, nil, &again); !again.Unchanged || again.Conversations != nil || again.Status["devbox/cx-00000003"] != "idle" {
+	var again conversationsPage
+	if b.call("GET", "conversations?since="+url.QueryEscape(list.Seen), true, nil, &again); !again.Unchanged || again.Conversations != nil || again.Status["devbox/cx-00000003"] != "idle" {
 		t.Fatalf("a second look = %+v", again)
 	}
 	var main Conversation
@@ -109,16 +109,16 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 		t.Fatalf("the lead's conversation with the worker = %+v", main)
 	}
 
-	var page chatPageOf
-	if code := b.call("GET", "chat/messages?conv="+main.ID, true, nil, &page); code != http.StatusOK || len(page.Messages) != 4 || page.Older {
+	var page messagesPage
+	if code := b.call("GET", "messages?conv="+main.ID, true, nil, &page); code != http.StatusOK || len(page.Messages) != 4 || page.Older {
 		t.Fatalf("messages: %d %+v", code, page)
 	}
 	// Opening a conversation returns it too, for one too old to be in the list; one that is not there has none.
 	if page.Conversation == nil || page.Conversation.ID != main.ID || page.Conversation.Count != 4 || page.Conversation.A.Name != "lead" {
 		t.Fatalf("the opened conversation = %+v", page.Conversation)
 	}
-	var none chatPageOf
-	if b.call("GET", "chat/messages?conv=0000000000000000", true, nil, &none); none.Conversation != nil || len(none.Messages) != 0 {
+	var none messagesPage
+	if b.call("GET", "messages?conv=0000000000000000", true, nil, &none); none.Conversation != nil || len(none.Messages) != 0 {
 		t.Fatalf("a conversation that is not there = %+v", none)
 	}
 	first, question := page.Messages[0], page.Messages[2]
@@ -129,46 +129,46 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 		t.Fatalf("the question = %+v", question)
 	}
 	// Reading on from a message returns what came after it, and back from it what came before.
-	var after, before chatPageOf
-	b.call("GET", "chat/messages?conv="+main.ID+"&after="+first.ID, true, nil, &after)
-	b.call("GET", "chat/messages?conv="+main.ID+"&before="+question.ID, true, nil, &before)
+	var after, before messagesPage
+	b.call("GET", "messages?conv="+main.ID+"&after="+first.ID, true, nil, &after)
+	b.call("GET", "messages?conv="+main.ID+"&before="+question.ID, true, nil, &before)
 	if len(after.Messages) != 3 || after.Messages[0].ID != page.Messages[1].ID || len(before.Messages) != 2 || before.Messages[1].ID != page.Messages[1].ID ||
 		after.Conversation != nil || before.Conversation != nil {
 		t.Fatalf("after = %+v, before = %+v", after.Messages, before.Messages)
 	}
 	// Every conversation at once, oldest first, with the one that was not delivered.
-	var all chatPageOf
-	b.call("GET", "chat/messages", true, nil, &all)
+	var all messagesPage
+	b.call("GET", "messages", true, nil, &all)
 	if len(all.Messages) != 6 || all.Messages[3].Error == nil || all.Messages[3].Error.Code != "offline" || all.Messages[3].To.Kind != "claude" {
 		t.Fatalf("every message = %+v", all.Messages)
 	}
-	var batch chatPageOf
-	b.call("GET", "chat/batch?id="+main.Last.Batch, true, nil, &batch)
+	var batch messagesPage
+	b.call("GET", "messages/batches/"+main.Last.Batch, true, nil, &batch)
 	if len(batch.Messages) != 2 || batch.Messages[0].Text != "" || batch.Messages[0].To.ID == batch.Messages[1].To.ID {
 		t.Fatalf("who the group send went to = %+v", batch.Messages)
 	}
 
 	// Search finds a message by what it says, whatever its case, and by who sent it.
-	var found chatPageOf
-	if b.call("GET", "chat/search?q=parser", true, nil, &found); len(found.Messages) != 1 || !strings.Contains(found.Messages[0].Text, "one conflict in the PARSER") {
+	var found messagesPage
+	if b.call("GET", "messages/search?q=parser", true, nil, &found); len(found.Messages) != 1 || !strings.Contains(found.Messages[0].Text, "one conflict in the PARSER") {
 		t.Fatalf("search for parser = %+v", found.Messages)
 	}
-	if b.call("GET", "chat/search?q="+url.QueryEscape("100%_"), true, nil, &found); len(found.Messages) != 0 {
+	if b.call("GET", "messages/search?q="+url.QueryEscape("100%_"), true, nil, &found); len(found.Messages) != 0 {
 		t.Fatalf("search for wildcards = %+v", found.Messages)
 	}
-	if b.call("GET", "chat/search?q=lead", true, nil, &found); len(found.Messages) != 4 {
+	if b.call("GET", "messages/search?q=lead", true, nil, &found); len(found.Messages) != 4 {
 		t.Fatalf("search for the lead = %d messages", len(found.Messages))
 	}
 	other := conversationID("laptop/cc-00000002", "devbox/cx-00000003")
-	if b.call("GET", "chat/search?q=parser&conv="+main.ID, true, nil, &found); len(found.Messages) != 1 || found.Messages[0].Conv != main.ID {
+	if b.call("GET", "messages/search?q=parser&conv="+main.ID, true, nil, &found); len(found.Messages) != 1 || found.Messages[0].Conv != main.ID {
 		t.Fatalf("search the conversation containing the match = %+v", found.Messages)
 	}
-	if b.call("GET", "chat/search?q=parser&conv="+other, true, nil, &found); len(found.Messages) != 0 {
+	if b.call("GET", "messages/search?q=parser&conv="+other, true, nil, &found); len(found.Messages) != 0 {
 		t.Fatalf("search a different conversation = %+v", found.Messages)
 	}
 
 	// Another org's console sees none of it, and neither does anyone signed out.
-	if code := newBrowser(t, o.srv.URL).call("GET", "chat", true, nil, nil); code != http.StatusUnauthorized {
+	if code := newBrowser(t, o.srv.URL).call("GET", "conversations", true, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("signed out: %d", code)
 	}
 
@@ -177,40 +177,50 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: long, Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
 	}
-	b.call("GET", "chat/messages?after="+all.Messages[5].ID, true, nil, &after)
-	if len(after.Messages) != 1 || !after.Messages[0].Cut || len(after.Messages[0].Text) != chatShown {
+	b.call("GET", "messages?after="+all.Messages[5].ID, true, nil, &after)
+	if len(after.Messages) != 1 || !after.Messages[0].Cut || len(after.Messages[0].Text) != textShown {
 		t.Fatalf("a long message in a page = %+v", after.Messages)
 	}
-	var whole ChatMessage
-	if code := b.call("GET", "chat/message?id="+after.Messages[0].ID, true, nil, &whole); code != http.StatusOK || whole.Text != long || whole.Cut {
+	var whole Message
+	if code := b.call("GET", "messages/"+after.Messages[0].ID, true, nil, &whole); code != http.StatusOK || whole.Text != long || whole.Cut {
 		t.Fatalf("the whole message: %d, %d characters", code, len(whole.Text))
 	}
 
-	// Messages go after ChatKept, and with the org.
-	if _, err := o.server.store.db.Exec(`UPDATE chat_messages SET at = ? WHERE id = ?`, time.Now().Add(-DefaultChatKept-time.Hour).UnixMilli(), first.ID); err != nil {
+	// Messages go after MessagesKept, and with the org.
+	if _, err := o.server.store.db.Exec(`UPDATE messages SET at = ? WHERE id = ?`, time.Now().Add(-DefaultMessagesKept-time.Hour).UnixMilli(), first.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.server.store.sweepChat(o.server.ChatKept); err != nil {
+	if err := o.server.store.sweepMessages(o.server.MessagesKept); err != nil {
 		t.Fatal(err)
 	}
-	if b.call("GET", "chat", true, nil, &list); list.Total != 6 {
+	if b.call("GET", "conversations", true, nil, &list); list.Total != 6 {
 		t.Fatalf("after the sweep: %d messages", list.Total)
 	}
 	if _, err := o.server.store.DeleteOrg("acme"); err != nil {
 		t.Fatal(err)
 	}
-	if _, total, _, _ := o.server.store.ChatLatest("acme"); total != 0 {
+	if _, total, _, _ := o.server.store.LatestMessage("acme", ""); total != 0 {
 		t.Fatalf("a deleted org kept %d messages", total)
 	}
 }
 
+// kept keeps a message, and returns its ID.
+func kept(t *testing.T, s *Server, org string, m Message) string {
+	t.Helper()
+	id, err := s.keepMessage(org, m)
+	if err != nil || id == "" {
+		t.Fatalf("keeping %+v: %q, %v", m, id, err)
+	}
+	return id
+}
+
 func TestAQuestionShowsWhileItIsBeingAnswered(t *testing.T) {
-	o, _, _, b := chatOrg(t)
-	describe := o.server.chatAgents("acme")
-	id := o.server.keepMessage("acme", ChatMessage{Kind: chatAsk, From: describe("laptop/cc-00000001"), To: describe("devbox/cx-00000003"), Text: "what is left?"})
-	message := func(id string) (m ChatMessage) {
+	o, _, _, b := messagesOrg(t)
+	describe := o.server.members("acme")
+	id := kept(t, o.server, "acme", Message{Kind: kindAsk, From: describe("laptop/cc-00000001"), To: describe("devbox/cx-00000003"), Text: "what is left?"})
+	message := func(id string) (m Message) {
 		t.Helper()
-		if code := b.call("GET", "chat/message?id="+id, true, nil, &m); code != http.StatusOK {
+		if code := b.call("GET", "messages/"+id, true, nil, &m); code != http.StatusOK {
 			t.Fatalf("message %s: %d", id, code)
 		}
 		return m
@@ -218,32 +228,32 @@ func TestAQuestionShowsWhileItIsBeingAnswered(t *testing.T) {
 	if m := message(id); !m.Pending || m.Answer != "" {
 		t.Fatalf("a question being answered = %+v", m)
 	}
-	_, _, before, _ := o.server.store.ChatLatest("acme")
+	_, _, before, _ := o.server.store.LatestMessage("acme", "")
 	o.server.answerMessage("acme", id, "", pool.Errorf("forbidden", "devbox does not accept messages"))
 	// An answer is news to a console that already has the question.
-	if _, _, after, _ := o.server.store.ChatLatest("acme"); after == before {
+	if _, _, after, _ := o.server.store.LatestMessage("acme", ""); after == before {
 		t.Fatalf("an answer did not change what the console has seen: %s", after)
 	}
 	if m := message(id); m.Pending || m.Error == nil || m.Error.Code != "forbidden" {
 		t.Fatalf("a refused question = %+v", m)
 	}
 	// One nobody answered, as when the server stopped, is no longer waiting once an answer cannot come.
-	id = o.server.keepMessage("acme", ChatMessage{Kind: chatAsk, From: describe("laptop/cc-00000001"), To: describe("devbox/cx-00000003"), Text: "still there?"})
-	_, _, waiting, _ := o.server.store.ChatLatest("acme")
-	if _, err := o.server.store.db.Exec(`UPDATE chat_messages SET at = ? WHERE id = ?`, time.Now().Add(-pool.AskWait-2*time.Minute).UnixMilli(), id); err != nil {
+	id = kept(t, o.server, "acme", Message{Kind: kindAsk, From: describe("laptop/cc-00000001"), To: describe("devbox/cx-00000003"), Text: "still there?"})
+	_, _, waiting, _ := o.server.store.LatestMessage("acme", "")
+	if _, err := o.server.store.db.Exec(`UPDATE messages SET at = ? WHERE id = ?`, time.Now().Add(-pool.AskWait-2*time.Minute).UnixMilli(), id); err != nil {
 		t.Fatal(err)
 	}
 	if m := message(id); m.Pending {
 		t.Fatalf("a question from long ago = %+v", m)
 	}
 	// That too is news to a console still showing it as being answered.
-	if _, _, gaveUp, _ := o.server.store.ChatLatest("acme"); gaveUp == waiting {
+	if _, _, gaveUp, _ := o.server.store.LatestMessage("acme", ""); gaveUp == waiting {
 		t.Fatalf("a question that stopped waiting did not change what the console has seen: %s", gaveUp)
 	}
 }
 
 func TestAMachineReportsWhatItsAgentsSaidToEachOther(t *testing.T) {
-	_, laptop, devbox, b := chatOrg(t)
+	_, laptop, devbox, b := messagesOrg(t)
 	ctx := context.Background()
 	report := pool.SentReport{Agent: "cc-00000001", Kind: "send", Text: "take the frontend", To: []pool.SendResult{{ID: "cc-00000002", Delivered: true, Via: "socket"}}}
 	if err := laptop.ReportSent(ctx, report); err != nil {
@@ -267,8 +277,8 @@ func TestAMachineReportsWhatItsAgentsSaidToEachOther(t *testing.T) {
 			t.Fatalf("report %+v: %v", bad, err)
 		}
 	}
-	var all chatPageOf
-	b.call("GET", "chat/messages", true, nil, &all)
+	var all messagesPage
+	b.call("GET", "messages", true, nil, &all)
 	if len(all.Messages) != 3 {
 		t.Fatalf("reported messages = %+v", all.Messages)
 	}
@@ -285,8 +295,8 @@ func TestAMachineReportsWhatItsAgentsSaidToEachOther(t *testing.T) {
 }
 
 func TestAServerCanKeepNoMessages(t *testing.T) {
-	o, laptop, _, b := chatOrg(t)
-	o.server.ChatKept = 0
+	o, laptop, _, b := messagesOrg(t)
+	o.server.MessagesKept = 0
 	ctx := context.Background()
 	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
@@ -297,12 +307,12 @@ func TestAServerCanKeepNoMessages(t *testing.T) {
 	if err := laptop.ReportSent(ctx, pool.SentReport{Agent: "cc-00000001", Kind: "send", Text: "hi", To: []pool.SendResult{{ID: "cc-00000002"}}}); err != nil {
 		t.Fatal(err)
 	}
-	var list chatList
-	if b.call("GET", "chat", true, nil, &list); list.Total != 0 {
+	var list conversationsPage
+	if b.call("GET", "conversations", true, nil, &list); list.Total != 0 {
 		t.Fatalf("a server that keeps none kept %d", list.Total)
 	}
 	var st webState
-	if b.call("GET", "state", true, nil, &st); st.ChatDays != 0 {
-		t.Fatalf("chat days = %d", st.ChatDays)
+	if b.call("GET", "state", true, nil, &st); st.MessageDays != 0 {
+		t.Fatalf("message days = %d", st.MessageDays)
 	}
 }

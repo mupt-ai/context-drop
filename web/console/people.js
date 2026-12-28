@@ -6,7 +6,7 @@ import { showPersonsAgents } from "./agents/filters.js";
 import { personAgents } from "./agents/roster.js";
 import { api } from "./api.js";
 import { personAvatar } from "./components/avatar.js";
-import { fail, fillOnce, note, working } from "./components/controls.js";
+import { fillOnce, note, working } from "./components/controls.js";
 import { copyIcon, copyRow } from "./components/copy-row.js";
 import { confirmDo, notify, openDialog } from "./components/dialog.js";
 import { dropdown } from "./components/select.js";
@@ -18,7 +18,7 @@ export function drawPeople() {
   const { people } = state;
   show("invite-people", !grantsOnly());
   // The rows are rebuilt only when the people change, so a refresh doesn't take a button or an open role
-  // select out from under a pointer or the keyboard. Where a person is reached and their agents change
+  // select out from under a pointer or the keyboard. The name a person goes by and their agents change
   // more often, and are filled in place.
   const body = $("people-rows");
   fillOnce(body, JSON.stringify([state.role, people]), () => people.map((person) =>
@@ -28,17 +28,13 @@ export function drawPeople() {
         el("div", { class: "person-text" },
           el("div", { class: "person-line" }, el("span", { class: "clip", title: person.name }, person.name), isMe(person) && el("span", { class: "chip" }, "You")),
           el("div", { class: "person-email clip", title: person.email }, person.email)))),
-      el("td", { class: "person-reach" }),
+      el("td", { class: "person-handle" }),
       el("td", { class: "person-agents" }),
       roleCell(person),
       el("td", { class: "num acts" }, copyID(person), wayOut(person)))));
-  // A single provider can label the column instead of repeating its name on every row.
-  const providers = new Set(Object.values(state.reach || {}).flat().map(provider));
-  const only = providers.size === 1 ? [...providers][0] : "";
-  $("people-reach").textContent = only || "Contact";
   people.forEach((person, i) => {
-    const ways = state.reach?.[person.id] || [], agents = personAgents(person).length;
-    fillOnce(body.rows[i].cells[1], JSON.stringify([ways, only]), () => [reachCell(person, ways, only)]);
+    const handle = state.handles?.[person.id] || "", agents = personAgents(person).length;
+    fillOnce(body.rows[i].cells[1], handle, () => [el("code", {}, handle)]);
     fillOnce(body.rows[i].cells[2], String(agents), () => [agents
       ? el("button", { type: "button", class: "link-btn", onclick: () => showPersonsAgents(person) }, plural(agents, "Agent"))
       : el("span", { class: "faint" }, "0 Agents")]);
@@ -54,29 +50,6 @@ function copyID(person) {
   // The ID is there to select by hand where the clipboard is denied.
   const byHand = () => openDialog("Copy ID for " + person.name, "", id);
   return el("button", { type: "button", class: "icon-btn", "data-tip": "Copy ID", "aria-label": "Copy ID for " + person.name, onclick: () => copyText(person.id, id, mark, byHand) }, svg);
-}
-
-// ———— Where a person is reached ————
-
-const provider = (way) => way.title || way.via;
-const address = (way) => way.handle || way.target;
-
-// Someone reached more than one way picks the way that goes first, and an owner picks it for anyone.
-function reachCell(person, ways, only) {
-  if (!ways.length) return el("span", { class: "faint" }, "—");
-  if (only && ways.length === 1) return el("div", { class: "clip", title: address(ways[0]) }, el("span", { class: "person-provider" }, only + " "), address(ways[0]));
-  const words = ways.map((way) => provider(way) + " " + address(way));
-  if (ways.length === 1 || (!isMe(person) && !isOwner())) return el("div", { class: "clip", title: words.join(", ") }, words.join(", "));
-  const pick = el("select", { "aria-label": isMe(person) ? "Reach You First By" : "Reach " + person.name + " First By", onchange: async () => {
-    try {
-      await api("POST", personPath(person, "/prefer"), { via: pick.value });
-    } catch (e) {
-      pick.value = ways[0].via;
-      return fail("Couldn't change how " + (isMe(person) ? "you are" : person.name + " is") + " reached: " + e.message);
-    }
-    refresh();
-  } }, ways.map((way, i) => el("option", { value: way.via }, words[i])));
-  return dropdown(pick, "sm person-way");
 }
 
 // ———— Roles, and leaving ————

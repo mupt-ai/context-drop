@@ -107,7 +107,7 @@ export function search() {
   clearTimeout(timer);
   if (!searching) return;
   timer = setTimeout(async () => {
-    const { messages } = await readChat("/search", { q: query }).catch(() => ({ messages: [] }));
+    const { messages } = await readChat("messages/search", { q: query }).catch(() => ({ messages: [] }));
     if (mine !== searches) return;
     hits = messages;
     searching = false;

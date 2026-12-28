@@ -191,7 +191,7 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 	case "list_agents":
 		return s.toolListAgents(c, args)
 	case "list_people":
-		return s.toolListPeople(ctx, c, args)
+		return s.toolListPeople(c, args)
 	case "list_machines":
 		return s.listMachines(ctx, c), nil
 	case "list_sessions":
@@ -248,10 +248,10 @@ func (s *Server) toolListAgents(c Caller, args json.RawMessage) (string, error) 
 	return listAgents(c.Org, snapshot, in.Selector, given, f, s.ownerOf(c.Org)), nil
 }
 
-func (s *Server) toolListPeople(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+func (s *Server) toolListPeople(c Caller, args json.RawMessage) (string, error) {
 	var in pool.PeopleRequest
 	_ = json.Unmarshal(args, &in)
-	people, err := s.people(ctx, c.Org, c.Machine)
+	people, err := s.people(c.Org, c.Machine)
 	if err != nil {
 		return "", err
 	}
@@ -371,19 +371,20 @@ func (s *Server) toolSendToAgent(ctx context.Context, c Caller, args json.RawMes
 	if !pool.IsAgentMachine(machine) && !s.given(c)(machine) {
 		return "", fmt.Errorf("%s was not given machine %s", c.Name, machine)
 	}
-	id, machine, session, err := s.resolveAgent(c.Org, in.ID)
+	id, machine, _, err := s.resolveAgent(c.Org, in.ID)
 	switch {
 	case err != nil:
 		return "", err
 	case machine == c.hire():
 		return "", fmt.Errorf("that is you")
 	}
-	_, perr := s.call(ctx, c.Org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: c.from(), ReplyTo: c.ReplyTo, Origin: s.originOf(c, machine)})
-	s.logMessage(c, id, "send", perr)
-	if perr != nil {
-		return "", perr
+	from := s.members(c.Org)(c.ReplyTo)
+	from.Name = c.from()
+	res := s.sendEach(ctx, author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, via: viaTools,
+		origin: func(machine string) *pool.Origin { return s.originOf(c, machine) }}, []string{id}, Message{Text: in.Text})[0]
+	if res.Error != nil {
+		return "", res.Error
 	}
-	s.trackSent(ctx, sentMessage{org: c.Org, from: partyAgent, to: partyAgent, via: viaTools, reached: 1})
 	return "Delivered to " + id + ".", nil
 }
 
@@ -539,6 +540,16 @@ func splitAgent(id string) (machine, session string, err error) {
 // resolveAgent returns the full ID of the agent id names, and its machine and session. It fails with not_found
 // for a hire that is gone, even when another has its name now.
 func (s *Server) resolveAgent(org, id string) (full, machine, session string, err error) {
+	if !isAgent(id) {
+		if ids, perr := s.resolve(org, "", id); perr == nil && len(ids) == 1 {
+			id = ids[0]
+		}
+	}
+	at, err := s.store.sessions(org, []string{id})
+	if err != nil {
+		return "", "", "", err
+	}
+	id = at[0]
 	if _, _, err := splitAgent(id); err != nil {
 		return "", "", "", err
 	}

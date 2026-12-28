@@ -25,9 +25,9 @@ func (e *Ext) Front(org string, from sdk.Sender) (string, bool) {
 		return "", false
 	}
 	names := sortedKeys(st.Agents)
-	if from.Machine != "" && strings.HasPrefix(from.Channel, "D") {
+	if from.Person != "" && strings.HasPrefix(from.Channel, "D") {
 		for _, n := range names {
-			if c := st.Agents[n]; c.CreatorDM && e.host.Owns(org, c.Owner, from.Machine) {
+			if c := st.Agents[n]; c.CreatorDM && c.Owner == from.Person {
 				return c.id(org), true
 			}
 		}
@@ -99,6 +99,15 @@ func (e *Ext) AgentOwners(org string) map[string]string {
 	return out
 }
 
+// PrivateTo implements sdk.Keeper: a hire whose history is private is read by its owner alone.
+func (e *Ext) PrivateTo(org, machine string) (string, error) {
+	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	if errors.Is(err, errNoAgent) || err == nil && !c.PrivateHistory {
+		return "", nil
+	}
+	return c.Owner, err
+}
+
 // Reached implements sdk.Fronter: a hire may answer where it was asked, whatever channels it was
 // given. This is told as a message is handed to it, before it can answer, and never of ones the app turned away.
 func (e *Ext) Reached(org, agent, channel string) {
@@ -142,7 +151,7 @@ func (e *Ext) Listeners(org string, from sdk.Sender) []sdk.Listener {
 		case from.Invited != "" && from.Invited != c.id(org):
 		case strings.TrimSpace(c.Prompt) == "", from.ReadTool != "" && !e.agentHas(context.Background(), org, *c, from.ReadTool):
 		case from.Invited == "" && !slices.Contains(c.Channels, hireapi.All) && !slices.Contains(c.Channels, from.Channel):
-		case c.People == hireapi.PeopleOwner && (from.Machine == "" || c.Owner == "" || !e.host.Owns(org, c.Owner, from.Machine)):
+		case c.People == hireapi.PeopleOwner && (from.Person == "" || c.Owner != from.Person):
 		default:
 			out = append(out, sdk.Listener{Agent: c.id(org), Name: n, Prompt: c.Prompt})
 		}
@@ -181,7 +190,7 @@ func (e *Ext) MayReach(org, machine string, r sdk.Reach) error {
 		return nil
 	case r.User != "" && c.People == hireapi.PeopleOrg:
 		return nil
-	case r.User != "" && r.UserMachine != "" && c.Owner != "" && e.host.Owns(org, c.Owner, r.UserMachine):
+	case r.User != "" && r.Person != "" && c.Owner == r.Person:
 		return nil
 	case r.User != "":
 		return fmt.Errorf("%s messages only %s directly, and user %s is not them", name, cmp.Or(c.OwnerName, "the person it works for"), r.User)

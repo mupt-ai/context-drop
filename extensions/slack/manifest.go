@@ -48,6 +48,7 @@ func ExtensionManifest() sdk.Manifest {
 			sdk.FeatureTools,
 			sdk.FeatureCapabilities,
 			sdk.FeatureConnect,
+			sdk.FeatureItemConnect,
 			sdk.FeatureForm,
 			sdk.FeatureSummary,
 			sdk.FeatureDisconnect,
@@ -135,13 +136,7 @@ func ExtensionManifest() sdk.Manifest {
 				Path:        "/v1/slack/oauth",
 				Methods:     []string{"GET"},
 				Public:      false,
-				Description: "Slack OAuth callback for workspace installs, user account linking, and bot installs",
-			},
-			{
-				Path:        "/v1/slack/link",
-				Methods:     []string{"GET"},
-				Public:      false,
-				Description: "Slack user account linking confirmation page",
+				Description: "Slack OAuth callback for workspace installs, people's accounts, and bot installs",
 			},
 		},
 		Commands: declarativeCommands(),
@@ -236,7 +231,7 @@ func declarativeCommands() []sdk.CommandSpec {
 		{
 			Name:  "status",
 			Use:   "status",
-			Short: "Show the org's Slack workspace and the people linked to it",
+			Short: "Show the org's Slack workspace and who in it reaches agents",
 			Flags: []sdk.FlagSpec{
 				{Name: "json", Type: "bool", Description: "print JSON"},
 			},
@@ -245,34 +240,11 @@ func declarativeCommands() []sdk.CommandSpec {
 			Name:  "access",
 			Use:   "access",
 			Short: "Show or choose who in the Slack workspace reaches agents",
-			Long: "Anyone in the connected workspace reaches agents unless the org is restricted: then only linked people do.\n" +
-				"A person is linked by `access allow`, or links themselves with `cdrop slack connect`. PERSON is a Slack\n" +
-				"handle, display name, email, or user ID.",
+			Long: "Anyone in the connected workspace reaches agents unless the org is restricted: then only people who linked\n" +
+				"their Slack account in the console do. An owner of the org approves a change.",
 			Subcommands: []sdk.CommandSpec{
 				{Name: "open", Use: "open", Short: "Let anyone in the Slack workspace reach agents (the default)"},
-				{Name: "restricted", Use: "restricted", Short: "Let only linked people reach agents"},
-				{
-					Name:  "allow",
-					Use:   "allow @PERSON...",
-					Short: "Link people, so their Slack messages reach agents",
-					Args:  []sdk.ArgSpec{{Name: "person", Required: true, Variadic: true, Description: "Slack handle, display name, email, or user ID"}},
-				},
-				{
-					Name:  "remove",
-					Use:   "remove @PERSON...",
-					Short: "Unlink people, so their Slack messages stop reaching agents",
-					Args:  []sdk.ArgSpec{{Name: "person", Required: true, Variadic: true, Description: "Slack handle, display name, email, or user ID"}},
-				},
-			},
-		},
-		{
-			Name:  "connect",
-			Use:   "connect",
-			Short: "Link your Slack account to the org so agents can reach you",
-			Long: "Opens Slack in your browser. Sign in, and your Slack account is linked to the org: agents can message you,\n" +
-				"and your DMs and thread replies reach them. Only you can link yourself this way; `slack access allow` links someone else.",
-			Flags: []sdk.FlagSpec{
-				{Name: "no-open", Type: "bool", Description: "print the link without opening a browser"},
+				{Name: "restricted", Use: "restricted", Short: "Let only people who linked their Slack account reach agents"},
 			},
 		},
 		{
@@ -300,7 +272,7 @@ func declarativeCommands() []sdk.CommandSpec {
 		{
 			Name:  "disconnect",
 			Use:   "disconnect",
-			Short: "Disconnect the org from Slack and forget its linked people",
+			Short: "Disconnect the org from Slack",
 			Long: "Disconnects the org from Slack. The org keeps its own app, so `slack setup` puts it back; --app forgets\n" +
 				"the app too, so `slack setup` makes or brings another. Delete the app in Slack yourself. Agents' bots stay.",
 			Flags: []sdk.FlagSpec{

@@ -673,14 +673,22 @@
                     },
                     "status": {
                       "type": "string",
-                      "enum": ["delivered"]
+                      "enum": [
+                        "delivered"
+                      ]
                     },
                     "duplicate": {
                       "type": "boolean",
-                      "enum": [true]
+                      "enum": [
+                        true
+                      ]
                     }
                   },
-                  "required": ["agent", "status", "duplicate"]
+                  "required": [
+                    "agent",
+                    "status",
+                    "duplicate"
+                  ]
                 },
                 "example": {
                   "agent": "agent_7f3a9c0b12de",
@@ -1567,6 +1575,291 @@
         }
       }
     },
+    "/v1/messages": {
+      "get": {
+        "summary": "Read Your Messages",
+        "operationId": "listMessages",
+        "tags": [
+          "Messages"
+        ],
+        "description": "What was sent to you and you have not read, oldest first. Needs a key that can **Read**.",
+        "parameters": [
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The ID of the last message you have. It and those before it are marked read."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "1 to 60."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Your messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Message"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Send a Message",
+        "operationId": "sendMessage",
+        "tags": [
+          "Messages"
+        ],
+        "description": "Send as yourself to a person, a group, a hire, an agent or a place such as `#deploys`. Needs a key that can **Message**.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Retry with the same value and the message is delivered once within a day."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "description": "Who it is for. Leave it out to answer `reply_to`."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "At most 256 KB."
+                  },
+                  "reply_to": {
+                    "type": "string",
+                    "description": "The ID of a message sent to you."
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              },
+              "example": {
+                "to": "ben",
+                "text": "ship it?"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A result for each member it went to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "delivered": {
+                            "type": "boolean"
+                          },
+                          "via": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string",
+                            "description": "The message's ID."
+                          },
+                          "reason": {
+                            "type": "string",
+                            "description": "Why someone it waits for was not notified."
+                          },
+                          "error": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or you cannot see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no agent you can see has this ID"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_key",
+                    "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key cannot do this, or the machine's owner does not let you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_allowed",
+                    "message": "this key can only read; make one that can message on the API Keys page of the console"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls. Wait for Retry-After seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "slow_down",
+                    "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`unconfirmed` or `conflict` (the key was used for other text).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unconfirmed",
+                    "message": "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The machine is asleep or disconnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "machine_offline",
+                    "message": "mac-mini is asleep or disconnected"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/approvals": {
       "get": {
         "summary": "List Approvals",
@@ -2417,6 +2710,42 @@
           "started_at",
           "last_at"
         ]
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              }
+            }
+          },
+          "text": {
+            "type": "string"
+          },
+          "human": {
+            "type": "boolean",
+            "description": "A person wrote it themselves."
+          },
+          "reply_to": {
+            "type": "string"
+          }
+        }
       }
     }
   }

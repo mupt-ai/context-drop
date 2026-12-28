@@ -450,7 +450,7 @@ func (s *Server) handleExtHostEntriesConnection(w http.ResponseWriter, r *http.R
 func (s *Server) handleExtHostRoutingFront(w http.ResponseWriter, r *http.Request, g sdk.HostGrant) {
 	var in struct {
 		Org     string `json:"org"`
-		Machine string `json:"machine"`
+		Person  string `json:"person"`
 		Channel string `json:"channel"`
 		Invited string `json:"invited"`
 	}
@@ -462,7 +462,7 @@ func (s *Server) handleExtHostRoutingFront(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	agent, found := (host{s: s, ext: g.Extension}).Front(org, sdk.Sender{
-		Machine: in.Machine, Channel: in.Channel, Invited: in.Invited,
+		Person: in.Person, Channel: in.Channel, Invited: in.Invited,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"agent": agent, "ok": found})
 }
@@ -502,7 +502,7 @@ func (s *Server) handleExtHostRoutingReached(w http.ResponseWriter, r *http.Requ
 func (s *Server) handleExtHostRoutingListeners(w http.ResponseWriter, r *http.Request, g sdk.HostGrant) {
 	var in struct {
 		Org     string `json:"org"`
-		Machine string `json:"machine"`
+		Person  string `json:"person"`
 		Channel string `json:"channel"`
 		Invited string `json:"invited"`
 	}
@@ -514,7 +514,7 @@ func (s *Server) handleExtHostRoutingListeners(w http.ResponseWriter, r *http.Re
 		return
 	}
 	listeners := (host{s: s, ext: g.Extension}).Listeners(org, sdk.Sender{
-		Machine: in.Machine, Channel: in.Channel, Invited: in.Invited,
+		Person: in.Person, Channel: in.Channel, Invited: in.Invited,
 	})
 	if listeners == nil {
 		listeners = []sdk.Listener{}
@@ -524,15 +524,15 @@ func (s *Server) handleExtHostRoutingListeners(w http.ResponseWriter, r *http.Re
 
 func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Request, g sdk.HostGrant) {
 	var in struct {
-		Org         string `json:"org"`
-		Machine     string `json:"machine"`
-		Kind        string `json:"kind"`
-		Channel     string `json:"channel"`
-		User        string `json:"user"`
-		UserMachine string `json:"user_machine"`
-		Read        bool   `json:"read"`
-		Overheard   bool   `json:"overheard"`
-		Member      bool   `json:"member"`
+		Org       string `json:"org"`
+		Machine   string `json:"machine"`
+		Kind      string `json:"kind"`
+		Channel   string `json:"channel"`
+		User      string `json:"user"`
+		Person    string `json:"person"`
+		Read      bool   `json:"read"`
+		Overheard bool   `json:"overheard"`
+		Member    bool   `json:"member"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -546,7 +546,7 @@ func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Req
 		kind = g.Extension
 	}
 	err := (host{s: s, ext: g.Extension}).MayReach(org, in.Machine, sdk.Reach{
-		Kind: kind, Channel: in.Channel, User: in.User, UserMachine: in.UserMachine,
+		Kind: kind, Channel: in.Channel, User: in.User, Person: in.Person,
 		Read: in.Read, Overheard: in.Overheard, Member: in.Member,
 	})
 	if err != nil {

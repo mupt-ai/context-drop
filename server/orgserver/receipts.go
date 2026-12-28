@@ -20,7 +20,7 @@ import (
 // receipt keeps the message's text only until the agent takes it in or the server stops looking.
 
 const receiptSchema = `
-CREATE TABLE IF NOT EXISTS receipts (
+CREATE TABLE IF NOT EXISTS message_receipts (
 	id TEXT PRIMARY KEY,
 	org TEXT NOT NULL,
 	agent TEXT NOT NULL,
@@ -31,12 +31,12 @@ CREATE TABLE IF NOT EXISTS receipts (
 	state TEXT NOT NULL,
 	slow INTEGER NOT NULL,
 	ext TEXT NOT NULL,
-	message TEXT NOT NULL,
-	conv TEXT NOT NULL,
-	chat TEXT NOT NULL
+	ext_message TEXT NOT NULL,
+	ext_conv TEXT NOT NULL,
+	message TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS receipts_due ON receipts(state, check_at);
-CREATE INDEX IF NOT EXISTS receipts_message ON receipts(org, ext, message)`
+CREATE INDEX IF NOT EXISTS message_receipts_due ON message_receipts(state, check_at);
+CREATE INDEX IF NOT EXISTS message_receipts_said ON message_receipts(org, ext, ext_message)`
 
 // What became of a receipt: still waiting (""), or one of these.
 const (
@@ -45,6 +45,8 @@ const (
 	// receiptUnknown is a machine that can't tell after all, or a message not taken in after
 	// receiptWatched: the server stopped looking.
 	receiptUnknown = "unknown"
+	// receiptWaiting is what a kept message (Message.Receipt) says while its receipt waits.
+	receiptWaiting = "waiting"
 )
 
 var (
@@ -72,16 +74,16 @@ func checkAfter(waited time.Duration) time.Duration {
 }
 
 // watch starts watching for agent to take in a message the server delivered, when its machine can
-// tell (res.At is set). ext names the extension that delivered it, which hears what came of it; chat
-// is the message's ID on the Messages page. It reports whether it is watching.
-func (s *Server) watch(org, agent, body string, res pool.SendResult, ext string, w sdk.Watch, chat string) bool {
+// tell (res.At is set). ext names the extension that delivered it, which hears what came of it; message
+// is the message's ID, when the server kept it. It reports whether it is watching.
+func (s *Server) watch(org, agent, body string, res pool.SendResult, ext string, w sdk.Watch, message string) bool {
 	if res.At == 0 || res.Error != nil {
 		return false
 	}
 	now := time.Now()
-	_, err := s.store.db.Exec(`INSERT INTO receipts (id, org, agent, body, delivered, sent, check_at, state, slow, ext, message, conv, chat)
+	_, err := s.store.db.Exec(`INSERT INTO message_receipts (id, org, agent, body, delivered, sent, check_at, state, slow, ext, ext_message, ext_conv, message)
 		VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?, ?)`,
-		newID(), org, agent, body, res.At, now.UnixMilli(), now.Add(receiptEvery).UnixMilli(), ext, w.Message, w.Conversation, chat)
+		newID(), org, agent, body, res.At, now.UnixMilli(), now.Add(receiptEvery).UnixMilli(), ext, w.Message, w.Conversation, message)
 	if err != nil {
 		s.log.Warn("watching a message", "org", org, "err", err)
 		return false
@@ -94,8 +96,11 @@ type receipt struct {
 	id, org, agent, body string
 	delivered, sent      int64
 	slow                 bool
-	ext, message, conv   string
-	chat                 string
+	// ext is the extension that delivered it, and said what the extension calls the message and where it was said.
+	ext  string
+	said sdk.Watch
+	// message is its ID, when the server kept it.
+	message string
 	// withSlow is set for a receipt named slow because another agent is slow to take in the same
 	// message.
 	withSlow bool
@@ -125,8 +130,8 @@ func (s *Server) watchReceipts(ctx context.Context) {
 // what it says.
 func (s *Server) checkReceipts(ctx context.Context) {
 	now := time.Now()
-	rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, slow, ext, message, conv, chat
-		FROM receipts WHERE state = '' AND check_at <= ? ORDER BY check_at LIMIT 500`, now.UnixMilli())
+	rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, slow, ext, ext_message, ext_conv, message
+		FROM message_receipts WHERE state = '' AND check_at <= ? ORDER BY check_at LIMIT 500`, now.UnixMilli())
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("receipts", "err", err)
@@ -137,7 +142,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	for rows.Next() {
 		var d due
 		var slow int
-		if rows.Scan(&d.id, &d.org, &d.agent, &d.body, &d.delivered, &d.sent, &d.next, &slow, &d.ext, &d.message, &d.conv, &d.chat) == nil {
+		if rows.Scan(&d.id, &d.org, &d.agent, &d.body, &d.delivered, &d.sent, &d.next, &slow, &d.ext, &d.said.Message, &d.said.Conversation, &d.message) == nil {
 			d.slow = slow != 0
 			found = append(found, d)
 		}
@@ -149,7 +154,7 @@ func (s *Server) checkReceipts(ctx context.Context) {
 	var order [][2]string
 	for _, d := range found {
 		next := now.Add(checkAfter(now.Sub(time.UnixMilli(d.sent)))).UnixMilli()
-		res, err := s.store.db.ExecContext(ctx, `UPDATE receipts SET check_at = ? WHERE id = ? AND check_at = ? AND state = ''`, next, d.id, d.next)
+		res, err := s.store.db.ExecContext(ctx, `UPDATE message_receipts SET check_at = ? WHERE id = ? AND check_at = ? AND state = ''`, next, d.id, d.next)
 		if err != nil {
 			continue
 		}
@@ -204,8 +209,8 @@ func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due
 	by := map[msg]int64{} // the latest an agent may have got the message and be named with the slow one
 	var msgs []msg
 	for _, d := range found {
-		k := msg{d.org, d.ext, d.message}
-		if d.slow || d.ext == "" || d.message == "" || d.conv == "" || now.Sub(time.UnixMilli(d.sent)) <= readSlow {
+		k := msg{d.org, d.ext, d.said.Message}
+		if d.slow || d.ext == "" || d.said.Message == "" || d.said.Conversation == "" || now.Sub(time.UnixMilli(d.sent)) <= readSlow {
 			continue
 		}
 		until := d.sent + sameDelivery().Milliseconds()
@@ -223,19 +228,19 @@ func (s *Server) withSlow(ctx context.Context, now time.Time, found []due) []due
 	for i := range found {
 		d := &found[i]
 		have[d.id] = true
-		if until, ok := by[msg{d.org, d.ext, d.message}]; ok && !d.slow && d.sent <= until {
+		if until, ok := by[msg{d.org, d.ext, d.said.Message}]; ok && !d.slow && d.sent <= until {
 			d.withSlow = true
 		}
 	}
 	for _, k := range msgs {
-		rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, ext, message, conv, chat
-			FROM receipts WHERE org = ? AND ext = ? AND message = ? AND state = '' AND slow = 0 AND sent <= ?`, k.org, k.ext, k.message, by[k])
+		rows, err := s.store.db.QueryContext(ctx, `SELECT id, org, agent, body, delivered, sent, check_at, ext, ext_message, ext_conv, message
+			FROM message_receipts WHERE org = ? AND ext = ? AND ext_message = ? AND state = '' AND slow = 0 AND sent <= ?`, k.org, k.ext, k.message, by[k])
 		if err != nil {
 			continue
 		}
 		for rows.Next() {
 			var d due
-			if rows.Scan(&d.id, &d.org, &d.agent, &d.body, &d.delivered, &d.sent, &d.next, &d.ext, &d.message, &d.conv, &d.chat) == nil && !have[d.id] {
+			if rows.Scan(&d.id, &d.org, &d.agent, &d.body, &d.delivered, &d.sent, &d.next, &d.ext, &d.said.Message, &d.said.Conversation, &d.message) == nil && !have[d.id] {
 				have[d.id] = true
 				d.withSlow = true
 				found = append(found, d)
@@ -285,7 +290,7 @@ func (s *Server) checkAgent(ctx context.Context, now time.Time, org, agent strin
 		case perr != nil && perr.Code == "unsupported", waited > receiptWatched:
 			s.settle(r, receiptUnknown, 0)
 		// A message said to no conversation (see Watch) has no one to tell an agent is slow.
-		case !r.slow && r.ext != "" && r.conv != "" && (waited > readSlow || r.withSlow):
+		case !r.slow && r.ext != "" && r.said.Conversation != "" && (waited > readSlow || r.withSlow):
 			if status == "" {
 				status = s.agentStatus(org, agent)
 			}
@@ -299,7 +304,7 @@ func (s *Server) checkAgent(ctx context.Context, now time.Time, org, agent strin
 
 // settle records what came of a receipt, once, and returns what its extension should hear.
 func (s *Server) settle(r receipt, state string, at int64) []told {
-	res, err := s.store.db.Exec(`UPDATE receipts SET state = ?, body = '' WHERE id = ? AND state = ''`, state, r.id)
+	res, err := s.store.db.Exec(`UPDATE message_receipts SET state = ?, body = '' WHERE id = ? AND state = ''`, state, r.id)
 	if err != nil {
 		s.log.Warn("receipts", "err", err)
 		return nil
@@ -307,12 +312,12 @@ func (s *Server) settle(r receipt, state string, at int64) []told {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return nil // another server settled it
 	}
-	if r.chat != "" {
+	if r.message != "" {
 		shown := state
 		if state == receiptUnknown {
 			shown = "" // delivered, and nothing more is known
 		}
-		if _, err := s.store.db.Exec(`UPDATE chat_messages SET receipt = ?, read_at = ? WHERE org = ? AND id = ?`, shown, at, r.org, r.chat); err != nil {
+		if _, err := s.store.db.Exec(`UPDATE messages SET receipt = ?, read_at = ? WHERE org = ? AND id = ?`, shown, at, r.org, r.message); err != nil {
 			s.log.Warn("receipts", "err", err)
 		}
 		s.store.changed.Store(true)
@@ -320,9 +325,9 @@ func (s *Server) settle(r receipt, state string, at int64) []told {
 	if r.ext == "" || state == receiptUnknown {
 		return nil
 	}
-	x := told{ext: r.ext, Receipt: sdk.Receipt{Watch: sdk.Watch{Message: r.message, Conversation: r.conv}, Agent: r.agent, State: state}}
+	x := told{ext: r.ext, Receipt: sdk.Receipt{Watch: r.said, Agent: r.agent, State: state}}
 	if err := s.store.db.QueryRow(`SELECT COALESCE(sum(CASE WHEN state = '' THEN 1 ELSE 0 END), 0), COALESCE(sum(CASE WHEN state = ? THEN 1 ELSE 0 END), 0)
-		FROM receipts WHERE org = ? AND ext = ? AND message = ?`, receiptRead, r.org, r.ext, r.message).Scan(&x.Waiting, &x.Read); err != nil {
+		FROM message_receipts WHERE org = ? AND ext = ? AND ext_message = ?`, receiptRead, r.org, r.ext, r.said.Message).Scan(&x.Waiting, &x.Read); err != nil {
 		s.log.Warn("receipts", "err", err)
 	}
 	return []told{x}
@@ -331,7 +336,7 @@ func (s *Server) settle(r receipt, state string, at int64) []told {
 // markSlow marks a receipt slow, and returns what its extension should hear: nothing when the agent was
 // already said to be slow in that conversation and has not taken in any of the messages since.
 func (s *Server) markSlow(r receipt, status string) (told, bool) {
-	res, err := s.store.db.Exec(`UPDATE receipts SET slow = 1 WHERE id = ? AND slow = 0 AND state = ''`, r.id)
+	res, err := s.store.db.Exec(`UPDATE message_receipts SET slow = 1 WHERE id = ? AND slow = 0 AND state = ''`, r.id)
 	if err != nil {
 		return told{}, false
 	}
@@ -339,11 +344,11 @@ func (s *Server) markSlow(r receipt, status string) (told, bool) {
 		return told{}, false
 	}
 	var before int
-	if err := s.store.db.QueryRow(`SELECT count(*) FROM receipts WHERE org = ? AND agent = ? AND ext = ? AND conv = ? AND state = '' AND slow = 1 AND id <> ?`,
-		r.org, r.agent, r.ext, r.conv, r.id).Scan(&before); err != nil || before > 0 {
+	if err := s.store.db.QueryRow(`SELECT count(*) FROM message_receipts WHERE org = ? AND agent = ? AND ext = ? AND ext_conv = ? AND state = '' AND slow = 1 AND id <> ?`,
+		r.org, r.agent, r.ext, r.said.Conversation, r.id).Scan(&before); err != nil || before > 0 {
 		return told{}, false
 	}
-	return told{ext: r.ext, Receipt: sdk.Receipt{Watch: sdk.Watch{Message: r.message, Conversation: r.conv}, Agent: r.agent,
+	return told{ext: r.ext, Receipt: sdk.Receipt{Watch: r.said, Agent: r.agent,
 		State: sdk.ReceiptSlow, Status: status}}, true
 }
 
@@ -363,6 +368,6 @@ func (s *Server) agentStatus(org, agent string) string {
 
 // sweepReceipts forgets receipts the server stopped watching a while ago.
 func (s *Store) sweepReceipts() error {
-	_, err := s.db.Exec(`DELETE FROM receipts WHERE sent < ?`, time.Now().Add(-receiptKept).UnixMilli())
+	_, err := s.db.Exec(`DELETE FROM message_receipts WHERE sent < ?`, time.Now().Add(-receiptKept).UnixMilli())
 	return err
 }

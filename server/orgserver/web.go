@@ -117,7 +117,6 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/people/invite", s.webAPI(person, s.handleWebInvitePeople))
 	mux.HandleFunc("DELETE /api/people/{id}", s.webAPI(person, s.handleWebRemovePerson))
 	mux.HandleFunc("POST /api/people/{id}/role", s.webAPI(person, s.handleWebSetRole))
-	mux.HandleFunc("POST /api/people/{id}/prefer", s.webAPI(person, s.handleWebPrefer))
 	mux.HandleFunc("POST /api/leave", s.webAPI(person, s.handleWebLeave))
 	mux.HandleFunc("DELETE /api/org", s.webAPI(person, s.handleWebDeleteOrg))
 	mux.HandleFunc("DELETE /api/connections/{name}", s.webAPI(person, s.handleWebDisconnect))
@@ -130,11 +129,6 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/mods/{name}", s.webAPI(person, s.handleWebMod))
 	mux.HandleFunc("PUT /api/mods/{name}", s.webAPI(person, s.handleWebEditMod))
 	mux.HandleFunc("DELETE /api/mods/{name}", s.webAPI(person, s.handleWebRemoveMod))
-	mux.HandleFunc("GET /api/chat", s.webAPI(signedIn, s.handleWebChat))
-	mux.HandleFunc("GET /api/chat/messages", s.webAPI(signedIn, s.handleWebChatMessages))
-	mux.HandleFunc("GET /api/chat/message", s.webAPI(signedIn, s.handleWebChatMessage))
-	mux.HandleFunc("GET /api/chat/batch", s.webAPI(signedIn, s.handleWebChatBatch))
-	mux.HandleFunc("GET /api/chat/search", s.webAPI(signedIn, s.handleWebChatSearch))
 	s.registerPhotos(mux)
 }
 
@@ -608,28 +602,6 @@ func (s *Server) handleWebSetRole(w http.ResponseWriter, r *http.Request, c webC
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleWebPrefer chooses the extension a message to someone goes through first: their own, for anyone in the
-// org, and anyone's, for an owner.
-func (s *Server) handleWebPrefer(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, _, ok := s.webOrg(w, r, c)
-	if !ok {
-		return
-	}
-	var in struct {
-		Via string `json:"via"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	p, perr := s.prefer(r.Context(), org, c.user.ID, r.PathValue("id"), in.Via)
-	if perr != nil {
-		fail(w, perr)
-		return
-	}
-	p.You = p.ID == c.user.ID
-	writeJSON(w, http.StatusOK, p)
-}
-
 // handleWebLeave takes the person signed in out of the org.
 func (s *Server) handleWebLeave(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, _, ok := s.webOrg(w, r, c)
@@ -812,14 +784,15 @@ type webState struct {
 	Style        string `json:"style"`
 	DropPolicy   string `json:"drop_policy,omitempty"`
 	StyleDefault string `json:"style_default"`
-	// ChatDays is how many days messages between agents are kept; 0 when the server keeps none.
-	ChatDays int `json:"chat_days"`
+	// MessageDays is how many days messages are kept; 0 when the server keeps none that were read.
+	MessageDays int `json:"message_days"`
 	// Trend is the org's counts over the last day, oldest first, for the graphs beside them.
 	Trend []TrendPoint `json:"trend"`
 	// StartedBy maps each agent started from another machine to who started it (starters.go).
 	StartedBy map[string]Started `json:"started_by,omitempty"`
-	// Reach is how the org's extensions reach each person, by user ID (people.go).
-	Reach map[string][]pool.Reach `json:"reach,omitempty"`
+	// Handles are the names people go by, by user ID, and Groups the names that stand for several members.
+	Handles map[string]string `json:"handles,omitempty"`
+	Groups  []Group           `json:"groups"`
 	// Billing is whether the server bills orgs for its agents' computers, for an owner, who manages it.
 	Billing bool `json:"billing,omitempty"`
 	// KeepsAgents is whether the server keeps agents of its own, hires, which have a page in
@@ -865,7 +838,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	}
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []sdk.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
-		ChatDays: max(0, int(s.ChatKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
+		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keepsAgents()}
 	if role == roleOwner {
 		if out.DropPolicy, _, err = s.DropPolicy(org); err != nil {
@@ -888,8 +861,13 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 			return
 		}
 	}
-	if owned, err := s.store.MachineOwners(org); err == nil && len(people) > 0 {
-		out.Reach = s.reach(r.Context(), org, infos(people, owned))
+	if out.Handles, err = s.handles(org, people); err != nil {
+		storeError(w, err)
+		return
+	}
+	if out.Groups, err = s.store.Groups(org); err != nil {
+		storeError(w, err)
+		return
 	}
 	s.syncOrgExtensions(org)
 	for _, b := range s.registry().All(org) {

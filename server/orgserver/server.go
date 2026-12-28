@@ -106,9 +106,11 @@ type Server struct {
 	Tasks []func(ctx context.Context)
 	// HostedScan is how often a hosted machine's agents are read (default 2s).
 	HostedScan time.Duration
-	// ChatKept is how long messages between agents are kept for the console's Messages page (default
-	// DefaultChatKept); zero or less keeps none.
-	ChatKept time.Duration
+	// MessagesKept is how long messages are kept (default DefaultMessagesKept); zero or less keeps only the
+	// ones people have yet to read.
+	MessagesKept time.Duration
+	// Push calls browsers' push services (default: a client that reaches only public addresses).
+	Push *http.Client
 	// Telemetry takes product events and the console's errors; nil sends none.
 	Telemetry Telemetry
 	// HostedSignupAlerts marks production signups for an anonymous PostHog alert.
@@ -146,7 +148,7 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), ChatKept: DefaultChatKept}
+	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), MessagesKept: DefaultMessagesKept, Push: pushClient()}
 	s.relay.s = s
 	if store.db.PG {
 		s.relay.dsn = store.db.DSN
@@ -227,7 +229,7 @@ func (s *Server) Run(ctx context.Context) {
 			if err := s.store.Sweep(); err != nil {
 				s.log.Warn("sweep", "err", err)
 			}
-			if err := s.store.sweepChat(s.ChatKept); err != nil {
+			if err := s.store.sweepMessages(s.MessagesKept); err != nil {
 				s.log.Warn("sweep", "err", err)
 			}
 			if err := s.store.sweepReceipts(); err != nil {
@@ -255,7 +257,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/list", s.authed(s.handleList))
 	mux.HandleFunc("POST /v1/{org}/list/view", s.authed(s.joinedOrMod(s.handleListView)))
 	mux.HandleFunc("POST /v1/{org}/people", s.authed(s.handlePeople))
-	mux.HandleFunc("POST /v1/{org}/people/prefer", s.authed(s.handlePrefer))
 	mux.HandleFunc("POST /v1/{org}/read", s.authed(s.joinedOrMod(s.handleRead)))
 	mux.HandleFunc("POST /v1/{org}/send", s.authed(s.joinedOrMod(s.handleSend)))
 	mux.HandleFunc("POST /v1/{org}/events", s.authed(s.handleAgentEvents))
@@ -267,7 +268,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/peek", s.authed(s.handlePeek))
 	mux.HandleFunc("POST /v1/{org}/keys", s.authed(s.handleKeys))
 	mux.HandleFunc("POST /v1/{org}/stop", s.authed(s.joinedOrMod(s.handleStop)))
-	mux.HandleFunc("POST /v1/{org}/messages", s.authed(s.handleRecordMessages))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
@@ -280,6 +280,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerDevice(mux)
 	s.registerApprovals(mux)
 	s.registerAPI(mux)
+	s.registerMessages(mux)
+	s.registerNames(mux)
+	s.registerLinks(mux)
 	s.registerTailnet(mux)
 	s.registerExtensions(mux)
 }
@@ -295,7 +298,10 @@ var (
 func storeError(w http.ResponseWriter, err error) {
 	var gone *goneError
 	var refused *refusedError
+	var perr *pool.Error
 	switch {
+	case errors.As(err, &perr):
+		fail(w, perr)
 	case errors.As(err, &gone):
 		writeError(w, http.StatusGone, gone.Code, gone.Msg)
 	case errors.As(err, &refused):

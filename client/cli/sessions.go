@@ -360,9 +360,8 @@ func newSendCommand() *cobra.Command {
 			"or rex pane they run in. Claude Code subagents receive messages through their parent session.\n\n" +
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
 			"agent reads it in place and nothing is uploaded. Use `cdrop upload` for a link to share elsewhere.\n\n" +
-			"TARGET can also be a person: their ID from `cdrop people` (like u_1a2b3c, never their name) reaches them\n" +
-			"over the first way the org's extensions reach them, when no agent here has that ID; an extension's own\n" +
-			"target (#channel, @person, scheme:target) reaches a place there.\n\n" +
+			"TARGET can also be a person or a group in the org, by name (`cdrop people` lists people), when no agent here goes\n" +
+			"by it, or a place one of the org's extensions knows (#channel, @person, scheme:target).\n\n" +
 			"For what the agent knows or has done, `cdrop ask` gets the answer from a copy of it, without interrupting it.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -461,11 +460,8 @@ func newSendCommand() *cobra.Command {
 			} else {
 				target, err := idx.Resolve(args[0])
 				if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(args[0]) {
-					// A person's ID no agent here has is a person's, in an org; a name is never taken for one.
+					// A name no agent here goes by may be a person's or a group's, in an org.
 					if _, isJoined, _ := joined(); isJoined {
-						if !pool.IsPersonID(args[0]) {
-							return notAPersonID(args[0], err)
-						}
 						if wait || len(files) > 0 {
 							return fmt.Errorf("no agent here is called %q, and a person takes a message only, not --wait or --file (their answer comes back to the sending agent; use `cdrop upload` for a link)", args[0])
 						}

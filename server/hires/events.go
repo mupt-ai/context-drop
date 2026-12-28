@@ -163,4 +163,4 @@ func said(text string) (from, agent, words string) {
 	return "user", "", text[len(m[0]):]
 }
 
-var opening = regexp.MustCompile(`^\[\d{4}-\d\d-\d\d \d\d:\d\d [^\]]+\] From (?:agent (\S+?)\.|)[^\n]*\n\n`)
+var opening = regexp.MustCompile(`^\[\d{4}-\d\d-\d\d \d\d:\d\d [^\]]+\] (?:From agent (\S+?)\.|From |Not from )[^\n]*\n\n`)

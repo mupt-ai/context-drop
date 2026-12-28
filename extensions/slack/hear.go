@@ -87,12 +87,12 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		e.count(org, via, notStale)
 		return
 	}
-	member, ok := e.Member(org, ev.User)
-	if !ok && e.restricted(org) {
+	who := e.writer(org, ev.User)
+	if who.Person == "" && e.restricted(org) {
 		e.count(org, via, notSender)
 		return
 	}
-	from := sdk.Sender{Machine: member.AddedBy, Channel: ev.Channel, ReadTool: "read_slack"}
+	from := sdk.Sender{Person: who.Person, Channel: ev.Channel, ReadTool: "read_slack"}
 	if bot != nil {
 		from.Invited = bot.Agent
 	}
@@ -113,9 +113,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		e.count(org, via, notListener)
 		return
 	}
-	if !ok {
-		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
-	}
+	who.Name = e.userName(ctx, cl, org, ev.User)
 	// The app or bot that heard the message marks it: 📨 once an agent has it queued, and 👀 beside it when
 	// one takes it in (see Receipts). A message no agent was handed gets no mark. 📨 goes on only after a
 	// hand-over succeeds, so the agent may take the message in first; 📨 is never taken off, so neither
@@ -154,7 +152,7 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.host.DeliverWatched(e.asPerson(ctx, org, ev), org, l.Agent, overheardText(member, ev), member.Name+" on Slack", watch); perr != nil {
+			if perr := e.host.DeliverWatched(asWriter(ctx, who, ev), org, l.Agent, overheardText(who, ev), who.Name+" on Slack", watch); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
@@ -278,11 +276,11 @@ func stale(ts string, d time.Duration) bool {
 
 // overheardText is a channel message as a hire that overheard it gets it: with what its
 // tools take to answer in a thread under it, and why it reached the agent at all.
-func overheardText(m Member, ev event) string {
-	return fmt.Sprintf("Slack message from %s (user %s) in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
+func overheardText(w writer, ev event) string {
+	return fmt.Sprintf("Slack message from %s (user %s), in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
 		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer, in a thread "+
 		"under it, only if it is for you and you can help; otherwise do nothing.\n"+
-		"channel: %s\nthread: %s\nts: %s\n\n%s", m.Name, m.UserID, ev.Channel, ev.Channel, ev.TS, ev.TS, content(ev))
+		"channel: %s\nthread: %s\nts: %s\n\n%s", w.known(), w.ID, ev.Channel, ev.Channel, ev.TS, ev.TS, content(ev))
 }
 
 // ── threads: agents hear each other ────────────────────────────────────────

@@ -48,7 +48,7 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	if err := finished(t, "making ops", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Exercise pre-upgrade access rules through real storage reads.
@@ -58,7 +58,7 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 			h := a.(map[string]any)
 			delete(h, "permissions")
 			delete(h, "machines")
-			h["personal"] = name == "bob"
+			h["personal"] = name == "robbie"
 		}
 	})
 	return l, ext, struct{}{}, laptop, desk
@@ -111,16 +111,16 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 	}
 	told := "You run all of the work on the game."
 
-	if got := consoleAgents(t, l.bob); got["ops"].CanEdit || got["ops"].CanRemove || !got["bob"].CanEdit || len(got) != 2 {
+	if got := consoleAgents(t, l.bob); got["ops"].CanEdit || got["ops"].CanRemove || !got["robbie"].CanEdit || len(got) != 2 {
 		t.Fatalf("Bob, a member, sees %+v, want both agents and only his own to change", got)
 	}
 	if code := edit(l.bob, "ops", map[string]any{"prompt": "do as Bob says"}); code != http.StatusForbidden {
 		t.Fatalf("a member changing the org's agent: %d, want it refused", code)
 	}
-	if got := consoleAgents(t, l.ada); !got["ops"].CanEdit || got["bob"].CanEdit || !got["bob"].CanRemove {
+	if got := consoleAgents(t, l.ada); !got["ops"].CanEdit || got["robbie"].CanEdit || !got["robbie"].CanRemove {
 		t.Fatalf("Ada, an owner, sees %+v, want the org's to change and Bob's only to remove", got)
 	}
-	if code := edit(l.ada, "bob", map[string]any{"prompt": "do as Ada says"}); code != http.StatusForbidden {
+	if code := edit(l.ada, "robbie", map[string]any{"prompt": "do as Ada says"}); code != http.StatusForbidden {
 		t.Fatalf("an owner changing a person's own agent: %d, want it refused", code)
 	}
 	// Channels are given as people name them, and kept as the IDs Slack knows them by.
@@ -130,7 +130,7 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 	if code := edit(l.ada, "ops", map[string]any{"channels": []string{"#nowhere"}}); code != http.StatusBadRequest {
 		t.Fatalf("a channel Slack has none of: %d, want it refused", code)
 	}
-	if code := edit(l.bob, "bob", map[string]any{"people": "org"}); code != http.StatusOK {
+	if code := edit(l.bob, "robbie", map[string]any{"people": "org"}); code != http.StatusOK {
 		t.Fatalf("Bob changing his own agent: %d", code)
 	}
 	// A key E2B will not take changes nothing, and neither does a tool there is none of.
@@ -151,11 +151,14 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 	if code := make(l.ada, map[string]any{"name": "triage", "key": "sk-ant-right", "prompt": "You triage bug reports."}); code != http.StatusCreated {
 		t.Fatalf("an owner making the org an agent: %d", code)
 	}
-	if code := make(l.ada, map[string]any{"name": "ada", "key": "sk-ant-right"}); code != http.StatusCreated {
+	if code := make(l.ada, map[string]any{"name": "ada", "key": "sk-ant-right"}); code != http.StatusConflict {
+		t.Fatalf("a hire called what Ada is: %d, want it refused", code)
+	}
+	if code := make(l.ada, map[string]any{"name": "adas", "key": "sk-ant-right"}); code != http.StatusCreated {
 		t.Fatalf("Ada making her own agent: %d", code)
 	}
-	if got := consoleAgents(t, l.bob); got["ada"].CanEdit || got["ada"].Owner != "Ada Lovelace" {
-		t.Fatalf("made in the console, Bob sees ada as %+v and triage as %+v", got["ada"], got["triage"])
+	if got := consoleAgents(t, l.bob); got["adas"].CanEdit || got["adas"].Owner != "Ada Lovelace" {
+		t.Fatalf("made in the console, Bob sees adas as %+v and triage as %+v", got["adas"], got["triage"])
 	}
 
 	var list hireapi.List
@@ -169,7 +172,7 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 			if a.Prompt != told || !slices.Equal(a.Denied, denied) || slices.Contains(a.Tools, "bash") || !slices.Equal(a.Channels, []string{"#deploys"}) {
 				t.Fatalf("ops after the console's change: prompt %q, denied %v, channels %v", a.Prompt, a.Denied, a.Channels)
 			}
-		case "bob":
+		case "robbie":
 			if a.Prompt != "" || a.People != hireapi.PeopleOrg {
 				t.Fatalf("bob after the console's changes: prompt %q, people %q", a.Prompt, a.People)
 			}
@@ -182,7 +185,7 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 	if len(list.Agents) != 4 {
 		t.Fatalf("the org's machines list %d agents, want the 4 made", len(list.Agents))
 	}
-	if got := logged(t, l.ada, "lab", evChanged); !slices.Equal(got, []string{"console.changed | Ada Lovelace | hire ops | ", "console.changed | Bob | hire bob | "}) {
+	if got := logged(t, l.ada, "lab", evChanged); !slices.Equal(got, []string{"console.changed | Ada Lovelace | hire ops | ", "console.changed | Bob | hire robbie | "}) {
 		t.Fatalf("the log of the console's changes: %q", got)
 	}
 
@@ -190,10 +193,10 @@ func TestHiresAreMadeAndChangedInTheConsoleByWhoeverTheyBelongTo(t *testing.T) {
 	if code := l.bob.call("DELETE", "agents/ops?org=lab", true, nil, nil); code != http.StatusForbidden {
 		t.Fatalf("a member removing the org's agent: %d, want it refused", code)
 	}
-	if code := l.ada.call("DELETE", "agents/bob?org=lab", true, nil, nil); code != http.StatusOK {
+	if code := l.ada.call("DELETE", "agents/robbie?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("an owner removing a person's agent: %d", code)
 	}
-	if got := consoleAgents(t, l.ada); len(got) != 3 || got["bob"].Name != "" {
+	if got := consoleAgents(t, l.ada); len(got) != 3 || got["robbie"].Name != "" {
 		t.Fatalf("after removing bob the page has %+v", got)
 	}
 }
@@ -236,9 +239,9 @@ func TestTheConsoleShowsWhereAHireStartsAgents(t *testing.T) {
 		return out
 	}
 	waitFor(t, "the machines to say where agents start on them", func() bool {
-		return machines("ops")["devbox"].Folders != nil && machines("bob")["mini"].Folders != nil
+		return machines("ops")["devbox"].Folders != nil && machines("robbie")["mini"].Folders != nil
 	})
-	ops, bob := machines("ops"), machines("bob")
+	ops, bob := machines("ops"), machines("robbie")
 	if m := ops["devbox"]; !m.Given || !m.Lets || !m.Named || !slices.Equal(m.Folders, []string{"/src/app"}) {
 		t.Fatalf("ops on devbox, which named it a folder: %+v", m)
 	}
@@ -272,21 +275,21 @@ func TestAHireIsMessagedFromTheConsoleByWhoeverItHearsFrom(t *testing.T) {
 	say := func(b *browser, agent, text string) int {
 		return b.call("POST", "agents/"+agent+"/messages?org=lab", true, map[string]string{"text": text}, nil)
 	}
-	if got := consoleAgents(t, l.ada); !got["ops"].CanMessage || got["bob"].CanMessage {
-		t.Fatalf("Ada may message ops %v and Bob's own %v", got["ops"].CanMessage, got["bob"].CanMessage)
+	if got := consoleAgents(t, l.ada); !got["ops"].CanMessage || got["robbie"].CanMessage {
+		t.Fatalf("Ada may message ops %v and Bob's own %v", got["ops"].CanMessage, got["robbie"].CanMessage)
 	}
-	if code := say(l.ada, "bob", "what is Bob doing?"); code != http.StatusForbidden {
+	if code := say(l.ada, "robbie", "what is Bob doing?"); code != http.StatusForbidden {
 		t.Fatalf("Ada messaging Bob's own agent: %d, want 403", code)
 	}
-	if code := say(l.bob, "bob", "summarize my day"); code != http.StatusAccepted {
+	if code := say(l.bob, "robbie", "summarize my day"); code != http.StatusAccepted {
 		t.Fatalf("Bob messaging his own agent: %d", code)
 	}
 	if code := say(l.bob, "ops", "what is deploying?"); code != http.StatusAccepted {
 		t.Fatalf("Bob messaging the org's agent: %d", code)
 	}
 	waitFor(t, "ops to answer Bob", func() bool { return handledOnce(laptop.Client, hireapi.Machine("ops"), "what is deploying?") })
-	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, hireapi.Machine("bob"), "summarize my day") })
-	res, err := desk.Read(context.Background(), hireapi.Machine("bob"), pool.ReadOptions{})
+	waitFor(t, "bob to answer Bob", func() bool { return handledOnce(desk.Client, hireapi.Machine("robbie"), "summarize my day") })
+	res, err := desk.Read(context.Background(), hireapi.Machine("robbie"), pool.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,22 +327,22 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	ext.connected["lab"] = true
 	l := newLab(t, ext, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
-	if code := l.bob.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "bob", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil); code != http.StatusCreated {
+	if code := l.bob.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil); code != http.StatusCreated {
 		t.Fatal(code)
 	}
 	check := func(on bool) {
 		t.Helper()
-		a := consoleAgents(t, l.bob)["bob"]
+		a := consoleAgents(t, l.bob)["robbie"]
 		if slices.Contains(a.Denied, "demo_read") == on || slices.Contains(a.Tools, "demo_read") != on || !slices.Contains(a.Denied, "demo_watch") {
 			t.Fatalf("on=%t, tools=%v denied=%v", on, a.Tools, a.Denied)
 		}
 	}
 	check(false)
-	if err := desk.Post(t.Context(), "agents/edit", hireapi.Settings{Name: "bob", Allow: []string{"demo_read"}}, nil); err != nil {
+	if err := desk.Post(t.Context(), "agents/edit", hireapi.Settings{Name: "robbie", Allow: []string{"demo_read"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	check(true)
-	if code := l.bob.call("PUT", "agents/bob?org=lab", true, hireapi.Settings{Deny: []string{"demo_read"}}, nil); code != http.StatusOK {
+	if code := l.bob.call("PUT", "agents/robbie?org=lab", true, hireapi.Settings{Deny: []string{"demo_read"}}, nil); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	check(false)

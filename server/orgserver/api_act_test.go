@@ -129,7 +129,7 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	if status != http.StatusAccepted || out["status"] != "delivered" || len(out) != 2 {
 		t.Fatalf("send: %d, %v", status, out)
 	}
-	if got := desk.sent[0]; got.Text != "Also check mobile" || got.From != "" || got.ReplyTo != "" {
+	if got := desk.sent[0]; got.Text != "Also check mobile" || got.From != "Ada Lovelace" || got.ReplyTo != "ada" || !got.AsPerson || !got.Origin.Human {
 		t.Errorf("the agent was sent %+v", got)
 	}
 
@@ -155,7 +155,7 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	}
 
 	// A try whose answer never came is not said to have arrived.
-	slow := hash(strings.Join([]string{l.keyID(key), l.idOn(key, "desk"), "c"}, "\x00"))
+	slow := hash(strings.Join([]string{"lab", l.keyID(key), "c", "desk/cc-00000001"}, "\x00"))
 	if mine, _, _, err := l.server.store.claimSend(slow, "lab", "Slow"); !mine || err != nil {
 		t.Fatal(mine, err)
 	}
@@ -311,6 +311,7 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 			t.Fatal("the peer socket received no prompt")
 		}
 	}
+	const guestLine = "[context-drop] From a person in your org: Bob. Reply with: cdrop send bob \"...\"\n\n"
 	status, out := send(owner, "owner prompt")
 	expect("Empty input", status, out, http.StatusAccepted, "claude_terminal", "")
 	if enters.Load() != 1 || pasted.Load() != "owner prompt" {
@@ -330,7 +331,7 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	expectPeer("/synthetic-command")
 	status, out = send(guest, "guest prompt")
 	expect("Teammate's key", status, out, http.StatusAccepted, "claude_peer_socket", "")
-	expectPeer("guest prompt")
+	expectPeer(guestLine + "guest prompt")
 	if enters.Load() != 1 {
 		t.Fatal("a fallback or teammate's message was submitted into the terminal")
 	}
@@ -343,7 +344,7 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	// A submit failure is not retried by socket, since the text may already be in the pane.
 	status, out = send(guest, "final peer prompt")
 	expect("Peer after failed submit", status, out, http.StatusAccepted, "claude_peer_socket", "")
-	expectPeer("final peer prompt")
+	expectPeer(guestLine + "final peer prompt")
 
 	write("busy.tmp", fmt.Sprintf(`{"pid":42,"sessionId":"synthetic","cwd":"/fixture","status":"busy","messagingSocketPath":%q}`, sock))
 	if err := os.Rename(filepath.Join(registry, "busy.tmp"), filepath.Join(registry, "42.json")); err != nil {
@@ -356,18 +357,19 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 
 func TestAPIDeliveryFiltersUnrecognizedMetadata(t *testing.T) {
 	for _, tc := range []struct {
-		name, payload, want string
-		own                 bool
+		name string
+		sent pool.SendResult
+		want string
+		own  bool
 	}{
-		{"unknown method", `{"delivered":true,"delivery_method":"private/path","fallback_reason":"claude_input_unavailable"}`, "", true},
-		{"unknown reason", `{"delivered":true,"delivery_method":"claude_peer_socket","fallback_reason":"private draft"}`, "claude_peer_socket", true},
-		{"mismatched reason", `{"delivered":true,"delivery_method":"claude_terminal","fallback_reason":"claude_input_unavailable"}`, "claude_terminal", true},
-		{"another owner's reason", `{"delivered":true,"delivery_method":"claude_peer_socket","fallback_reason":"claude_input_unavailable"}`, "claude_peer_socket", false},
-		{"malformed result", `{"delivered":true,"delivery_method":42}`, "", true},
-		{"not delivered", `{"delivered":false,"delivery_method":"claude_peer_socket"}`, "", true},
+		{"unknown method", pool.SendResult{Delivered: true, DeliveryMethod: "private/path", FallbackReason: "claude_input_unavailable"}, "", true},
+		{"unknown reason", pool.SendResult{Delivered: true, DeliveryMethod: "claude_peer_socket", FallbackReason: "private draft"}, "claude_peer_socket", true},
+		{"mismatched reason", pool.SendResult{Delivered: true, DeliveryMethod: "claude_terminal", FallbackReason: "claude_input_unavailable"}, "claude_terminal", true},
+		{"another owner's reason", pool.SendResult{Delivered: true, DeliveryMethod: "claude_peer_socket", FallbackReason: "claude_input_unavailable"}, "claude_peer_socket", false},
+		{"not delivered", pool.SendResult{DeliveryMethod: "claude_peer_socket"}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if method, reason := apiDelivery(json.RawMessage(tc.payload), tc.own); method != tc.want || reason != "" {
+			if method, reason := apiDelivery(tc.sent, tc.own); method != tc.want || reason != "" {
 				t.Fatalf("returned %q %q; want %q and no reason", method, reason, tc.want)
 			}
 		})

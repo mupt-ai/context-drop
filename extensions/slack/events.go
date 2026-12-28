@@ -149,8 +149,8 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 	dm := ev.ChannelType == "im"
 	mentioned := inst.BotUserID != "" && strings.Contains(ev.Text, "<@"+inst.BotUserID+">")
-	member, isLinked := e.Member(org, ev.User)
-	front, hasFront := e.host.Front(org, sdk.Sender{Machine: member.AddedBy, Channel: ev.Channel})
+	who := e.writer(org, ev.User)
+	front, hasFront := e.host.Front(org, sdk.Sender{Person: who.Person, Channel: ev.Channel})
 	var agents []string
 	replyRef := ref(ev.Channel, "")
 	if threaded {
@@ -186,16 +186,13 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		}
 		_, _ = cl.Call(ctx, "chat.postMessage", args)
 	}
-	if !isLinked && inst.Restricted {
+	if who.Person == "" && inst.Restricted {
 		if dm {
-			notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack access allow @you`.")
+			notice(notLinked)
 		}
 		return
 	}
-	if !isLinked {
-		// Open to the workspace: anyone here may reach agents, so use their Slack name.
-		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
-	}
+	who.Name = e.userName(ctx, cl, org, ev.User)
 	if len(agents) == 0 {
 		notice("No agent is waiting on you here. Agents reach you first; reply in the thread or DM they open.")
 		return
@@ -214,8 +211,8 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	if note != "" {
 		said += "\n\n" + note
 	}
-	text := fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
-		member.Name, where, said, replyLine(replyRef, dm && !threaded, ev))
+	text := fmt.Sprintf("Slack message from %s, in %s:\n\n%s\n\n%s",
+		who.known(), where, said, replyLine(replyRef, dm && !threaded, ev))
 	style := e.host.Style(org)
 	text = pool.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
@@ -238,10 +235,9 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	if !ask {
 		handOff(ctx)
 	}
-	question := fmt.Sprintf("%s (a person on the org's Slack) asks, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
-		member.Name, where, content(ev))
+	question := fmt.Sprintf("A question from %s, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
+		who.known(), where, content(ev))
 	question = pool.WithStyle(question, style) // a copy answers in the org's style too
-	who := member.Name + " on Slack"
 	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
 	type reached struct {
 		queued bool
@@ -262,9 +258,9 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 				if dm || mentioned {
 					files = give(&given, team, "", shared)
 				}
-				prompt, asked = frontText(member, opened, note, given), false
+				prompt, asked = frontText(who, opened, note, given), false
 			}
-			queued, perr := e.reach(e.asPerson(ctx, org, ev), cl, ev, threaded, org, id, asked, question, prompt, who, watch, handOff, files)
+			queued, perr := e.reach(asWriter(ctx, who, ev), cl, ev, threaded, org, id, asked, question, prompt, who.Name+" on Slack", watch, handOff, files)
 			results[i] = reached{queued, perr}
 		}()
 	}
@@ -302,6 +298,9 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		react(ctx, "remove", reactDelivered)
 	}
 }
+
+// notLinked is what someone hears in an org that lets only people who linked their account reach its agents.
+const notLinked = "You haven't linked your Slack account to this Context Drop org, so agents won't see your messages. Link it in the org's console."
 
 // What a person's message shows: handed to the agents, and taken in by one of them.
 const (
@@ -548,7 +547,7 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 // own tools rather than a command, so it is given what those take: the channel, and the thread an
 // answer belongs in. A message in a channel is answered in a thread under it, and a DM in the DM. note,
 // when set, says the message is addressed to someone else.
-func frontText(m Member, opened, note string, ev event) string {
+func frontText(w writer, opened, note string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
 	if ev.ChannelType != "im" {
 		where = "<#" + ev.Channel + ">"
@@ -560,7 +559,7 @@ func frontText(m Member, opened, note string, ev event) string {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Slack message from %s (user %s) in %s.\nchannel: %s\n", m.Name, m.UserID, where, ev.Channel)
+	fmt.Fprintf(&b, "Slack message from %s (user %s), in %s.\nchannel: %s\n", w.known(), w.ID, where, ev.Channel)
 	if thread != "" {
 		fmt.Fprintf(&b, "thread: %s\n", thread)
 	}

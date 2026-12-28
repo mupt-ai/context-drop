@@ -1,0 +1,85 @@
+package slack
+
+import (
+	"context"
+	"net/http"
+
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
+)
+
+// A person links their Slack account from the console: they sign in with Slack, which says who they are there,
+// and then open the test message the app sends them (sdk.Host.LinkAccount). From then on agents reach them on
+// Slack, and what they say there is known to be theirs.
+
+var _ sdk.ItemConnecter = (*Ext)(nil)
+
+// accountItem is the one thing Slack connects this way: the account of whoever asks.
+const accountItem = "account"
+
+// ConnectItem implements sdk.ItemConnecter: it is where a person signs in with Slack.
+func (e *Ext) ConnectItem(_ context.Context, c sdk.WebCaller, item, state string) (string, error) {
+	if item != accountItem {
+		return "", pool.Errorf("not_found", "Slack links accounts only")
+	}
+	if _, _, err := e.workspace(c.Org); err != nil {
+		return "", pool.Errorf("not_found", "%v", err)
+	}
+	app, err := e.appFor(c.Org)
+	if err != nil {
+		return "", pool.Errorf("not_found", "%v", err)
+	}
+	return UserAuthorizeURL(app.ClientID, e.redirect(), state), nil
+}
+
+// FinishItem implements sdk.ItemConnecter: the account is one in the org's own workspace.
+func (e *Ext) FinishItem(r *http.Request, c sdk.WebCaller, _, _, code string) (refused string) {
+	inst, _, err := e.workspace(c.Org)
+	if err != nil {
+		return sdk.ItemExpired
+	}
+	app, err := e.appFor(c.Org)
+	if err != nil {
+		return sdk.ItemExpired
+	}
+	who, err := ExchangeUser(r.Context(), e.API, app.ClientID, app.ClientSecret, code, e.redirect())
+	if err == nil && who.TeamID != inst.TeamID {
+		return "workspace"
+	}
+	if err == nil {
+		err = e.host.LinkAccount(r, c.Org, c.UserID, "@"+who.ID, who.Name)
+	}
+	if err != nil {
+		e.host.Log().Warn("slack account not linked", "org", c.Org, "user", c.UserID, "err", err)
+		return sdk.ItemFailed
+	}
+	return ""
+}
+
+// ItemPage implements sdk.ItemConnecter.
+func (e *Ext) ItemPage(string) string { return "links/slack" }
+
+// writer is someone who wrote on Slack: their user ID and name there, and who they are in the org, by user ID,
+// once they linked their account; empty for anyone else.
+type writer struct{ ID, Name, Person string }
+
+// writer finds who a Slack user is in the org. Their name is left to look up (userName) once there is someone to
+// tell it, since most of what is said in a channel is for no agent.
+func (e *Ext) writer(org, user string) writer {
+	return writer{ID: user, Person: e.host.LinkedPerson(org, "@"+user)}
+}
+
+// known says who wrote, for an agent. Whether the org knows them comes before the name they chose on Slack.
+func (w writer) known() string {
+	if w.Person != "" {
+		return "a person in your org, " + w.Name
+	}
+	return "someone on Slack your org does not know, " + w.Name
+}
+
+// asWriter says in ctx who wrote a Slack message and what, for what is delivered of it. It also says which message
+// it is, so one message handed to several agents, or heard by several apps, is one message.
+func asWriter(ctx context.Context, w writer, ev event) context.Context {
+	ctx = sdk.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
+	return sdk.WithRequester(sdk.WithWords(ctx, content(ev)), w.Person)
+}

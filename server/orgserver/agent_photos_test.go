@@ -30,7 +30,7 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 		code int
 	}{
 		{"a member, the org's agent", l.bob, "agents/ops/photo" + at(l.bob, "ops"), face, http.StatusForbidden},
-		{"an owner, a person's own agent", l.ada, "agents/bob/photo" + at(l.ada, "bob"), face, http.StatusForbidden},
+		{"an owner, a person's own agent", l.ada, "agents/robbie/photo" + at(l.ada, "robbie"), face, http.StatusForbidden},
 		{"a page drawn before the agent was made again", l.ada, "agents/ops/photo?org=lab&at=2001-01-01T00:00:00Z", face, http.StatusConflict},
 		{"no time it was made", l.ada, "agents/ops/photo?org=lab", face, http.StatusConflict},
 		{"an agent there is none of", l.ada, "agents/nobody/photo?org=lab", face, http.StatusNotFound},
@@ -41,19 +41,19 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", c.what, code, body, c.code)
 		}
 	}
-	if got := consoleAgents(t, l.ada); got["ops"].Photo != "" || got["bob"].Photo != "" {
-		t.Fatalf("after only refusals: %+v %+v, want no pictures", got["ops"].Photo, got["bob"].Photo)
+	if got := consoleAgents(t, l.ada); got["ops"].Photo != "" || got["robbie"].Photo != "" {
+		t.Fatalf("after only refusals: %+v %+v, want no pictures", got["ops"].Photo, got["robbie"].Photo)
 	}
 
 	if code, body := l.ada.send("PUT", "agents/ops/photo"+at(l.ada, "ops"), face); code != http.StatusOK {
 		t.Fatalf("Ada putting up ops's picture: %d %s", code, body)
 	}
-	if code, body := l.bob.send("PUT", "agents/bob/photo"+at(l.bob, "bob"), picture(t, "jpeg", 300, 200, color.RGBA{B: 200, A: 255})); code != http.StatusOK {
+	if code, body := l.bob.send("PUT", "agents/robbie/photo"+at(l.bob, "robbie"), picture(t, "jpeg", 300, 200, color.RGBA{B: 200, A: 255})); code != http.StatusOK {
 		t.Fatalf("Bob putting up his own agent's picture: %d %s", code, body)
 	}
 	seen := consoleAgents(t, l.bob)
-	if !strings.HasPrefix(seen["ops"].Photo, "/api/photos/agents/ops?org=lab&v=") || !strings.HasPrefix(seen["bob"].Photo, "/api/photos/agents/bob?org=lab&v=") {
-		t.Fatalf("Bob sees %q and %q, want each agent's picture", seen["ops"].Photo, seen["bob"].Photo)
+	if !strings.HasPrefix(seen["ops"].Photo, "/api/photos/agents/ops?org=lab&v=") || !strings.HasPrefix(seen["robbie"].Photo, "/api/photos/agents/robbie?org=lab&v=") {
+		t.Fatalf("Bob sees %q and %q, want each agent's picture", seen["ops"].Photo, seen["robbie"].Photo)
 	}
 	code, typ, body := fetch(t, l.bob, seen["ops"].Photo)
 	if code != http.StatusOK || typ != "image/jpeg" {
@@ -81,38 +81,38 @@ func TestAHiresPictureIsPutUpByWhoeverChangesIt(t *testing.T) {
 // one's picture, and a change the page meant for the first one does not reach it.
 func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 	l, _, _, _, desk := staffedLab(t)
-	first := madeAt(t, l.bob, "bob")
-	if code, body := l.bob.send("PUT", "agents/bob/photo?org=lab&at="+url.QueryEscape(first), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
+	first := madeAt(t, l.bob, "robbie")
+	if code, body := l.bob.send("PUT", "agents/robbie/photo?org=lab&at="+url.QueryEscape(first), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("Bob's picture: %d %s", code, body)
 	}
-	was := consoleAgents(t, l.bob)["bob"].Photo
-	if code := l.bob.call("DELETE", "agents/bob?org=lab", true, nil, nil); code != http.StatusOK {
+	was := consoleAgents(t, l.bob)["robbie"].Photo
+	if code := l.bob.call("DELETE", "agents/robbie?org=lab", true, nil, nil); code != http.StatusOK {
 		t.Fatalf("removing bob: %d", code)
 	}
 	time.Sleep(2 * time.Millisecond)
-	if err := desk.Post(context.Background(), "agents/create", hireapi.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(context.Background(), "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if again := madeAt(t, l.bob, "bob"); again == first {
+	if again := madeAt(t, l.bob, "robbie"); again == first {
 		t.Fatalf("the agent made again was made at %s, as the first one", again)
 	}
-	if got := consoleAgents(t, l.bob)["bob"].Photo; got != "" {
+	if got := consoleAgents(t, l.bob)["robbie"].Photo; got != "" {
 		t.Fatalf("bob made again shows %q, want no picture", got)
 	}
 	if code, _, _ := fetch(t, l.bob, was); code != http.StatusNotFound {
 		t.Fatalf("the first bob's picture is still served: %d", code)
 	}
-	stale := "agents/bob/photo?org=lab&at=" + url.QueryEscape(first)
+	stale := "agents/robbie/photo?org=lab&at=" + url.QueryEscape(first)
 	if code, body := l.bob.send("PUT", stale, picture(t, "png", 600, 600, color.Black)); code != http.StatusConflict {
 		t.Fatalf("a picture for the first bob: %d %s, want it refused", code, body)
 	}
-	if code, body := l.bob.send("PUT", "agents/bob/photo?org=lab&at="+url.QueryEscape(madeAt(t, l.bob, "bob")), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
+	if code, body := l.bob.send("PUT", "agents/robbie/photo?org=lab&at="+url.QueryEscape(madeAt(t, l.bob, "robbie")), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("the second bob's own picture: %d %s", code, body)
 	}
 	if code := l.bob.call("DELETE", stale, true, nil, nil); code != http.StatusConflict {
 		t.Fatalf("taking the first bob's picture down: %d, want it refused", code)
 	}
-	if consoleAgents(t, l.bob)["bob"].Photo == "" {
+	if consoleAgents(t, l.bob)["robbie"].Photo == "" {
 		t.Fatal("a removal meant for the first bob took the second's picture down")
 	}
 }

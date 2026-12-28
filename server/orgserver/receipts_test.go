@@ -26,9 +26,9 @@ func TestTheConsoleShowsWhenAnAgentReadAMessage(t *testing.T) {
 	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	message := func() ChatMessage {
-		var page chatPageOf
-		if code := b.call("GET", "chat/messages", true, nil, &page); code != http.StatusOK || len(page.Messages) != 1 {
+	message := func() Message {
+		var page messagesPage
+		if code := b.call("GET", "messages", true, nil, &page); code != http.StatusOK || len(page.Messages) != 1 {
 			t.Fatalf("messages: %d %+v", code, page)
 		}
 		return page.Messages[0]

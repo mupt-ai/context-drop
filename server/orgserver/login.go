@@ -192,7 +192,7 @@ func (s *Server) login(name string) *Login {
 func localPath(next string) string {
 	u, err := url.Parse(next)
 	if err != nil || u.Scheme != "" || u.Host != "" ||
-		(!privatePath(next) && u.Path != "/" && u.Path != "/new" && u.Path != "/device" && u.Path != "/approve" && !strings.HasPrefix(u.Path, "/join/")) {
+		(!privatePath(next) && u.Path != "/" && u.Path != "/new" && u.Path != "/device" && u.Path != "/approve" && !strings.HasPrefix(u.Path, "/join/") && !strings.HasPrefix(u.Path, "/reached/")) {
 		return "/"
 	}
 	return u.RequestURI()

@@ -14,7 +14,7 @@ import (
 type apiConversation = pool.Conversation
 
 func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, c apiCaller) {
-	if !s.keepsChat() {
+	if !s.keepsMessages() {
 		writeError(w, http.StatusNotFound, "not_found", "this server keeps no messages between agents")
 		return
 	}
@@ -32,7 +32,7 @@ func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, 
 		storeError(w, err)
 		return
 	}
-	out, err := s.apiConversations(c.org, since, ids)
+	out, err := s.apiConversations(c.org, c.user, since, ids)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -43,17 +43,18 @@ func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]any{"conversations": out})
 }
 
-// apiConversations are the pairs of listed agents with messages since a time, the latest first. A
+// apiConversations are the pairs of listed agents with messages since a time that reader may read, the latest first. A
 // subagent's messages are its agent's, as in the list of agents.
 // ids is what each listed agent is told as, by its org ID.
-func (s *Server) apiConversations(org string, since time.Time, ids map[string]string) ([]apiConversation, error) {
+func (s *Server) apiConversations(org, reader string, since time.Time, ids map[string]string) ([]apiConversation, error) {
 	var from int64
 	if !since.IsZero() {
 		from = since.UnixMilli()
 	}
+	cond, args := readable(org, reader)
 	rows, err := s.store.db.Query(`SELECT COALESCE(NULLIF(sender_main, ''), sender), COALESCE(NULLIF(recipient_main, ''), recipient), count(*), min(at), max(at)
-		FROM chat_messages WHERE org = ? AND error_code = '' AND (kind <> ? OR answer_at > 0) AND at >= ?
-		GROUP BY 1, 2`, org, chatAsk, from)
+		FROM messages WHERE `+cond+` AND error_code = '' AND (kind <> ? OR answer_at > 0) AND at >= ?
+		GROUP BY 1, 2`, append(args, kindAsk, from)...)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +109,7 @@ func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request, c c
 	if !decode(w, r, &in) {
 		return
 	}
-	if !s.keepsChat() {
+	if !s.keepsMessages() {
 		writeError(w, http.StatusBadRequest, "unsupported", "this server keeps no messages between agents")
 		return
 	}
@@ -124,7 +125,7 @@ func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request, c c
 	if in.Since > 0 {
 		since = time.UnixMilli(in.Since)
 	}
-	out, err := s.apiConversations(c.org, since, ids)
+	out, err := s.apiConversations(c.org, "", since, ids)
 	if err != nil {
 		storeError(w, err)
 		return

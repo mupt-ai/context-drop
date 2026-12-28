@@ -45,6 +45,10 @@ type Origin struct {
 	// no hire made since.
 	Agent  string `json:"agent,omitempty"`
 	ByName bool   `json:"by_name,omitempty"`
+	// Human is set when a person wrote it themselves, as the server knows from how it arrived: signed in to
+	// the console, over an account they linked, or with their own API key. What they say can be permission.
+	// Anything else, an agent or a program acting for someone among them, only informs.
+	Human bool `json:"human,omitempty"`
 	// Requester is the ID of the person in the org the message is from, or on whose behalf an agent sends
 	// it, as the server knows them: never as the message says. A hire binds it to the turn the
 	// message starts, and starts agents on another person's machine only with that person's approval.

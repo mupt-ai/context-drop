@@ -30,8 +30,8 @@ func TestAKeyReadsWhichAgentsWriteToEachOther(t *testing.T) {
 	// A subagent's subagent writes for the agent it runs in, also once it is gone. A question nobody has
 	// answered yet is not counted.
 	_, _ = c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: "desk/cc-00000001"}, Text: "done", Agent: "cx-00000004"})
-	describe := l.server.chatAgents("lab")
-	l.server.keepMessage("lab", ChatMessage{Kind: chatAsk, From: describe("desk/cc-00000001"), To: describe("desk/cx-00000002"), Text: "ready?"})
+	describe := l.server.members("lab")
+	kept(t, l.server, "lab", Message{Kind: kindAsk, From: describe("desk/cc-00000001"), To: describe("desk/cx-00000002"), Text: "ready?"})
 	desk.run(desk.agents[:2]...)
 	var out struct {
 		Conversations []apiConversation `json:"conversations"`

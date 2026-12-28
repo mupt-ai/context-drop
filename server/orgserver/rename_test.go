@@ -96,7 +96,7 @@ func TestRenamePermissionsAndCollisions(t *testing.T) {
 	if err := finished(t, "rename", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := laptop.Post(ctx, "agents/rename", map[string]string{"name": "bob", "new_name": "mine"}, nil); code(err) != "forbidden" {
+	if err := laptop.Post(ctx, "agents/rename", map[string]string{"name": "robbie", "new_name": "mine"}, nil); code(err) != "forbidden" {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -104,7 +104,7 @@ func TestRenamePermissionsAndCollisions(t *testing.T) {
 		from, to string
 		want     int
 	}{
-		{l.bob, "dispatch", "other", 403}, {l.ada, "bob", "other", 403}, {l.bob, "bob", "ops", 409}, {l.bob, "bob", "dispatch", 409}, {l.bob, "bob", "BAD", 400}, {l.bob, "bob", "helper", 200}, {l.ada, "ops", "stale", 409},
+		{l.bob, "dispatch", "other", 403}, {l.ada, "robbie", "other", 403}, {l.bob, "robbie", "ops", 409}, {l.bob, "robbie", "dispatch", 409}, {l.bob, "robbie", "BAD", 400}, {l.bob, "robbie", "helper", 200}, {l.ada, "ops", "stale", 409},
 	} {
 		if got := tc.b.call("POST", "agents/"+tc.from+"/rename?org=lab", true, map[string]string{"new_name": tc.to}, nil); got != tc.want {
 			t.Fatalf("%s to %s: %d", tc.from, tc.to, got)

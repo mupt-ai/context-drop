@@ -301,18 +301,18 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	l, _, _, laptop, desk := staffedLab(t)
 	ctx := context.Background()
 	// Bob makes his own agent's keys; nobody else does, or sees them.
-	k := makeKey(t, desk.Client, "bob", "bobs-app")
-	if err := laptop.Post(ctx, "agents/keys/create", map[string]any{"name": "bob", "label": "ada-app"}, nil); code(err) != "forbidden" {
+	k := makeKey(t, desk.Client, "robbie", "bobs-app")
+	if err := laptop.Post(ctx, "agents/keys/create", map[string]any{"name": "robbie", "label": "ada-app"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Ada making a key for Bob's agent: %v", err)
 	}
-	if err := laptop.Post(ctx, "agents/keys/revoke", map[string]any{"name": "bob", "id": "no-such-key"}, nil); code(err) != "forbidden" {
+	if err := laptop.Post(ctx, "agents/keys/revoke", map[string]any{"name": "robbie", "id": "no-such-key"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Ada revoking a key Bob's agent has not: %v, want forbidden, which says nothing of its keys", err)
 	}
-	if err := laptop.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, nil); code(err) != "forbidden" {
+	if err := laptop.Post(ctx, "agents/keys/list", map[string]any{"name": "robbie"}, nil); code(err) != "forbidden" {
 		t.Fatalf("Ada listing Bob's agent's keys: %v", err)
 	}
 	var list struct{ Keys []hireapi.KeyInfo }
-	if err := desk.Post(ctx, "agents/keys/list", map[string]any{"name": "bob"}, &list); err != nil || len(list.Keys) != 1 || list.Keys[0].Key != "" || list.Keys[0].ID != k.ID {
+	if err := desk.Post(ctx, "agents/keys/list", map[string]any{"name": "robbie"}, &list); err != nil || len(list.Keys) != 1 || list.Keys[0].Key != "" || list.Keys[0].ID != k.ID {
 		t.Fatalf("Bob's keys: %+v %v", list, err)
 	}
 	// The org's agent's keys wait for an owner.
@@ -327,7 +327,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 		t.Fatalf("an ops key turned down: %v", err)
 	}
 
-	good := l.app(t, "lab", "bob", k.Key)
+	good := l.app(t, "lab", "robbie", k.Key)
 	code1, first := good.send("c", "r1", "hi")
 	if code1 != http.StatusAccepted {
 		t.Fatalf("the key for its own agent: %d", code1)
@@ -338,12 +338,12 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	secret := strings.TrimPrefix(k.Key, "cdak_"+k.ID+"_")
 	for name, a := range map[string]app{
 		"another agent":    l.app(t, "lab", "ops", k.Key),
-		"another org":      l.app(t, "acme", "bob", k.Key),
+		"another org":      l.app(t, "acme", "robbie", k.Key),
 		"no such agent":    l.app(t, "lab", "nobody", k.Key),
-		"a wrong secret":   l.app(t, "lab", "bob", "cdak_"+k.ID+"_"+strings.Repeat("A", len(secret))),
-		"another key's ID": l.app(t, "lab", "bob", "cdak_0123456789abcdef_"+secret),
-		"no key":           l.app(t, "lab", "bob", ""),
-		"a machine's":      l.app(t, "lab", "bob", desk.Credential),
+		"a wrong secret":   l.app(t, "lab", "robbie", "cdak_"+k.ID+"_"+strings.Repeat("A", len(secret))),
+		"another key's ID": l.app(t, "lab", "robbie", "cdak_0123456789abcdef_"+secret),
+		"no key":           l.app(t, "lab", "robbie", ""),
+		"a machine's":      l.app(t, "lab", "robbie", desk.Credential),
 	} {
 		c1, body1 := a.do("POST", "messages", map[string]string{"conversation": "c", "request_id": "r9", "text": "hi"}, nil)
 		c2, body2 := a.do("GET", "conversations/c/events", nil, nil)
@@ -353,7 +353,7 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	}
 
 	// Revoked, it stops at once, and what it was told is gone.
-	if err := desk.Post(ctx, "agents/keys/revoke", map[string]any{"name": "bob", "id": "bobs-app"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/keys/revoke", map[string]any{"name": "robbie", "id": "bobs-app"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := good.send("c", "r2", "still there?"); code != http.StatusUnauthorized {
@@ -364,14 +364,14 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	}
 
 	// Removed, an agent takes its keys with it: one made again under the name has none.
-	k2 := makeKey(t, desk.Client, "bob", "again")
-	if err := desk.Post(ctx, "agents/remove", map[string]string{"name": "bob"}, nil); err != nil {
+	k2 := makeKey(t, desk.Client, "robbie", "again")
+	if err := desk.Post(ctx, "agents/remove", map[string]string{"name": "robbie"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := l.app(t, "lab", "bob", k2.Key).send("c", "r3", "hi"); code != http.StatusUnauthorized {
+	if code, _ := l.app(t, "lab", "robbie", k2.Key).send("c", "r3", "hi"); code != http.StatusUnauthorized {
 		t.Fatalf("a removed agent's key, on the agent made again: %d", code)
 	}
 }
@@ -456,7 +456,7 @@ func TestAnAgentsAPIKeysAreMadeAndRevokedInTheConsole(t *testing.T) {
 	if code := l.bob.call("DELETE", "agents/ops/keys/"+made.ID+"?org=lab", true, nil, nil); code != http.StatusForbidden {
 		t.Fatalf("Bob revoking ops's key: %d", code)
 	}
-	if code := l.ada.call("POST", "agents/bob/keys?org=lab", true, map[string]string{"label": "x"}, nil); code != http.StatusForbidden {
+	if code := l.ada.call("POST", "agents/robbie/keys?org=lab", true, map[string]string{"label": "x"}, nil); code != http.StatusForbidden {
 		t.Fatalf("Ada making a key for Bob's agent: %d", code)
 	}
 	if code := l.ada.call("POST", "agents/ops/keys?org=lab", true, map[string]string{"label": "no/slash"}, nil); code != http.StatusBadRequest {

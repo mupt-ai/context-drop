@@ -136,7 +136,7 @@ function messageBody(m, text, q) {
 // readWhole asks for the rest of a message a page cut short, once.
 async function readWhole(m) {
   if (!m.cut || chat.wholeTexts.has(m.id)) return;
-  const { text, answer = "" } = await readChat("/message", { id: m.id });
+  const { text, answer = "" } = await readChat("messages/" + m.id);
   chat.wholeTexts.set(m.id, { text, answer });
 }
 
@@ -196,7 +196,7 @@ function messageInfo(m) {
 async function batchInfo(m) {
   let sent;
   try {
-    sent = (await readChat("/batch", { id: m.batch })).messages;
+    sent = (await readChat("messages/batches/" + m.batch)).messages;
   } catch (e) {
     return chatFail("Couldn't load who it went to: " + e.message);
   }

@@ -31,7 +31,6 @@ CREATE TABLE IF NOT EXISTS org_members (
 	role TEXT NOT NULL,
 	added_at TEXT NOT NULL,
 	source TEXT NOT NULL DEFAULT '',
-	prefer TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (org, user_id)
 );
 CREATE INDEX IF NOT EXISTS org_members_user ON org_members(user_id);
@@ -275,8 +274,8 @@ func addPerson(tx *db.Tx, org, userID string) error {
 
 // RemovePerson takes a member out of an org. An owner is made a member first. The machines they
 // added stay, but are no longer theirs: they vouch for nothing in the org now, so those machines stop
-// counting as one owner's (see pool.AcceptMine), and the invites they made that nobody used, and their API
-// keys, stop working.
+// counting as one owner's (see pool.AcceptMine). The invites they made that nobody used and their API keys stop
+// working, they are notified nowhere, and their handle is free.
 func (s *Store) RemovePerson(org, userID string) error {
 	return s.inOrg(org, func(tx *db.Tx) error {
 		if role, _, err := roleIn(tx, org, userID); err != nil {
@@ -296,8 +295,11 @@ func disown(tx *db.Tx, org, userID string) error {
 	if _, err := tx.Exec(`DELETE FROM machine_owners WHERE org = ? AND user_id = ?`, org, userID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM api_keys WHERE org = ? AND user_id = ?`, org, userID); err != nil {
-		return err
+	for _, q := range []string{`DELETE FROM keys WHERE org = ? AND user_id = ?`, `DELETE FROM links WHERE org = ? AND user_id = ?`,
+		`DELETE FROM names WHERE org = ? AND member = ?`, `DELETE FROM group_members WHERE org = ? AND member = ?`} {
+		if _, err := tx.Exec(q, org, userID); err != nil {
+			return err
+		}
 	}
 	if err := forgetPhotoOf(tx, org, userID); err != nil {
 		return err
@@ -368,36 +370,6 @@ func (s *Store) SetRole(org, userID, role string) (changed bool, err error) {
 	return changed && err == nil, err
 }
 
-// Preferences maps each person in an org who chose an extension to be reached through first to its name.
-func (s *Store) Preferences(org string) (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT user_id, prefer FROM org_members WHERE org = ? AND prefer <> ''`, org)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var user, via string
-		if err := rows.Scan(&user, &via); err != nil {
-			return nil, err
-		}
-		out[user] = via
-	}
-	return out, rows.Err()
-}
-
-// SetPreference records the extension a person in an org is reached through first; empty forgets it.
-func (s *Store) SetPreference(org, userID, via string) error {
-	res, err := s.db.Exec(`UPDATE org_members SET prefer = ? WHERE org = ? AND user_id = ?`, via, org, userID)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		return fmt.Errorf("person %w in org %s", ErrNotFound, org)
-	}
-	return nil
-}
-
 // LeaveOrg takes a person out of an org on their own say, as RemovePerson does on an owner's. The
 // only owner cannot leave other people behind with nobody to run the org; alone, they can, and the org
 // goes back to having machines only.
@@ -452,8 +424,8 @@ func (s *Store) Owners(org string) ([]string, error) {
 
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
-	"presence", "relay", "extension_state", "org_mcp_servers", "extension_keys", "extension_log", "audit", "chat_messages", "machine_photos", "org_photos", "agent_photos", "org_names", "org_styles", "drop_policies",
-	"trends", "agent_starters", "pending_starts", "api_keys", "api_agents", "api_sends"}
+	"presence", "relay", "extension_state", "org_mcp_servers", "extension_keys", "extension_log", "audit", "messages", "message_receipts", "names", "group_members", "links", "machine_photos", "org_photos", "agent_photos", "org_names", "org_styles", "drop_policies",
+	"trends", "agent_starters", "pending_starts", "keys", "api_agents", "api_sends"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what

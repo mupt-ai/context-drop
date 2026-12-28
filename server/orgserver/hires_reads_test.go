@@ -15,7 +15,7 @@ import (
 func TestAPersonalHireIsReadOnlyByItsPerson(t *testing.T) {
 	l, _, _, laptop, desk := staffedLab(t)
 	ctx := context.Background()
-	bob, ops := hireapi.Machine("bob"), hireapi.Machine("ops")
+	bob, ops := hireapi.Machine("robbie"), hireapi.Machine("ops")
 	if _, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: bob}, Text: "placeholder note"}); err != nil {
 		t.Fatal(err)
 	}

@@ -98,7 +98,7 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 		bad(w, "choose a different name")
 		return
 	}
-	if !allowed(next) {
+	if !succeeded(w, e.nameFree(org, next)) || !allowed(next) {
 		return
 	}
 	err := e.change(org, func(st *orgState) error {

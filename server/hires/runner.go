@@ -618,10 +618,12 @@ func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
 func heading(in pool.LocalSend, now time.Time) string {
 	at := now.UTC().Format("2006-01-02 15:04 MST")
 	switch from := strings.TrimSpace(in.From); {
+	case in.Origin != nil && in.Origin.Human:
+		return fmt.Sprintf("[%s] From a person in the org: %s.", at, from)
 	case strings.TrimSpace(in.ReplyTo) != "":
 		return fmt.Sprintf("[%s] From agent %s. message_agent with id %s reaches it, if this calls for an answer.", at, in.ReplyTo, in.ReplyTo)
 	case from != "":
-		return fmt.Sprintf("[%s] From %s.", at, from)
+		return fmt.Sprintf("[%s] Not from a person in the org: %s.", at, from)
 	}
 	return fmt.Sprintf("[%s] From someone in the org.", at)
 }

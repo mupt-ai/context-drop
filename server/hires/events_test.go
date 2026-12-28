@@ -13,7 +13,7 @@ func TestAHiresEventsOnlyGrowAtTheEnd(t *testing.T) {
 	tool := func(s int, result string) transcriptEntry {
 		return transcriptEntry{Role: "tool", Time: at(s), Name: "bash", Input: "ls", Result: result}
 	}
-	asked := transcriptEntry{Role: "user", Time: at(1), Text: "[2026-01-01 00:00 UTC] From Ada Lovelace.\n\nlist it"}
+	asked := transcriptEntry{Role: "user", Time: at(1), Text: "[2026-01-01 00:00 UTC] From a person in the org: Ada Lovelace.\n\nlist it"}
 	log := []transcriptEntry{asked, tool(2, ""), {Role: "assistant", Time: at(3), Text: "Loo"}}
 
 	running := eventsOf(log[:2], true)

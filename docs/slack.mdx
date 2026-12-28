@@ -103,9 +103,6 @@ There is no content filter on what agents post. `send --file` is not supported f
 ```sh
 cdrop slack status             # the workspace, its app, and who reaches agents
 cdrop slack access             # show; or: restricted | open
-cdrop slack access allow @alex @sam   # link people
-cdrop slack access remove @sam
-cdrop slack connect            # link your own account
 cdrop slack mode auto          # send | auto
 cdrop slack read '#deploys' -n 50
 cdrop slack read slack:C0123ABCD/1700000000.000100
@@ -113,7 +110,7 @@ cdrop slack disconnect         # keeps the app; `slack setup` puts it back
 ```
 
 - A hire's bot is `cdrop hire app NAME` (see [hires](/hires)).
-- Once the org has an owner, `setup` and `disconnect` need [an owner's approval](/cli#changes-an-owner-approves). Only machines, not mods, can change who reaches agents.
+- Once the org has an owner, `setup`, `disconnect`, `access open`, `access restricted` and `mode` need [an owner's approval](/cli#changes-an-owner-approves). Only machines, not mods, can change who reaches agents.
 
 ## Mods
 
@@ -161,7 +158,7 @@ Owners use **Change Icon**: on the console's Slack page for the org's app, or th
 
 ## Linking Yourself
 
-`slack connect` opens a Sign in with Slack link (scopes `openid profile`) and waits. The page shows which org and machine started it. The server checks you're in the org's workspace and keeps no token. The link expires after 10 minutes; `--no-open` prints it instead.
+You link your own account in the console: sign in with Slack, then open the message the app sends you. The server checks you're in the org's workspace and keeps no token.
 
 ## On the Server
 

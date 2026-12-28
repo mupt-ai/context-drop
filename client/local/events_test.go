@@ -128,7 +128,9 @@ func TestAMessageSaysWhoItIsFromAndOnlyWhatTheySaid(t *testing.T) {
 		{"agent", "other", peer("hi"), "agent", "other", "hi"},
 		// Typed into a terminal, which joins the lines.
 		{"user", "", strings.ReplaceAll(line, "\n", " ") + "done", "agent", "desk/cx-00000001", "done"},
-		{"user", "", "[context-drop] From sam@example.com.  done", "user", "", "done"},
+		{"agent", "ada", peer(agents.SenderLine(agents.SendOptions{From: "Ada", ReplyTo: "ada", Human: true}) + "\n\nship it"), "user", "", "ship it"},
+		{"agent", "laptop", peer(agents.SenderLine(agents.SendOptions{From: "laptop"}) + "\n\nship it"), "agent", "laptop", "ship it"},
+		{"user", "", "[context-drop] From a person in your org: sam@example.com.  done", "user", "", "done"},
 	} {
 		e := pool.Event{From: c.from, Agent: c.agent, Text: c.text}
 		unwrap(&e)

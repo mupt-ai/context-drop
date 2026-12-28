@@ -108,7 +108,7 @@ func TestWhatAgentsOverhearThroughTheOrgsAppIsMarkedAndNothingMoreIsSaid(t *test
 		t.Fatalf("told the channel %q about an agent slow on what it overheard, want nothing", got)
 	}
 	var slow int
-	if err := o.Server.Store().DB().QueryRow(`SELECT count(*) FROM receipts WHERE message = ? AND slow = 1`, "C0000DEP/"+ts).Scan(&slow); err != nil || slow != 0 {
+	if err := o.Server.Store().DB().QueryRow(`SELECT count(*) FROM message_receipts WHERE message = ? AND slow = 1`, "C0000DEP/"+ts).Scan(&slow); err != nil || slow != 0 {
 		t.Fatalf("%d receipts marked slow (%v), want none: the server has no one to tell", slow, err)
 	}
 	for _, s := range skipped {

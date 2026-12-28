@@ -12,7 +12,7 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-// state seals what an OAuth round trip is for ("install" a workspace, "connect" a person, or "bot"),
+// state seals what an OAuth round trip is for ("install" a workspace, or "bot"),
 // the org and machine (or appID) that asked, and when the request expires, so Slack hands it back
 // unchanged and unread.
 func (e *Ext) state(kind, org, machine string, exp time.Time) (string, error) {
@@ -59,53 +59,39 @@ func (e *Ext) handleOAuth(w http.ResponseWriter, r *http.Request) {
 		page(http.StatusBadRequest, "Link expired", "Run the command again for a fresh link.")
 		return
 	}
-	if kind == "connect" {
-		e.finishConnect(w, r, org, machine)
-		return
-	}
 	if kind == "bot" {
 		e.finishBotInstall(w, r, org, machine) // a bot's state carries its app ID where the machine goes
 		return
 	}
-	team, linked, err := e.installFrom(r, org, machine, r.URL.Query().Get("code"))
+	team, err := e.installFrom(r, org, machine, r.URL.Query().Get("code"))
 	if err != nil {
 		page(http.StatusConflict, "Not connected", err.Error())
 		return
 	}
-	if linked != "" {
-		linked = " You (" + linked + ") are linked, so agents can reach you."
-	}
-	page(http.StatusOK, "Slack connected", fmt.Sprintf("Workspace %s is connected to org %s.%s Anyone in the workspace can now answer agents. You can close this tab.", team, org, linked))
+	page(http.StatusOK, "Slack connected", fmt.Sprintf("Workspace %s is connected to org %s. Anyone in the workspace can now answer agents. You can close this tab.", team, org))
 }
 
 // installFrom trades an install's code for the bot token in the workspace it was approved in, and
-// connects the org to it, as by: a machine, or a person in the dashboard. Whoever approved it in Slack
-// is linked too, so they can answer agents right away; it returns their name, and the workspace's.
-func (e *Ext) installFrom(r *http.Request, org, by, code string) (team, linked string, err error) {
+// connects the org to it, as by: a machine, or a person in the dashboard. It returns the workspace's name.
+func (e *Ext) installFrom(r *http.Request, org, by, code string) (team string, err error) {
 	app, err := e.appFor(org)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	got, err := Exchange(r.Context(), e.API, app.ClientID, app.ClientSecret, code, e.redirect())
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	in := Workspace{Org: org, TeamID: got.TeamID, TeamName: got.TeamName, BotUserID: got.BotUserID, InstalledBy: by, AppID: app.ID}
 	if in.SigningSealed, err = e.host.Seal(app.SigningSecret); err != nil {
-		return "", "", err
+		return "", err
 	}
 	if err := e.install(r.Context(), in, got.Token); err != nil {
-		return "", "", err
+		return "", err
 	}
 	e.host.Log().Info("slack connected", "org", org, "team", got.TeamID, "by", by)
 	e.host.Connection(r, org, by, "Slack", got.TeamName, true)
-	if got.InstallerID != "" {
-		name := e.userName(r.Context(), Client{Token: got.Token, Base: e.API}, org, got.InstallerID)
-		if err := e.addMember(Member{Org: org, UserID: got.InstallerID, Name: name, AddedBy: by}); err == nil {
-			linked = name
-		}
-	}
-	return got.TeamName, linked, nil
+	return got.TeamName, nil
 }
 
 // ConnectURL implements sdk.Connecter. An owner installs the org's own app from the dashboard
@@ -123,7 +109,7 @@ func (e *Ext) ConnectURL(org, state string) (string, bool) {
 
 // FinishConnect implements sdk.Connecter.
 func (e *Ext) FinishConnect(r *http.Request, org, by, code string) error {
-	_, _, err := e.installFrom(r, org, by, code)
+	_, err := e.installFrom(r, org, by, code)
 	return err
 }
 
@@ -163,8 +149,7 @@ type Status struct {
 	// Classifier says whether the server can tell questions from tasks, which auto mode needs.
 	Classifier bool `json:"classifier"`
 	// BotsReady says the server has the org's configuration token, so it can make agents' bots.
-	BotsReady bool     `json:"bots_ready"`
-	Members   []Member `json:"members"`
+	BotsReady bool `json:"bots_ready"`
 }
 
 func (e *Ext) handleStatus(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
@@ -187,7 +172,7 @@ func (e *Ext) statusFor(ctx context.Context, org string, fresh bool) (Status, er
 	if err != nil {
 		return Status{}, err
 	}
-	out := Status{Configured: st.App != nil, BotsReady: st.BotConfig != nil, Classifier: e.Classify != nil, Members: e.members(org)}
+	out := Status{Configured: st.App != nil, BotsReady: st.BotConfig != nil, Classifier: e.Classify != nil}
 	if st.App != nil {
 		out.AppID, out.AppName = st.App.AppID, st.App.Name
 	}

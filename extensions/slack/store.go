@@ -23,19 +23,11 @@ type Workspace struct {
 	// its events still check out while a newer app waits to be installed.
 	AppID         string `json:"app_id,omitempty"`
 	SigningSealed string `json:"signing_secret_sealed,omitempty"`
-	// Restricted limits agents to linked members. Off by default: anyone in the workspace can reach agents.
+	// Restricted limits agents to people who linked their account. Off by default: anyone in the workspace can
+	// reach agents.
 	Restricted bool `json:"restricted,omitempty"`
 	// Mode says what a person's message to an agent becomes: ModeSend (empty) or ModeAuto.
 	Mode string `json:"mode,omitempty"`
-}
-
-// Member is a Slack user linked to an org. Only members' DMs and thread replies reach agents.
-type Member struct {
-	Org     string    `json:"org"`
-	UserID  string    `json:"user_id"`
-	Name    string    `json:"name"`
-	AddedBy string    `json:"added_by"`
-	AddedAt time.Time `json:"added_at"`
 }
 
 // Route sends a Slack conversation's replies to agents: a thread (Channel, TS) to every agent that
@@ -66,11 +58,10 @@ type OrgApp struct {
 	CreatedAt           time.Time `json:"created_at"`
 }
 
-// state is what the extension saves, under the keys app, installs, members, and routes.
+// state is what the extension saves for an org.
 type state struct {
 	App      *OrgApp     `json:"app,omitempty"`
 	Installs []Workspace `json:"installs,omitempty"`
-	Members  []Member    `json:"members,omitempty"`
 	Routes   []Route     `json:"routes,omitempty"`
 	// Relays count agents' messages in a row in a thread, since a person last spoke there (see hear.go).
 	Relays []Relay `json:"relays,omitempty"`
@@ -212,7 +203,7 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 	return nil
 }
 
-// uninstall forgets an org's workspace, its members, and its routes. It keeps the org's own app, so
+// uninstall forgets an org's workspace and its routes. It keeps the org's own app, so
 // `slack setup` can put it back, unless dropApp is set.
 func (e *Ext) uninstall(org string, dropApp bool) error {
 	var teams []string
@@ -266,65 +257,8 @@ func (e *Ext) workspaceIn(st state) (Workspace, string, error) {
 	return w, tok, err
 }
 
-// addMember links a Slack user to an org.
-func (e *Ext) addMember(m Member) error {
-	m.AddedAt = time.Now().UTC()
-	return e.update(m.Org, func(st *state) error {
-		st.Members = append(slices.DeleteFunc(st.Members, func(x Member) bool { return x.UserID == m.UserID }), m)
-		return nil
-	})
-}
-
 // errNoChange makes update write nothing.
 var errNoChange = errors.New("no change")
-
-// removeMember unlinks a Slack user; it reports whether one was linked.
-func (e *Ext) removeMember(org, user string) (bool, error) {
-	err := e.update(org, func(st *state) error {
-		n := len(st.Members)
-		st.Members = slices.DeleteFunc(st.Members, func(x Member) bool { return x.UserID == user })
-		if len(st.Members) == n {
-			return errNoChange
-		}
-		return nil
-	})
-	if errors.Is(err, errNoChange) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// members lists an org's linked Slack users.
-func (e *Ext) members(org string) []Member {
-	st, _ := e.get(org)
-	if st.Members == nil {
-		return []Member{}
-	}
-	return st.Members
-}
-
-// asPerson says in ctx who sent a Slack message, for what is delivered for them: the person who owns the
-// machine their Slack account was linked from. Someone nobody linked is nobody the org knows. It also says
-// which message it is, so one message handed to several agents, or heard by several apps, is one message.
-func (e *Ext) asPerson(ctx context.Context, org string, ev event) context.Context {
-	ctx = sdk.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
-	m, ok := e.Member(org, ev.User)
-	if !ok || m.AddedBy == "" {
-		return ctx
-	}
-	id, _ := e.host.Person(org, m.AddedBy)
-	return sdk.WithRequester(ctx, id)
-}
-
-// Member returns the linked member with this Slack user ID.
-func (e *Ext) Member(org, user string) (Member, bool) {
-	for _, m := range e.members(org) {
-		if m.UserID == user {
-			return m, true
-		}
-	}
-	return Member{}, false
-}
 
 // route sends replies in a conversation to an agent. For a thread (ts set), the agent joins everyone
 // already in it; for a DM (ts empty), it replaces the agent that opened the DM before.
@@ -393,7 +327,7 @@ func (e *Ext) Connect(w Workspace, token string) error {
 	return e.install(context.Background(), w, token)
 }
 
-// setRestricted turns the linked-members-only rule on or off for an org's workspace.
+// setRestricted turns the linked-people-only rule on or off for an org's workspace.
 func (e *Ext) setRestricted(org string, on bool) error {
 	return e.update(org, func(st *state) error {
 		if len(st.Installs) == 0 {

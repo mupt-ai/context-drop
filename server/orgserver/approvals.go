@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS approvals (
 	denied_by TEXT NOT NULL DEFAULT ''
 )`
 
-// The changes an owner approves. Extensions also ask approval with "<ext>.connect" and "<ext>.disconnect".
+// The changes an owner approves. Extensions also ask approval with "<ext>.connect" and "<ext>.disconnect", and
+// with "<ext>.access" for who reaches agents there and how, whose subject says what would be so.
 const (
 	actModDeploy     = "mod.deploy"     // subject is the mod's name, binding a hash of its source
 	actMachineRemove = "machine.remove" // subject is the machine
@@ -97,6 +98,9 @@ func (c change) phrase() string {
 	}
 	if ext, ok := strings.CutSuffix(c.action, ".disconnect"); ok && ext != "" {
 		return "disconnecting " + ext
+	}
+	if ext, ok := strings.CutSuffix(c.action, ".access"); ok && ext != "" {
+		return "changing " + ext + " so that " + c.subject
 	}
 	return "this change"
 }

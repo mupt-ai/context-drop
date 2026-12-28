@@ -212,7 +212,7 @@ func (e *Ext) attachmentToken(ctx context.Context, org, agent string, ref fileRe
 	if !e.host.AsApp(org, agent) {
 		return "", errNotAllowed
 	}
-	_, linked := e.Member(org, ref.User)
+	linked := e.host.LinkedPerson(org, "@"+ref.User) != ""
 	if ref.App != "" {
 		b, err := e.botNamed(org, ref.App)
 		switch {

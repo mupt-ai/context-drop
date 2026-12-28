@@ -142,19 +142,13 @@ type SendRequest struct {
 	From   string   `json:"from,omitempty"`
 	// Agent is the sending agent's session on the calling machine, if an agent sends.
 	Agent string `json:"agent,omitempty"`
-	// To sends to people through one of the org's extensions instead of to agents: a person by their ID (u_…),
-	// which the server routes over the first way an extension reaches them, or a place an extension knows, such
-	// as "#channel", "@person", or "scheme:target". Replies to the sending agent's message come back
-	// to it as prompts.
+	// To names who it is for in one word, instead of Target: a person's name or ID, a group, a hire's name, an
+	// agent's ID, or a place one of the org's extensions knows, such as "#channel", "@person", or
+	// "scheme:target". Replies to the sending agent's message come back to it as prompts.
 	To string `json:"to,omitempty"`
 	// IdempotencyKey makes a send to one agent safe to try again: with the same key it is delivered once
 	// within a day.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
-}
-
-// PeopleTarget returns where the request sends to people, or "" when it sends to agents.
-func (r SendRequest) PeopleTarget() string {
-	return r.To
 }
 
 var scheme = regexp.MustCompile(`^[a-z][a-z0-9-]*:`)
@@ -246,7 +240,7 @@ type LocalSend struct {
 	ID      string `json:"id"`
 	Text    string `json:"text"`
 	From    string `json:"from,omitempty"`
-	ReplyTo string `json:"reply_to,omitempty"` // the sending agent's org ID
+	ReplyTo string `json:"reply_to,omitempty"` // what `cdrop send` takes to answer: an agent's org ID, or a person's name
 	// Origin is who sent it, which the daemon accepts or refuses.
 	Origin *Origin `json:"origin,omitempty"`
 	// AsPerson is set when the text is a person's own words for their own machine's agent.

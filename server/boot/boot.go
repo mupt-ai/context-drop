@@ -27,7 +27,6 @@ import (
 	"contextdrop.dev/context-drop/server/db"
 	api "contextdrop.dev/context-drop/server/drops"
 	"contextdrop.dev/context-drop/server/hires"
-	"contextdrop.dev/context-drop/server/inbox"
 	"contextdrop.dev/context-drop/server/llm"
 	"contextdrop.dev/context-drop/server/mcpremote"
 	"contextdrop.dev/context-drop/server/orgserver"
@@ -314,7 +313,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
 	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, cfg.ProxyHops) }
 	s.PublicURL, s.ConsoleURL, s.CallbackURL = cfg.BaseURL, cfg.ConsoleURL, cfg.CallbackURL
-	s.ChatKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
+	s.MessagesKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	s.ExtSecret = cfg.HostSecret
 	s.MCP = mcpremote.NewClient(cfg.MCPPrivate)
 	if s.Logins, err = logins(cfg); err != nil {
@@ -342,7 +341,6 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if key == "" {
 		slog.Info("extensions that seal tokens are off (set CONTEXT_DROP_TOKEN_KEY to turn them on)")
 		s.ExtensionsOff = len(sdk.Registered()) > 0
-		s.Extensions = []sdk.Extension{&inbox.Ext{}}
 		return s, stopMods, nil
 	}
 	s.Loopback = loopback(cfg.Addr)
@@ -350,8 +348,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if err := bill(cfg, st, s, agents); err != nil {
 		return nil, stopMods, err
 	}
-	// People are reached over the API too, after the ways the org connected.
-	s.Extensions = append(built, &inbox.Ext{}, agents)
+	s.Extensions = append(built, agents)
 	return s, stopMods, nil
 }
 

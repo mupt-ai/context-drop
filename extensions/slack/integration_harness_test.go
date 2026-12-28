@@ -62,6 +62,20 @@ func connect(t *testing.T, o *orgtest.Org, ext *slack.Ext, org string) {
 	}
 }
 
+// link has a Slack user be the account a person of the org acme has linked, as they do from the console.
+func link(t *testing.T, o *org, user, id, name string) {
+	t.Helper()
+	for _, q := range []string{
+		`INSERT INTO users (id, email, name, created_at) VALUES ('` + id + `', '` + id + `@example.com', '` + name + `', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO org_members (org, user_id, role, added_at) VALUES ('acme', '` + id + `', 'member', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO links (id, org, user_id, channel, address, label, verified, created) VALUES ('link_` + id + `', 'acme', '` + id + `', 'slack', '@` + user + `', '', 1, 1)`,
+	} {
+		if _, err := o.Server.Store().DB().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // slackCommand is `cdrop slack args...`, which must succeed; it returns the command's steps.
 func slackCommand(t *testing.T, c pool.Client, args []string, on ...string) []sdk.CommandStep {
 	t.Helper()
@@ -213,7 +227,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	if err := finished(t, "making ops", done); err != nil {
 		t.Fatal(err)
 	}
-	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "bob", Key: "sk-ant-right"}, nil); err != nil {
+	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return l, ext, fs, laptop, desk

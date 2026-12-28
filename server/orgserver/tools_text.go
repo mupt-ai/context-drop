@@ -217,28 +217,28 @@ func transcript(res pool.ReadResult) string {
 // agentMessages says what the org's agents told each other: the latest, or the ones matching query.
 // Only messages to or from an agent on a machine reads admits are told.
 func (s *Server) agentMessages(org, query string, limit int, reads func(machine string) bool) (string, error) {
-	if !s.keepsChat() {
+	if !s.keepsMessages() {
 		return "", fmt.Errorf("this server keeps no messages between agents")
 	}
 	if limit <= 0 {
 		limit = 20
 	}
-	limit = min(limit, chatFound)
-	var msgs []ChatMessage
+	limit = min(limit, maxFound)
+	var msgs []Message
 	var err error
 	query = strings.TrimSpace(query)
 	if query != "" {
-		if msgs, err = s.store.SearchChat(org, query); err == nil {
+		if msgs, err = s.store.Search(org, "", query, ""); err == nil {
 			// A search comes back newest first, and as the part of each message around the match.
 			slices.Reverse(msgs)
 		}
 	} else {
-		msgs, _, _, err = s.store.ChatMessages(org, "", chatWindow{})
+		msgs, _, _, err = s.store.Messages(org, "", "", messageWindow{})
 	}
 	if err != nil {
 		return "", fmt.Errorf("could not read the messages")
 	}
-	on := func(a ChatAgent) bool {
+	on := func(a Member) bool {
 		machine, _, _ := strings.Cut(a.ID, "/")
 		return reads(machine)
 	}
@@ -258,7 +258,7 @@ func (s *Server) agentMessages(org, query string, limit int, reads func(machine 
 		}
 		return "The agents in " + org + " have not messaged each other lately.", nil
 	}
-	name := func(a ChatAgent) string {
+	name := func(a Member) string {
 		if a.Name != "" {
 			return a.Name + " (" + a.ID + ")"
 		}
@@ -270,7 +270,7 @@ func (s *Server) agentMessages(org, query string, limit int, reads func(machine 
 			b.WriteString("\n")
 		}
 		what := "message"
-		if m.Kind == chatAsk {
+		if m.Kind == kindAsk {
 			what = "question"
 		}
 		fmt.Fprintf(&b, "── %s · %s → %s · %s\n%s\n", time.UnixMilli(m.At).UTC().Format("Jan 2 15:04"), name(m.From), name(m.To), what, clip(m.Text, 2000))

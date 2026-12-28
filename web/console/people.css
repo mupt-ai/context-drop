@@ -12,11 +12,8 @@
 .person-line { display: flex; align-items: center; gap: 8px; font-weight: 550; }
 .person-line .chip { margin: 0; font-weight: 450; }
 .person-email { margin-top: 2px; font-size: 12px; color: hsl(var(--faint)); }
-.person-provider { display: none; }
 .people td.acts { text-align: left; }
-.person-reach { color: hsl(var(--muted-foreground)); }
-.person-reach .select.sm.person-way { width: 100%; }
-.person-way.select.sm :is(select, .select-button) { width: 100%; }
+.person-handle { color: hsl(var(--muted-foreground)); }
 
 @container (max-width: 760px) {
   .people, .people tbody { display: block; }
@@ -24,10 +21,8 @@
   .people tr { display: grid; grid-template-columns: 1fr auto 64px; align-items: center; gap: 10px 6px; padding: 14px 12px; }
   .people tr + tr { border-top: 1px solid hsl(var(--border)); }
   .people td { min-width: 0; height: auto; padding: 0; border: 0; }
-  .people td:first-child, .person-reach { grid-column: 1 / -1; }
-  .person-provider { display: inline; }
-  .person-reach { font-size: 12px; }
-  .person-reach:has(> .faint) { display: none; }
+  .people td:first-child, .person-handle { grid-column: 1 / -1; }
+  .person-handle { font-size: 12px; }
   .people td .select.sm { margin: 0; }
   .people td.acts { padding: 0; }
   .person-agents { font-size: 13px; }

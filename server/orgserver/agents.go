@@ -176,20 +176,15 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.mod != nil {
 		in.Agent = ""
 	}
-	from, replyTo := c.sender(in.From), c.session(in.Agent)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
-	origin := &pool.Origin{}
-	if c.mod == nil {
-		origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
-	}
+	a := s.author(r, c, in.From, in.Agent)
 	// An agent's question shows in the console while it is being answered, then with its answer.
-	kept := ""
-	if replyTo != "" && s.keepsChat() {
-		describe := s.chatAgents(c.org)
-		kept = s.keepMessage(c.org, ChatMessage{Kind: chatAsk, From: describe(replyTo), To: describe(in.ID), Text: in.Question})
+	kept, err := s.keepMessage(c.org, Message{Kind: kindAsk, From: a.Member, To: s.members(c.org)(in.ID), Text: in.Question})
+	if err != nil {
+		s.log.Warn("keeping a question", "org", c.org, "err", err)
 	}
-	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: from, ReplyTo: replyTo, Origin: origin})
-	s.recordMessage(r, c.org, c.actor(replyTo), in.ID, "ask", perr)
+	out, perr := s.callFor(r.Context(), pool.AskWait, c.org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: a.from, ReplyTo: a.replyTo, Origin: a.origin(machine)})
+	s.recordMessage(r, c.org, a.logged(), in.ID, "ask", perr)
 	if perr != nil {
 		s.answerMessage(c.org, kept, "", perr)
 		fail(w, perr)
@@ -402,187 +397,48 @@ func sender(label, machine string) string {
 	return label + "@" + machine
 }
 
+// handleSend sends a machine's or a mod's message: to whoever one word names, or to every connected main agent a
+// filter matches.
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 	var in pool.SendRequest
 	if !decode(w, r, &in) {
 		return
 	}
-	if c.mod != nil { // a mod speaks as itself, and no agent replies to it
-		in.Agent = ""
-	}
-	if to := in.PeopleTarget(); to != "" {
-		s.sendToPeople(w, r, c, in, to)
-	} else {
-		s.sendToAgents(w, r, c, in)
-	}
-}
-
-// sendToPeople sends a message to a person, by their ID, or to a place an extension knows, such as a
-// channel. It needs only the extension's capability, where messaging agents needs send.
-func (s *Server) sendToPeople(w http.ResponseWriter, r *http.Request, c caller, in pool.SendRequest, addressed string) {
-	if in.IdempotencyKey != "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "an idempotency key is for a message to one agent")
+	a, to := s.author(r, c, in.From, in.Agent), cmp.Or(in.To, in.Target.ID)
+	switch {
+	case in.To != "" && !in.Target.IsZero():
+		writeError(w, http.StatusBadRequest, "bad_request", "name who it is for one way: to, or a target")
+		return
+	case to == "" && in.Target.IsZero():
+		writeError(w, http.StatusBadRequest, "bad_request", "name a target: a person, a group, an agent ID, or all, machine, cwd, or kind")
+		return
+	case in.IdempotencyKey != "" && (c.mod != nil || to == ""):
+		writeError(w, http.StatusBadRequest, "bad_request", "an idempotency key is for a message from a machine to whoever one name stands for")
 		return
 	}
-	to := addressed
-	if !pool.IsPeopleTarget(addressed) {
-		// Anything but an extension's own target names a person by their ID, who is reached over the first
-		// of the ways the org's extensions reach them. Looking an ID up says who is in the org, so a mod
-		// needs list for it, as it does to list people.
-		if !allowed(w, c, "list") {
-			return
+	if to != "" {
+		once := ""
+		if in.IdempotencyKey != "" {
+			once = "machine\x00" + c.machine + "\x00" + in.IdempotencyKey
 		}
-		target, perr := s.personTarget(r.Context(), c.org, c.machine, addressed)
+		sent, perr := s.sendTo(r.Context(), a, to, Message{Text: in.Text}, once)
 		if perr != nil {
 			fail(w, perr)
 			return
 		}
-		to = target
-	}
-	s.syncOrgExtensions(c.org)
-	ext, ok := s.registry().Owns(c.org, to)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "unsupported", fmt.Sprintf("no extension on this server sends to %q", to))
+		writeJSON(w, http.StatusOK, sent)
 		return
 	}
-	name := ext.Manifest().Name
-	if !allowed(w, c, name) {
-		return
-	}
-	switch {
-	case strings.TrimSpace(in.Text) == "":
-		writeError(w, http.StatusBadRequest, "bad_request", "message is empty")
-		return
-	case !in.Target.IsZero():
-		writeError(w, http.StatusBadRequest, "bad_request", "send to agents or to people, not both at once")
-		return
-	}
-	from, replyTo := c.sender(in.From), c.session(in.Agent)
-	if replyTo != "" {
-		from = s.agentName(c.org, replyTo)
-	}
-	res, perr := ext.Send(r.Context(), c.ext(), to, in.Text, from, replyTo)
-	s.recordMessage(r, c.org, c.actor(replyTo), addressed, "send", perr)
-	if perr != nil {
-		fail(w, perr)
-		return
-	}
-	s.trackSent(r.Context(), sentMessage{org: c.org, from: c.sentBy(replyTo), to: partyHuman, via: s.via(name), reached: 1})
-	if addressed != to {
-		res.ID, res.Via = addressed, cmp.Or(res.Via, name)
-	}
-	writeJSON(w, http.StatusOK, pool.SendResponse{Results: []pool.SendResult{res}})
-}
-
-// sendToAgents sends a message to one agent, or to every connected main agent the target matches.
-func (s *Server) sendToAgents(w http.ResponseWriter, r *http.Request, c caller, in pool.SendRequest) {
 	if !allowed(w, c, "send") {
 		return
 	}
-	switch {
-	case strings.TrimSpace(in.Text) == "":
-		writeError(w, http.StatusBadRequest, "bad_request", "message is empty")
-		return
-	case in.Target.IsZero():
-		writeError(w, http.StatusBadRequest, "bad_request", "name a target: an agent ID, or all, machine, cwd, or kind")
-		return
-	case in.IdempotencyKey != "" && (c.mod != nil || in.Target.ID == ""):
-		writeError(w, http.StatusBadRequest, "bad_request", "an idempotency key is for a message to one agent")
+	if perr := checkText(in.Text); perr != nil {
+		fail(w, perr)
 		return
 	}
-	once := ""
-	if in.IdempotencyKey != "" {
-		// The key is of the agent, however it was named.
-		full, _, _, err := s.resolveAgent(c.org, in.Target.ID)
-		if err != nil {
-			writeAgentError(w, err)
-			return
-		}
-		once = hash("machine\x00" + c.org + "\x00" + c.machine + "\x00" + full + "\x00" + in.IdempotencyKey)
-		switch send, status, code, message := s.claimOnce(once, c.org, in.Text); {
-		case send:
-		case status == 0:
-			writeJSON(w, http.StatusOK, pool.SendResponse{Results: []pool.SendResult{{ID: full, Delivered: true}}, Duplicate: true})
-			return
-		default:
-			writeError(w, status, code, message)
-			return
-		}
+	if ids, ok := s.targets(w, c.org, in.Target, a.replyTo); ok {
+		writeJSON(w, http.StatusOK, pool.SendResponse{Results: s.sendEach(r.Context(), a, ids, Message{Text: in.Text})})
 	}
-	replyTo := c.session(in.Agent)
-	targets, ok := s.targets(w, c.org, in.Target, replyTo)
-	if !ok {
-		return
-	}
-	keeps := replyTo != "" && s.keepsChat()
-	var before func(id string) ChatAgent
-	if keeps {
-		before = s.chatAgents(c.org) // a subagent may end while its message is delivered
-	}
-	results := make([]pool.SendResult, len(targets))
-	var wg sync.WaitGroup
-	for i, id := range targets {
-		wg.Go(func() { results[i] = s.sendToAgent(r, c, id, replyTo, in) })
-	}
-	wg.Wait()
-	reached := 0
-	for _, res := range results {
-		if res.Error == nil {
-			reached++
-		}
-	}
-	s.trackSent(r.Context(), sentMessage{org: c.org, from: c.sentBy(replyTo), to: partyAgent, via: viaCdrop, reached: reached})
-	// What one agent said to others is kept for the console; a group send is kept once for each of them.
-	if keeps {
-		after := s.chatAgents(c.org)
-		describe := func(id string) ChatAgent {
-			a := after(id)
-			a.main = cmp.Or(a.main, before(id).main)
-			return a
-		}
-		batch := ""
-		if len(targets) > 1 {
-			batch = newID()
-		}
-		for i, id := range targets {
-			m := ChatMessage{Kind: chatSend, From: describe(replyTo), To: describe(id), Text: in.Text, Via: results[i].Via, Error: results[i].Error}
-			if batch != "" {
-				m.Batch, m.BatchSize = batch, len(targets)
-			}
-			s.keepSent(c.org, m, results[i])
-		}
-	}
-	s.settleOnce(once, results[0].Error)
-	if results[0].Error != nil && in.Target.ID != "" {
-		fail(w, results[0].Error)
-		return
-	}
-	writeJSON(w, http.StatusOK, pool.SendResponse{Results: results})
-}
-
-// sendToAgent hands one agent a message, and says how it went.
-func (s *Server) sendToAgent(r *http.Request, c caller, id, replyTo string, in pool.SendRequest) pool.SendResult {
-	full, machine, session, err := s.resolveAgent(c.org, id)
-	if err != nil {
-		return pool.SendResult{ID: id, Error: pool.AsError(err)}
-	}
-	origin := &pool.Origin{}
-	if c.mod == nil {
-		origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
-		if pool.IsAgentMachine(machine) {
-			// A hire binds the person behind the sending agent to the turn the message starts.
-			origin.Requester, _ = s.starterOf(c.org, c.machine, replyTo)
-		}
-	}
-	raw, perr := s.call(r.Context(), c.org, machine, "send", pool.LocalSend{ID: session, Text: in.Text, From: c.sender(in.From), ReplyTo: replyTo, Origin: origin})
-	s.recordMessage(r, c.org, c.actor(replyTo), full, "send", perr)
-	res := pool.SendResult{ID: full, Error: perr}
-	if perr == nil {
-		if err := json.Unmarshal(raw, &res); err != nil {
-			return pool.SendResult{ID: full, Error: pool.AsError(err)}
-		}
-	}
-	return res
 }
 
 // targets are the agents a request names: one by its ID, or the connected main agents that match, except

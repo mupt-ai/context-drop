@@ -109,51 +109,66 @@ func (h host) Web(fn func(http.ResponseWriter, *http.Request, sdk.WebCaller)) ht
 }
 
 func (h host) Approved(w http.ResponseWriter, r *http.Request, c sdk.Caller, action, what string) bool {
-	return h.s.approved(w, r, c.Org, c.Machine, change{action: action, binding: hash(what)})
+	ch := change{action: action, binding: hash(what)}
+	if strings.HasSuffix(action, ".access") {
+		ch.subject = what // who reaches agents is the owner's to read, not only to be asked about
+	}
+	return h.s.approved(w, r, c.Org, c.Machine, ch)
 }
 
 func (h host) Deliver(ctx context.Context, org, agent, text, from string) *pool.Error {
-	_, perr := h.deliver(ctx, org, agent, text, from, nil)
-	return perr
+	return h.DeliverWatched(ctx, org, agent, text, from, sdk.Watch{})
 }
 
+// DeliverWatched implements sdk.Host. Who it is from is the server's to say, whatever the extension calls them:
+// a person's own words are the ones that came from the console, or from an account they linked.
 func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w sdk.Watch, files ...pool.Attachment) *pool.Error {
-	res, perr := h.deliver(ctx, org, agent, text, from, files)
-	if perr == nil {
-		h.s.watch(org, agent, text, res, h.ext, w, "")
-	}
-	return perr
-}
-
-func (h host) deliver(ctx context.Context, org, agent, text, from string, files []pool.Attachment) (pool.SendResult, *pool.Error) {
 	// One that is gone is not_found, which ends what was routed to it.
 	agent, machine, session, err := h.s.resolveAgent(org, agent)
 	if err != nil {
-		return pool.SendResult{}, pool.AsError(err)
+		return pool.AsError(err)
 	}
 	// Files are this extension's to name: another's would be fetched by the wrong one.
 	for i := range files {
 		files[i].Source = h.ext
 	}
-	// A person, not a machine, sent it: only a machine that accepts the whole org takes it. Who they are, when
-	// the extension knows, goes to a hire, to bind to the turn the message starts.
-	origin := &pool.Origin{}
+	who := sdk.RequesterOf(ctx)
+	since, human := ctx.Value(corehost.ConsoleMembership{}).(string)
+	if !human && who != "" {
+		human = h.s.store.linkedBy(org, who, h.ext)
+	}
+	// No machine sent it, so only a machine that accepts the whole org takes it. Who it is from, when the
+	// extension knows, goes to a hire, to bind to the turn the message starts.
+	origin := &pool.Origin{Human: human}
 	if pool.IsAgentMachine(machine) {
-		origin.Requester = sdk.RequesterOf(ctx)
-		origin.MemberSince, _ = ctx.Value(corehost.ConsoleMembership{}).(string)
-		if origin.Requester != "" && origin.MemberSince == "" {
-			_, origin.MemberSince, _, _ = h.Member(org, origin.Requester)
+		origin.Requester, origin.MemberSince = who, since
+		if who != "" && since == "" {
+			_, origin.MemberSince, _, _ = h.Member(org, who)
 		}
 	}
-	raw, perr := h.s.call(ctx, org, machine, "send", pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
-	h.s.recordMessage(nil, org, from, agent, "reply", perr)
-	var res pool.SendResult
-	if perr == nil {
-		_ = json.Unmarshal(raw, &res)
+	res := h.s.handOver(ctx, org, machine, pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
+	h.s.recordMessage(nil, org, from, agent, "reply", res.Error)
+	if res.Error == nil {
 		// A person's, when the extension says who they are in the org; else nobody can say whose.
-		h.s.trackSent(ctx, sentMessage{org: org, from: partyHuman, person: sdk.RequesterOf(ctx), to: partyAgent, via: h.s.via(h.ext), reached: 1})
+		h.s.trackSent(ctx, sentMessage{org: org, from: partyHuman, person: who, to: partyAgent, via: h.s.via(h.ext), reached: 1})
 	}
-	return res, perr
+	ext := h.ext
+	if w == (sdk.Watch{}) {
+		ext = "" // nothing to tell it of
+	}
+	describe := h.s.members(org)
+	m := Message{Kind: kindSend, To: describe(agent), Text: cmp.Or(sdk.WordsOf(ctx), text), Human: human}
+	if human {
+		m.From = describe(who)
+	}
+	h.s.keepSent(org, m, text, res, ext, w)
+	return res.Error
+}
+
+// KeepWords implements corehost.CoreHost.
+func (h host) KeepWords(org, userID, agent, text string) {
+	describe := h.s.members(org)
+	h.s.keepSent(org, Message{Kind: kindSend, From: describe(userID), To: describe(agent), Text: text, Human: true}, text, pool.SendResult{Delivered: true}, "", sdk.Watch{})
 }
 
 func (h host) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (sdk.File, error) {
@@ -171,7 +186,7 @@ func (h host) Ask(ctx context.Context, org, agent, question, from string) (strin
 		return "", pool.AsError(err)
 	}
 	// As with Deliver, a person asked: only a machine that accepts the whole org answers.
-	out, perr := h.s.callFor(ctx, pool.AskWait, org, machine, "ask", pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{}})
+	out, perr := h.s.callFor(ctx, pool.AskWait, org, machine, "ask", pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{Human: h.s.store.linkedBy(org, sdk.RequesterOf(ctx), h.ext)}})
 	h.s.recordMessage(nil, org, from, agent, "ask", perr)
 	if perr != nil {
 		return "", perr

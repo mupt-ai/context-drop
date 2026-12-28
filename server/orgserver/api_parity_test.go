@@ -91,13 +91,8 @@ func TestAMachineReadsEventsAndConversationsAndSendsOnce(t *testing.T) {
 	if _, err := c.Send(ctx, send); code(err) != "conflict" {
 		t.Errorf("another message under a used key: %v", err)
 	}
-	for _, req := range []pool.SendRequest{
-		{Target: pool.Selector{All: true}, Text: "go", IdempotencyKey: "k"},
-		{To: "#eng", Text: "go", IdempotencyKey: "k"},
-	} {
-		if _, err := c.Send(ctx, req); code(err) != "bad_request" {
-			t.Errorf("a key on %+v: %v", req, err)
-		}
+	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{All: true}, Text: "go", IdempotencyKey: "k"}); code(err) != "bad_request" {
+		t.Errorf("a key on a message to all: %v", err)
 	}
 
 	var talk pool.ConversationsResult

@@ -169,7 +169,8 @@ func (m Machine) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 	}
 	env, providers, idx := sc.env, sc.providers, sc.idx
 	at := time.Now() // before it is sent: a harness may record it before Send returns
-	got, sent, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo, AsPerson: in.AsPerson})
+	got, sent, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo,
+		AsPerson: in.AsPerson, Human: in.Origin != nil && in.Origin.Human})
 	if err != nil {
 		return pool.SendResult{}, err
 	}

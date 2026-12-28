@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -25,6 +26,8 @@ CREATE TABLE IF NOT EXISTS api_agents (
 )`
 
 const (
+	// agentPrefix starts every ID given out.
+	agentPrefix = "agent_"
 	// apiAgentKept is how long an agent that is gone keeps its ID, for when its session is resumed.
 	apiAgentKept = 90 * 24 * time.Hour
 	// apiAgentSeenEvery is how often an ID in use is noted as such.
@@ -110,6 +113,28 @@ func (s *Store) APIAgents(org string, also ...pool.Agent) ([]pool.Agent, map[str
 	return list, ids, err
 }
 
+// sessions turns the IDs given out here among ids into the ones the agents' machines give them now, or gave them
+// last. Any other is left as it is.
+func (s *Store) sessions(org string, ids []string) ([]string, error) {
+	if !slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, agentPrefix) }) {
+		return ids, nil
+	}
+	if _, _, err := s.APIAgents(org); err != nil { // which notes the session each agent is on now
+		return nil, err
+	}
+	rows, err := apiAgentRows(s.db, org)
+	if err != nil {
+		return nil, err
+	}
+	out := slices.Clone(ids)
+	for _, r := range rows {
+		if i := slices.Index(out, r.id); i >= 0 {
+			out[i] = r.at()
+		}
+	}
+	return out, nil
+}
+
 // settleIDs matches agents to the IDs given out, by session and then by process, and makes one for each agent
 // that has none. It returns each agent's ID, the rows that are new or differ, and the ones to forget.
 func settleIDs(list []pool.Agent, rows []*apiAgentRow, now time.Time) (ids map[string]string, changed, gone []*apiAgentRow) {
@@ -145,7 +170,7 @@ func settleIDs(list []pool.Agent, rows []*apiAgentRow, now time.Time) (ids map[s
 			}
 		}
 		if r == nil {
-			r = &apiAgentRow{id: "agent_" + newID()[:12], machine: machine}
+			r = &apiAgentRow{id: agentPrefix + newID()[:12], machine: machine}
 			rows = append(rows, r)
 		}
 		if a.Process != "" && r.process != a.Process {

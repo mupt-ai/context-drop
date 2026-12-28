@@ -47,8 +47,8 @@ func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go local.Daemon{Membership: m, Local: local.Shared{Local: desk, All: true, Machine: "desk", Accept: pool.AcceptOrg}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
-	approver := func(b *browser) APIKey {
-		var k APIKey
+	approver := func(b *browser) Key {
+		var k Key
 		if code := b.call("POST", "keys?org=lab", true, map[string]any{"label": "approver", "can": canRead, "approve": true}, &k); code != http.StatusCreated || !k.Approve {
 			t.Fatalf("make a key that approves: %d, %+v", code, k)
 		}

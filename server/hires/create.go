@@ -57,6 +57,9 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hire
 	} else if !errors.Is(err, errNoAgent) {
 		return hire{}, err
 	}
+	if err := e.nameFree(org, in.Name); err != nil {
+		return hire{}, err
+	}
 	draft := draft(in, m)
 	if hireapi.IsSub(in.Provider) && !draft.CreatorEdits {
 		return hire{}, refuse("a subscription requires payer control")
@@ -102,6 +105,18 @@ func (e *Ext) create(w http.ResponseWriter, r *http.Request, org string, in hire
 	e.wake()
 	e.waitRunning(r.Context(), org, in.Name, 5*time.Second)
 	return draft, nil
+}
+
+// nameFree refuses a name that a person or group in the org goes by, or that means something else.
+func (e *Ext) nameFree(org, name string) error {
+	if name == "me" || name == "all" {
+		return refuse("%s means something else; choose another name", name)
+	}
+	taken, err := e.host.Named(org, name)
+	if err == nil && taken {
+		return refusal{http.StatusConflict, "exists", "a person or group in the org is called " + name + "; choose another name"}
+	}
+	return err
 }
 
 // draft is a new hire of m's, before the settings are applied. Whoever pays for it alone controls it: only one

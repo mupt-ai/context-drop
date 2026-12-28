@@ -344,7 +344,7 @@ func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	ctx := context.Background()
 	restrict(t, c)
-	slackCommand(t, c, []string{"access", "allow"}, "@alex")
+	link(t, o, "U0000ALX", "u_alex", "Alex")
 	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
@@ -480,7 +480,7 @@ func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
 func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	slackCommand(t, c, []string{"access", "allow"}, "U0000ALX")
+	link(t, o, "U0000ALX", "u_alex", "Alex")
 	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
@@ -502,104 +502,111 @@ func TestUnlinkedPeopleAreToldInsteadOfReachingAgentsWhenRestricted(t *testing.T
 	}
 }
 
-// connectLink starts a person's sign-in from the laptop and returns the state in its link.
-func connectLink(t *testing.T, c pool.Client) string {
-	t.Helper()
+// A person links their Slack account from the console: they sign in with Slack, in the org's own workspace, and
+// open the test message Slack brings them. What they then say on Slack is a person's own words, and a message to
+// them reaches them there; what anyone else in the workspace says is nobody's the org knows.
+func TestAPersonLinksTheirSlackAccountFromTheConsole(t *testing.T) {
+	fs := &fakeSlack{}
+	api := httptest.NewServer(fs)
+	t.Cleanup(api.Close)
+	ext := &slack.Ext{API: api.URL}
+	l := newLab(t, ext)
+	connect(t, l.Org, ext, "lab")
+	desk := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}}
+	c := l.Add(l.Invite(l.Ada), desk, pool.AcceptOrg)
+	waitFor(t, "the laptop's agents", func() bool { return len(l.Server.Agents("lab")) == 1 })
 	// People sign in through the org's own app.
-	if err := c.Post(context.Background(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil); err != nil {
+	if err := ext.SetupForm(context.Background(), "lab", "Ada", map[string]string{"refresh_token": "xoxe-refresh-1"}); err != nil {
 		t.Fatal(err)
 	}
-	u, err := url.Parse(slackCommand(t, c, []string{"connect"})[0].URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return u.Query().Get("state")
-}
-
-func TestAPersonLinksThemselvesBySigningInWithSlack(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-
-	// The link first says which org and machine asked, before anything goes to Slack.
-	code, page := get(t, o.Srv.URL+"/v1/slack/link?state="+url.QueryEscape(state))
-	if code != http.StatusOK || !strings.Contains(page, "acme") || !strings.Contains(page, "laptop") || !strings.Contains(page, "slack.com/openid/connect/authorize") {
-		t.Fatalf("link page %d: %s", code, page)
-	}
-
-	code, page = get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state))
-	if code != http.StatusOK {
-		t.Fatalf("callback %d: %s", code, page)
-	}
-	m, ok := ext.Member("acme", "U0000ALX")
-	if !ok || m.Name != "Alex" || m.AddedBy != "laptop" {
-		t.Fatalf("member %+v %v, want Alex linked by laptop", m, ok)
-	}
-}
-
-// Slack reaches a person by the account they linked from one of their machines, else by their email, unless
-// the org lets only linked people reach its agents.
-func TestSlackReachesPeopleByTheirLinkedAccountElseByEmail(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-	if code, page := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(state)); code != http.StatusOK {
-		t.Fatalf("callback %d: %s", code, page)
-	}
-	people := []sdk.PersonInfo{
-		{UserID: "u_alex", Email: "alex@acme.dev", Machines: []string{"devbox", "laptop"}},
-		{UserID: "u_sam", Email: "sam@acme.dev", Machines: []string{"sambox"}},
-		{UserID: "u_kim"},
-	}
-	contacts := func() string {
-		var out []string
-		for _, c := range ext.Contacts(context.Background(), "acme", people) {
-			out = append(out, fmt.Sprintf("%s %s %s %v", c.UserID, c.Target, c.Handle, c.Linked))
+	signIn := func(code string) *url.URL {
+		t.Helper()
+		var at struct{ URL string }
+		if status := l.Ada.Call("POST", "connections/slack/items/account/connect?org=lab", true, nil, &at); status != http.StatusOK || !strings.Contains(at.URL, "slack.com/openid/connect/authorize") {
+			t.Fatalf("connect: %d %s", status, at.URL)
 		}
-		return strings.Join(out, "|")
+		u, _ := url.Parse(at.URL)
+		return providerReturns(t, l.Ada, l.Srv.URL+"/v1/slack/oauth", url.Values{"code": {code}, "state": {u.Query().Get("state")}})
 	}
-	if got, want := contacts(), "u_alex @U0000ALX Alex true|u_sam @sam@acme.dev sam@acme.dev false"; got != want {
-		t.Fatalf("contacts = %q, want %q", got, want)
+	if at := signIn("elsewhere"); !strings.HasSuffix(at.Fragment, "=workspace") || len(fs.called("chat.postMessage")) != 0 {
+		t.Fatalf("signing in to another workspace: %s", at)
 	}
-	for _, c := range ext.Contacts(context.Background(), "acme", people) {
-		if !ext.Owns(c.Target) {
-			t.Fatalf("%s is not a target Slack owns", c.Target)
+	if at := signIn("good"); !strings.HasSuffix(at.Fragment, "=connected") {
+		t.Fatalf("signing in: %s", at)
+	}
+	sent := fs.called("chat.postMessage")
+	if len(sent) != 1 || sent[0]["channel"] != "D0000ALX" {
+		t.Fatalf("the test message = %v", sent)
+	}
+	_, token, _ := strings.Cut(sent[0]["text"].(string), "/reached/")
+	token, _, _ = strings.Cut(token, "\n")
+
+	say := func(id, text string) pool.LocalSend {
+		t.Helper()
+		before := desk.SentCount()
+		if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+			t.Fatal(err)
 		}
+		(&org{l.Org}).slackEventTo(t, "/v1/slack/events/lab", "signing", id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
+		waitFor(t, "the DM to reach the agent", func() bool { return desk.SentCount() == before+1 })
+		return desk.Sent[before]
 	}
-	restrict(t, c)
-	if got, want := contacts(), "u_alex @U0000ALX Alex true"; got != want {
-		t.Fatalf("restricted contacts = %q, want %q", got, want)
+	if got := say("E1", "us-east"); got.Origin.Human || !strings.Contains(got.Text, "your org does not know, Alex") {
+		t.Errorf("before the test message is opened: %+v %+v", got, got.Origin)
 	}
-	// Someone who links another account from their machines is reached at the one linked last.
-	time.Sleep(10 * time.Millisecond)
-	slackCommand(t, c, []string{"access", "allow"}, "U0000BOB")
-	if got, want := contacts(), "u_alex @U0000BOB Alex true"; got != want {
-		t.Fatalf("contacts after a second link = %q, want %q", got, want)
+	if code := l.Ada.Call("POST", "reached/"+token, true, nil, nil); code != http.StatusOK {
+		t.Fatalf("opening the test message: %d", code)
 	}
-}
-
-func TestSigningInFromAnotherWorkspaceDoesNotLink(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-	code, _ := get(t, o.Srv.URL+"/v1/slack/oauth?code=elsewhere&state="+url.QueryEscape(state))
-	if code != http.StatusForbidden {
-		t.Fatalf("another workspace's sign-in: status %d, want 403", code)
+	if got := say("E2", "us-west"); !got.Origin.Human || !strings.Contains(got.Text, "from a person in your org, Alex") {
+		t.Errorf("once it is: %+v %+v", got, got.Origin)
 	}
-	if _, ok := ext.Member("acme", "U0000ALX"); ok {
-		t.Fatal("a person from another workspace was linked")
+	res, err := c.Send(context.Background(), pool.SendRequest{To: "ada", Text: "shipped", Agent: "cc-00000001"})
+	if err != nil || res.Results[0].Via != "slack" {
+		t.Errorf("a message to Ada: %+v, %v", res, err)
 	}
 }
 
-func TestATamperedLinkIsRefused(t *testing.T) {
-	o, _, _, c, ext := slackOrgExt(t)
-	state := connectLink(t, c)
-	bad := "x" + state
-	if code, _ := get(t, o.Srv.URL+"/v1/slack/link?state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
-		t.Fatalf("tampered link page: status %d, want 400", code)
-	}
-	if code, _ := get(t, o.Srv.URL+"/v1/slack/oauth?code=good&state="+url.QueryEscape(bad)); code != http.StatusBadRequest {
-		t.Fatalf("tampered callback: status %d, want 400", code)
-	}
-	if _, ok := ext.Member("acme", "U0000ALX"); ok {
-		t.Fatal("a tampered link linked someone")
+// Who reaches agents from Slack, and what becomes of what they say, is an owner's to change: a machine's command
+// changes nothing until one approves it, on a page that says what would be so.
+func TestAnOwnerApprovesWhoReachesAgentsFromSlack(t *testing.T) {
+	ext := &slack.Ext{}
+	l := newLab(t, ext)
+	connect(t, l.Org, ext, "lab")
+	c := l.Add(l.Invite(l.Bob), &fakeMachine{Name: "bobbox"}, pool.AcceptOrg)
+	for _, change := range []struct {
+		args []string
+		on   []string
+		says string
+	}{
+		{[]string{"access", "restricted"}, nil, "only people who linked their account reach agents"},
+		{[]string{"access", "open"}, nil, "anyone in the workspace reaches agents"},
+		{[]string{"mode"}, []string{"auto"}, "a copy of an agent answers questions right away"},
+	} {
+		status := func() (st slack.Status) {
+			if err := c.Post(context.Background(), "slack/status", struct{}{}, &st); err != nil {
+				t.Fatal(err)
+			}
+			return st
+		}
+		before := status()
+		approval, done := asking(t, c.Client, func(c pool.Client) error {
+			return c.Post(context.Background(), "extensions/slack/command", map[string]any{"command": change.args, "args": change.on}, nil)
+		})
+		var page struct {
+			Action    string `json:"action"`
+			Subject   string `json:"subject"`
+			CanDecide bool   `json:"can_decide"`
+		}
+		l.Bob.Call("GET", "approval?code="+approval.Code, true, nil, &page)
+		if page.Action != "slack.access" || !strings.Contains(page.Subject, change.says) || page.CanDecide || status() != before {
+			t.Errorf("slack %v: a member is asked %+v, with the org %+v", change.args, page, status())
+		}
+		if code := decide(l.Ada, approval, true); code != http.StatusNoContent {
+			t.Fatalf("Ada approves: %d", code)
+		}
+		if err := <-done; err != nil || status() == before {
+			t.Fatalf("slack %v once approved: %v, with the org %+v", change.args, err, status())
+		}
 	}
 }
 

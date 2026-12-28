@@ -136,8 +136,6 @@ type Install struct {
 	TeamID    string
 	TeamName  string
 	BotUserID string
-	// InstallerID is the person who approved the install.
-	InstallerID string
 	// Scopes are the bot scopes the install granted.
 	Scopes []string
 }
@@ -159,10 +157,7 @@ func Exchange(ctx context.Context, base, clientID, clientSecret, code, redirect 
 		AccessToken string `json:"access_token"`
 		Scope       string `json:"scope"`
 		BotUserID   string `json:"bot_user_id"`
-		AuthedUser  struct {
-			ID string `json:"id"`
-		} `json:"authed_user"`
-		Team struct {
+		Team        struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
 		} `json:"team"`
@@ -179,7 +174,7 @@ func Exchange(ctx context.Context, base, clientID, clientSecret, code, redirect 
 			scopes = append(scopes, s)
 		}
 	}
-	return Install{Token: out.AccessToken, TeamID: out.Team.ID, TeamName: out.Team.Name, BotUserID: out.BotUserID, InstallerID: out.AuthedUser.ID, Scopes: scopes}, nil
+	return Install{Token: out.AccessToken, TeamID: out.Team.ID, TeamName: out.Team.Name, BotUserID: out.BotUserID, Scopes: scopes}, nil
 }
 
 // Scopes are the bot scopes the app asks for.

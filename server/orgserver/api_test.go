@@ -14,11 +14,11 @@ import (
 )
 
 // makeKey makes an API key that can only look, in the console, as the person b is signed in as.
-func (l lab) makeKey(b *browser, label string) APIKey { return l.makeKeyTo(b, label, canRead) }
+func (l lab) makeKey(b *browser, label string) Key { return l.makeKeyTo(b, label, canRead) }
 
-func (l lab) makeKeyTo(b *browser, label, can string) APIKey {
+func (l lab) makeKeyTo(b *browser, label, can string) Key {
 	l.t.Helper()
-	var k APIKey
+	var k Key
 	if code := b.call("POST", "keys?org=lab", true, map[string]string{"label": label, "can": can}, &k); code != http.StatusCreated || !strings.HasPrefix(k.Key, apiKeyPrefix) || k.Can != can {
 		l.t.Fatalf("make a key: %d, %+v", code, k)
 	}
@@ -214,9 +214,9 @@ func TestAKeyWorksOnlyWhileItsPersonIsInTheOrg(t *testing.T) {
 	}
 
 	// A person lists their own keys, without the secrets, and nobody else's.
-	list := func(b *browser) []APIKey {
+	list := func(b *browser) []Key {
 		var out struct {
-			Keys []APIKey `json:"keys"`
+			Keys []Key `json:"keys"`
 		}
 		b.call("GET", "keys?org=lab", true, nil, &out)
 		return out.Keys

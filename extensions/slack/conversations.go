@@ -171,8 +171,8 @@ func (e *Ext) reachOf(org string, conv conversation, read bool) sdk.Reach {
 		tool = "read_slack"
 	}
 	r := sdk.Reach{Kind: Name, Tool: tool, Channel: conv.channel, User: conv.user, Read: read}
-	if m, ok := e.Member(org, conv.user); ok && conv.user != "" {
-		r.UserMachine = m.AddedBy
+	if conv.user != "" {
+		r.Person = e.host.LinkedPerson(org, "@"+conv.user)
 	}
 	return r
 }

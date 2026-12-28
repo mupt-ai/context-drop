@@ -14,7 +14,7 @@ import (
 )
 
 // The API (docs/api.mdx) lets a person's own programs see the org's machines and agents, with a key they
-// made in the console (api_keys.go). A key sees what its person sees there: the agents each machine shares.
+// made in the console (keys.go). A key sees what its person sees there: the agents each machine shares.
 // What a key may do beyond looking is in api_act.go. A hire is an agent like any other here.
 
 func (s *Server) registerAPI(mux *http.ServeMux) {
@@ -30,9 +30,11 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/agents/{id}/messages", s.apiAuthed(canMessage, s.handleAPIMessage))
 	mux.HandleFunc("GET /v1/approvals", s.apiApproves(s.handleAPIApprovals))
 	mux.HandleFunc("POST /v1/approvals/{id}/answer", s.apiApproves(s.handleAPIDecide))
-	mux.HandleFunc("GET /api/keys", s.webAPI(person, s.handleWebAPIKeys))
-	mux.HandleFunc("POST /api/keys", s.webAPI(person, s.handleWebMakeAPIKey))
-	mux.HandleFunc("DELETE /api/keys/{id}", s.webAPI(person, s.handleWebRevokeAPIKey))
+	mux.HandleFunc("GET /v1/messages", s.apiAuthed(canRead, s.handleAPIMessages))
+	mux.HandleFunc("POST /v1/messages", s.apiAuthed(canMessage, s.handleAPISend))
+	mux.HandleFunc("GET /api/keys", s.webAPI(person, s.handleWebKeys))
+	mux.HandleFunc("POST /api/keys", s.webAPI(person, s.handleWebMakeKey))
+	mux.HandleFunc("DELETE /api/keys/{id}", s.webAPI(person, s.handleWebRevokeKey))
 }
 
 // apiAuthed admits a call that carries a person's API key, made to do at least need.
@@ -55,7 +57,7 @@ func (s *Server) apiAuthed(need string, h func(http.ResponseWriter, *http.Reques
 			writeError(w, http.StatusTooManyRequests, "slow_down", "this key made more than "+strconv.Itoa(apiRate)+" calls in a minute; wait for Retry-After seconds")
 			return
 		}
-		if slices.Index(apiCans, c.can) < slices.Index(apiCans, need) {
+		if !c.may(need) {
 			writeError(w, http.StatusForbidden, "not_allowed", "this key can only "+c.can+"; make one that can "+need+" on the API Keys page of the console")
 			return
 		}
@@ -213,20 +215,22 @@ type apiMember struct {
 	apiPerson
 	Email string `json:"email,omitzero"`
 	Role  string `json:"role,omitzero"`
+	// Handle is the name others type for them.
+	Handle string `json:"handle"`
 	// You is set for the person the key belongs to.
 	You      bool     `json:"you,omitzero"`
 	Machines []string `json:"machines"`
 }
 
 func (s *Server) handleAPIPeople(w http.ResponseWriter, r *http.Request, c apiCaller) {
-	people, err := s.people(r.Context(), c.org, "")
+	people, err := s.people(c.org, "")
 	if err != nil {
 		storeError(w, err)
 		return
 	}
 	out := make([]apiMember, 0, len(people))
 	for _, p := range people {
-		out = append(out, apiMember{apiPerson: apiPerson{ID: p.ID, Name: p.Name}, Email: p.Email, Role: p.Role,
+		out = append(out, apiMember{apiPerson: apiPerson{ID: p.ID, Name: p.Name}, Email: p.Email, Role: p.Role, Handle: p.Handle,
 			You: p.ID == c.user, Machines: append([]string{}, p.Machines...)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"people": out})

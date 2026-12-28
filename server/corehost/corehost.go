@@ -73,6 +73,11 @@ type CoreHost interface {
 	// EntriesPage is Entries a page at a time: a log's entries from from on, as many as fit in maxBytes of
 	// data (the first always does) and no more than maxEntries, and whether the log has more after them.
 	EntriesPage(name, org string, from int64, maxBytes, maxEntries int) (entries []sdk.Entry, more bool, err error)
+	// KeepWords keeps what a person in the org wrote to an agent, for a message the agent was given without
+	// Deliver, which keeps them itself.
+	KeepWords(org, userID, agent, text string)
+	// Named reports whether a person or a group in the org goes by a name, which a hire then may not.
+	Named(org, name string) (bool, error)
 	// Member reports whether a person, by user ID, is in the org now, with what they are called and since
 	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
 	// is taken to have left the org because the store could not be asked.

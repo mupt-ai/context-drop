@@ -33,17 +33,12 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 	desk = &fakeMachine{Name: "desk", AgentList: []pool.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
 	c = o.Join(desk)
 	db := o.Server.Store().DB()
-	ts := time.Now().UTC().Format(time.RFC3339)
-	for _, p := range []struct{ id, name, machine string }{{"u_ada", "Ada", "laptop"}, {"u_bob", "Bob", "desk"}} {
-		if _, err := db.Exec(`INSERT INTO users (id, email, name, created_at) VALUES (?, ?, ?, ?)`, p.id, p.id+"@example.com", p.name, ts); err != nil {
-			t.Fatal(err)
-		}
+	for _, p := range []struct{ id, name, machine, slack string }{{"u_ada", "Ada", "laptop", "U0000ALX"}, {"u_bob", "Bob", "desk", "U0000BOB"}} {
+		link(t, &org{o.Org}, p.slack, p.id, p.name)
 		if _, err := db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', ?, ?)`, p.machine, p.id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	slackCommand(t, o.c, []string{"access", "allow"}, "@alex")
-	slackCommand(t, c, []string{"access", "allow"}, "@bob")
 	waitFor(t, "the desk's agents", func() bool { return len(o.Server.Agents("acme")) == 2 })
 	return desk, c
 }

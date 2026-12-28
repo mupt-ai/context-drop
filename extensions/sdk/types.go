@@ -47,8 +47,12 @@ type SendResult struct {
 	// TS is the timestamp of a posted message, when the provider assigns one.
 	TS string `json:"ts,omitempty"`
 	// At is when an agent's machine delivered the message, in Unix milliseconds by its clock.
-	At    int64  `json:"at,omitempty"`
-	Error *Error `json:"error,omitempty"`
+	At int64 `json:"at,omitempty"`
+	// Message is the message's ID, when the server keeps it, and Reason why one that waits for a person
+	// (neither Delivered nor an Error) reached none of the places they are notified.
+	Message string `json:"message,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Error   *Error `json:"error,omitempty"`
 }
 
 // Attachment is a file a person's message came with, as the extension that took the message names it: Source

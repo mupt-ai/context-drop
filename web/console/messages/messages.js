@@ -56,7 +56,7 @@ function drawFrame() {
   $("messages-sub").textContent = "What the org's agents said to each other" + (kept() && ", " + kept()) + ".";
   $("v-messages").classList.toggle("none", none);
   show("chat-none", none);
-  if (none) fillOnce($("chat-empty"), "none", () => (state.chat_days
+  if (none) fillOnce($("chat-empty"), "none", () => (state.message_days
     ? [el("h3", {}, "No Messages Yet"),
       el("p", {}, "When one agent messages or asks another, their conversation shows here as it happens. To see one, give an agent this prompt:"),
       copyRows(copyRow("Use cdrop to find another agent in the org and ask it what it is working on."))]
@@ -72,7 +72,7 @@ async function poll() {
   if (reading || document.hidden) return;
   reading = true;
   try {
-    const answer = await readChat("", { since: chat.version });
+    const answer = await readChat("conversations", { since: chat.version });
     chat.statuses = answer.status || {};
     if (!answer.unchanged) {
       chat.version = answer.seen;

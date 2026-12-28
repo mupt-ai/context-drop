@@ -37,11 +37,12 @@ func TestAHireGoesByItsName(t *testing.T) {
 	if !strings.Contains(got, name+" · pi") || strings.Contains(got, ops) {
 		t.Fatalf("it listed %q, want itself as %s", got, name)
 	}
-	res, err := o.c.Read(ctx, name, pool.ReadOptions{})
-	if err != nil || res.Agent.ID != ops {
-		t.Fatalf("reading %s: %+v %v, want %s", name, res.Agent, err, ops)
+	for _, as := range []string{name, "ops"} {
+		if res, err := o.c.Read(ctx, as, pool.ReadOptions{}); err != nil || res.Agent.ID != ops {
+			t.Fatalf("reading %s: %+v %v, want %s", as, res.Agent, err, ops)
+		}
 	}
-	for _, id := range []string{"ops", hireapi.Machine("ghost"), hireapi.Machine("ops") + "/pi-0a1b2c3d"} {
+	for _, id := range []string{hireapi.Machine("ghost"), hireapi.Machine("ops") + "/pi-0a1b2c3d"} {
 		if _, err := o.c.Read(ctx, id, pool.ReadOptions{}); err == nil {
 			t.Fatalf("reading %s found an agent", id)
 		}

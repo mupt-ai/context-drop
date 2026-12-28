@@ -11,7 +11,7 @@ import { atBottom, drawDay, drawJump, drawThread, fromBottom, loadingThread, sea
 const PAGES_BEHIND = 8; // how many pages to read to reach the newest message before giving up on following
 const CLOCKS_DIFFER = 5000000000n; // by how many nanoseconds servers' clocks may
 
-const readMessages = (where) => readChat("/messages", { conv: chat.openID === ALL ? "" : chat.openID, ...where });
+const readMessages = (where) => readChat("messages", { conv: chat.openID === ALL ? "" : chat.openID, ...where });
 
 // openAt shows the conversation the address names. With none named, a wide window opens the newest
 // one and a phone shows the list.
@@ -124,7 +124,7 @@ export async function catchUp() {
   const following = !chat.hasNewer;
   let from = chat.messages.length ? justBefore(lastMessage().id) : "";
   const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "waiting") && (!following || m.id < from)).slice(-8);
-  const answers = Promise.all(waiting.map((m) => readChat("/message", { id: m.id }).catch(() => null)));
+  const answers = Promise.all(waiting.map((m) => readChat("messages/" + m.id).catch(() => null)));
   // A page at a time, each on from the end of the one before: a burst can be longer than a page, and
   // so can the moment that is read again.
   const got = [];

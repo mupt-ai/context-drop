@@ -12,7 +12,7 @@ func TestTakenInIsTheFirstPromptHoldingTheMessageAfterItWasDelivered(t *testing.
 	msgs := []Message{
 		{Role: "user", Text: "ok", Time: at("2026-12-02T09:00:00Z")}, // the same words, said an hour before
 		{Role: "assistant", Text: "I'll tell them ok", Time: at("2026-12-02T10:01:00Z")},
-		{Role: "user", Text: "[from cc-1] [context-drop] From Ada on Slack.\n\n  ok", Time: at("2026-12-02T10:05:00Z")},
+		{Role: "user", Text: "[from cc-1] [context-drop] From a person in your org: Ada on Slack.\n\n  ok", Time: at("2026-12-02T10:05:00Z")},
 	}
 	if got := TakenIn(msgs, "ok", sent); !got.Equal(at("2026-12-02T10:05:00Z")) {
 		t.Fatalf("taken in at %v, want when the prompt holding it was recorded", got)
@@ -45,14 +45,14 @@ func TestTakenInDoesNotMistakeAShortMessageForTheWordsAroundIt(t *testing.T) {
 	// Another message that only ends with the short one, after a full stop or a file name.
 	others := []Message{
 		{Role: "user", Text: header + "tests are done. ok", Time: sent},
-		{Role: "user", Text: "[context-drop] From Ada on Slack.\n\nlook at main.go", Time: sent},
+		{Role: "user", Text: "[context-drop] From a person in your org: Ada on Slack.\n\nlook at main.go", Time: sent},
 	}
 	for _, short := range []string{"green", "ok", "go"} {
 		if got := TakenIn(append(typed, others...), short, sent); !got.IsZero() {
 			t.Errorf("%q taken in at %v, though it was only the end of another message", short, got)
 		}
 	}
-	if got := TakenIn([]Message{{Role: "user", Text: "[context-drop] From Ada on Slack. ok", Time: sent}}, "ok", sent); got.IsZero() {
+	if got := TakenIn([]Message{{Role: "user", Text: "[context-drop] From a person in your org: Ada on Slack. ok", Time: sent}}, "ok", sent); got.IsZero() {
 		t.Error("a short message from a person, right after its sender line, was not taken in")
 	}
 }

@@ -35,6 +35,8 @@ func TestEveryAPICallHasACommand(t *testing.T) {
 		"POST /v1/approvals/{id}/answer": {"approvals allow", "approvals deny"},
 		"GET /v1/machines":               {"machines"},
 		"GET /v1/people":                 {"people"},
+		"POST /v1/messages":              {"send", "--idempotency-key"},
+		"GET /v1/messages":               nil, // a person's inbox, which takes their own key: the console shows it
 	}
 	data, err := os.ReadFile("../../docs/openapi.json")
 	if err != nil {
@@ -202,12 +204,11 @@ func TestTheCLIDoesWhatTheAPIDoesAcrossTheOrg(t *testing.T) {
 	}
 }
 
-// Answering a prompt, and reading a person's inbox, take a key the person holds: this machine's credential,
+// Answering a prompt takes a key the person holds: this machine's credential,
 // which any agent here can use, is never what is sent.
-func TestApprovalsAndTheInboxTakeThePersonsKey(t *testing.T) {
+func TestApprovalsTakeThePersonsKey(t *testing.T) {
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
 	t.Setenv(apiKeyEnv, "")
-	t.Setenv(inboxKeyEnv, "")
 	var got []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -220,10 +221,6 @@ func TestApprovalsAndTheInboxTakeThePersonsKey(t *testing.T) {
 		case "/v1/approvals/gone/answer":
 			w.WriteHeader(http.StatusConflict)
 			fmt.Fprint(w, `{"error":{"code":"not_asking","message":"that prompt was already answered"}}`)
-		case "/v1/acme/api/messages":
-			fmt.Fprint(w, `{"messages":[{"seq":4,"message_id":"m_1","from":"lead","agent":"mini/cc-1","text":"ship it?","at":"2026-12-01T10:00:00Z"}],"next":4,"more":false}`)
-		case "/v1/acme/api/messages/m_1/reply":
-			fmt.Fprint(w, `{"delivered":true,"agent":"mini/cc-1"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -232,7 +229,7 @@ func TestApprovalsAndTheInboxTakeThePersonsKey(t *testing.T) {
 	if err := pool.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), pool.Membership{Server: srv.URL, Machine: "self", Org: "acme", Credential: "machine-credential"}); err != nil {
 		t.Fatal(err)
 	}
-	for args, env := range map[string]string{"approvals": apiKeyEnv, "approvals allow x": apiKeyEnv, "people inbox": inboxKeyEnv} {
+	for args, env := range map[string]string{"approvals": apiKeyEnv, "approvals allow x": apiKeyEnv} {
 		if _, _, err := executeRoot(t, strings.Fields(args)...); err == nil || !strings.Contains(err.Error(), env) {
 			t.Fatalf("%s with no key: %v", args, err)
 		}
@@ -241,7 +238,6 @@ func TestApprovalsAndTheInboxTakeThePersonsKey(t *testing.T) {
 		t.Fatalf("called without a key: %v", got)
 	}
 	t.Setenv(apiKeyEnv, "cdk_person")
-	t.Setenv(inboxKeyEnv, "cdpk_person")
 	// A machine in no org has no server the key is known to be for, so it goes nowhere.
 	home := os.Getenv("CONTEXT_DROP_HOME")
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
@@ -252,8 +248,6 @@ func TestApprovalsAndTheInboxTakeThePersonsKey(t *testing.T) {
 	for _, c := range []struct{ args, out, call string }{
 		{"approvals", "agent_1.a1  lead (claude on mini)\n    Run rm?\n    1. Yes", "GET /v1/approvals Bearer cdk_person "},
 		{"approvals deny agent_1.a1 not that one", "denied agent_1.a1", `POST /v1/approvals/agent_1.a1/answer Bearer cdk_person {"choice":"deny","reason":"not that one"}`},
-		{"people inbox", "m_1 · lead", "GET /v1/acme/api/messages?after=0&limit=50 Bearer cdpk_person "},
-		{"people inbox reply m_1 yes, ship it", "", `POST /v1/acme/api/messages/m_1/reply Bearer cdpk_person {"text":"yes, ship it"}`},
 	} {
 		out, _, err := executeRoot(t, strings.Fields(c.args)...)
 		if err != nil || !strings.Contains(out, c.out) || got[len(got)-1] != c.call {

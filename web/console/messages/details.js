@@ -82,7 +82,7 @@ sideSearch.addEventListener("input", () => {
   if (!q || !conversation()) return;
   searchTimer = setTimeout(async () => {
     try {
-      const { messages } = await readChat("/search", { q, conv: chat.openID });
+      const { messages } = await readChat("messages/search", { q, conv: chat.openID });
       if (mine !== searches) return;
       fillSideResults(...(messages.length ? messages.map((m) => {
         const link = el("a", { class: "side-search-hit", href: chatHref(m.conv, m.id) },

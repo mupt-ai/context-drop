@@ -35,7 +35,7 @@ func slackWithBots(t *testing.T, l lab, agents ...string) string {
 	}
 	for _, name := range agents {
 		who := l.Ada
-		if name == "bob" {
+		if name == "robbie" {
 			who = l.Bob
 		}
 		if code := who.Call("POST", "agents/"+name+"/apps/slack?org=lab", true, nil, nil); code != http.StatusOK {
@@ -220,11 +220,11 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 
 func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	l, _, fs, laptop, _ := staffedLab(t)
-	orgApp := slackWithBots(t, l, "ops", "bob")
+	orgApp := slackWithBots(t, l, "ops", "robbie")
 	made := len(fs.called("apps.icon.set"))
 	at := func(b *browser, name string) string { return "?org=lab&at=" + url.QueryEscape(madeAt(t, b, name)) }
 	botOf := func(name string) string { return consoleAgents(t, l.Ada)[name].Sources[0].Apps[0].ID }
-	opsBot, bobBot := botOf("ops"), botOf("bob")
+	opsBot, bobBot := botOf("ops"), botOf("robbie")
 	give := func(b *browser, agent, app string) (int, string) {
 		t.Helper()
 		return b.Send("POST", "agents/"+agent+"/photo/slack/"+app+at(b, agent), nil)
@@ -236,7 +236,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	if code, body := l.Ada.Send("PUT", "agents/ops/photo"+at(l.Ada, "ops"), picture(t, "png", 300, 200, color.RGBA{G: 200, A: 255})); code != http.StatusOK {
 		t.Fatalf("ops's picture: %d %s", code, body)
 	}
-	if code, body := l.Bob.Send("PUT", "agents/bob/photo"+at(l.Bob, "bob"), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
+	if code, body := l.Bob.Send("PUT", "agents/robbie/photo"+at(l.Bob, "robbie"), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("bob's picture: %d %s", code, body)
 	}
 
@@ -246,7 +246,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		agent, app string
 		code       int
 	}{
-		{"a member, his own agent's bot", l.Bob, "bob", bobBot, http.StatusForbidden},
+		{"a member, his own agent's bot", l.Bob, "robbie", bobBot, http.StatusForbidden},
 		{"another agent's bot", l.Ada, "ops", bobBot, http.StatusNotFound},
 		{"the org's own app", l.Ada, "ops", orgApp, http.StatusNotFound},
 		{"an app the org does not have", l.Ada, "ops", "A9999999", http.StatusNotFound},
@@ -284,7 +284,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		t.Fatalf("Slack was sent %v, a %s %dx%d (%v), want ops's bot given a 512 square PNG", calls[1]["app_id"], format, img.Width, img.Height, err)
 	}
 
-	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Agent: "agent-bob"}, nil); err != nil {
+	if err := laptop.Post(context.Background(), "slack/bots", slack.BotsRequest{Op: "restart", Name: "ops", Agent: "agent-robbie"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := give(l.Ada, "ops", opsBot); code != http.StatusNotFound {
@@ -321,7 +321,7 @@ func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
 	if got, err := app(laptop.Client, "ops"); err != nil || len(got) != 1 || got[0].Made || got[0].InstallURL == "" {
 		t.Fatalf("the link for the bot it has: %+v %v, want it with no owner asked", got, err)
 	}
-	if _, err := app(laptop.Client, "bob"); poolCode(err) != "forbidden" {
+	if _, err := app(laptop.Client, "robbie"); poolCode(err) != "forbidden" {
 		t.Fatalf("Ada's machine making Bob's own hire a bot: %v, want it refused", err)
 	}
 }
@@ -358,11 +358,11 @@ func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	if got := len(fs.called("apps.manifest.create")); got != made+1 {
 		t.Fatalf("Slack made %d apps for it, want 1", got-made)
 	}
-	if s := slackOf(consoleAgents(t, l.Ada)["bob"]); len(s.Apps) != 0 {
+	if s := slackOf(consoleAgents(t, l.Ada)["robbie"]); len(s.Apps) != 0 {
 		t.Fatalf("bob has ops's bot: %+v", s)
 	}
 	ctx := context.Background()
-	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "bob"} {
+	for name, agent := range map[string]string{"Deployer": "ops", "Scout": "robbie"} {
 		if err := laptop.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: name, Agent: "agent-" + agent}, nil); err != nil {
 			t.Fatalf("making %s the bot %s at a terminal: %v", agent, name, err)
 		}
@@ -399,7 +399,7 @@ func TestAHiresSlackBotIsMadeAndRemovedInTheConsole(t *testing.T) {
 	if gone := fs.called("apps.manifest.delete"); len(gone) != 3 {
 		t.Fatalf("Slack was asked to delete %d apps, want the three bots ops had", len(gone))
 	}
-	if s := slackOf(consoleAgents(t, l.Ada)["bob"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
+	if s := slackOf(consoleAgents(t, l.Ada)["robbie"]); len(s.Apps) != 1 || s.Apps[0].Name != "Scout" {
 		t.Fatalf("after ops is removed, bob has %+v, want his bot Scout", s.Apps)
 	}
 }
@@ -421,7 +421,15 @@ func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Auto Mode Off" || s.OverhearSetup != "cdrop slack mode auto" {
 		t.Fatalf("connected, with messages queued: %+v, want the command that turns auto mode on", s)
 	}
-	slackMode(t, laptop.Client, slack.ModeAuto)
+	approval, done := asking(t, laptop.Client, func(c pool.Client) error {
+		return c.Post(context.Background(), "extensions/slack/command", map[string]any{"command": []string{"mode"}, "args": []string{slack.ModeAuto}}, nil)
+	})
+	if code := decide(l.Ada, approval, true); code != http.StatusNoContent {
+		t.Fatalf("approve auto mode: %d", code)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
 		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
 	}

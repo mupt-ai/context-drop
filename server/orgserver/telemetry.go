@@ -191,18 +191,6 @@ func untracked(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), untrackedKey{}, true))
 }
 
-// sentBy is who sent what a caller sent for agent, as message_sent counts senders: a mod, an agent, or a
-// machine that named no agent, which could be a person at a terminal or a script, and so is unknown.
-func (c caller) sentBy(agent string) string {
-	switch {
-	case c.mod != nil:
-		return partyMod
-	case agent != "":
-		return partyAgent
-	}
-	return partyUnknown
-}
-
 // via names an extension as message_sent may: by its name when it is built into the server, and only
 // as an extension when an org added it.
 func (s *Server) via(ext string) string {

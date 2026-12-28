@@ -174,11 +174,11 @@ func toEvent(e transcripts.Event, full bool) (ev pool.Event, ok bool) {
 
 // joinedSender is a sender line (agents.SenderLine) on a message typed into a terminal, which joins its
 // lines: the two line breaks before the message are two spaces.
-var joinedSender = regexp.MustCompile(`^(\[context-drop\] (?:Agent [^\[\n]*?"\.\.\."|From [^\[\n]*?\.))  `)
+var joinedSender = regexp.MustCompile(`^(\[context-drop\] (?:(?:Agent|From a person) [^\[\n"]*"\.\.\."|(?:From|Not from) a person [^\[\n]*?\.))  `)
 
 // unwrap takes off a message what was put around it on its way: Claude Code's note on one that was not typed
-// into it, and Context Drop's line that says which agent sent it. A message Context Drop delivered with no such
-// line is a person's.
+// into it, and Context Drop's line that says who sent it. A message Context Drop delivered with no such line is
+// its own person's.
 func unwrap(e *pool.Event) {
 	if e.From == string(transcripts.FromAgent) {
 		e.Text = agents.ClaudePeerText(e.Text, "")
@@ -189,8 +189,11 @@ func unwrap(e *pool.Event) {
 	}
 	if ok && strings.HasPrefix(line, "[context-drop] ") {
 		e.Text = text
-		if who, _, ok := strings.Cut(strings.TrimPrefix(line, "[context-drop] Agent "), ","); ok && who != line {
+		if who, ok := strings.CutPrefix(line, "[context-drop] Agent "); ok {
+			who, _, _ = strings.Cut(who, ",")
 			e.From, e.Agent = string(transcripts.FromAgent), who
+		} else if strings.HasPrefix(line, "[context-drop] From a person ") {
+			e.From, e.Agent = string(transcripts.FromUser), ""
 		}
 	} else if e.Agent == "context-drop" {
 		e.From, e.Agent = string(transcripts.FromUser), ""

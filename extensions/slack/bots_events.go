@@ -122,14 +122,12 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 		_, _ = cl.Call(ctx, "chat.postMessage", args)
 	}
-	member, linked := e.Member(org, ev.User)
-	if e.restricted(org) && !linked {
-		notice("You aren't linked to this Context Drop org, so agents won't see your messages. Ask someone in the org to run `cdrop slack access allow @you`.")
+	who := e.writer(org, ev.User)
+	if who.Person == "" && e.restricted(org) {
+		notice(notLinked)
 		return
 	}
-	if !linked {
-		member = Member{Org: org, UserID: ev.User, Name: e.userName(ctx, cl, org, ev.User)}
-	}
+	who.Name = e.userName(ctx, cl, org, ev.User)
 	switch {
 	case b.Archived:
 		notice(b.Name + " is archived. `cdrop slack bots restart \"" + b.Name + "\"` brings it back.")
@@ -169,14 +167,14 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
 			files = give(&shown, team, appID, env.ExtShared || env.TeamID != team)
 		}
-		msg = frontText(member, "", note, shown)
+		msg = frontText(who, "", note, shown)
 	} else {
 		text := content(shown)
 		if note != "" {
 			text += "\n\n" + note
 		}
-		msg = fmt.Sprintf("Slack message from %s (a person on the org's Slack) in %s:\n\n%s\n\n%s",
-			member.Name, where, text, replyLine(replyRef, dm && !threaded, ev))
+		msg = fmt.Sprintf("Slack message from %s, in %s:\n\n%s\n\n%s",
+			who.known(), where, text, replyLine(replyRef, dm && !threaded, ev))
 		// A hire has its own instructions for how to write; any other agent is told the org's.
 		msg = pool.WithStyle(msg, e.host.Style(org))
 	}
@@ -200,7 +198,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	if perr := e.host.DeliverWatched(e.asPerson(ctx, org, ev), org, b.Agent, msg, member.Name+" on Slack", watch, files...); perr != nil {
+	if perr := e.host.DeliverWatched(asWriter(ctx, who, ev), org, b.Agent, msg, who.Name+" on Slack", watch, files...); perr != nil {
 		_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		if perr.Code == "not_found" {
 			notice(fmt.Sprintf("%s's agent (`%s`) has ended. `cdrop slack bots restart \"%s\" --agent <id>` points it at a new one.", b.Name, b.Agent, b.Name))
