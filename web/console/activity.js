@@ -5,7 +5,7 @@ import { agentID } from "./components/agent-mark.js";
 import { fail, fillOnce, working } from "./components/controls.js";
 import { loadingTable } from "./components/loading.js";
 import { capital, dayTime } from "./format.js";
-import { inOrg, withQuery } from "./session.js";
+import { inOrg, state, withQuery } from "./session.js";
 
 // The Activity page: the org's log. Its first page reloads with the rest of the org, until the reader
 // asks for older events.
@@ -46,7 +46,7 @@ const HIRE = "Hire ";
 // describe says what an event was, as the parts of a sentence.
 function describe(e) {
   const a = e.actor === "the tailnet policy" ? "The tailnet policy" : agentID(e.actor || "");
-  const t = agentID(e.target || "");
+  const t = agentID(state.people?.find((person) => person.id === e.target)?.name || e.target || "");
   const kind = e.detail === "machine" ? "a machine" : "a person";
   switch (e.event) {
     case "org.created": return [a, " created the org"];
@@ -76,7 +76,7 @@ function describe(e) {
     case "org.style": return e.detail === "reset" ? [a, " reset how agents write to people"] : [a, " changed how agents write to people"];
     case "mod.deployed": return [a, " changed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
-    case "console.changed": return [a, " changed the ", t];
+    case "console.changed": return [a, /^(the|their|how) /.test(e.target) ? " changed " : " changed the ", t];
     // A hire is logged as it was when Connections listed them.
     case "connection.added":
       if (e.target?.startsWith(HIRE)) return [a, " made the hire ", e.target.slice(HIRE.length), e.detail ? " (" + e.detail + ")" : ""];

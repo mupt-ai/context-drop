@@ -31,6 +31,8 @@
 .input { width: 100%; padding: 0 12px; }
 .input::placeholder { color: hsl(var(--faint)); }
 .input:focus-visible, .select select:focus-visible, .select .select-button:focus-visible { border-color: hsl(var(--brand)); box-shadow: 0 0 0 1px hsl(var(--brand)); }
+/* A box that grows with what is typed in it. */
+.input.growing { height: 36px; min-height: 36px; max-height: 200px; padding: 7px 12px; line-height: 20px; resize: none; overflow-y: auto; }
 .select { position: relative; display: flex; align-items: center; min-width: 0; }
 .select select, .select .select-button { appearance: none; width: 100%; padding: 0 32px 0 12px; text-overflow: ellipsis; cursor: pointer; }
 .select .icon { position: absolute; right: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }

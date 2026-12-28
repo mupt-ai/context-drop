@@ -30,7 +30,8 @@ export function hasPage(id) {
 }
 
 export function page() {
-  const id = location.hash.slice(1).split("/")[0];
+  const [name] = location.hash.slice(1).split("/");
+  const id = name === "links" ? "settings" : name; // where the server sends a person to change how they are reached
   return hasPage(id) ? id : "agents";
 }
 

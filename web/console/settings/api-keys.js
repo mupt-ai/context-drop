@@ -9,7 +9,7 @@ import { button, working } from "../components/controls.js";
 import { copyIcon, copyRow } from "../components/copy-row.js";
 import { confirmDo } from "../components/dialog.js";
 import { day, sentence, since } from "../format.js";
-import { inOrg } from "../session.js";
+import { inOrg, isOwner } from "../session.js";
 
 let on = false; // whether the page is on screen
 let visit = 0; // counts the times the page was left: a key made on an earlier one is not shown
@@ -68,9 +68,10 @@ function draw() {
 
 // ———— What a key can do ————
 
-// Each of the first three includes the ones before it; approving, which answers prompts, stands alone.
-const LEVELS = ["read", "message", "start"];
-const POWERS = [["read", "See", "eye"], ["message", "Message", "message"], ["start", "Start", "play"], ["approve", "Approve", "check"]];
+// Each of the levels includes the ones before it; approving, which answers prompts, stands alone. Managing the org is
+// for its owners.
+const LEVELS = ["read", "message", "start", "manage"];
+const POWERS = [["read", "See", "eye"], ["message", "Message", "message"], ["start", "Start", "play"], ["manage", "Manage", "settings"], ["approve", "Approve", "check"]];
 const has = (key, power) => (power === "approve" ? key.approve : LEVELS.indexOf(key.can) >= LEVELS.indexOf(power));
 
 function card(key) {
@@ -83,7 +84,7 @@ function card(key) {
         does: () => api("DELETE", inOrg("keys/" + encodeURIComponent(key.id))),
         after: () => { if (made?.id === key.id) made = null; load(); },
       }) }, "Revoke")),
-    el("ul", { class: "api-powers" }, POWERS.map(([power, label, shape]) =>
+    el("ul", { class: "api-powers" }, POWERS.filter(([power]) => power !== "manage" || isOwner()).map(([power, label, shape]) =>
       el("li", { class: has(key, power) ? "on" : "", "aria-label": (has(key, power) ? "Can " : "Cannot ") + label }, icon(shape), el("span", {}, label)))),
     el("div", { class: "api-when" }, "Made " + day(key.created) + " · " + (key.used ? "Used " + since(key.used).replace("Just now", "just now") : "Never used")));
 }
@@ -97,7 +98,10 @@ const toggles = POWERS.map(([power, label, shape]) => el("button", { type: "butt
 } }, icon(shape), el("span", {}, label)));
 
 $("api-key-can").replaceChildren(...toggles);
-const drawPowers = () => POWERS.forEach(([power], i) => toggles[i].setAttribute("aria-pressed", String(has({ can: level, approve }, power))));
+const drawPowers = () => POWERS.forEach(([power], i) => {
+  toggles[i].setAttribute("aria-pressed", String(has({ can: level, approve }, power)));
+  toggles[i].hidden = power === "manage" && !isOwner();
+});
 
 $("api-key-form").addEventListener("submit", (e) => {
   e.preventDefault();

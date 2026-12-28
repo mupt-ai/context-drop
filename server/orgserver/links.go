@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS links (
 	user_id TEXT NOT NULL,
 	channel TEXT NOT NULL,
 	address TEXT NOT NULL,
+	sealed TEXT NOT NULL DEFAULT '',
 	label TEXT NOT NULL,
 	verified BIGINT NOT NULL DEFAULT 0,
 	preferred BOOLEAN NOT NULL DEFAULT FALSE,
@@ -63,14 +64,14 @@ type Link struct {
 	Verified  int64 `json:"verified,omitempty"`
 	Preferred bool  `json:"preferred,omitempty"`
 	Created   int64 `json:"created"`
-	// org and address are where it leads: a send target the extension owns, or a browser's push
-	// subscription, sealed.
-	org, address string
+	// org and address are where it leads: a send target the extension owns, or a hash of the endpoint of a
+	// browser's push subscription, which is sealed.
+	org, address, sealed string
 }
 
 // Links are a person's links in an org they are in, in the order a message to them tries them.
 func (s *Store) Links(org, userID string) ([]Link, error) {
-	rows, err := s.db.Query(`SELECT l.id, l.org, l.channel, l.address, l.label, l.verified, l.preferred, l.created
+	rows, err := s.db.Query(`SELECT l.id, l.org, l.channel, l.address, l.sealed, l.label, l.verified, l.preferred, l.created
 		FROM links l JOIN org_members m ON m.org = l.org AND m.user_id = l.user_id
 		WHERE l.org = ? AND l.user_id = ? ORDER BY l.preferred DESC, l.created, l.id`, org, userID)
 	if err != nil {
@@ -80,7 +81,7 @@ func (s *Store) Links(org, userID string) ([]Link, error) {
 	out := []Link{}
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.ID, &l.org, &l.Channel, &l.address, &l.Label, &l.Verified, &l.Preferred, &l.Created); err != nil {
+		if err := rows.Scan(&l.ID, &l.org, &l.Channel, &l.address, &l.sealed, &l.Label, &l.Verified, &l.Preferred, &l.Created); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -104,12 +105,17 @@ func (s *Store) linkedBy(org, userID, channel string) bool {
 	return err == nil && n > 0
 }
 
-// addLink adds a link nobody has verified yet to a person's, in place of another such one to the same address.
-func (s *Store) addLink(org, userID, channel, address, label string) (Link, error) {
+// addLink adds a link nobody has verified yet to a person's, in place of another such one to the same address. One
+// they have verified stays as it is: a browser or an account added twice is one link.
+func (s *Store) addLink(org, userID, channel, address, sealed, label string) (Link, error) {
 	label = cmp.Or(clip(strings.Join(strings.Fields(label), " "), 80), channel)
-	l := Link{ID: "link_" + newID(), Channel: channel, Label: label, Created: time.Now().UnixMilli(), org: org, address: address}
-	return l, s.inOrg(org, func(tx *db.Tx) error {
+	l := Link{ID: "link_" + newID(), Channel: channel, Label: label, Created: time.Now().UnixMilli(), org: org, address: address, sealed: sealed}
+	err := s.inOrg(org, func(tx *db.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM links WHERE org = ? AND user_id = ? AND channel = ? AND address = ? AND verified = 0`, org, userID, channel, address); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT id, sealed, label, verified, preferred, created FROM links WHERE org = ? AND user_id = ? AND channel = ? AND address = ? AND address <> ''`,
+			org, userID, channel, address).Scan(&l.ID, &l.sealed, &l.Label, &l.Verified, &l.Preferred, &l.Created); !db.NoRows(err) {
 			return err
 		}
 		var links int
@@ -119,10 +125,11 @@ func (s *Store) addLink(org, userID, channel, address, label string) (Link, erro
 		if links >= maxLinks {
 			return &refusedError{"you have the most ways to be notified there can be; remove one first"}
 		}
-		_, err := tx.Exec(`INSERT INTO links (id, org, user_id, channel, address, label, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			l.ID, org, userID, channel, address, l.Label, l.Created)
+		_, err := tx.Exec(`INSERT INTO links (id, org, user_id, channel, address, sealed, label, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			l.ID, org, userID, channel, address, sealed, l.Label, l.Created)
 		return err
 	})
+	return l, err
 }
 
 // verifyLink uses up a test message's token, for the person whose link it tests. An account belongs to
@@ -165,13 +172,13 @@ func (s *Server) testLink(r *http.Request, userID string, l Link) error {
 }
 
 // addTested adds a link and sends its test message, or adds none when that does not go.
-func (s *Server) addTested(r *http.Request, org, userID, channel, address, label string) (Link, error) {
-	l, err := s.store.addLink(org, userID, channel, address, label)
+func (s *Server) addTested(r *http.Request, org, userID, channel, address, sealed, label string) (Link, error) {
+	l, err := s.store.addLink(org, userID, channel, address, sealed, label)
 	if err != nil {
 		return l, err
 	}
 	if err := s.testLink(r, userID, l); err != nil {
-		_ = s.store.exec(`DELETE FROM links WHERE id = ?`, l.ID)
+		_ = s.store.exec(`DELETE FROM links WHERE id = ? AND verified = 0`, l.ID)
 		return l, pool.Errorf("failed", "the test message was not taken: %v", err)
 	}
 	return l, nil
@@ -251,7 +258,7 @@ func (h host) LinkAccount(r *http.Request, org, userID, address, label string) e
 	if ext, ok := h.s.registry().Get(org, h.ext); !ok || !ext.Owns(address) || h.s.store.Role(org, userID) == "" {
 		return errors.New("that account cannot be linked")
 	}
-	_, err := h.s.addTested(r, org, userID, h.ext, address, label)
+	_, err := h.s.addTested(r, org, userID, h.ext, address, "", label)
 	return err
 }
 
@@ -318,7 +325,7 @@ func (s *Server) handleWebLinks(w http.ResponseWriter, r *http.Request, c webCal
 		}
 		channels = append(channels, ch)
 	}
-	channels = append(channels, webChannel{Name: channelApp, Title: "Your Own App"})
+	channels = append(channels, webChannel{Name: channelApp, Title: "My Own App"})
 	writeJSON(w, http.StatusOK, map[string]any{"links": links, "channels": channels})
 }
 
@@ -337,15 +344,16 @@ func (s *Server) handleWebAddLink(w http.ResponseWriter, r *http.Request, c webC
 	if !decode(w, r, &in) {
 		return
 	}
-	var address string
+	var address, sealed string
 	var err error
 	switch in.Channel {
 	case channelApp:
 	case channelBrowser:
-		if address, err = s.sealSubscription(in.Subscription); err != nil {
+		if sealed, err = s.sealSubscription(in.Subscription); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
+		address = hash(in.Subscription.Endpoint)
 	default:
 		writeError(w, http.StatusBadRequest, "bad_request", "channel is browser or app")
 		return
@@ -353,7 +361,7 @@ func (s *Server) handleWebAddLink(w http.ResponseWriter, r *http.Request, c webC
 	if !s.mayTest(w, c) {
 		return
 	}
-	l, err := s.addTested(r, org, c.user.ID, in.Channel, address, in.Label)
+	l, err := s.addTested(r, org, c.user.ID, in.Channel, address, sealed, in.Label)
 	if err != nil {
 		storeError(w, err)
 		return

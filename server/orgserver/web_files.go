@@ -113,6 +113,9 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 // modHighlighter is the worker that colors a mod's source.
 const modHighlighter = "console/mods/mod-highlight.js"
 
+// pushWorker shows notifications, for every page of the console rather than its own folder.
+const pushWorker = "console/push-worker.js"
+
 // webTypes are the kinds of file the pages load.
 var webTypes = map[string]string{
 	".js":    "text/javascript; charset=utf-8",
@@ -140,6 +143,9 @@ func handleWebFile(w http.ResponseWriter, r *http.Request) {
 	if name == modHighlighter {
 		// Only the isolated TypeScript lexer needs WebAssembly, never the console page.
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; frame-ancestors 'none'")
+	}
+	if name == pushWorker {
+		h.Set("Service-Worker-Allowed", "/")
 	}
 	if ext != ".js" && ext != ".css" {
 		h.Set("Cache-Control", "public, max-age=86400")

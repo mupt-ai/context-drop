@@ -5,7 +5,7 @@
 .api-panel { display: grid; gap: 14px; min-width: 0; padding: 20px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
 .api-panel h2 { font-size: 15px; font-weight: 600; }
 .api-made { min-width: 0; margin-bottom: 20px; padding: 16px 20px; border: 1px solid hsl(var(--brand) / 0.5); border-radius: 8px; background: hsl(var(--brand) / 0.06); }
-.api-toggles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.api-toggles { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; }
 .api-power { display: grid; justify-items: center; gap: 8px; padding: 14px 4px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: transparent; color: hsl(var(--faint)); font: 500 13px var(--sans); cursor: pointer; transition: border-color .15s, background-color .15s, color .15s; }
 .api-power:hover { border-color: hsl(var(--foreground) / 0.4); }
 .api-power[aria-pressed="true"] { border-color: hsl(var(--brand) / 0.7); background: hsl(var(--brand) / 0.1); color: hsl(var(--foreground)); }

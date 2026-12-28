@@ -1,4 +1,4 @@
-// The People page.
+// The People page, and the org's groups.
 
 import { copyText } from "../shared/copy.js";
 import { $, el, icon, show } from "../shared/dom.js";
@@ -6,12 +6,14 @@ import { showPersonsAgents } from "./agents/filters.js";
 import { personAgents } from "./agents/roster.js";
 import { api } from "./api.js";
 import { personAvatar } from "./components/avatar.js";
-import { fillOnce, note, working } from "./components/controls.js";
+import { fillOnce, iconButton, note, working } from "./components/controls.js";
 import { copyIcon, copyRow } from "./components/copy-row.js";
 import { confirmDo, notify, openDialog } from "./components/dialog.js";
 import { dropdown } from "./components/select.js";
 import { capital, day, plural } from "./format.js";
+import { drawGroups } from "./groups.js";
 import { drawInvites, inviteDialog } from "./invites.js";
+import { newMessage } from "./messages/compose.js";
 import { grantsOnly, inOrg, isMe, isOwner, refresh, state } from "./session.js";
 
 export function drawPeople() {
@@ -31,7 +33,7 @@ export function drawPeople() {
       el("td", { class: "person-handle" }),
       el("td", { class: "person-agents" }),
       roleCell(person),
-      el("td", { class: "num acts" }, copyID(person), wayOut(person)))));
+      el("td", { class: "num acts" }, !isMe(person) && iconButton("message", "Message " + person.name, () => newMessage(person.id), { "data-tip": "Message" }), copyID(person), wayOut(person)))));
   people.forEach((person, i) => {
     const handle = state.handles?.[person.id] || "", agents = personAgents(person).length;
     fillOnce(body.rows[i].cells[1], handle, () => [el("code", {}, handle)]);
@@ -39,6 +41,7 @@ export function drawPeople() {
       ? el("button", { type: "button", class: "link-btn", onclick: () => showPersonsAgents(person) }, plural(agents, "Agent"))
       : el("span", { class: "faint" }, "0 Agents")]);
   });
+  drawGroups();
   drawInvites("person");
 }
 

@@ -1,11 +1,12 @@
-// What the Messages page knows: the org's conversations between agents, and the one that is open.
+// What the Messages page knows: the conversations the person looking may read, and the one that is open.
 
-import { $, el, show } from "../../shared/dom.js";
+import { $, el, icon, show } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { kindMark, KINDS, STATUSES, statusOf } from "../components/agent-mark.js";
-import { machineAvatar } from "../components/avatar.js";
+import { hireOf } from "../agents/roster.js";
+import { machineAvatar, personAvatar } from "../components/avatar.js";
 import { plural } from "../format.js";
-import { inOrg, org, state } from "../session.js";
+import { inOrg, me, org, state } from "../session.js";
 import { signal } from "../signal.js";
 import { readStored, writeStored } from "../storage.js";
 
@@ -13,6 +14,7 @@ export const chat = {
   onScreen: false,
   version: "", // what the server last said the org's messages were; sent back so it answers only on change
   conversations: null, // newest first; null until the first answer
+  inbox: 0, // how many messages to the person they have yet to read
   statuses: {}, // agent ID → what it is doing now
 
   // The open conversation.
@@ -39,6 +41,7 @@ export const chat = {
 
 export const threadChanged = signal(); // the open conversation has to be drawn again
 export const listChanged = signal(); // and the list of them
+export const sent = signal(); // a message was sent from here: the server has it now
 
 export const ALL = "all";
 export const phone = matchMedia("(max-width: 860px)");
@@ -56,33 +59,15 @@ export const listed = (id) => (chat.conversations || []).find((c) => c.id === id
 export const conversation = () => listed(chat.openID) || (chat.unlisted?.id === chat.openID ? chat.unlisted : undefined);
 export const lastMessage = () => chat.messages.at(-1);
 
-// ———— What the reader has seen, kept in this browser ————
+// The person's own conversations are the ones they are at one end of. Only these have unread messages.
+export const isMine = (member) => !!me.user && member.id === me.user.id;
+export const otherThanMe = (c) => (isMine(c.a) ? c.b : isMine(c.b) ? c.a : null);
 
-const reader = {
-  read: {}, // conversation ID → the last message the reader saw there
-  base: "", // the org's newest message when this browser first opened the page: older ones count as read
-  side: true, // the details are open beside the conversation, where there is room for them
-};
+// What this browser keeps for the reader: whether the details are open beside the conversation, where there is room.
+const reader = { side: true };
 
 export const loadReader = () => Object.assign(reader, readStored("cd-chat:" + org));
 const saveReader = () => writeStored("cd-chat:" + org, reader);
-
-// startReading counts what is already there as read, the first time this browser opens the org's messages.
-export function startReading(latest) {
-  if (reader.base) return;
-  reader.base = latest || "0";
-  saveReader();
-}
-
-export const lastSeen = (id) => reader.read[id] || reader.base;
-export const isUnread = (c) => c.last.id > lastSeen(c.id);
-
-export function markRead(id, upTo) {
-  if (!id || id === ALL || !upTo || upTo <= lastSeen(id)) return;
-  reader.read[id] = upTo;
-  saveReader();
-  listChanged.send();
-}
 
 export const sideOn = () => (roomy.matches ? reader.side : chat.detailsOver);
 
@@ -92,7 +77,7 @@ export function flipSide() {
   saveReader();
 }
 
-// ———— Agents, as messages name them ————
+// ———— Members, as messages name them ————
 
 const sessionOf = (id) => id.slice(id.indexOf("/") + 1);
 export const machineOf = (id) => id.slice(0, id.indexOf("/"));
@@ -100,8 +85,9 @@ export const machineOf = (id) => id.slice(0, id.indexOf("/"));
 // known is the agent as its machine reports it now, if it still does.
 export const known = (id) => state.agents.find((agent) => agent.id === id);
 
-// nameOf is what an agent is called: its session's name now, or the one it had when it spoke.
+// nameOf is what a member is called: a hire's name, an agent's session's now, or the one it had when it spoke.
 export function nameOf(agent) {
+  if (hireOf(agent.id)) return hireOf(agent.id);
   const now = known(agent.id);
   return now?.name || now?.agent_type || agent.name || "";
 }
@@ -116,14 +102,21 @@ export const doingNow = (id) => (chat.statuses[id] ? statusOf({ status: chat.sta
 export const doingWord = (id) => STATUSES[doingNow(id)] || "Ended";
 
 // whatIs says in words what a picture shows: what the agent is and the machine it runs on.
-const chatKind = (agent) => KINDS[agent.kind] || "Agent";
-export const whatIs = (agent) => agent.kind === "person" ? "A person" : chatKind(agent) + " on " + machineOf(agent.id);
-export const kindAndID = (agent) => chatKind(agent) + " · " + agent.id;
+export const isAgent = (member) => member.id.includes("/");
+// canAnswer is whether a member takes messages: a machine, a mod or an app only sends them.
+export const canAnswer = (member) => isAgent(member) || member.kind === "person";
+const NO_AGENT = { person: "A person", machine: "A machine" };
+const chatKind = (agent) => (hireOf(agent.id) ? "Hire" : KINDS[agent.kind] || "Agent");
+export const whatIs = (member) => (!isAgent(member) ? NO_AGENT[member.kind] || "A program" : hireOf(member.id) ? "A hire" : chatKind(member) + " on " + machineOf(member.id));
+export const kindAndID = (member) => (isAgent(member) ? chatKind(member) + " · " + member.id : member.name);
 
-// agentPicture is an agent's picture: its machine, with what the agent is in a badge at the lower right.
+// memberPicture is a person's photo, or an agent's picture: its machine, with what the agent is in a badge at the lower right.
 // It is named as one image. No mark on it shows what the agent is doing; where nothing beside it says so
 // either, saysStatus adds that to its name.
-export function agentPicture(agent, saysStatus) {
+export function memberPicture(agent, saysStatus) {
+  if (!isAgent(agent)) return el("span", { class: "ava", role: "img", "aria-label": whatIs(agent) }, agent.kind === "person"
+    ? personAvatar(state.people.find((p) => p.id === agent.id) || agent, "ava-person")
+    : el("span", { class: "ava-face" }, icon(agent.kind === "machine" ? "monitor" : "terminal")));
   const doing = doingNow(agent.id), busy = saysStatus && (doing === "working" || doing === "blocked");
   const machine = state.machines.find((m) => m.name === machineOf(agent.id)) || {};
   return el("span", { class: "ava", role: "img", "aria-label": whatIs(agent) + (busy ? ", " + doing : ""), title: kindAndID(agent) },
@@ -131,8 +124,8 @@ export function agentPicture(agent, saysStatus) {
     el("span", { class: "ava-kind" }, kindMark(agent.kind)));
 }
 
-// faces changes when any machine's picture does, so rows that show one are drawn again.
-export const faces = () => state.machines.map((m) => [m.name, m.photo, m.photo_source]);
+// faces changes when any picture does, so rows that show one are drawn again.
+export const faces = () => [state.machines.map((m) => [m.name, m.photo, m.photo_source]), state.people?.map((p) => p.photo)];
 
 // kept says how long messages are, for the end of a sentence.
 export const kept = () => (state.message_days ? "kept for " + plural(state.message_days, "day") : "");

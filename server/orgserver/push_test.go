@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,12 @@ func TestABrowserIsNotified(t *testing.T) {
 	if via, _ := send(); via != "browser" {
 		t.Fatalf("sent over %q", via)
 	}
+	// Adding it again tests the link there is.
+	before := l.links(l.ada)
+	if code := add(); code != http.StatusCreated || !slices.Equal(l.links(l.ada), before) {
+		t.Fatalf("add the browser again: %d, %+v", code, l.links(l.ada))
+	}
+	got, bodies = got[:2], bodies[:2]
 	if n := len(bodies[1]); n > 500 {
 		t.Errorf("a push of %d bytes carries more than the start of the message", n)
 	}
@@ -125,7 +132,7 @@ func TestABrowserIsNotified(t *testing.T) {
 	}
 
 	l.server.Push = public
-	if err := l.server.push(t.Context(), Link{ID: link.ID, address: sealed(t, l.server, service.URL, browserKey)}, notice{Text: "hi"}); err == nil {
+	if err := l.server.push(t.Context(), Link{ID: link.ID, sealed: sealed(t, l.server, service.URL, browserKey)}, notice{Text: "hi"}); err == nil {
 		t.Error("the server called an address inside its own network")
 	}
 	if len(got) != 4 {

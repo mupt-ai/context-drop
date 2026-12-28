@@ -15,6 +15,10 @@
 .otp { padding: 18px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font: 500 24px/32px var(--mono); letter-spacing: 0.16em; text-indent: 0.16em; }
 .otp + .note { margin-top: 10px; }
 /* Label-and-value rows: every row the same height whatever it holds. */
+.reach-next { display: grid; gap: 12px; text-align: left; font-size: 13px; }
+.reach-next:empty { display: none; }
+.reach-next p { position: relative; display: flex; align-items: center; gap: 6px; }
+.screen .drop-options { text-align: left; }
 .rows { border-top: 1px solid hsl(var(--border)); text-align: left; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 8px 0; border-bottom: 1px solid hsl(var(--border)); }
 .row > .faint { flex-shrink: 0; font-size: 13px; }

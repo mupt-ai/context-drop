@@ -34,6 +34,7 @@ async function check(browser, mobile) {
       return fs.existsSync(asset) && fs.statSync(asset).isFile() ? route.fulfill({ path: asset }) : route.abort();
     }
     if (pathname === "/api/me") return route.fulfill({ json: { user, logins: [], orgs: [{ id: "workshop", name: "Workshop" }] } });
+    if (pathname === "/api/links") return route.fulfill({ json: { links: [{ id: "app", verified: 1 }], channels: [] } });
     if (pathname === "/api/state") return route.fulfill({ json: { org: "workshop", keeps_agents: true, role: "owner", people: [user], agents: [], machines: [{ name: "desk", online: true, joined_at: user.added_at }] } });
     if (pathname === "/api/agent-credentials" && method === "GET") {
       await hold;

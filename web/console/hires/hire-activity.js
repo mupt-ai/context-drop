@@ -58,7 +58,7 @@ function composer(hire) {
   const choices = hire.sender_plan ? plans().filter(signedIn).flatMap((p) => p.models.map((m) => ({ p, m, label: p.name + " · " + m.name }))) : [];
   if (hire.sender_plan && !choices.length) return el("div", { class: "notice" },
     el("a", { href: "#credentials" }, "Connect a personal subscription"), " to message this hire.");
-  const box = el("textarea", { class: "input hire-say-input", rows: "1", maxlength: "20000", placeholder: "Message " + hire.name, "aria-label": "Message " + hire.name });
+  const box = el("textarea", { class: "input growing", rows: "1", maxlength: "20000", placeholder: "Message " + hire.name, "aria-label": "Message " + hire.name });
   const go = submitButton("primary", "Send");
   go.disabled = true;
   const error = errorBox();

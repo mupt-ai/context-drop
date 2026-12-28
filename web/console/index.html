@@ -146,6 +146,12 @@
       <div class="after"><a class="text-btn" href="/">Cancel</a></div>
     </section>
 
+    <section id="reach" class="screen" hidden>
+      <div class="screen-head"><h1 id="reach-title">Where Should Agents Reach You?</h1></div>
+      <div id="reach-body"></div>
+      <div class="after" id="reach-without" hidden><button type="button" class="text-btn">Go On Without</button></div>
+    </section>
+
     <section id="device" class="screen" hidden>
       <div class="screen-head"><h1>Add a Machine</h1></div>
       <div>
@@ -292,7 +298,7 @@
         </button>
         <div class="menu up" id="account-menu" role="menu" aria-label="Account" hidden>
           <div class="menu-label" id="account-tailnet" hidden>Signed In Through Tailscale</div>
-          <a class="menu-item" role="menuitem" href="#settings/profile" id="account-settings" hidden><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
+          <a class="menu-item" role="menuitem" href="#settings" id="account-settings" hidden><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
           <a class="menu-item" role="menuitem" href="/new" id="account-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Create an Org</span></a>
           <button class="menu-item" role="menuitem" type="button" id="account-signout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign Out</span></button>
         </div>
@@ -302,6 +308,7 @@
 
   <main class="content" id="content">
     <div id="error" class="notice error" role="alert" hidden></div>
+    <div id="unreached" class="notice warning" hidden>Agents can't reach you yet. <a href="#links">Set It Up</a></div>
 
     <section id="v-agents" class="page" hidden>
       <div class="page-head agents-head">
@@ -341,8 +348,8 @@
         <div class="page-head">
           <div class="heading page-title">
             <h1>Messages</h1>
-            <p class="page-sub" id="messages-sub"></p>
           </div>
+          <div class="page-actions"><button type="button" class="btn primary sm" id="chat-new-first"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Message</button></div>
         </div>
         <div id="chat-empty" class="empty"></div>
       </div>
@@ -350,11 +357,14 @@
         <div class="chat-list-head">
           <h1 class="sr-only">Messages</h1>
           <div class="chat-all-band" id="chat-all-band"></div>
-          <label class="chat-search">
-            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-            <input id="chat-search" class="input" type="search" placeholder="Search" aria-label="Search agents and messages" autocomplete="off" spellcheck="false">
-            <kbd aria-hidden="true">/</kbd>
-          </label>
+          <div class="chat-find">
+            <label class="chat-search">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+              <input id="chat-search" class="input" type="search" placeholder="Search" aria-label="Search messages" autocomplete="off" spellcheck="false">
+              <kbd aria-hidden="true">/</kbd>
+            </label>
+            <button type="button" class="icon-btn" id="chat-new" aria-label="New Message" title="New Message"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg></button>
+          </div>
         </div>
         <nav class="chat-rows" id="chat-rows" aria-label="Conversations"></nav>
       </div>
@@ -367,7 +377,14 @@
         <div class="chat-scroll" id="chat-scroll" tabindex="-1">
           <div class="chat-thread" id="chat-thread" role="log" aria-label="Messages"></div>
         </div>
-        <button type="button" class="chat-jump" id="chat-jump" hidden><svg class="icon" aria-hidden="true"><use href="#i-latest"/></svg><span id="chat-jump-text"></span></button>
+        <div class="chat-foot">
+          <button type="button" class="chat-jump" id="chat-jump" hidden><svg class="icon" aria-hidden="true"><use href="#i-latest"/></svg><span id="chat-jump-text"></span></button>
+          <form id="chat-reply" hidden>
+            <div id="chat-reply-error" class="notice error" role="alert" hidden></div>
+            <textarea id="chat-reply-text" class="input growing" rows="1" aria-label="Message"></textarea>
+            <button type="submit" class="btn primary" id="chat-reply-send">Send</button>
+          </form>
+        </div>
       </div>
       <button type="button" class="icon-btn chat-details-toggle" id="chat-details-toggle" aria-label="Show Details" aria-expanded="false" aria-controls="chat-side" hidden><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
       <aside class="chat-side" id="chat-side" aria-label="About This Conversation" hidden>
@@ -401,9 +418,8 @@
       <div class="page-head">
         <div class="heading page-title">
           <h1>People</h1>
-          <p class="page-sub">Everyone in the org. Owners also approve changes, choose owners, and remove members.</p>
         </div>
-        <div class="page-actions"><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite a Person</button></div>
+        <div class="page-actions"><button type="button" class="btn outline sm" id="new-group"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Group</button><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite a Person</button></div>
       </div>
       <div class="panel people-panel">
         <table class="people">
@@ -411,6 +427,15 @@
           <tbody id="people-rows"></tbody>
         </table>
       </div>
+      <section class="section" id="groups" hidden>
+        <div class="heading"><h2>Groups</h2></div>
+        <div class="panel">
+          <table class="groups">
+            <thead><tr><th>Name</th><th>Members</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody id="groups-rows"></tbody>
+          </table>
+        </div>
+      </section>
       <section class="section" id="person-invites" hidden></section>
     </section>
 
@@ -608,19 +633,39 @@
 
     <section id="v-settings" class="page personal-settings" hidden>
       <div class="page-head"><h1>Personal Settings</h1></div>
-      <nav class="settings-nav" aria-label="Personal settings"><a href="#settings/profile" aria-current="page">Profile</a></nav>
-      <section class="settings-profile" aria-labelledby="settings-profile-title">
-        <h2 id="settings-profile-title">Profile Photo</h2>
-        <div class="photo-now">
-          <span class="avatar xl" id="settings-avatar" aria-hidden="true"></span>
-          <div class="photo-now-text"><strong id="settings-profile-name"></strong><p class="dialog-text">Shown beside your name and on machines assigned to you.</p></div>
-        </div>
-        <div id="settings-photo-error" class="notice error" role="alert" hidden></div>
-        <div class="settings-photo-actions">
-          <button type="button" class="btn primary" id="settings-photo-upload">Upload Photo</button>
-          <button type="button" class="btn outline" id="settings-photo-remove" hidden>Remove Photo</button>
-        </div>
-      </section>
+      <div class="settings-stack">
+        <section class="settings-card" aria-label="Profile">
+          <div class="photo-now">
+            <span class="avatar xl" id="settings-avatar" aria-hidden="true"></span>
+            <strong class="photo-now-text clip" id="settings-profile-name"></strong>
+            <button type="button" class="btn outline sm" id="settings-photo-upload">Upload Photo</button>
+            <button type="button" class="btn outline sm" id="settings-photo-remove" hidden>Remove</button>
+          </div>
+          <div id="settings-photo-error" class="notice error" role="alert" hidden></div>
+          <form id="settings-handle-form">
+            <div class="heading">
+              <label for="settings-handle">Goes By</label>
+              <span class="help">
+                <button type="button" aria-label="About Goes By" aria-describedby="tip-handle"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
+                <span class="tip" role="tooltip" id="tip-handle">What people and agents type to message you.</span>
+              </span>
+            </div>
+            <div class="settings-handle">
+              <input id="settings-handle" class="input" maxlength="39" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+              <button type="submit" class="btn primary" id="settings-handle-save">Save</button>
+            </div>
+          </form>
+          <div id="settings-handle-error" class="notice error" role="alert" hidden></div>
+        </section>
+        <section class="settings-card" aria-labelledby="settings-links-title">
+          <div class="settings-card-head">
+            <h2 id="settings-links-title">Where Agents Reach You</h2>
+            <button type="button" class="btn outline sm" id="settings-link-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add</button>
+          </div>
+          <ul id="settings-links"></ul>
+          <div id="settings-links-error" class="notice error" role="alert" hidden></div>
+        </section>
+      </div>
     </section>
   </main>
 </div>
