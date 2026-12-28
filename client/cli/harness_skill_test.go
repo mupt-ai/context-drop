@@ -82,3 +82,26 @@ func TestSetupPreservesSkillEditsAndExistingIntegrations(t *testing.T) {
 		t.Error("uninstall left its own skill behind")
 	}
 }
+
+func TestAnUpdateRefreshesOnlyTheSkillSetupInstalled(t *testing.T) {
+	newFakeMachine(t, "linux")
+	home, err := userHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, own, none := skillPath("claude", home), skillPath("codex", home), skillPath("pi", home)
+	for path, content := range map[string]string{old: markedSkill("an older skill"), own: "my own skill"} {
+		if err := writeFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := executeRoot(t, "update", "--refresh-skill"); err != nil {
+		t.Fatal(err)
+	}
+	if !fileHas(old, markedSkill(cliSkill)) || !fileHas(own, "my own skill") {
+		t.Fatal("want the installed skill refreshed and the person's own left alone")
+	}
+	if _, err := os.Stat(none); !os.IsNotExist(err) {
+		t.Fatalf("a skill was installed where there was none: %v", err)
+	}
+}

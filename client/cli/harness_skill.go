@@ -3,6 +3,7 @@ package cli
 import (
 	"crypto/sha256"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -62,6 +63,24 @@ func skillStep(kind, home string) harnessStep {
 			}
 			return file.Close()
 		}}
+}
+
+// refreshSkills brings the copies setup installed up to this binary's skill. It leaves a person's own
+// or edited skill alone, and installs none where there is none.
+func refreshSkills() error {
+	home, err := userHome()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, kind := range harnessKinds {
+		if managedSkill(skillPath(kind, home)) {
+			if step := skillStep(kind, home); !step.Done {
+				errs = append(errs, step.apply())
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (r *removals) skill(kind, home string) {
