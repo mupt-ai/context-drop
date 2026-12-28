@@ -115,16 +115,16 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		}
 		typed = cmp.Or(typed, sender)
 	}
-	typed = strings.TrimSpace(typed) // as resolve reads it, so a mod is held to what it names
-	if perr := s.maySend(a, typed); perr != nil {
-		return sent, perr
-	}
 	ids, perr := s.resolve(a.org, s.personOf(a), typed)
+	// Refused before it is told that nobody goes by the name, which is what a mod with no send may not learn.
+	if refused := s.maySend(a, ids); refused != nil {
+		return sent, refused
+	}
 	if perr != nil {
 		return sent, perr
 	}
 	if once != "" {
-		if len(ids) == 1 {
+		if len(ids) == 1 && isAgent(ids[0]) {
 			// The message is one to the agent, however it was named.
 			if full, _, _, err := s.resolveAgent(a.org, ids[0]); err == nil {
 				ids[0] = full
@@ -167,13 +167,14 @@ func (s *Server) personOf(a author) string {
 	return who
 }
 
-// maySend refuses a mod that lacks the capability a recipient takes, by the word that names it: send for the
-// org's members, and for a place its extension's own.
-func (s *Server) maySend(a author, typed string) *pool.Error {
+// maySend refuses a mod that lacks the capability its recipients take: send for the org's members, and for a
+// place its extension's own.
+func (s *Server) maySend(a author, ids []string) *pool.Error {
 	need := "send"
-	s.syncOrgExtensions(a.org)
-	if ext, ok := s.registry().Owns(a.org, typed); ok {
-		need = ext.Manifest().Name
+	if len(ids) == 1 && !pool.IsPersonID(ids[0]) && !isAgent(ids[0]) {
+		if ext, ok := s.registry().Owns(a.org, ids[0]); ok {
+			need = ext.Manifest().Name
+		}
 	}
 	if !a.caller.May(need) {
 		return pool.Errorf("forbidden", "mod %s needs %q in its can list", a.caller.Mod, need)
@@ -220,6 +221,8 @@ func (s *Server) sendEach(ctx context.Context, a author, ids []string, m Message
 func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, describe func(string) Member) pool.SendResult {
 	var res pool.SendResult
 	switch {
+	case id == a.ID:
+		return pool.SendResult{ID: id, Error: pool.Errorf("bad_request", "that is you")}
 	case pool.IsPersonID(id):
 		if s.store.Role(a.org, id) == "" {
 			return pool.SendResult{ID: id, Error: pool.Errorf("not_found", "they are no longer in %s", a.org)}
@@ -235,9 +238,11 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			return pool.SendResult{ID: full, Error: pool.Errorf("bad_request", "that is you")}
 		}
 		m.To, id = describe(full), full
+		origin := a.origin(machine)
 		res = s.handOver(ctx, a.org, machine, pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo,
-			Origin: a.origin(machine), AsPerson: a.human, ReportDelivery: a.human})
+			Origin: origin, AsPerson: a.human, ReportDelivery: a.human})
 		res.ID = full
+		res.DeliveryMethod, res.FallbackReason = knownDelivery(res, origin.SameOwner)
 		res.Message = s.keepSent(a.org, m, m.Text, res, "", sdk.Watch{})
 	default:
 		ext, ok := s.registry().Owns(a.org, id)

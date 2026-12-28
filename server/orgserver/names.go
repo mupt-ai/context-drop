@@ -110,6 +110,14 @@ func (s *Server) mayBeNamed(org, name string) error {
 	return nil
 }
 
+// mayTake is mayBeNamed for a name someone asks for. Whoever just joined gets the handle from their email first.
+func (s *Server) mayTake(org, name string) error {
+	if _, err := s.named(org, name); err != nil {
+		return err
+	}
+	return s.mayBeNamed(org, name)
+}
+
 // hireNamed is the full ID of the hire that goes by a name (ops), or "" when none does.
 func (s *Server) hireNamed(org, name string) (string, *pool.Error) {
 	address := pool.AgentPrefix + name
@@ -222,7 +230,7 @@ func (s *Store) Groups(org string) ([]Group, error) {
 // in another adds the members it has now. me is the person who asks. Only a signed-in person, or a key of
 // theirs, makes and changes groups: agents only send to them.
 func (s *Server) SetGroup(org, me, name string, members []string) (Group, error) {
-	if err := s.mayBeNamed(org, name); err != nil {
+	if err := s.mayTake(org, name); err != nil {
 		return Group{}, err
 	}
 	if len(members) > maxGroup {
@@ -307,7 +315,9 @@ func (s *Store) DeleteGroup(org, name string) error {
 func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
 	typed = strings.TrimSpace(typed)
 	id, name := typed, strings.ToLower(typed)
-	if name == "me" {
+	if name == "me" && me == "" {
+		return nil, pool.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
+	} else if name == "me" {
 		id = me
 	} else if member, err := s.named(org, name); err != nil {
 		return nil, pool.AsError(err)
@@ -339,9 +349,6 @@ func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
 	if _, ok := s.registry().Owns(org, id); ok {
 		return []string{id}, nil
 	}
-	if name == "me" {
-		return nil, pool.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
-	}
 	return nil, pool.Errorf("not_found", "nobody and nothing in %s is called %q; `cdrop list` shows who is", org, typed)
 }
 
@@ -369,7 +376,7 @@ func (s *Server) handleWebSetHandle(w http.ResponseWriter, r *http.Request, c we
 	if !decode(w, r, &in) {
 		return
 	}
-	err := s.mayBeNamed(org, in.Name)
+	err := s.mayTake(org, in.Name)
 	if err == nil {
 		err = s.store.inOrg(org, func(tx *db.Tx) error { return setName(tx, org, in.Name, c.user.ID) })
 	}

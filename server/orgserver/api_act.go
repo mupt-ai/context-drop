@@ -146,19 +146,19 @@ func (s *Server) handleAPIMessage(w http.ResponseWriter, r *http.Request, c apiC
 		return
 	}
 	out := map[string]any{"agent": id, "status": "delivered"}
-	method, fallback := apiDelivery(sent.Results[0], s.store.Owns(c.org, c.user, a.Machine))
-	if method != "" {
-		out["delivery_method"] = method
-	}
-	if fallback != "" {
-		out["fallback_reason"] = fallback
+	if res := sent.Results[0]; res.DeliveryMethod != "" {
+		out["delivery_method"] = res.DeliveryMethod
+		if res.FallbackReason != "" {
+			out["fallback_reason"] = res.FallbackReason
+		}
 	}
 	writeJSON(w, http.StatusAccepted, out)
 }
 
-// apiDelivery forwards only the categories the API documents, never anything else a daemon says.
+// knownDelivery is how a message was delivered as the API documents it, never anything else a daemon says, and why
+// it was not the first way only for an agent of the sender's own.
 // Missing or unfamiliar metadata does not turn an already delivered message into a failed send.
-func apiDelivery(sent pool.SendResult, own bool) (method, fallback string) {
+func knownDelivery(sent pool.SendResult, own bool) (method, fallback string) {
 	if !sent.Delivered {
 		return "", ""
 	}

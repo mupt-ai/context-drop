@@ -27,6 +27,10 @@ func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c api
 		limit = n
 	}
 	if after := q.Get("after"); after != "" {
+		if !messageIDShape.MatchString(after) {
+			writeError(w, http.StatusBadRequest, "bad_request", "after is the ID of a message")
+			return
+		}
 		if err := s.store.MarkRead(c.org, c.user, "", "", after); err != nil {
 			storeError(w, err)
 			return
@@ -58,7 +62,7 @@ func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request, c apiCall
 	}
 	sent, perr := s.sendTo(r.Context(), a, in.To, Message{Text: in.Text, ReplyTo: in.ReplyTo}, c.once(r))
 	if perr != nil {
-		apiFail(w, "its machine", perr)
+		fail(w, perr)
 		return
 	}
 	writeJSON(w, http.StatusOK, sent)
@@ -66,8 +70,9 @@ func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request, c apiCall
 
 // Inbox is the oldest messages to a person that they have not read, whole.
 func (s *Store) Inbox(org, userID string, limit int) ([]Message, error) {
-	rows, err := s.db.Query(`SELECT `+messageColumns("")+` FROM messages WHERE org = ? AND recipient = ? AND read_at = 0 ORDER BY id LIMIT ?`,
-		append(cutTo(maxAPIText), org, userID, limit)...)
+	cond, args := readable(org, userID)
+	rows, err := s.db.Query(`SELECT `+messageColumns("")+` FROM messages WHERE `+cond+` AND recipient = ? AND read_at = 0 ORDER BY id LIMIT ?`,
+		append(append(cutTo(1<<30), args...), userID, limit)...)
 	if err != nil {
 		return nil, err
 	}

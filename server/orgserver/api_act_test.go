@@ -369,7 +369,7 @@ func TestAPIDeliveryFiltersUnrecognizedMetadata(t *testing.T) {
 		{"not delivered", pool.SendResult{DeliveryMethod: "claude_peer_socket"}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if method, reason := apiDelivery(tc.sent, tc.own); method != tc.want || reason != "" {
+			if method, reason := knownDelivery(tc.sent, tc.own); method != tc.want || reason != "" {
 				t.Fatalf("returned %q %q; want %q and no reason", method, reason, tc.want)
 			}
 		})

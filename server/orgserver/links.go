@@ -106,7 +106,8 @@ func (s *Store) linkedBy(org, userID, channel string) bool {
 
 // addLink adds a link nobody has verified yet to a person's, in place of another such one to the same address.
 func (s *Store) addLink(org, userID, channel, address, label string) (Link, error) {
-	l := Link{ID: "link_" + newID(), Channel: channel, Label: clip(strings.Join(strings.Fields(label), " "), 80), Created: time.Now().UnixMilli(), org: org, address: address}
+	label = cmp.Or(clip(strings.Join(strings.Fields(label), " "), 80), channel)
+	l := Link{ID: "link_" + newID(), Channel: channel, Label: label, Created: time.Now().UnixMilli(), org: org, address: address}
 	return l, s.inOrg(org, func(tx *db.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM links WHERE org = ? AND user_id = ? AND channel = ? AND address = ? AND verified = 0`, org, userID, channel, address); err != nil {
 			return err
@@ -161,6 +162,19 @@ func (s *Server) testLink(r *http.Request, userID string, l Link) error {
 		return err
 	}
 	return s.notify(r.Context(), l, sdk.NewCaller(l.org, "", "", nil), notice{From: "Context Drop", Text: text, Open: page})
+}
+
+// addTested adds a link and sends its test message, or adds none when that does not go.
+func (s *Server) addTested(r *http.Request, org, userID, channel, address, label string) (Link, error) {
+	l, err := s.store.addLink(org, userID, channel, address, label)
+	if err != nil {
+		return l, err
+	}
+	if err := s.testLink(r, userID, l); err != nil {
+		_ = s.store.exec(`DELETE FROM links WHERE id = ?`, l.ID)
+		return l, pool.Errorf("failed", "the test message was not taken: %v", err)
+	}
+	return l, nil
 }
 
 // notice is what a person is told of a message to them.
@@ -237,11 +251,8 @@ func (h host) LinkAccount(r *http.Request, org, userID, address, label string) e
 	if ext, ok := h.s.registry().Get(org, h.ext); !ok || !ext.Owns(address) || h.s.store.Role(org, userID) == "" {
 		return errors.New("that account cannot be linked")
 	}
-	l, err := h.s.store.addLink(org, userID, h.ext, address, label)
-	if err != nil {
-		return err
-	}
-	return h.s.testLink(r, userID, l)
+	_, err := h.s.addTested(r, org, userID, h.ext, address, label)
+	return err
 }
 
 // LinkedPerson implements sdk.Host.
@@ -334,14 +345,15 @@ func (s *Server) handleWebAddLink(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "bad_request", "channel is browser or app")
 		return
 	}
-	l, err := s.store.addLink(org, c.user.ID, in.Channel, address, cmp.Or(in.Label, in.Channel))
+	if !s.mayTest(w, c) {
+		return
+	}
+	l, err := s.addTested(r, org, c.user.ID, in.Channel, address, in.Label)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	if s.sendTest(w, r, c, l) {
-		writeJSON(w, http.StatusCreated, l)
-	}
+	writeJSON(w, http.StatusCreated, l)
 }
 
 // ownLink is the link of the person's that a request names; when there is none, it has answered.
@@ -363,29 +375,35 @@ func (s *Server) ownLink(w http.ResponseWriter, r *http.Request, c webCaller) (L
 	return links[i], true
 }
 
-// sendTest sends a link's test message, and reports whether it went; when not, it has answered the request.
-func (s *Server) sendTest(w http.ResponseWriter, r *http.Request, c webCaller, l Link) bool {
-	if !s.devices.allow("test:"+c.user.ID, approvalStarts) {
-		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many test messages; try again in an hour")
-		return false
+// mayTest admits a few dozen test messages an hour from one person; when it is more, it has answered.
+func (s *Server) mayTest(w http.ResponseWriter, c webCaller) bool {
+	if s.devices.allow("test:"+c.user.ID, approvalStarts) {
+		return true
 	}
-	if err := s.testLink(r, c.user.ID, l); err != nil {
-		writeError(w, http.StatusBadGateway, "failed", "the test message was not taken: "+err.Error())
-		return false
-	}
-	return true
+	writeError(w, http.StatusTooManyRequests, "rate_limited", "too many test messages; try again in an hour")
+	return false
 }
 
 func (s *Server) handleWebTestLink(w http.ResponseWriter, r *http.Request, c webCaller) {
-	if l, ok := s.ownLink(w, r, c); ok && s.sendTest(w, r, c, l) {
-		w.WriteHeader(http.StatusNoContent)
+	l, ok := s.ownLink(w, r, c)
+	if !ok || !s.mayTest(w, c) {
+		return
 	}
+	if err := s.testLink(r, c.user.ID, l); err != nil {
+		writeError(w, http.StatusBadGateway, "failed", "the test message was not taken: "+err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleWebPreferLink has messages to the person try one of their links first.
 func (s *Server) handleWebPreferLink(w http.ResponseWriter, r *http.Request, c webCaller) {
 	l, ok := s.ownLink(w, r, c)
 	if !ok {
+		return
+	}
+	if l.Verified == 0 {
+		writeError(w, http.StatusConflict, "refused", "open its test message first")
 		return
 	}
 	if err := s.store.exec(`UPDATE links SET preferred = (id = ?) WHERE org = ? AND user_id = ?`, l.ID, l.org, c.user.ID); err != nil {

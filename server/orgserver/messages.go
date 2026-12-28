@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -136,9 +137,7 @@ func conversationID(a, b string) string {
 // the messages were kept.
 func messageID(at time.Time) string { return fmt.Sprintf("%016x%s", at.UnixNano(), newID()) }
 
-// kindOfSession is the agent kind each session ID prefix stands for, for an agent presence no longer
-// lists.
-var kindOfSession = map[string]string{"cc": "claude", "cx": "codex", "pi": "pi", "oc": "opencode", "ag": "agy"}
+var messageIDShape = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // members returns how to describe an org's people and agents in a message: an agent by what its machine reports now.
 func (s *Server) members(org string) func(id string) Member {
@@ -167,7 +166,7 @@ func (s *Server) members(org string) func(id string) Member {
 			out.Name = clip(strings.Join(strings.Fields(cmp.Or(a.Name, a.AgentType)), " "), 80)
 		}
 		if _, session, ok := pool.SplitID(id); ok && out.Kind == "" {
-			out.Kind = kindOfSession[session[:2]]
+			out.Kind = pool.KindOf(session)
 		}
 		return out
 	}

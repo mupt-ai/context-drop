@@ -180,6 +180,9 @@ func TestAPersonIsNotifiedWhereTheySaid(t *testing.T) {
 		t.Fatalf("over a link she has not opened: %+v", got)
 	}
 	l.ada.call("POST", "reached/"+token, true, nil, nil)
+	if _, err := l.server.store.db.Exec(`UPDATE links SET created = 1`); err != nil { // before the next, not in the same moment
+		t.Fatal(err)
+	}
 	l.ada.call("POST", "reached/"+l.account(l.ada, mail, "mail:ada"), true, nil, nil)
 	if got := send(); !got.Delivered || got.Via != "chat" || chat.last() != "chat:ada ready?" {
 		t.Fatalf("over the first: %+v", got)
