@@ -18,13 +18,12 @@ let made = 0; // how many choices were made, for their IDs
 // modelChoice makes the controls. Its options are:
 //   provider      the one the hire is on now, which stays on offer
 //   noProvider    words for a first choice that names no provider, if there is one
-//   allowKeys     whether the org's saved keys are offered
 //   customName    what to call an endpoint of one's own
 //   onSwitch      runs when another provider or plan is picked
 //   onPickKey     runs when another saved key is
 //   onType        runs when a model, an endpoint or a key is typed
 //   onSignIn      runs around signing in to a plan from here (see planSignIn)
-export function modelChoice({ provider: current, noProvider, allowKeys, customName, onSwitch, onPickKey, onType, onSignIn }) {
+export function modelChoice({ provider: current, noProvider, customName, onSwitch, onPickKey, onType, onSignIn }) {
   const providerSelect = el("select", { "aria-label": "Provider" },
     noProvider && option("", noProvider),
     plans().length > 0 && option(SUBSCRIPTION, "Subscription"),
@@ -40,7 +39,7 @@ export function modelChoice({ provider: current, noProvider, allowKeys, customNa
 
   const onPlan = () => providerSelect.value === SUBSCRIPTION;
   const chosen = () => (onPlan() ? plan(planSelect.value) : provider(providerSelect.value));
-  const savedKeys = () => (allowKeys && !onPlan() ? orgKeys().filter((item) => item.kind === chosen().id) : []);
+  const savedKeys = () => (onPlan() ? [] : orgKeys().filter((item) => item.kind === chosen().id));
   const savedKey = () => savedKeys().find((item) => slotOf(item) === keySelect.value);
 
   // The viewer's own subscription pays only once they picked it here. A default, a sign-in that changed

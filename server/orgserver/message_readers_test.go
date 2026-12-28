@@ -11,18 +11,16 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-// What a person sent or was sent is read by them alone, and what a hire with a private history said by its
-// owner alone, however it is asked for: another member, an owner of the org among them, a machine, and a hire see
+// What a person sent or was sent is read by them alone, and what a hire said when it was one person's by that person
+// alone, however it is asked for: another member, an owner of the org among them, a machine, and a hire see
 // only what agents said to each other.
 func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
-	hires := &hiresExt{fakeExt: newFakeExt("hires", "Hires")}
-	l := newLab(t, hires)
+	l := newLab(t, &hiresExt{fakeExt: newFakeExt("hires", "Hires")})
 	ctx := context.Background()
 	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", ""), agent("desk", "cx-00000002", "/app", pool.RoleMain, "", "")}}
 	c := l.add(l.invite(l.bob), desk, pool.AcceptOrg)
 	waitFor(t, "the agents", func() bool { a, _ := c.List(ctx, pool.Selector{}); return len(a) == 2 })
 	bob := l.bob.me().User.ID
-	hires.owner = bob
 	send := func(to, text string) {
 		t.Helper()
 		if _, err := c.Send(ctx, pool.SendRequest{To: to, Text: text, Agent: "cc-00000001"}); err != nil {
@@ -35,10 +33,13 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 		t.Fatalf("Bob writes to an agent: %d", code)
 	}
 	describe := l.server.members("lab")
-	kept(t, l.server, "lab", Message{Kind: kindSend, From: describe("desk/cc-00000001"), To: describe("agent-ops/pi-00000001"), Text: "secret-to-ops", Batch: "b1", BatchSize: 1})
+	toOps := Message{Kind: kindSend, From: describe("desk/cc-00000001"), To: describe("agent-ops/pi-00000001"), Text: "secret-to-ops", Batch: "b1", BatchSize: 1}
+	if _, err := insertMessage(l.server.store.db, "lab", toOps, bob, ""); err != nil {
+		t.Fatal(err)
+	}
 
 	tool := func(args string) string {
-		out, err := l.server.CallTool(ctx, Caller{"lab", sdk.ToolCaller{Name: "ops", ReplyTo: "agent-ops/pi-00000001", UserID: bob}}, "agent_messages", json.RawMessage(args))
+		out, err := l.server.CallTool(ctx, Caller{"lab", sdk.ToolCaller{Name: "ops", ReplyTo: "agent-ops/pi-00000001", Requester: bob}}, "agent_messages", json.RawMessage(args))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +86,7 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 	}{
 		"Bob":                    {everything(l.bob), true},
 		"Ada, who owns the org":  {everything(l.ada), false},
-		"a hire of Bob's":        {tool(`{}`) + tool(`{"query":"secret"}`), false},
+		"a hire Bob asks":        {tool(`{}`) + tool(`{"query":"secret"}`), false},
 		"Ada's key (ask as API)": {inbox(t, l, l.makeKeyTo(l.ada, "app", canStart).Key), false},
 	} {
 		for _, text := range []string{"secret-to-bob", "secret-from-bob", "secret-to-ops"} {

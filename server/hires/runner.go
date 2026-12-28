@@ -1,7 +1,6 @@
 package hires
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -143,11 +142,15 @@ func (r *runner) serve(ctx context.Context, h corehost.Hosting) {
 		case <-ctx.Done():
 		}
 	}()
-	// Its worker acts as this hire with this hosting's credential, and no earlier one.
-	err := r.updateHosted(ctx, h.Credential, true, func(c *hire, _ corehost.Held) error {
-		c.Host = hostOf(h.Credential)
-		return nil
-	})
+	upgrade, err := r.e.upgrade(r.org, r.name)
+	if err == nil {
+		// Its worker acts as this hire with this hosting's credential, and no earlier one.
+		err = r.updateHosted(ctx, h.Credential, true, func(c *hire, _ corehost.Held) error {
+			upgrade(c)
+			c.Host = hostOf(h.Credential)
+			return nil
+		})
+	}
 	if err != nil {
 		log.Warn("hire", "err", err)
 		return
@@ -374,9 +377,6 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 	if err := r.mine(in.ID); err != nil {
 		return pool.ReadResult{}, err
 	}
-	if err := r.reads(in.Origin); err != nil {
-		return pool.ReadResult{}, err
-	}
 	r.mu.Lock()
 	hosting, token := r.hosting, r.token
 	r.active = time.Now()
@@ -397,9 +397,6 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if err := r.mine(in.ID); err != nil {
 		return pool.SendResult{}, err
 	}
-	if err := r.admits(in.Origin); err != nil {
-		return pool.SendResult{}, err
-	}
 	if strings.TrimSpace(in.Text) == "" {
 		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
 	}
@@ -414,6 +411,9 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	err := r.e.updateInbox(context.Background(), r.org, r.name, func(c *hire) error {
 		if c.session(r.org) != r.session {
 			return errNoAgent
+		}
+		if c.ModelFrom == senderPlan {
+			return pool.Errorf("forbidden", needConsent)
 		}
 		if len(c.Pending) >= maxPending {
 			return errQueueFull
@@ -497,43 +497,6 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 		}
 	}
 	return out, nil
-}
-
-// Restricted transcripts are only readable by their creator or their machines.
-func (r *runner) reads(o *pool.Origin) error {
-	c, err := r.e.get(r.org, r.name)
-	switch {
-	case err != nil:
-		return err
-	case !c.PrivateHistory:
-		return nil
-	case o == nil || c.Owner == "":
-	case o.Owner != "" && o.Owner == c.Owner:
-		return nil
-	case o.Machine != "" && r.e.host.Owns(r.org, c.Owner, o.Machine):
-		return nil
-	}
-	return pool.Errorf("forbidden", "hire %s is %s's own: only they read its conversation", r.name, cmp.Or(c.OwnerName, "the person it works for"))
-}
-
-// admits refuses a message from someone a hire that hears only from its person does not hear from: an
-// agent on a machine they did not add, or another person's agent. People arriving through a messaging
-// extension have already been routed to the appropriate agent.
-func (r *runner) admits(o *pool.Origin) error {
-	c, err := r.get()
-	if err != nil {
-		return err
-	}
-	if c.ModelFrom == senderPlan {
-		return pool.Errorf("forbidden", needConsent)
-	}
-	if c.People != hireapi.PeopleOwner || o == nil {
-		return nil
-	}
-	if o.Machine == "" && (o.Owner == "" || o.Owner == c.Owner) || o.Machine != "" && c.Owner != "" && r.e.host.Owns(r.org, c.Owner, o.Machine) {
-		return nil
-	}
-	return pool.Errorf("forbidden", "hire %s takes messages only from %s and their machines", r.name, cmp.Or(c.OwnerName, "the person it works for"))
 }
 
 // Ask implements pool.Local. An ask is answered by a copy of the agent with its own tools, which a hire

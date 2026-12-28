@@ -12,11 +12,8 @@ import (
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
 
-// hiresExt has one hire, ops, that keeps its history to its owner.
-type hiresExt struct {
-	*fakeExt
-	owner string
-}
+// hiresExt has one hire, ops.
+type hiresExt struct{ *fakeExt }
 
 func (e *hiresExt) Address(_, address string) (string, bool, *sdk.Error) {
 	if !pool.IsAgentAddress(address) {
@@ -27,17 +24,8 @@ func (e *hiresExt) Address(_, address string) (string, bool, *sdk.Error) {
 	}
 	return "agent-ops/pi-00000001", true, nil
 }
-func (e *hiresExt) AgentOwners(string) map[string]string {
-	return map[string]string{"agent-ops": e.owner}
-}
 func (e *hiresExt) KeyTo(sdk.WebCaller, string) error { return nil }
 func (e *hiresExt) KeyRevoked(string, string)         {}
-func (e *hiresExt) PrivateTo(_, machine string) (string, error) {
-	if machine != "agent-ops" {
-		return "", nil
-	}
-	return e.owner, nil
-}
 
 // A handle comes from an email, is one person's, and is never a word that means something else or a hire's name.
 func TestAHandleIsMadeFromAnEmailAndNobodyElses(t *testing.T) {

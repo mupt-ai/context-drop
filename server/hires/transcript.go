@@ -125,11 +125,15 @@ type heard struct {
 	msgs []transcriptEntry
 }
 
-// transcriptOf is one of the hire's conversations: scope's, as reader, or with no scope the one from before scopes.
+// transcriptOf is one of the hire's conversations: scope's, as reader, or with no scope the one from before scopes, which
+// is empty for a hire that was one person's (see wasPersonal).
 // A worker with no copy of the log, as after it scaled to nothing, is sent the whole log and runs it, which takes
 // seconds for a long conversation. So the runner keeps the last transcript of each kind with the log's place it was
 // read at, and asks the worker again only once the log has moved on; reads that come at once wait for one and share it.
 func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader job, scope string) ([]transcriptEntry, error) {
+	if scope == "" && st.Was.PrivateHistory {
+		return nil, nil
+	}
 	select {
 	case r.reading <- struct{}{}:
 	case <-ctx.Done():

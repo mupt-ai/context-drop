@@ -326,8 +326,6 @@ func reaches(machines []string) string {
 	switch {
 	case len(machines) == 1 && machines[0] == hireapi.All:
 		return "every machine"
-	case len(machines) == 1 && machines[0] == "mine":
-		return "your machines"
 	}
 	return strings.Join(machines, ", ")
 }
@@ -523,13 +521,13 @@ func sendAsking(w wizardPages, in hireapi.Settings, model *modelPages, send func
 func createWizard(cmd *cobra.Command, env hireEnv, w wizardPages, c pool.Client, in hireapi.Settings, startHere, noOpen bool) (hireapi.Status, error) {
 	// starts are the folders it may start agents in on this machine, where the person, on its pages or
 	// by --start-here, lets it.
-	h, starts := startHereOf(cmd.Context(), env, c), []string(nil)
+	h, starts := startHereOf(env, c), []string(nil)
 	st, err := makeWithWizard(cmd, w, c, in, func(in hireapi.Settings) error {
 		var err error
 		switch {
 		case startHere:
 			// Said by flag, for the folder this is run in: it holds for an agent that reaches this machine.
-			if !h.reaches(in.Machines, "") {
+			if !h.reaches(in.Machines) {
 				w.Done("Starts", "no agents on "+c.Machine+", which it was not given")
 				return nil
 			}
@@ -615,9 +613,6 @@ func makeWithWizard(cmd *cobra.Command, w wizardPages, c pool.Client, in hireapi
 			return hireapi.Status{}, err
 		}
 		settled(w, "Reaches", reaches(in.Machines), "Which Agents Can It Reach?", "Which Machines?")
-	}
-	if hireapi.IsSub(in.Provider) || in.Key != "" {
-		savedComputer = ""
 	}
 	if more != nil {
 		if err := more(in); err != nil {
@@ -706,13 +701,8 @@ func editWizard(cmd *cobra.Command, w wizardPages, c pool.Client, name string) (
 		return hireapi.Status{}, fmt.Errorf("the org has no hire named %s; `cdrop hire list` shows the ones it has", name)
 	}
 	in := hireapi.Settings{Name: name}
-	model := &modelPages{w: w, serverModel: l.ServerModel, was: was, connect: signInPage(cmd, w, c)}
-	if was.CreatorEdits {
-		model.plans = plansOf(savedCredentials(cmd, c))
-	}
-	if was.OrgKeys {
-		model.keys = savedCredentials(cmd, c).Org
-	}
+	has := savedCredentials(cmd, c)
+	model := &modelPages{w: w, serverModel: l.ServerModel, was: was, plans: plansOf(has), keys: has.Org, connect: signInPage(cmd, w, c)}
 	i, err := w.Choose("Change What About "+name+"?", "It starts again with the change before its next message.",
 		[]string{"Its model  (now " + was.Model.Model + ")", "The machines it reaches", "The E2B key its computer runs with"}, 0)
 	if err != nil {

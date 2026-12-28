@@ -18,8 +18,7 @@ import (
 
 // A hire works for whoever sent the message it is on: the server binds that person to the turn
 // when the message arrives (pool.Origin.Requester), from how they signed in or linked their account, never
-// from what the message says. A personal hire defaults to its own person when no requester is
-// bound to the turn. It starts an agent on a machine at once only for the person who owns the machine. For
+// from what the message says. It starts an agent on a machine at once only for the person who owns the machine. For
 // anyone else, or for nobody the server knows, the machine's owner approves that one start first, in the
 // console, as an org's owner approves a machine's change (approvals.go). A machine nobody owns, in an org
 // without sign-in, has nobody to ask, and starts agents as it always did.
@@ -47,8 +46,6 @@ type startDetail struct {
 // inside approvals.detail alongside startDetail and never returned by Store.Approval.
 type pendingStartRun struct {
 	CallerName string            `json:"caller_name,omitempty"`
-	UserID     string            `json:"user_id,omitempty"`
-	For        string            `json:"for,omitempty"`
 	ReplyTo    string            `json:"reply_to,omitempty"`
 	ByName     bool              `json:"by_name,omitempty"`
 	Requester  string            `json:"requester_id,omitempty"`
@@ -299,7 +296,7 @@ func (s *Store) machineOwners(org, machine string) ([]string, error) {
 // having asked the owner if nobody had yet.
 func (s *Server) startApproval(c Caller, req pool.StartRequest, generation string) (restore func(), err error) {
 	restore = func() {}
-	asker, requester := c.hire(), c.requester()
+	asker, requester := c.hire(), c.Requester
 	owner := s.store.Owner(c.Org, req.Machine)
 	if owner == "" || requester != "" && s.store.Owns(c.Org, requester, req.Machine) {
 		return restore, nil
@@ -352,8 +349,6 @@ func (s *Server) startApproval(c Caller, req pool.StartRequest, generation strin
 	}
 	run := pendingStartRun{
 		CallerName: c.Name,
-		UserID:     c.UserID,
-		For:        c.For,
 		ReplyTo:    c.ReplyTo,
 		ByName:     c.ByName,
 		Requester:  requester,
@@ -468,10 +463,7 @@ func (s *Server) runApprovedStart(base context.Context, org, asker string, owner
 		s.notifyStartAgent(base, org, run, owner.Name, fmt.Sprintf("%s, but starting it failed: %v. Your approval was kept; call start_agent again with the same arguments to retry.", approved, err))
 		return
 	}
-	c := Caller{org, sdk.ToolCaller{Name: run.CallerName, UserID: run.UserID, For: run.For, ReplyTo: run.ReplyTo, Starts: true, ByName: run.ByName, Requester: run.Requester}}
-	if c.UserID == "" {
-		c.Machine = asker
-	}
+	c := Caller{org, sdk.ToolCaller{Name: run.CallerName, ReplyTo: run.ReplyTo, Starts: true, ByName: run.ByName, Requester: run.Requester}}
 	ctx, cancel := context.WithTimeout(base, startExecTimeout(run.Request))
 	defer cancel()
 	// An approval consents to one request. It cannot restore a revoked

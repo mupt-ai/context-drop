@@ -123,7 +123,7 @@ func (e *Ext) handleRemove(w http.ResponseWriter, r *http.Request, c sdk.Caller)
 		return
 	}
 	cur, err := e.hireNamed(c.Org, in.Name)
-	if !succeeded(w, err) || !e.allowChange(w, r, c, cur, "remove", binding("remove", hireapi.Settings{Name: in.Name})) {
+	if !succeeded(w, err) || !e.allowChange(w, r, c, "remove", binding("remove", hireapi.Settings{Name: in.Name})) {
 		return
 	}
 	_, apps, err := e.remove(r.Context(), c.Org, cur.Name)

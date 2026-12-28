@@ -81,8 +81,8 @@ func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, op
 		case !write && h.ModelFrom == senderPlan && a.Turn != "" && a.Turn == h.Unsettled && a.Scope == h.UnsettledScope:
 			return h.scopedLog(a.Scope), nil
 		case a.Scope == "" && a.Turn == "":
-			// The log from before scopes is only read.
-			if write {
+			// The log from before scopes is only read, and not where one person read it alone.
+			if write || h.Was.PrivateHistory {
 				return "", errLogAuthority
 			}
 			return h.logName(), nil
@@ -135,8 +135,7 @@ func machineSource(source string) bool {
 // turnLog is the log of the message the hire is working on, while whoever sent it still may have it answered.
 func (c hire) turnLog(st orgState, a logAccess, write bool, member func(user, since, key string) error) (string, error) {
 	j := c.turnJob()
-	if (write && a.Scope == "") || j == nil || j.ID != a.Turn || j.Scope != a.Scope ||
-		(a.Scope != "" && c.inputScope(*j) != a.Scope) ||
+	if a.Scope == "" || j == nil || j.ID != a.Turn || j.Scope != a.Scope || c.inputScope(*j) != a.Scope ||
 		(write && c.ModelFrom == senderPlan && a.Turn != c.Unsettled) {
 		return "", errLogAuthority
 	}

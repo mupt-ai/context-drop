@@ -57,7 +57,7 @@ func cutTo(n int) []any { return []any{n, n, n, n} }
 // readable is the condition that picks the messages of an org that reader may read, for every query that shows
 // any: what anyone in the org may read, and what is theirs alone. An app's key reads only the latter. reader is a
 // person's ID or a key's, or "" for anyone and anything else, such as a machine, an agent, or a hire. See
-// Server.readers.
+// readers.
 func readable(org, reader string) (cond string, args []any) {
 	if strings.HasPrefix(reader, keyPrefix) {
 		return `org = ? AND ? IN (reader, other_reader)`, []any{org, reader}

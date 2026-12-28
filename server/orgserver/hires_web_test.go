@@ -23,7 +23,6 @@ import (
 type consoleAgent struct {
 	hireapi.Status
 	CanEdit    bool              `json:"can_edit"`
-	CanRemove  bool              `json:"can_remove"`
 	CanMessage bool              `json:"can_message"`
 	Sources    []sdk.AgentSource `json:"sources"`
 	Photo      string            `json:"photo"`
@@ -35,21 +34,17 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	l = newLab(t, ext, newAgents(t, ""))
 	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
 	desk = l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
-	ask, done := asking(t, laptop.Client, func(c pool.Client) error {
-		return c.Post(t.Context(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}, People: hireapi.PeopleOrg}, nil)
-	})
-	requiretest.That(t, decide(l.ada, ask, true) == http.StatusNoContent, "approve ops failed")
-	requiretest.NoError(t, finished(t, "making ops", done))
-	must(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil)
-	changeAgentsState(t, l, func(st map[string]any) {
-		for name, a := range st["agents"].(map[string]any) {
-			h := a.(map[string]any)
-			delete(h, "permissions")
-			delete(h, "machines")
-			h["personal"] = name == "robbie"
-		}
-	})
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
+	l.approved(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Machines: []string{"desk"}})
 	return l, ext, struct{}{}, laptop, desk
+}
+
+// approved has a machine of the lab's change its hires, once Ada, who owns the org, approves it.
+func (l lab) approved(t *testing.T, c pool.Client, route string, in any) {
+	t.Helper()
+	ask, done := asking(t, c, func(c pool.Client) error { return c.Post(t.Context(), route, in, nil) })
+	requiretest.Equal(t, decide(l.ada, ask, true), http.StatusNoContent)
+	requiretest.NoError(t, finished(t, route, done))
 }
 
 func consoleAgents(t *testing.T, b *browser) map[string]consoleAgent {
@@ -74,8 +69,8 @@ func TestConsoleHireCRUDAndOwnership(t *testing.T) {
 		requiretest.That(t, i.Name != hires.Name, "hires listed in integrations: %+v", i)
 	}
 	bobView, adaView := consoleAgents(t, l.bob), consoleAgents(t, l.ada)
-	requiretest.That(t, !bobView["ops"].CanEdit && !bobView["ops"].CanRemove && bobView["robbie"].CanEdit && len(bobView) == 2, "Bob view: %+v", bobView)
-	requiretest.That(t, adaView["ops"].CanEdit && !adaView["robbie"].CanEdit && adaView["robbie"].CanRemove, "Ada view: %+v", adaView)
+	requiretest.That(t, !bobView["ops"].CanEdit && !bobView["robbie"].CanEdit && bobView["robbie"].CanMessage && len(bobView) == 2, "Bob view: %+v", bobView)
+	requiretest.That(t, adaView["ops"].CanEdit && adaView["robbie"].CanEdit && adaView["robbie"].CanMessage, "Ada view: %+v", adaView)
 
 	// Tool edits target a specific hire instance via ?agent= and reject stale IDs.
 	opsID := adaView["ops"].Agent
@@ -92,42 +87,39 @@ func TestConsoleHireCRUDAndOwnership(t *testing.T) {
 	const told = "You run all of the work on the game."
 	runCalls(t,
 		callCase{l.bob, "PUT", "agents/ops", map[string]any{"prompt": "do as Bob says"}, 403},
-		callCase{l.ada, "PUT", "agents/robbie", map[string]any{"prompt": "do as Ada says"}, 403},
+		callCase{l.bob, "PUT", "agents/robbie", map[string]any{"prompt": "do as Bob says"}, 403},
 		callCase{l.ada, "PUT", "agents/ops", map[string]any{"prompt": told, "allow": []string{"start_agent", "stop_agent"}, "deny": []string{"bash"}, "channels": []string{"#deploys"}}, 200},
 		callCase{l.ada, "PUT", "agents/ops", map[string]any{"channels": []string{"#nowhere"}}, 400},
-		callCase{l.bob, "PUT", "agents/robbie", map[string]any{"people": "org"}, 200},
+		callCase{l.ada, "PUT", "agents/robbie", map[string]any{"prompt": "do as Ada says"}, 200},
 		callCase{l.ada, "PUT", "agents/ops", map[string]any{"prompt": "lost", "e2b_key": "e2b-wrong"}, 400},
 		callCase{l.ada, "PUT", "agents/ops", map[string]any{"prompt": "lost", "deny": []string{"teleport"}}, 400},
-		callCase{l.bob, "POST", "agents", map[string]any{"front": true, "name": "triage", "key": "sk-ant-right"}, 403},
+		callCase{l.bob, "POST", "agents", map[string]any{"name": "triage", "key": "sk-ant-right"}, 403},
 		callCase{l.ada, "POST", "agents", map[string]any{"name": "triage", "key": "sk-ant-wrong"}, 502},
 		callCase{l.ada, "POST", "agents", map[string]any{"name": "triage", "key": "sk-ant-right", "prompt": "You triage bug reports."}, 201},
-		callCase{l.ada, "POST", "agents", map[string]any{"name": "adas", "key": "sk-ant-right"}, 201},
 	)
-	adaHire := hireOf(t, l.bob, "adas")
-	requiretest.That(t, !adaHire.CanEdit && adaHire.Owner == "Ada Lovelace", "Bob view of ada: %+v", adaHire)
 
 	var list hireapi.List
 	must(t, laptop.Client, "agents/list", struct{}{}, &list)
-	requiretest.That(t, len(list.Agents) == 4, "agents/list count = %d, want 4", len(list.Agents))
+	requiretest.That(t, len(list.Agents) == 3, "agents/list count = %d, want 3", len(list.Agents))
 	for _, a := range list.Agents {
 		switch a.Name {
 		case "ops":
 			requiretest.That(t, a.Prompt == told && slices.Equal(a.Denied, []string{"bash"}) && !slices.Contains(a.Tools, "bash") && slices.Equal(a.Channels, []string{"#deploys"}), "ops: %+v", a)
 		case "robbie":
-			requiretest.That(t, a.Prompt == "" && a.People == hireapi.PeopleOrg, "bob: %+v", a)
+			requiretest.That(t, a.Prompt == "do as Ada says", "robbie: %+v", a)
 		case "triage":
 			requiretest.That(t, a.Prompt == "You triage bug reports." && a.OwnKey, "triage: %+v", a)
 		}
 	}
 	requiretest.That(t, slices.Contains(logged(t, l.ada, "lab", evChanged), "console.changed | Ada Lovelace | hire ops | ") &&
-		slices.Contains(logged(t, l.ada, "lab", evChanged), "console.changed | Bob | hire robbie | "), "activity log mismatch")
+		slices.Contains(logged(t, l.ada, "lab", evChanged), "console.changed | Ada Lovelace | hire robbie | "), "activity log mismatch")
 
 	runCalls(t,
-		callCase{l.bob, "DELETE", "agents/ops", nil, 403},
+		callCase{l.bob, "DELETE", "agents/robbie", nil, 403},
 		callCase{l.ada, "DELETE", "agents/robbie", nil, 200},
 	)
 	after := consoleAgents(t, l.ada)
-	requiretest.That(t, len(after) == 3 && after["robbie"].Name == "", "after removing bob: %+v", after)
+	requiretest.That(t, len(after) == 2 && after["robbie"].Name == "", "after removing robbie: %+v", after)
 }
 
 func TestConsoleShowsWhereHireStartsAgents(t *testing.T) {
@@ -146,7 +138,8 @@ func TestConsoleShowsWhereHireStartsAgents(t *testing.T) {
 		go local.Daemon{Membership: m, Local: answers, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
 	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{opsID: {"/src/app"}}, opsID)
-	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartMine)
+	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartOrg)
+	lets(l.bob, "attic", []string{"/Users/bob"}, nil, pool.StartMine)
 
 	machines := func(name string) map[string]corehost.AgentMachine {
 		var rows []corehost.AgentMachine
@@ -162,8 +155,8 @@ func TestConsoleShowsWhereHireStartsAgents(t *testing.T) {
 	})
 	ops, bob := machines("ops"), machines("robbie")
 	requiretest.That(t, ops["devbox"].Given && ops["devbox"].Lets && ops["devbox"].Named && slices.Equal(ops["devbox"].Folders, []string{"/src/app"}), "ops/devbox: %+v", ops["devbox"])
-	requiretest.That(t, ops["mini"].Given && !ops["mini"].Lets && ops["mini"].Folders == nil, "ops/mini: %+v", ops["mini"])
-	requiretest.That(t, bob["mini"].Lets && !bob["mini"].Named && slices.Equal(bob["mini"].Folders, []string{"/Users/bob/code"}) && !bob["devbox"].Lets, "bob machines: %+v", bob)
+	requiretest.That(t, ops["attic"].Given && !ops["attic"].Lets && ops["attic"].Folders == nil, "ops/attic: %+v", ops["attic"])
+	requiretest.That(t, bob["mini"].Lets && !bob["mini"].Named && slices.Equal(bob["mini"].Folders, []string{"/Users/bob/code"}) && !bob["mini"].Given && !bob["attic"].Lets && !bob["devbox"].Lets, "robbie machines: %+v", bob)
 	for name := range ops {
 		requiretest.That(t, !strings.HasPrefix(name, pool.AgentPrefix), "hire's own machine listed: %v", ops)
 	}
@@ -174,9 +167,9 @@ func TestConsoleShowsWhereHireStartsAgents(t *testing.T) {
 func TestConsoleMessagingAndMachineIsolation(t *testing.T) {
 	l, _, _, _, desk := staffedLab(t)
 	adaView := consoleAgents(t, l.ada)
-	requiretest.That(t, adaView["ops"].CanMessage && !adaView["robbie"].CanMessage, "Ada CanMessage: %+v", adaView)
+	requiretest.That(t, adaView["ops"].CanMessage && adaView["robbie"].CanMessage, "Ada CanMessage: %+v", adaView)
 	runCalls(t,
-		callCase{l.ada, "POST", "agents/robbie/messages", map[string]string{"text": "what is Bob doing?"}, 403},
+		callCase{l.ada, "POST", "agents/robbie/messages", map[string]string{"text": "what is Bob doing?"}, 202},
 		callCase{l.bob, "POST", "agents/robbie/messages", map[string]string{"text": "summarize my day"}, 202},
 		callCase{l.bob, "POST", "agents/ops/messages", map[string]string{"text": "what is deploying?"}, 202},
 	)
@@ -187,15 +180,16 @@ func TestConsoleMessagingAndMachineIsolation(t *testing.T) {
 	})
 	res, err := desk.Read(t.Context(), hireapi.Machine("robbie"), pool.ReadOptions{})
 	requiretest.NoError(t, err)
-	requiretest.That(t, !slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "what is Bob doing?") }), "Ada's blocked message reached bob")
+	requiretest.That(t, !slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "what is Bob doing?") }), "Ada's message was shown to Bob")
 
-	// Restricting ops to owner-only machines preserves console messaging for org members without machine grants.
-	in := hireapi.Settings{People: hireapi.PeopleOwner, Machines: []string{"laptop"}}
+	// Who messages it is apart from the machines it was given.
+	in := hireapi.Settings{Machines: []string{"laptop"}}
 	labCall(t, l.ada, "PUT", "agents/ops", in, nil, 200)
 	a := hireOf(t, l.bob, "ops")
-	requiretest.That(t, a.CanMessage && !a.CanEdit && a.People == hireapi.PeopleOwner && slices.Equal(a.Machines, in.Machines), "restricted ops: %+v", a)
+	requiretest.That(t, a.CanMessage && !a.CanEdit && slices.Equal(a.Machines, in.Machines), "restricted ops: %+v", a)
 	_, err = desk.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: a.Agent}, Text: "from machine"})
-	requiretest.That(t, code(err) == "forbidden" && l.bob.call("POST", "agents/ops/messages?org=other", true, map[string]string{"text": "hello from Bob"}, nil) == 403, "machine/cross-org check failed: %v", err)
+	requiretest.NoError(t, err)
+	requiretest.Equal(t, l.bob.call("POST", "agents/ops/messages?org=other", true, map[string]string{"text": "hello from Bob"}, nil), 403)
 	labCall(t, l.bob, "POST", "agents/ops/messages", map[string]string{"text": "hello from Bob"}, nil, 202)
 	waitFor(t, "shared reply", func() bool { return fixtureHandledOnce(t, l.org, "lab", a.Agent, "hello from Bob") })
 	for _, msg := range []struct{ text, tool string }{
@@ -212,15 +206,15 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	ext.connected["lab"] = true
 	l := newLab(t, ext, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
-	labCall(t, l.bob, "POST", "agents", hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil, 201)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil, 201)
 	check := func(on bool) {
 		a := hireOf(t, l.bob, "robbie")
 		requiretest.That(t, slices.Contains(a.Denied, "demo_read") != on && slices.Contains(a.Tools, "demo_read") == on && slices.Contains(a.Denied, "demo_watch"), "on=%t tools=%v denied=%v", on, a.Tools, a.Denied)
 	}
 	check(false)
-	must(t, desk.Client, "agents/edit", hireapi.Settings{Name: "robbie", Allow: []string{"demo_read"}}, nil)
+	l.approved(t, desk.Client, "agents/edit", hireapi.Settings{Name: "robbie", Allow: []string{"demo_read"}})
 	check(true)
-	labCall(t, l.bob, "PUT", "agents/robbie", hireapi.Settings{Deny: []string{"demo_read"}}, nil, 200)
+	labCall(t, l.ada, "PUT", "agents/robbie", hireapi.Settings{Deny: []string{"demo_read"}}, nil, 200)
 	check(false)
 }
 
@@ -230,7 +224,7 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 	resume := stallWorker(t, w)
 	l := newLab(t, ext)
 	runCalls(t,
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "team", People: hireapi.PeopleOrg, Key: "sk-ant-right"}, 201},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "team", Key: "sk-ant-right"}, 201},
 		callCase{l.ada, "POST", "agents/team/messages", map[string]string{"text": "stall once"}, 202},
 	)
 	<-w.Stalled
@@ -249,26 +243,27 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 	requiretest.That(t, len(turns) == 2 && strings.HasSuffix(turns[1].Text, "fresh") && turns[1].Agent == turns[0].Agent && turns[1].Key == turns[0].Key, "wrong turn after retry")
 }
 
-func TestNewHireGrantsAndBlankKeyApproval(t *testing.T) {
+func TestOnlyAnOwnerMakesAHireAndItStartsWithNoMachines(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
-	for _, key := range []string{"", " \t\n"} {
+	for _, key := range []string{"", " \t\n", "sk-ant-right"} {
 		err := desk.Post(t.Context(), "agents/create", hireapi.Settings{Name: "scout", Key: key}, nil)
-		requiretest.That(t, code(err) == "approval_required", "blank key %q: %v", key, err)
+		requiretest.That(t, code(err) == "approval_required", "key %q: %v", key, err)
 	}
 	var got consoleAgent
-	labCall(t, l.bob, "POST", "agents", hireapi.Settings{Name: "test", Key: "sk-ant-right"}, &got, 201)
-	requiretest.That(t, got.Machines != nil && len(got.Machines) == 0 && !got.Front && !got.DelegateCreator && got.PrivateHistory && got.CanEdit, "grants: %+v", got.Status)
+	labCall(t, l.bob, "POST", "agents", hireapi.Settings{Name: "test", Key: "sk-ant-right"}, nil, 403)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "test", Key: "sk-ant-right"}, &got, 201)
+	requiretest.That(t, got.Machines != nil && len(got.Machines) == 0 && !got.Front && got.CanEdit, "grants: %+v", got.Status)
 	for _, tc := range []struct {
 		machines []string
 		want     int
 	}{{[]string{"desk"}, 400}, {[]string{hireapi.All}, 400}, {[]string{}, 200}} {
 		runCalls(t,
-			callCase{l.ada, "PUT", "agents/test", hireapi.Settings{Machines: tc.machines}, 403},
-			callCase{l.bob, "PUT", "agents/test", hireapi.Settings{Machines: tc.machines}, tc.want},
+			callCase{l.bob, "PUT", "agents/test", hireapi.Settings{Machines: tc.machines}, 403},
+			callCase{l.ada, "PUT", "agents/test", hireapi.Settings{Machines: tc.machines}, tc.want},
 		)
-		a := hireOf(t, l.ada, "test")
-		requiretest.That(t, !a.CanMessage && a.Machines != nil && len(a.Machines) == 0, "wrong access: %+v", a.Status)
+		a := hireOf(t, l.bob, "test")
+		requiretest.That(t, a.CanMessage && a.Machines != nil && len(a.Machines) == 0, "wrong access: %+v", a.Status)
 	}
 }
 
@@ -313,7 +308,7 @@ func TestHiresRosterDoesNotWaitForSubscriptionDiscovery(t *testing.T) {
 	case st := <-rosterDone:
 		requiretest.That(t, st == 200 && len(rosterData.Agents) == 1, "roster: %d %+v", st, rosterData)
 		a := rosterData.Agents[0]
-		requiretest.That(t, a.Name == "ops" && a.OwnKey && a.KeyFrom == "org" && !a.CanEdit && !a.CanRemove && a.CanMessage, "roster entry: %+v", a)
+		requiretest.That(t, a.Name == "ops" && a.OwnKey && a.KeyFrom == "org" && !a.CanEdit && a.CanMessage, "roster entry: %+v", a)
 	case <-time.After(3 * time.Second):
 		unblock()
 		<-rosterDone

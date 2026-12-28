@@ -13,7 +13,7 @@ import (
 
 // A message is parked when nobody can say what became of it: a model request that may have been sent, or a sender
 // whose rights could not be confirmed. It is not tried again, which could spend twice, and its conversation waits,
-// while the hire's others go on. Whoever may change the hire archives it, which starts that conversation afresh.
+// while the hire's others go on. An owner archives it, which starts that conversation afresh.
 
 var (
 	errNotParked   = errors.New("that input is no longer parked or cannot be archived safely")
@@ -90,7 +90,7 @@ func (c *hire) archiveParked(id string) error {
 
 func (e *Ext) handleWebParkedList(w http.ResponseWriter, r *http.Request, caller sdk.WebCaller) {
 	c, ok := e.webNamed(w, r, caller)
-	if !ok || !webMine(w, caller, c) {
+	if !ok || !webOwner(w, caller) {
 		return
 	}
 	type item struct {
@@ -108,7 +108,7 @@ func (e *Ext) handleWebParkedList(w http.ResponseWriter, r *http.Request, caller
 
 func (e *Ext) handleWebArchiveParked(w http.ResponseWriter, r *http.Request, caller sdk.WebCaller) {
 	c, ok := e.webNamed(w, r, caller)
-	if !ok || !webMine(w, caller, c) {
+	if !ok || !webOwner(w, caller) {
 		return
 	}
 	var in struct {
@@ -123,7 +123,7 @@ func (e *Ext) handleWebArchiveParked(w http.ResponseWriter, r *http.Request, cal
 		return
 	}
 	err := e.updateInbox(r.Context(), caller.Org, c.Name, func(cur *hire) error {
-		if cur.id(caller.Org) != in.Agent || !mayEdit(caller, *cur) {
+		if cur.id(caller.Org) != in.Agent {
 			return errNotParked
 		}
 		return cur.archiveParked(in.Input)

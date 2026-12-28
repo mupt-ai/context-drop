@@ -27,15 +27,6 @@ type Caller struct {
 	sdk.ToolCaller
 }
 
-// requester is the person on whose behalf a hire acts: whoever its turn is for, or else its own person, but for a
-// message that came with an API key.
-func (c Caller) requester() string {
-	if c.Keyed {
-		return c.Requester
-	}
-	return cmp.Or(c.Requester, c.UserID)
-}
-
 // onlyMessages reports whether the hire is on a message that came with an API key that may do no more than message.
 func (c Caller) onlyMessages() bool { return c.Keyed && c.Requester == "" }
 
@@ -46,15 +37,9 @@ func (c Caller) hire() string {
 }
 
 // from is the name the caller's messages arrive under, and its name in the activity log.
-func (c Caller) from() string {
-	if c.UserID != "" {
-		return c.For + " via " + c.Name
-	}
-	return sender(c.Name, c.Machine)
-}
+func (c Caller) from() string { return sender(c.Name, c.hire()) }
 
-// given reports whether a machine is one a caller was given: one of the machines named for it, and for
-// a caller kept to its person's machines, one of those.
+// given reports whether a machine is one a caller was given.
 func (s *Server) given(c Caller) func(machine string) bool {
 	known := map[string]bool{}
 	return func(machine string) bool {
@@ -64,7 +49,7 @@ func (s *Server) given(c Caller) func(machine string) bool {
 		if p := s.hirePolicy(c, machine); p.ID != "" {
 			known[machine] = p.Read
 		} else {
-			known[machine] = (c.Machines == nil || slices.Contains(c.Machines, machine)) && (!c.Mine || s.store.Owns(c.Org, c.UserID, machine))
+			known[machine] = c.Machines == nil || slices.Contains(c.Machines, machine)
 		}
 		return known[machine]
 	}
@@ -90,7 +75,7 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 			continue
 		}
 		p := s.hirePolicy(c, m.Name)
-		origin := s.startOrigin(c, m.Name)
+		origin := startOrigin(c)
 		method, lets := pool.CallStartsIn, pool.MayStart(m.AllowStart, m.Name, origin)
 		if p.ID != "" {
 			method, lets = pool.CallHireStartsIn, p.Start != nil
@@ -125,16 +110,13 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 	return out
 }
 
-// originOf is who the receiving machine is told a hire's message comes from, for it to accept or refuse:
-// the hire's person, and whether they added that machine, or else the hire's own machine.
-func (s *Server) originOf(c Caller, machine string) *pool.Origin {
-	o := &pool.Origin{Machine: c.Machine}
-	if c.UserID != "" {
-		o = &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
-	}
+// originOf is who the receiving machine is told a hire's message comes from, for it to accept or refuse: the hire's
+// own machine.
+func originOf(c Caller, machine string) *pool.Origin {
+	o := &pool.Origin{Machine: c.hire()}
 	if pool.IsAgentMachine(machine) {
 		// A hire binds whoever the caller acts for to the turn the message starts.
-		o.Requester = c.requester()
+		o.Requester = c.Requester
 	}
 	return o
 }
@@ -163,15 +145,9 @@ func (s *Server) mayHandle(c Caller, machine string) error {
 	return s.mayControl(c, machine, s.given(c))
 }
 
-// startOrigin is who machine is told asks to start or stop an agent on it: the hire's own machine, and for
-// one that speaks for a person, that person, so a machine that lets its owner's machines start agents lets
-// its owner's own agent.
-func (s *Server) startOrigin(c Caller, machine string) *pool.Origin {
-	o := &pool.Origin{Machine: c.hire(), Owner: c.UserID, Agent: c.ReplyTo, ByName: c.ByName}
-	if c.UserID != "" {
-		o.SameOwner = s.store.Owns(c.Org, c.UserID, machine)
-	}
-	return o
+// startOrigin is who a machine is told asks to start or stop an agent on it: the hire.
+func startOrigin(c Caller) *pool.Origin {
+	return &pool.Origin{Machine: c.hire(), Agent: c.ReplyTo, ByName: c.ByName}
 }
 
 // startRefused adds to a machine's refusal how its owner lets the caller in, which the caller can pass on.
@@ -253,7 +229,7 @@ func (s *Server) toolMembers(c Caller, args json.RawMessage) (string, error) {
 		return "", err
 	}
 	in.ID, in.All = "", false
-	others, err := s.peopleAndGroups(c.Org, c.requester())
+	others, err := s.peopleAndGroups(c.Org, c.Requester)
 	if err != nil {
 		return "", err
 	}
@@ -303,7 +279,7 @@ func (s *Server) toolListSessions(ctx context.Context, c Caller, args json.RawMe
 	if p.Start != nil {
 		method = pool.CallHireSessions
 	}
-	raw, perr := s.callFor(ctx, sessionsWait, c.Org, in.Machine, method, pool.LocalSessions{Origin: s.startOrigin(c, in.Machine), HireScope: p.Start})
+	raw, perr := s.callFor(ctx, sessionsWait, c.Org, in.Machine, method, pool.LocalSessions{Origin: startOrigin(c), HireScope: p.Start})
 	if perr != nil {
 		return "", startRefused(perr, in.Machine)
 	}
@@ -327,7 +303,7 @@ func (s *Server) toolReadAgent(ctx context.Context, c Caller, args json.RawMessa
 	if opts.Last <= 0 && opts.After == "" {
 		opts.Last = readDefault
 	}
-	raw, perr := s.call(ctx, c.Org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: s.originOf(c, machine)})
+	raw, perr := s.call(ctx, c.Org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: originOf(c, machine)})
 	if perr != nil {
 		return "", perr
 	}
@@ -350,7 +326,7 @@ func (s *Server) toolAskAgent(ctx context.Context, c Caller, args json.RawMessag
 		return "", fmt.Errorf("the question is empty")
 	}
 	raw, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(),
-		Origin: s.originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
+		Origin: originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
 	s.logMessage(c, id, "ask", perr)
 	if perr != nil && perr.Code == "timeout" {
 		// Out of time, on the machine or on the way to it; an ask that went wrong says why itself.
@@ -394,8 +370,6 @@ func (s *Server) maySendTo(c Caller, id string, size int) error {
 		return fmt.Errorf("the message is %d bytes, and one to a hire may be %d at most", size, maxPeerText)
 	case to == hireapi.SendAgents && !hire && !s.given(c)(machine):
 		return fmt.Errorf("%s was not given machine %s", c.Name, machine)
-	case to == hireapi.SendPeople && c.People != nil && !slices.Contains(c.People, id):
-		return fmt.Errorf("%s messages only the person it works for", c.Name)
 	}
 	return nil
 }
@@ -412,7 +386,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 		return "", perr
 	}
 	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
-	ids, perr := s.resolve(c.Org, c.requester(), in.To)
+	ids, perr := s.resolve(c.Org, c.Requester, in.To)
 	if perr != nil && perr.Code == "not_found" {
 		return "", untaken
 	} else if perr != nil {
@@ -423,7 +397,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
 	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, via: viaTools,
-		origin: func(machine string) *pool.Origin { return s.originOf(c, machine) }}
+		origin: func(machine string) *pool.Origin { return originOf(c, machine) }}
 	var said, refused []string
 	may := ids[:0:0]
 	for _, id := range ids {
@@ -506,7 +480,7 @@ func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessag
 	if err := s.mayHandle(c, machine); err != nil {
 		return "", err
 	}
-	perr := s.press(ctx, c.Org, machine, session, in.Key, s.startOrigin(c, machine))
+	perr := s.press(ctx, c.Org, machine, session, in.Key, startOrigin(c))
 	s.logMessage(c, in.ID, "keys", perr)
 	if perr != nil {
 		return "", startRefused(perr, machine)
@@ -582,7 +556,7 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 	if err != nil {
 		return "", err
 	}
-	raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.CallStop, pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: s.startOrigin(c, machine)})
+	raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.CallStop, pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: startOrigin(c)})
 	s.logMessage(c, id, "stop", perr)
 	if perr != nil {
 		return "", startRefused(perr, machine)
@@ -648,7 +622,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 	if p.ID != generation || p.ID != "" && p.Start == nil {
 		return "", fmt.Errorf("machine access changed; nothing started. Ask for a new start")
 	}
-	res, perr := s.startOn(ctx, c.Org, c.hire(), c.ReplyTo, c.requester(), s.startOrigin(c, req.Machine), req, p.Start)
+	res, perr := s.startOn(ctx, c.Org, c.hire(), c.ReplyTo, c.Requester, startOrigin(c), req, p.Start)
 	s.logMessage(c, req.Machine, "start", perr)
 	if perr != nil {
 		if refusedBeforeStart(perr) && ctx.Err() == nil {

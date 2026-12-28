@@ -520,16 +520,13 @@ func (e *Ext) subKeep(org string, c hire, was string, fn func(*savedKey)) (kept 
 }
 
 func (c hire) matchesPlan(k *savedKey) bool {
-	return (c.SharedPlanAt.IsZero() || k.At.Equal(c.SharedPlanAt)) && (c.PersonalPlanAt.IsZero() || k.At.Equal(c.PersonalPlanAt))
+	return c.PlanAt.IsZero() || k.At.Equal(c.PlanAt)
 }
 
-func planUnchanged(st *orgState, who string, model hireapi.Model, at time.Time) bool {
-	cr := st.Creds[who]
-	if cr == nil {
-		return false
-	}
-	k := cr.Keys[model.Slot()]
-	return k != nil && k.Sub != nil && !k.Sub.Ended && k.Provider == model.Provider && k.At.Equal(at) && slices.Contains(k.Sub.Models, model.Model)
+// planUnchanged reports whether the sign-in mind is on is still there as it was.
+func planUnchanged(st *orgState, mind thinking) bool {
+	at, ok := planSignIn(st.Creds[mind.fromWho], mind.model)
+	return ok && at.Equal(mind.planAt)
 }
 
 // subItem is a subscription among a person's saved credentials, as it is shown.

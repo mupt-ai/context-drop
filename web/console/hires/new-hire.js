@@ -69,15 +69,12 @@ function hireForm(name) {
     const sub = !!provider(body.provider).sub;
     // A key typed here stays with this hire unless an owner opts into sharing it.
     const shareable = creds?.can_org && body.key && !body.base_url ? body.provider : "";
-    // One on a subscription, or on a key of its own, is the person's. The org's sandbox must not turn it
-    // into an org hire.
-    const personal = !creds?.can_org || sub || (!!body.key && !(shareable && share.checked));
-    const saved = !personal && orgSandbox();
-    return { body, sub, shareable, personal, saved, noComputer: !saved && !roster.server_sandbox };
+    const saved = orgSandbox();
+    return { body, sub, shareable, saved, noComputer: !saved && !roster.server_sandbox };
   }
 
   function update() {
-    const { body, sub, shareable, personal, saved, noComputer } = selection();
+    const { body, sub, shareable, saved, noComputer } = selection();
     senderField.hidden = !roster.sender_plans || !plans().length;
     if (shareable !== sharing) share.checked = false; // agreed to for another provider's key
     sharing = shareable;
@@ -85,8 +82,7 @@ function hireForm(name) {
     sandbox.replaceChildren(...[!creds || credsLoading() ? credentialsWait()
       : saved ? "E2B Account: " + (saved.label || "Organization’s Saved E2B Key")
         : !noComputer ? "E2B Account: The Server’s E2B Account"
-          : personal ? "Personal hires need a server with an E2B account and can’t use a saved organization key." + (creds.can_org ? " Choose a shared model to create an organization hire instead." : "")
-            : ["No organization sandbox credential is saved. Add one in ", credentialsLink(closeDialog), "."]].flat());
+          : ["No organization sandbox credential is saved. Add one in ", credentialsLink(closeDialog), "."]].flat());
     go.textContent = busy ? "Making Hire…" : sub && body.plan_at ? "Make Hire · Use " + payerName(body) + " Subscription" : "Make Agent";
     go.disabled = busy || !roster.can_make || !creds || credsLoading() || noComputer || (!sender.checked && !fields.canPay());
   }

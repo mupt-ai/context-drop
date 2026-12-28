@@ -43,7 +43,7 @@ The message arrives as the agent's next prompt, and it opens with who sent it an
 People, groups and hires are members of the org like agents. `cdrop list` shows them by the name `send` takes, and says whose each agent is. A message to a person waits for them, and they are notified where they said, such as on Slack; `send` says when they could not be. Their answer comes back to you. A message to a group goes to each of its members:
 
 ```bash
-cdrop list --owner alex                                     # one person, and their agents and hires
+cdrop list --owner alex                                     # one person, and their agents
 cdrop send alex 'The migration needs your approval: run it now or after the release?'
 ```
 
@@ -114,4 +114,4 @@ For another agent on this machine, `send --file` is enough. Public links work fo
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.cdrop.dev/cli).
 - Slack setup and routing: [Slack guide](https://docs.cdrop.dev/slack).
-- A hire in `list` is an agent the org's server runs, for the org or for one person. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.cdrop.dev/hires).
+- A hire in `list` is an agent the org's server runs, for everyone in the org. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.cdrop.dev/hires).

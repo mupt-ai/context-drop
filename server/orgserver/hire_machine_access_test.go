@@ -41,7 +41,7 @@ func newAccessFixture(t *testing.T) accessFixture {
 	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: m, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
 	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, pool.AcceptOrg)
 	var st hireapi.Status
-	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right", People: hireapi.PeopleOrg}, &st), 201)
+	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, &st), 201)
 	waitFor(t, "fixture hire and machine", func() bool {
 		a := l.server.agents("lab")
 		return slices.ContainsFunc(a, func(a pool.Agent) bool { return a.ID == st.Agent }) && slices.ContainsFunc(a, func(a pool.Agent) bool { return a.Machine == m.name })
@@ -126,7 +126,7 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if got := f.chat(f.ada, `call request_machine_access {}`, "request_machine_access", 1); !strings.Contains(got, "which joined machine") || machineRequestLink.MatchString(got) {
 		t.Fatal(got)
 	}
-	requiretest.Contains(t, f.chat(f.bob, command, "request_machine_access", 2), "only a hire editor")
+	requiretest.Contains(t, f.chat(f.bob, command, "request_machine_access", 2), "only an owner of the org can request access")
 	got := f.chat(f.ada, command, "request_machine_access", 3)
 	match := machineRequestLink.FindStringSubmatch(got)
 	if len(match) != 2 || !strings.Contains(got, "Nothing has changed yet") {

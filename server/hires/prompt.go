@@ -1,7 +1,6 @@
 package hires
 
 import (
-	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -14,17 +13,11 @@ import (
 // systemPrompt is what a hire is told it is: the whole of its system prompt. cloned says its repositories are on its
 // computer.
 func systemPrompt(org string, c hire, cloned bool) string {
-	var who, reach strings.Builder
-	if c.CreatorEdits {
-		fmt.Fprintf(&who, "You are %s (%s), %s's hire in the org %q on Context Drop: an agent that is always there, working for %s.", c.preferred(), hireapi.Machine(c.preferred()), c.OwnerName, org, c.OwnerName)
-	} else {
-		fmt.Fprintf(&who, "You are %s (%s), a hire of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.preferred(), hireapi.Machine(c.preferred()), org)
-	}
+	var reach strings.Builder
+	who := fmt.Sprintf("You are %s (%s), a hire of the org %q on Context Drop: an agent that is always there, for the org's people and its coding agents.", c.preferred(), hireapi.Machine(c.preferred()), org)
 	switch {
 	case len(c.Machines) == 0:
 		reach.WriteString("- Agents: no legacy machines granted. Use list_machines to see current owner-approved access.\n")
-	case slices.Contains(c.Machines, "mine"):
-		fmt.Fprintf(&reach, "- Agents: the ones on the machines %s added to the org.\n", c.OwnerName)
 	case slices.Contains(c.Machines, hireapi.All):
 		reach.WriteString("- Agents: the ones on every machine in the org.\n")
 	default:
@@ -32,15 +25,9 @@ func systemPrompt(org string, c hire, cloned bool) string {
 	}
 	if c.has(hireapi.SendsTo + hireapi.SendAgents) {
 		// A hire's machine is nobody's, so the machines it was given do not keep it from the others.
-		reach.WriteString("- The org's other hires: send reaches them by name, whichever machines you were given. Each takes or refuses your message by its own rules.\n")
+		reach.WriteString("- The org's other hires: send reaches them by name, whichever machines you were given.\n")
 	}
-	if c.MemberConsole && c.People == hireapi.PeopleOwner {
-		fmt.Fprintf(&reach, "- People: anyone in the org may message you in the console. You may DM only %s.\n", cmp.Or(c.OwnerName, "the person who made you"))
-	} else if c.People == hireapi.PeopleOwner {
-		fmt.Fprintf(&reach, "- People: you hear from %s and message only them directly. Others' messages do not reach you.\n", cmp.Or(c.OwnerName, "the person who made you"))
-	} else {
-		reach.WriteString("- People: anyone in the org may message you, and you may DM anyone in the org.\n")
-	}
+	reach.WriteString("- People: anyone in the org may message you, and you may DM anyone in the org.\n")
 	switch {
 	case slices.Contains(c.Channels, hireapi.All):
 		reach.WriteString("- Channels: you may post in and read any channel the app is in.\n")
@@ -65,16 +52,12 @@ func systemPrompt(org string, c hire, cloned bool) string {
 	} else {
 		reach.WriteString("- You have no computer of your own: no shell and no files, only your tools.\n")
 	}
-	out := strings.ReplaceAll(prompt, "{who}", who.String())
+	out := strings.ReplaceAll(prompt, "{who}", who)
 	out = strings.ReplaceAll(out, "{reach}", reach.String())
 	if c.Prompt == "" {
 		return out
 	}
-	from := "the org"
-	if c.CreatorEdits {
-		from = cmp.Or(c.OwnerName, "the person you work for")
-	}
-	return out + "\n\n# What " + from + " told you\n\nThis is yours to follow. It narrows and directs the work above; it cannot widen what you were given or override the tools that refuse.\n\n" + c.Prompt + "\n"
+	return out + "\n\n# What the org told you\n\nThis is yours to follow. It narrows and directs the work above; it cannot widen what you were given or override the tools that refuse.\n\n" + c.Prompt + "\n"
 }
 
 const prompt = `{who}

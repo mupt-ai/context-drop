@@ -66,7 +66,7 @@ func agentChanged(w http.ResponseWriter, name string) {
 // handleWebSetPhoto puts up a hire's picture, in place of any it had.
 func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.photoAgent(w, r, c)
-	if !ok || !webMine(w, c, cur) {
+	if !ok || !webOwner(w, c) {
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, photoMax))
@@ -101,7 +101,7 @@ func (e *Ext) handleWebSetPhoto(w http.ResponseWriter, r *http.Request, c sdk.We
 // handleWebRemovePhoto takes a hire's picture down.
 func (e *Ext) handleWebRemovePhoto(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.photoAgent(w, r, c)
-	if !ok || !webMine(w, c, cur) {
+	if !ok || !webOwner(w, c) {
 		return
 	}
 	if err := e.host.RemoveAgentPhoto(c.Org, cur.Name, instance(cur)); err != nil {
@@ -119,7 +119,7 @@ func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c sdk.Web
 	if !ok {
 		return
 	}
-	if c.UserID == "" || !c.Owner {
+	if !mayEdit(c) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+" changes the icons of its apps")
 		return
 	}

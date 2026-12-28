@@ -35,10 +35,10 @@ const TABS = {
   tools: ["Tools", toolsTab],
 };
 
-// A hire each sender pays for is messaged only here, and its API is seen only by whoever changes it.
+// A hire each sender pays for is messaged only here, and a hire's API is seen only by whoever changes it.
 const HAS = {
   messaging: (hire) => !hire.sender_plan && hire.sources.length > 0,
-  api: (hire) => !hire.sender_plan && (hire.can_edit || (noSignIn() && !hire.creator_edits)),
+  api: (hire) => !hire.sender_plan && (hire.can_edit || noSignIn()),
 };
 
 const tabsOf = (hire) => Object.keys(TABS).filter((tab) => !HAS[tab] || HAS[tab](hire));
@@ -136,11 +136,11 @@ function heading(hire) {
   const items = [{ icon: "copy", label: "Copy Agent ID", run: (from) => copyText("agent-" + hire.name, from, () => {}) },
     ...(hire.can_edit ? [{ icon: "pencil", label: "Rename…", run: () => renameHire(hire) }] : []),
     { icon: "book", label: "Docs", run: () => window.open(DOCS_PAGE, "_blank", "noopener") },
-    ...(hire.can_remove ? [null, { icon: "remove", label: "Remove " + hire.name + "…", run: () => confirmRemove(hire) }] : [])];
+    ...(hire.can_edit ? [null, { icon: "remove", label: "Remove " + hire.name + "…", run: () => confirmRemove(hire) }] : [])];
   return [el("div", { class: "heading" }, backLink(),
     hire.can_edit ? pictureButton(hire) : hirePicture(hire, "lg"),
     el("h1", {}, hire.name), standing(hire),
-    el("span", { class: "hire-facts" }, chip("Created by " + (hire.owner || hire.by || "—")),
+    el("span", { class: "hire-facts" }, chip("Created by " + (hire.by || "—")),
       hire.model && el("span", { class: "chip hire-model-label" }),
       hire.sender_plan ? chip("Sender’s choice") : hire.sources.map((source) => chip(icon(source.kind, "conn-logo"), answersAs(source))),
       hire.waiting > 0 && chip(hire.waiting + " Waiting"))),
@@ -148,10 +148,8 @@ function heading(hire) {
 }
 
 // readOnly says who changes a hire, to someone who doesn't.
-const readOnly = (hire) => cardOnce(hire, "read-only", [hire.owner, hire.creator_edits], () => el("div", { class: "notice quiet" },
-  !me.user ? "Sign in as a person to change this agent."
-    : hire.creator_edits ? "Only " + (hire.owner || "Its Person") + " changes this agent."
-      : "Only an owner of " + orgName() + " changes this agent."));
+const readOnly = (hire) => cardOnce(hire, "read-only", [], () => el("div", { class: "notice quiet" },
+  me.user ? "Only an owner of " + orgName() + " changes this agent." : "Sign in as a person to change this agent."));
 
 // ———— Renaming and removing it ————
 

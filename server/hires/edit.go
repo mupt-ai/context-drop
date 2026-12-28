@@ -1,9 +1,7 @@
 package hires
 
 import (
-	"cmp"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -28,7 +26,7 @@ func (e *Ext) handleEdit(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		return
 	}
 	who, _ := e.host.Person(c.Org, c.Machine)
-	err = e.edit(w, r, c.Org, cur, in, who, func() bool { return e.allowChange(w, r, c, cur, "edit", binding("edit", in)) })
+	err = e.edit(w, r, c.Org, cur, in, who, func() bool { return e.allowChange(w, r, c, "edit", binding("edit", in)) })
 	if succeeded(w, err) {
 		e.answer(w, r, c.Org, cur.Name)
 	}
@@ -113,9 +111,6 @@ func (c *hire) take(in hireapi.Settings, draft hire) {
 	if in.Machines != nil {
 		c.Machines = draft.Machines
 	}
-	if in.People != "" {
-		c.People = draft.People
-	}
 	if in.Repos != nil {
 		c.Repos = draft.Repos
 	}
@@ -132,14 +127,8 @@ func (c *hire) take(in hireapi.Settings, draft hire) {
 
 // planStands reports whether the sign-in the settings put a hire on is still the one that was confirmed.
 func planStands(in hireapi.Settings, st *orgState, mind thinking) bool {
-	at := in.PlanAt
-	if at.IsZero() && mind.model.Credential != "" && (in.Model != (hireapi.Model{}) || in.KeySaved) {
-		at = mind.personalPlanAt
-		if at.IsZero() {
-			at = mind.sharedPlanAt
-		}
-	}
-	return at.IsZero() || !hireapi.IsSub(mind.model.Provider) || planUnchanged(st, mind.fromWho, mind.model, at)
+	chosen := in.Model != (hireapi.Model{}) || in.KeySaved
+	return !chosen || !hireapi.IsSub(mind.model.Provider) || planUnchanged(st, mind)
 }
 
 // computerMoves reports whether draft is on another E2B account than cur. The computer cur has does not move with it,
@@ -157,18 +146,8 @@ func (e *Ext) computerMoves(org string, cur, draft hire) (bool, error) {
 	return wasErr != nil || nowErr != nil || was != now, nil
 }
 
-// allowChange reports whether the caller may change a hire, and when not, has answered: a person's own hire is
-// theirs to change, and the org's waits for an owner's approval of what once the org has an owner.
-func (e *Ext) allowChange(w http.ResponseWriter, r *http.Request, c sdk.Caller, ch hire, action, what string) bool {
-	return e.owns(w, c, ch) && (ch.CreatorEdits || e.host.Approved(w, r, c, Name+"."+action, what))
-}
-
-// owns reports whether ch is the caller's to change, or the org's, and when it is another person's, has answered.
-func (e *Ext) owns(w http.ResponseWriter, c sdk.Caller, ch hire) bool {
-	user, _ := e.host.Person(c.Org, c.Machine)
-	if !ch.CreatorEdits || user != "" && user == ch.Owner {
-		return true
-	}
-	sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("%s is %s's hire; only they change it, from a machine they added", ch.Name, cmp.Or(ch.OwnerName, "someone else")))
-	return false
+// allowChange reports whether the caller may change the org's hires, and when not, has answered: once the org has an
+// owner, one approves what.
+func (e *Ext) allowChange(w http.ResponseWriter, r *http.Request, c sdk.Caller, action, what string) bool {
+	return e.host.Approved(w, r, c, Name+"."+action, what)
 }

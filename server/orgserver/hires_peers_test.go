@@ -39,15 +39,12 @@ func TestHiresTalkForAsLongAsTheyChoose(t *testing.T) {
 	}
 }
 
-// A hire that hears only its person messages the org's, by ID or by name, and takes no message from another hire,
-// not even an answer: nothing yet binds one to the message it answers. The sender is told the same whether the
-// other refused it, is not there, is one removed or in another org, by ID or by name.
-func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {
+// A hire messages the org's others by ID or by name. The sender is told the same whether the other is not there, or is
+// one removed or in another org, by ID or by name.
+func TestAHireReachesOnlyTheHiresThereAre(t *testing.T) {
 	o := staffedOrg(t)
-	_, desk := o.people(t)
 	ops := o.ops(t)
-	ada := o.create(t, o.c, hireapi.Settings{Name: "ada", People: hireapi.PeopleOwner})
-	bob := o.create(t, desk, hireapi.Settings{Name: "bob", People: hireapi.PeopleOwner})
+	ada := o.create(t, o.c, hireapi.Settings{Name: "ada"})
 
 	sends := 0
 	send := func(id, text string) string {
@@ -59,12 +56,12 @@ func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {
 	for i, to := range []struct{ id, text string }{{ops, "is the deploy done?"}, {hireapi.Machine("ops"), "and the migration?"}} {
 		send(to.id, to.text)
 		requiretest.Contains(t, fixtureSaid(t, o.org, "acme", ops, to.text), "From agent "+ada+".")
-		requiretest.Contains(t, toolSaid(t, o, ops, "send", i+1), "did not take the message")
+		requiretest.Contains(t, toolSaid(t, o, ops, "send", i+1), "Delivered to "+ada)
 	}
 
 	var refused string
 	// Another org's ops, or one removed, is an ID of the name that is not the agent's now.
-	for _, id := range []string{bob, hireapi.Machine("ghost") + "/pi-00000000", hireapi.Machine("ops") + "/pi-0badc0de", hireapi.Machine("bob"), "bob", hireapi.Machine("ghost"), "ghost"} {
+	for _, id := range []string{hireapi.Machine("ghost") + "/pi-00000000", hireapi.Machine("ops") + "/pi-0badc0de", hireapi.Machine("ghost"), "ghost"} {
 		got := strings.ReplaceAll(send(id, "hi"), id, "ID")
 		if refused == "" {
 			refused = got
@@ -78,7 +75,6 @@ func TestAHireReachesOnlyTheHiresThatTakeItsMessages(t *testing.T) {
 	} {
 		requiretest.Contains(t, send(tc.id, tc.text), tc.want)
 	}
-	requiretest.That(t, !holds(t, o.c, ada, "you said:") && !holds(t, desk, bob, "From agent "+ada), "a refused message was delivered")
 }
 
 // A hire given only some of the people's machines messages the org's other hires, by ID
@@ -106,7 +102,7 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 	}
 
 	// The same agent's caller, in an org where ops is not, reaches nothing.
-	other := Caller{"globex", sdk.ToolCaller{Name: "qa", Machine: hireapi.Machine("qa"), ReplyTo: hireapi.Machine("qa") + "/pi-0badc0de",
+	other := Caller{"globex", sdk.ToolCaller{Name: "qa", ReplyTo: hireapi.Machine("qa") + "/pi-0badc0de",
 		Sends: []string{hireapi.SendAgents}, Machines: []string{"laptop"}}}
 	if _, err := o.server.CallTool(context.Background(), other, "send", json.RawMessage(`{"to":"`+ops+`","text":"from another org"}`)); err == nil {
 		t.Fatal("an agent in another org messaged ops")

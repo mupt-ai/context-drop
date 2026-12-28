@@ -29,29 +29,10 @@ func digest(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func canonicalPeople(value string) string {
-	if value == "me" || value == "mine" {
-		return hireapi.PeopleOwner
-	}
-	return value
-}
-
 // apply makes the settings' changes to c, a hire being made when fresh, except for its model.
 func (e *Ext) apply(org string, c *hire, in hireapi.Settings, fresh bool) error {
 	if err := e.applyMachines(org, c, in.Machines); err != nil {
 		return err
-	}
-	switch people := canonicalPeople(in.People); people {
-	case hireapi.PeopleOwner, hireapi.PeopleOrg:
-		c.People = people
-	case "":
-		if fresh && c.Owner != "" && !in.SenderPlan {
-			c.People = hireapi.PeopleOwner
-		} else if fresh {
-			c.People = hireapi.PeopleOrg
-		}
-	default:
-		return refuse(`people is "owner" (only the person it works for) or "org" (anyone in the org), not %q`, in.People)
 	}
 	if err := e.applyRepos(c, in.Repos); err != nil {
 		return err
@@ -74,9 +55,6 @@ func (e *Ext) apply(org string, c *hire, in hireapi.Settings, fresh bool) error 
 		if *in.Front && (in.SenderPlan || c.ModelFrom == senderPlan) {
 			return refuse("a sender-funded hire only takes messages in the console")
 		}
-		if *in.Front && c.CreatorEdits {
-			return refuse("app routing requires administrator control")
-		}
 		c.Front = *in.Front
 	}
 	return e.applyComputer(c, in, fresh)
@@ -85,11 +63,6 @@ func (e *Ext) apply(org string, c *hire, in hireapi.Settings, fresh bool) error 
 func (e *Ext) applyMachines(org string, c *hire, machines []string) error {
 	switch {
 	case machines == nil:
-	case slices.Equal(machines, []string{"mine"}):
-		if !c.DelegateCreator {
-			return refuse("name machines explicitly instead of mine")
-		}
-		c.Machines = machines
 	case slices.Equal(machines, []string{hireapi.None}):
 		c.Machines = []string{}
 	case slices.Contains(machines, hireapi.All):
@@ -178,10 +151,6 @@ func (e *Ext) useSavedComputerKey(org string, draft *hire, in hireapi.Settings, 
 	case own && in.E2BSaved:
 		return refuse("give its computer a key of its own or put it on the saved one, not both")
 	case own || !fresh && !in.E2BSaved:
-		return nil
-	case !draft.OrgKeys && in.E2BSaved:
-		return refuse("using a saved sandbox requires owner approval")
-	case !draft.OrgKeys:
 		return nil
 	}
 	st, err := e.all(org)

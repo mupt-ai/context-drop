@@ -65,7 +65,7 @@ func (c *hire) closeApp(held corehost.Held, org string, j job, failed string) er
 	return err
 }
 
-// KeyTo implements sdk.Keeper: whoever may change a hire makes and revokes programs' keys to it. On a server without
+// KeyTo implements sdk.Keeper: an owner makes and revokes programs' keys to a hire. On a server without
 // sign-in, which has no people, that is a machine's session.
 func (e *Ext) KeyTo(c sdk.WebCaller, agent string) error {
 	cur, err := e.byID(c.Org, agent)
@@ -74,8 +74,8 @@ func (e *Ext) KeyTo(c sdk.WebCaller, agent string) error {
 		return pool.Errorf("not_found", "no hire here has that name")
 	case err != nil:
 		return err
-	case !mayEdit(c, cur) && (c.UserID != "" || cur.CreatorEdits):
-		return pool.Errorf("forbidden", "only whoever may change the hire %s makes or revokes keys to it", cur.preferred())
+	case c.UserID != "" && !mayEdit(c):
+		return pool.Errorf("forbidden", "only an owner of %s makes or revokes keys to the hire %s", c.Org, cur.preferred())
 	case cur.ModelFrom == senderPlan:
 		return pool.Errorf("bad_request", "each sender pays for the hire %s, so no app can message it", cur.preferred())
 	}

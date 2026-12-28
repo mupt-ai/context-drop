@@ -164,17 +164,24 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 	}
 }
 
+// dmWith reports whether a DM is with person, by the account they linked.
+func (e *Ext) dmWith(ctx context.Context, cl Client, org, channel, person string) bool {
+	raw, err := cl.Get(ctx, "conversations.info", url.Values{"channel": {channel}})
+	var out struct {
+		Channel struct {
+			User string `json:"user"`
+		} `json:"channel"`
+	}
+	return person != "" && err == nil && json.Unmarshal(raw, &out) == nil && e.host.LinkedPerson(org, "@"+out.Channel.User) == person
+}
+
 // reachOf is a conversation as an extension that limits where machines reach is told of it.
-func (e *Ext) reachOf(org string, conv conversation, read bool) sdk.Reach {
+func reachOf(conv conversation, read bool) sdk.Reach {
 	tool := "send_to_slack"
 	if read {
 		tool = "read_slack"
 	}
-	r := sdk.Reach{Kind: Name, Tool: tool, Channel: conv.channel, User: conv.user, Read: read}
-	if conv.user != "" {
-		r.Person = e.host.LinkedPerson(org, "@"+conv.user)
-	}
-	return r
+	return sdk.Reach{Kind: Name, Tool: tool, Channel: conv.channel, User: conv.user, Read: read}
 }
 
 // conversation is a resolved Slack target.
@@ -375,7 +382,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	if err := e.host.MayReach(c.Org, c.Machine, e.reachOf(c.Org, conv, false)); err != nil {
+	if err := e.host.MayReach(c.Org, c.Machine, reachOf(conv, false)); err != nil {
 		return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
 	}
 	said := text
@@ -491,7 +498,10 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 	if err != nil {
 		return ReadResult{}, err
 	}
-	reach := e.reachOf(org, conv, true)
+	if conv.dm && pool.IsAgentMachine(c.Machine) && !e.dmWith(ctx, cl, org, conv.channel, c.Requester) {
+		return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+	}
+	reach := reachOf(conv, true)
 	reach.Member = member
 	if err := e.host.MayReach(org, c.Machine, reach); err != nil {
 		return ReadResult{}, pool.Errorf("forbidden", "%v", err)

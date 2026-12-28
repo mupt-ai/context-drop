@@ -1,6 +1,6 @@
 ---
 title: "Hires"
-description: "Always-on agents on the server, for the org or one person, with a computer of their own."
+description: "Always-on agents on the server, for everyone in the org, with a computer of their own."
 icon: "tower-broadcast"
 ---
 
@@ -16,7 +16,7 @@ cdrop hire create sam --machines laptop
 - With [saved credentials](#saved-credentials) or a server model, a name is enough.
 - Model keys are tested first, then stored sealed.
 
-**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). DMs to the org's own app go to the person's own hire if they have one, else to the org's, as mentions do.
+**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). DMs and mentions of the org's own app go to its front hire (`--front`).
 
 ```text
 you    @ops who is on the login bug?
@@ -26,20 +26,18 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 ## Permissions
 
 - A new hire has **no machine access**. In the console, open the hire’s **Settings → Permissions → Machines** to request access, or ask the hire in chat. The machine owner approves the exact scope.
-- A hire acts as itself and never inherits its creator's machine permissions.
-- With a known creator, messaging defaults to `owner`. Only the creator can read restricted history, even after messaging is opened up. When each sender pays, members send from the console and can read their own recent completed answers, not other senders’ answers. Messaging access never grants machine access.
-- Creators manage their own credentials and the hires using them. Org credentials, app routing and sender-funded setup need owner control. Owners can remove any hire without seeing its private history or credentials.
+- A hire belongs to the org. Its owners make, change and remove hires, in the console or by approving the request of a machine that runs `cdrop hire`. Everyone in the org, and every agent, may message any hire.
+- A hire acts as itself, for whoever sent the message it is on. On a message from a mod, a Slack account nobody linked, or an agent nobody started, it acts for nobody. Messaging access never grants machine access.
+- You read your own conversation with a hire, not other people's. It reads a Slack DM only for the person the DM is with.
 
 ```sh
 cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny send_to_agents
-cdrop hire edit sam --people org          # accept messages from all org agents and DM anyone in the org
 cdrop hire edit ops --channels all        # it posts in and reads every channel the app is in
 ```
 
 | Flag | What It Sets |
 | --- | --- |
 | `--machines` | Names, `all` (including future ones), or `none` |
-| `--people` | `owner` or `org`: DMs and incoming agents. Also console messages unless member access is already granted |
 | `--channels` | Slack channels to post in and read: `#names`, IDs, `all`, `none`. It always answers where messaged; a hire with a bot also uses channels the bot is invited to. See [overhearing](/slack#what-hires-overhear) for untagged messages |
 | `--deny`, `--allow` | Remove or restore tools |
 | `--prompt`, `--prompt-file` | Added to its system prompt (up to 20,000 characters). `-` reads stdin; `edit --prompt ''` removes it. Applies from the next message |
@@ -49,7 +47,7 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 
 The server, not the model, enforces these on every tool call.
 
-**Upgrading:** old history and files stay in place under their existing permissions. New execution scopes start with empty model history and no legacy files, even for personal hires: the old shared data does not record who supplied each entry. Drain active legacy work before updating the server and worker together. Do not roll back to a shared-journal server with scoped inputs pending.
+**Upgrading:** a hire that was one person's becomes the org's. It keeps its model, that person's subscription, tools and prompt, and their machines by name. Everyone starts a fresh conversation and computer with it, and nobody can read what it said before. It needs [start access](#starting-agents) on that person's machine like any hire, and a machine set to `--accept mine` takes no messages from it. Drain active legacy work before updating the server and worker together. Do not roll back to a shared-journal server with scoped inputs pending.
 
 ## Saved Credentials
 
@@ -77,7 +75,7 @@ cdrop hire create writer --key saved --provider anthropic --model claude-sonnet-
 - A computer lives in its E2B key's account. Switching accounts replaces computers (files are lost); another key on the same account changes nothing; removing the key deletes them.
 - `cdrop hire edit NAME --key saved` (or `--e2b-key saved`) moves a hire to saved credentials.
 - When a person leaves the org, their saved credentials and sign-ins are deleted.
-- Subscription hires use the server's E2B account or their own `--e2b-key`. Inline keys apply to one hire only.
+- Inline keys apply to one hire only.
 
 ## A Dari Router
 
@@ -106,9 +104,10 @@ Connect named accounts under **Credentials → My Subscriptions**. To use one, s
 
 **What Choosing a Plan Authorizes**
 
-- Your plan pays for **every message the hire accepts**, including other senders and integrations you allow. Connecting alone selects nothing.
+- Your plan pays for **every message the hire takes**, from anyone in the org and its integrations. Connecting alone selects nothing, and only you can put your plan on a hire.
+- It pays by the sign-in you chose. After you sign in again, choose it again on the hire's **Model** tab.
 - With **Each sender uses their own subscription**, each sender instead confirms their plan for each console message.
-- On a shared hire, an org owner can offer their own plan in the console. Other owners can still edit the hire.
+- Any owner can still edit the hire, or put it on a plan or key of their own.
 - Wait for pending messages before switching to or from a subscription. Changing the payer does not delete the old journal or carry its messages into the new execution scope.
 - To stop paying, switch to an API key or disconnect the plan under **Credentials**.
 
@@ -148,7 +147,7 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 | `members` | The org's people and groups, and the agents on its machines |
 | `read_agent`, `ask_agent`, `agent_messages` | Transcripts of agents on its machines, and what agents say to each other |
 | `list_machines()` | Its machines: owners, online, agent counts, where it can start agents |
-| `request_machine_access(machine, scope)` | Stage a request for access to one joined machine, for a signed-in hire editor |
+| `request_machine_access(machine, scope)` | Stage a request for access to one joined machine, for a signed-in owner |
 | `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | [Start and stop agents](#starting-agents) |
 | `peek_pane(id, lines?)` | Reads a shared agent's live terminal |
 | `send_keys(id, key)` | Presses a control key in an agent's terminal (needs start access) |
@@ -168,21 +167,19 @@ Each destination is granted on its own, with `--allow` or `--deny`. Without any,
 | Grant | Lets It Message |
 | --- | --- |
 | `send_to_agents` | Agents on its machines, and other hires |
-| `send_to_people` | People, within `--people` |
-| `send_to_slack` | [Slack](/slack), within `--channels` and `--people` |
+| `send_to_people` | People and groups |
+| `send_to_slack` | [Slack](/slack): DMs, and its `--channels` |
 | `send_to_linear` | [Linear](/linear) issues. Needs `--allow` |
 
-**History privacy.** Only the creator reads restricted history (`read_agent`, `cdrop read`, console Activity), from machines they added or signed in from. Others who can message it get a delivery confirmation but not the answer (`send --wait` doesn't wait). You still read your own messages with it, and only its creator reads what other agents say to it.
-
-**Hire to hire.** `send` reaches other hires regardless of `--machines`; `--deny send_to_agents` stops it. Recipients apply their own `--people` rules, cannot read the sender's transcript, and answer only if they choose. A refusal looks the same as a missing hire.
+**Hire to hire.** `send` reaches other hires regardless of `--machines`; `--deny send_to_agents` stops it. Recipients cannot read the sender's transcript, and answer only if they choose.
 
 ## Set Up a Hire on Your Machine without a Terminal
 
 Ask your hire, “Set yourself up on `build-box` so you can read shared sessions and start agents in `/Users/sam/code/site`.” Use the name of an already joined machine. “This machine” is ambiguous in cloud chat: the hire asks which joined machine you mean rather than picking one. You can also request the same access under **Settings → Permissions → Machines**.
 
 1. Choose **Read and message shared agents**, **Start agents**, or both. For starts, choose exact absolute folders (including subfolders) or explicitly allow any folder. Custom launch arguments are a separate choice; they can bypass folder restrictions.
-2. Open the approval link. The signed-in machine owner reviews the hire, machine and scope, then approves or denies the request. A hire editor can request access but cannot approve for another owner. The link expires after 30 minutes. Chat text cannot confirm a grant.
-3. Return to **Machines** to request a scope change or revoke. A new request leaves current access intact until confirmed. Either the machine owner or a hire editor can revoke; revocation also cancels the pending link. It stops future calls, not agents already running. A replacement hire or rejoined machine does not inherit an old approval.
+2. Open the approval link. The signed-in machine owner reviews the hire, machine and scope, then approves or denies the request. An owner of the org can request access but cannot approve it for the machine's owner. The link expires after 30 minutes. Chat text cannot confirm a grant.
+3. Return to **Machines** to request a scope change or revoke. A new request leaves current access intact until confirmed. Either the machine's owner or an owner of the org can revoke; revocation also cancels the pending link. It stops future calls, not agents already running. A replacement hire or rejoined machine does not inherit an old approval.
 
 Read access does not share new folders or sessions and does not bypass the machine's message-acceptance rules. Starts use the machine's normal launcher and still require per-start approval when requested by someone other than its owner. The launch grant does not authorize keystrokes or stopping agents, even ones the hire started. Ask the machine owner to close them when done.
 
@@ -207,7 +204,7 @@ cdrop hire create ops --machines laptop --start-here
 
 - `start-here` adds the hire's full ID (`agent-NAME/pi-…`) to the machine's [`--allow-start` list](/cli#cdrop-daemon-install). A re-made hire of the same name must be allowed again.
 - Old `agent-NAME` entries cover only the hire that had the name then.
-- An `org` grant allows every hire. A `mine` grant excludes new hires. Removing a hire takes it off the list of the machine it is removed from.
+- An `org` grant allows every hire. A `mine` grant covers none. Removing a hire takes it off the list of the machine it is removed from.
 
 **Follow-ups while it works.** An eligible message is pushed to the active worker. pi-durable takes arrived follow-ups in arrival order after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts fresh. A different requester, membership epoch, conversation, policy, or payer starts in its own authorized context after a safe handoff. Each thread of an [app](/agent-api) and sender-funded inputs keep their own history.
 
@@ -272,7 +269,7 @@ cdrop hire remove NAME
 
 ## In the Console
 
-**Hires** lists agents and **New Hire** makes one. Everyone in the org sees each hire and its grants; whoever it belongs to edits it with no approval. Owners can remove any.
+**Hires** lists agents. Everyone in the org sees each hire and its grants, and messages it; owners make them with **New Hire**, change and remove them.
 
 | Tab | Holds | CLI |
 | --- | --- | --- |
@@ -284,7 +281,7 @@ cdrop hire remove NAME
 | API | [Keys](/agent-api) for apps that message it | |
 | Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `--machines`, `hire start-here`, `--allow`, `--deny` |
 
-Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**. `--people` is set only at a terminal.
+Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**.
 
 ### Its Picture
 

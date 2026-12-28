@@ -21,7 +21,7 @@ async function check(browser, mobile) {
   const sandbox = { id: "e2b", kind: "e2b", label: "Workshop Computer", at: version };
   const inventory = { mine: [plan], can_org: true, org: [sandbox], subscriptions: [{ id: plan.kind, name: "ChatGPT" }] };
   const atlas = { name: "atlas", agent: "agent-atlas/pi-demo", provider: plan.kind, model: model.id, key_from: "Bob", own_key: true,
-    sandbox: true, can_edit: true, org_keys: true, sources: [] };
+    sandbox: true, can_edit: true, sources: [] };
   const roster = { can_make: true, server_model: true, server_sandbox: false, sender_plans: true, max_prompt: 5000, agents: [atlas], providers: [] };
   let release, hold = new Promise(resolve => { release = resolve; });
   const payload = (method, url, body) => ({ method, url, body });
@@ -139,19 +139,12 @@ async function check(browser, mobile) {
     assert.ok(await make.isDisabled());
     await choose(dialog, "Provider", "Subscription");
     await choose(dialog, "Plan", "ChatGPT · Workshop");
-    await dialog.getByText("Personal hires need a server with an E2B account", { exact: false }).waitFor();
-    assert.equal(await dialog.getByRole("link", { name: "Credentials", exact: true }).count(), 0);
+    await dialog.getByText("No organization sandbox credential is saved.", { exact: false }).waitFor();
     assert.ok(await button(dialog, "Make Hire · Use ChatGPT · Workshop Subscription").isDisabled());
     await choose(dialog, "Provider", "The Server's Model");
     await capture("create-missing");
     await dialog.getByRole("link", { name: "Credentials", exact: true }).click();
     await page.getByRole("heading", { name: "Sandboxes", exact: true }).waitFor();
-    inventory.can_org = false;
-    await go("hires");
-    await newHire();
-    await dialog.getByText("Personal hires need a server with an E2B account", { exact: false }).waitFor();
-    assert.ok(await make.isDisabled());
-    assert.equal(await dialog.getByRole("link", { name: "Credentials", exact: true }).count(), 0);
     assert.deepEqual(errors, []);
   } catch (err) {
     if (errors.length) console.error(errors);

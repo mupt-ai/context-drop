@@ -37,11 +37,7 @@ func slackWithBots(t *testing.T, l lab, agents ...string) string {
 	t.Helper()
 	setupLabSlack(t, l)
 	for _, name := range agents {
-		who := l.Ada
-		if name == "robbie" {
-			who = l.Bob
-		}
-		requiretest.Equal(t, who.Call("POST", "agents/"+name+"/apps/slack?org=lab", true, nil, nil), http.StatusOK)
+		requiretest.Equal(t, l.Ada.Call("POST", "agents/"+name+"/apps/slack?org=lab", true, nil, nil), http.StatusOK)
 		u, _ := url.Parse(consoleAgents(t, l.Ada)[name].Sources[0].Apps[0].InstallURL)
 		if code, page := get(t, l.Srv.URL+"/v1/slack/oauth?code=c&state="+url.QueryEscape(u.Query().Get("state"))); code != http.StatusOK {
 			t.Fatalf("installing %s's bot: %d %s", name, code, page)
@@ -208,7 +204,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 	if code, body := l.Ada.Send("PUT", "agents/ops/photo"+at(l.Ada, "ops"), picture(t, "png", 300, 200, color.RGBA{G: 200, A: 255})); code != http.StatusOK {
 		t.Fatalf("ops's picture: %d %s", code, body)
 	}
-	if code, body := l.Bob.Send("PUT", "agents/robbie/photo"+at(l.Bob, "robbie"), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
+	if code, body := l.Ada.Send("PUT", "agents/robbie/photo"+at(l.Ada, "robbie"), picture(t, "png", 600, 600, color.White)); code != http.StatusOK {
 		t.Fatalf("bob's picture: %d %s", code, body)
 	}
 
@@ -218,7 +214,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 		agent, app string
 		code       int
 	}{
-		{"a member, his own agent's bot", l.Bob, "robbie", bobBot, http.StatusForbidden},
+		{"a member", l.Bob, "robbie", bobBot, http.StatusForbidden},
 		{"another agent's bot", l.Ada, "ops", bobBot, http.StatusNotFound},
 		{"the org's own app", l.Ada, "ops", orgApp, http.StatusNotFound},
 		{"an app the org does not have", l.Ada, "ops", "A9999999", http.StatusNotFound},
@@ -260,8 +256,7 @@ func TestAnOwnerGivesAnAgentsPictureToItsOwnSlackBot(t *testing.T) {
 }
 
 // In an org with an owner, a machine making the org's hire a bot waits for an owner, as any change to the hire
-// does, while the link that approves the bot it already has is given for the asking. Someone else's own hire is
-// not that machine's to give a bot.
+// does, while the link that approves the bot it already has is given for the asking.
 func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
 	ctx := context.Background()
@@ -278,9 +273,6 @@ func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
 	}
 	if got, err := app(laptop.Client, "ops"); err != nil || len(got) != 1 || got[0].Made || got[0].InstallURL == "" {
 		t.Fatalf("the link for the bot it has: %+v %v, want it with no owner asked", got, err)
-	}
-	if _, err := app(laptop.Client, "robbie"); poolCode(err) != "forbidden" {
-		t.Fatalf("Ada's machine making Bob's own hire a bot: %v, want it refused", err)
 	}
 }
 

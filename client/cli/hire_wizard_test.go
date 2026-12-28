@@ -355,7 +355,6 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 			t.Errorf("the page %q is left in the checklist", page)
 		}
 	}
-	// Only a personal agent has machines of its own, so the org's is not offered them.
 	if o := s.options["Which Agents Can It Reach?"]; !reflect.DeepEqual(o, []string{"Every machine in the org", "No machines", "Let me choose"}) {
 		t.Fatalf("offered %v for the org's agent", o)
 	}
@@ -791,19 +790,17 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 // What `start-here` and `remove` say about a machine's list is what the list then does: the list names an
 // agent by its full ID, with its folders; one named by its machine alone, as lists did before agents had
 // sessions of their own, is let in only when it is the agent its name made, which keeps its folders; an agent
-// taken off by name that the list still lets in is said to be; a personal agent is let in only on its
-// person's machines; and a removed agent the list could not drop is said to be still on it.
+// taken off by name that the list still lets in is said to be; and a removed agent the list could not drop is said to be still on it.
 func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 	const samID = "agent-sam/pi-0b1c2d3e"
 	ops := hireapi.Status{Name: "ops", Agent: opsID, Tools: hireapi.Tools, Machines: []string{hireapi.All}}
-	sam := hireapi.Status{Name: "sam", Agent: samID, Permissions: hireapi.Permissions{DelegateCreator: true}, Owner: "Ada", Tools: hireapi.Tools, Machines: []string{"mine"}}
+	sam := hireapi.Status{Name: "sam", Agent: samID, Tools: hireapi.Tools, Machines: []string{"desk"}}
 	here, err := os.Getwd()
 	requiretest.NoError(t, err)
 	app := t.TempDir()
 	for _, tc := range []struct {
 		name    string
 		byName  bool // ops is the agent its name made
-		owner   string
 		fail    error
 		list    []string
 		folders map[string][]string
@@ -839,13 +836,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			says: "ops starts agents on laptop with no arguments of its own", after: []string{opsID}, in: []string{app}},
 		{name: "arguments, and off", list: []string{opsID}, folders: map[string][]string{opsID: {app}}, letArgs: true, args: []string{"start-here", "ops", "--off", "--args"},
 			says: "use one of --args, --no-args, and --off", after: []string{opsID}, in: []string{app}, hasArgs: true},
-		{name: "off, on someone else's machine that lets its owner's", owner: "Bob", list: []string{samID, pool.StartMine}, args: []string{"start-here", "sam", "--off"},
-			says: "sam no longer starts or stops agents on laptop", after: []string{pool.StartMine}},
-		{name: "off, on its person's machine that lets its owner's", owner: "Ada", list: []string{samID, pool.StartMine}, args: []string{"start-here", "sam", "--off"},
-			says: "which still lets sam in", after: []string{pool.StartMine}},
-		{name: "a personal agent on someone else's machine", owner: "Bob", args: []string{"start-here", "sam"}, says: "sam was not given laptop"},
-		{name: "a personal agent on its person's machine", owner: "Ada", args: []string{"start-here", "sam", app},
-			says: "sam may start and stop agents on laptop", after: []string{samID}, in: []string{app}},
+		{name: "a machine it was not given", args: []string{"start-here", "sam"}, says: "sam was not given laptop"},
 		{name: "a removed agent the list keeps", fail: errors.New("launchd said no"), list: []string{opsID}, folders: map[string][]string{opsID: {app}}, args: []string{"remove", "ops"},
 			says: "laptop still lets an agent named ops start agents on it: launchd said no", after: []string{opsID}, in: []string{app}},
 		{name: "a removed agent", list: []string{"agent-ops", opsID}, folders: map[string][]string{opsID: {app}}, args: []string{"remove", "ops"}, says: "laptop no longer lets ops start agents on it"},
@@ -854,7 +845,7 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			ops := ops
 			ops.ByName = tc.byName
 			srv := newAgentsServer(t, hireapi.List{Agents: []hireapi.Status{ops, sam}})
-			srv.owner, srv.folders = tc.owner, maps.Clone(tc.folders)
+			srv.folders = maps.Clone(tc.folders)
 			if tc.letArgs {
 				srv.args = []string{opsID}
 			}

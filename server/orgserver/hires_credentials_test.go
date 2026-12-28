@@ -159,14 +159,10 @@ func TestSavedKeysLifecycle(t *testing.T) {
 	requiretest.That(t, a.KeyFrom == "org" && a.Model.Provider == "openai" && a.Model.Model != "" && a.Model.Model != "claude-opus-5-5", "explicit openai: %+v from %q", a.Model, a.KeyFrom)
 	labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", KeySaved: true, Model: hireapi.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil, 200)
 
-	// Personal hires never inherit org keys or saved sandboxes; inline keys work.
-	runCalls(t,
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "bobs"}, 400},
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "bobs", Key: "sk-ant-right", E2BSaved: true}, 400},
-	)
-	var bobs consoleAgent
-	labCall(t, l.bob, "POST", "agents", hireapi.Settings{Name: "bobs", Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, &bobs, 201)
-	requiretest.That(t, bobs.E2BFrom == "" && bobs.KeyFrom == "" && slices.Equal(item(credentials(t, l.ada).Org, "anthropic").UsedBy, []string{"ops"}), "personal hire or UsedBy mismatch: %+v", bobs.Status)
+	// A hire given keys of its own is on none of the org's.
+	var own consoleAgent
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "own", Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, &own, 201)
+	requiretest.That(t, own.E2BFrom == "" && own.KeyFrom == "" && slices.Equal(item(credentials(t, l.ada).Org, "anthropic").UsedBy, []string{"ops"}), "own keys or UsedBy mismatch: %+v", own.Status)
 
 	// Removing the org key blocks hires using it; re-saving resumes them.
 	runCalls(t,
@@ -188,7 +184,7 @@ func TestSavedKeysAndProvidersFailClosed(t *testing.T) {
 	w := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
 
-	// Unreadable saved org key fails closed (500) instead of falling back to the server's key; member is unaffected.
+	// Unreadable saved org key fails closed (500) instead of falling back to the server's key.
 	labCall(t, l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right"}, nil, 200)
 	changeAgentsState(t, l, func(st map[string]any) {
 		for _, cr := range st["creds"].(map[string]any) {
@@ -200,7 +196,6 @@ func TestSavedKeysAndProvidersFailClosed(t *testing.T) {
 	runCalls(t,
 		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "scout"}, 500},
 		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "scout", KeySaved: true}, 500},
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "bobs"}, 201},
 		callCase{l.ada, "DELETE", "agent-credentials/org/anthropic", nil, 200},
 		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, 201},
 		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "srv"}, 201},
@@ -294,7 +289,7 @@ func TestLegacyKeysArePrivateAndRemoveOnly(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.E2BKey = ""
 	l := newLab(t, ext)
-	labCall(t, l.bob, "POST", "agents", hireapi.Settings{Name: "bobs", Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, nil, 201)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "bobs", Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, nil, 201)
 	var id, since string
 	requiretest.NoError(t, l.server.store.db.QueryRow(`SELECT user_id,added_at FROM org_members JOIN users ON users.id=user_id WHERE org='lab' AND users.name='Bob'`).Scan(&id, &since))
 	changeAgentsState(t, l, func(st map[string]any) {
@@ -307,8 +302,8 @@ func TestLegacyKeysArePrivateAndRemoveOnly(t *testing.T) {
 	bobCreds, adaCreds := credentials(t, l.bob), credentials(t, l.ada)
 	requiretest.That(t, len(*bobCreds.Mine) == 2 && len(bobCreds.Org) == 0 && len(*adaCreds.Mine) == 0 && len(adaCreds.Org) == 0, "legacy visibility: bob=%+v ada=%+v", bobCreds, adaCreds)
 	runCalls(t,
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "other", E2BKey: "e2b-bob-key", KeySaved: true}, 400},
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "other", Key: "sk-ant-right"}, 400},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "other", E2BKey: "e2b-bob-key", KeySaved: true}, 400},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "other", Key: "sk-ant-right"}, 400},
 		callCase{l.ada, "DELETE", "agent-credentials/mine/anthropic", nil, 404},
 		callCase{l.bob, "DELETE", "agent-credentials/mine/anthropic", nil, 200},
 		callCase{l.ada, "DELETE", "agent-credentials/mine/e2b", nil, 404},
@@ -444,7 +439,7 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	runCalls(t,
 		callCase{l.bob, "PATCH", path, rename, 403},
 		callCase{l.ada, "PATCH", path, rename, 200},
-		callCase{l.bob, "POST", "agents", in, 400},
+		callCase{l.bob, "POST", "agents", in, 403},
 		callCase{l.ada, "POST", "agents", in, 201},
 	)
 	say(t, l, "first use")

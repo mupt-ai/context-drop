@@ -180,19 +180,13 @@ func (e *Ext) dropComputers(org, whose, sealed string) {
 	}
 }
 
-// A subscription must be named. Neither an omitted provider nor a generic
-// saved-key request can spend a user's plan.
-func (c hire) credentialSource(who, provider string) string {
+// payer is whose saved credentials who may put a hire on: a subscription is their own, and a key the org's. A
+// subscription must be named: neither an omitted provider nor a generic saved-key request can spend a person's plan.
+func payer(who, provider string) string {
 	if hireapi.IsSub(provider) {
-		if c.CreatorEdits && who == c.Owner && who != hireapi.CredsOrg {
-			return who
-		}
-		return ""
+		return who
 	}
-	if c.OrgKeys {
-		return hireapi.CredsOrg
-	}
-	return ""
+	return hireapi.CredsOrg
 }
 
 // pick selects a named credential or the most recent usable default in scope.
@@ -243,7 +237,7 @@ func whose(st orgState, id string) string {
 	if cr := st.Creds[id]; cr != nil && cr.Name != "" {
 		return cr.Name + "'s"
 	}
-	return "its maker's"
+	return "a person's"
 }
 
 // errKeyGone is a hire on a saved key that is no longer one it may use, as someone's own once was.
@@ -251,7 +245,7 @@ var errKeyGone = errors.New("this saved API key is no longer available to this h
 
 // savedKey is the org's saved key a hire thinks with.
 func (e *Ext) savedKey(org string, c hire) (string, error) {
-	if !c.OrgKeys || c.ModelFrom != hireapi.CredsOrg {
+	if c.ModelFrom != hireapi.CredsOrg {
 		return "", errKeyGone
 	}
 	st, err := e.all(org)
@@ -275,7 +269,7 @@ func (e *Ext) savedKey(org string, c hire) (string, error) {
 
 // savedE2B is the org's saved E2B key a hire's computer is on.
 func (e *Ext) savedE2B(org string, c hire) (string, error) {
-	if !c.OrgKeys || c.E2BFrom != hireapi.CredsOrg {
+	if c.E2BFrom != hireapi.CredsOrg {
 		return "", errKeyGone
 	}
 	st, err := e.all(org)
@@ -291,10 +285,10 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 
 // authorizedSource checks stored billing, not what an editor may select.
 func (c hire) authorizedSource() bool {
-	if !c.CreatorEdits && hireapi.IsSub(c.Provider) {
-		return c.ModelFrom != "" && c.ModelFrom != hireapi.CredsOrg && !c.SharedPlanAt.IsZero()
+	if hireapi.IsSub(c.Provider) {
+		return c.ModelFrom != "" && c.ModelFrom != hireapi.CredsOrg && !c.PlanAt.IsZero()
 	}
-	return c.ModelFrom != "" && c.credentialSource(c.Owner, c.Provider) == c.ModelFrom
+	return c.ModelFrom == hireapi.CredsOrg
 }
 
 // hasKey reports whether the agent has what it thinks with, of its own or saved.

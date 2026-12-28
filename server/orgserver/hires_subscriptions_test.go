@@ -250,7 +250,7 @@ func TestSubscriptionLifecycleAndExplicitSelection(t *testing.T) {
 
 	runCalls(t,
 		callCase{l.ada, "POST", subPath, map[string]bool{"org": true}, 400},
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "bobs", Model: hireapi.Model{Provider: subChatGPT}}, 400},
+		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "bobs", Model: hireapi.Model{Provider: subChatGPT}}, 403},
 		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "team"}, 400},
 		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "team", KeySaved: true}, 400},
 	)
@@ -322,6 +322,8 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 	// Transient provider outage keeps using the still-valid token.
 	s.set(func(s *fakeSubs) { s.unlisted, s.lasts, s.down = false, 10*time.Minute, 1 })
 	signIn(t, l.ada, s)
+	waitFor(t, "the last message to be finished with", func() bool { return hireOf(t, l.ada, "ops").Waiting == 0 })
+	labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, subSol), nil, 200)
 	say(t, l, "three")
 	wantSubToken(t, w, 2, "at-3")
 
@@ -350,6 +352,7 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 
 	s.set(func(s *fakeSubs) { s.lasts = 10 * 24 * time.Hour })
 	signIn(t, l.ada, s)
+	labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, subSol), nil, 200)
 	say(t, l, "seven")
 	waitFor(t, "ops answers on renewed sign-in", func() bool {
 		given := w.Given()
@@ -376,7 +379,6 @@ func TestMachineSubscriptionSignIn(t *testing.T) {
 	var has hireapi.Credentials
 	var start hireapi.SubConnect
 	var done hireapi.SubFinished
-	var made hireapi.Status
 	must(t, laptop.Client, "agents/credentials/list", struct{}{}, &has)
 	must(t, laptop.Client, "agents/credentials/connect", ask, &start)
 	ask["attempt"] = start.Attempt
@@ -387,7 +389,8 @@ func TestMachineSubscriptionSignIn(t *testing.T) {
 	must(t, laptop.Client, "agents/credentials/connect/finish", ask, &done)
 	requiretest.That(t, done.Status == "connected" && done.Account == "ada@example.com", "connected: %+v", done)
 	got := item(*credentials(t, l.ada).Mine, "xai_grok")
-	must(t, laptop.Client, "agents/create", hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: "xai_grok"}}, &made)
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: "xai_grok"}})
+	made := hireOf(t, l.ada, "scout")
 	requiretest.That(t, got.Subscription && got.Name == "Grok" && made.Model.Provider == "xai_grok" && made.KeyFrom == "Ada Lovelace", "created: %+v %+v", got, made)
 
 	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
@@ -397,68 +400,47 @@ func TestMachineSubscriptionSignIn(t *testing.T) {
 	requiretest.That(t, errors.As(err, &perr) && perr.Code == "expired" && len(*has.Mine) == 0, "Bob: %v %+v", err, has.Mine)
 }
 
-func TestLegacyHireSubscriptionRules(t *testing.T) {
-	for _, personal := range []bool{false, true} {
-		t.Run(fmt.Sprintf("personal=%v", personal), func(t *testing.T) {
-			l, s, w := subsLab(t)
-			signIn(t, l.ada, s)
-			if !personal {
-				// Pre-upgrade shared hire already on a subscription cannot run or edit without payer control.
-				labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, ""), nil, 200)
-				setAgentState(t, l, "ops", func(a map[string]any) { delete(a, "permissions") })
-				labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", Model: hireapi.Model{Provider: subChatGPT, Model: subSol}}, nil, 400)
-				say(t, l, "blocked legacy")
-				failedWith(t, l, "subscription requires payer control")
-				requiretest.That(t, len(w.Given()) == 0 && s.count("refresh") == 0, "legacy shared plan reached worker")
-				labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil, 200)
-			}
-			setAgentState(t, l, "ops", func(a map[string]any) {
-				delete(a, "permissions")
-				a["personal"], a["machines"] = personal, []string{"desk"}
-			})
-			before := hireOf(t, l.ada, "ops")
-			plan := opsPlan(t, l, subSol)
-			noUse, badAt := plan, plan
-			noUse.UsePlan, badAt.PlanAt = "", plan.PlanAt.Add(time.Second)
+// A person's plan pays for a hire only by the sign-in they put on it, whoever messages it: nobody else puts it there,
+// and signing in again is not saying so again.
+func TestAPlanPaysOnlyByTheSignInItsPersonPutOnTheHire(t *testing.T) {
+	l, s, w := subsLab(t)
+	signIn(t, l.ada, s)
+	plan := opsPlan(t, l, subSol)
+	noUse, badAt := plan, plan
+	noUse.UsePlan, badAt.PlanAt = "", plan.PlanAt.Add(time.Second)
+	runCalls(t,
+		callCase{l.bob, "PUT", "agents/ops", plan, 403},
+		callCase{l.ada, "PUT", "agents/ops", noUse, 400},
+		callCase{l.ada, "PUT", "agents/ops", badAt, 400},
+		callCase{l.ada, "PUT", "agents/ops", plan, 200},
+		callCase{l.ada, "PUT", "agents/ops", hireapi.Settings{Model: hireapi.Model{Model: subAstra}}, 400},
+	)
+	// Another owner has no such plan, and Ada's is not theirs to choose.
+	requiretest.Equal(t, l.ada.call("POST", "people/"+l.bob.me().User.ID+"/role?org=lab", true, map[string]string{"role": "owner"}, nil), http.StatusNoContent)
+	labCall(t, l.bob, "PUT", "agents/ops", plan, nil, 400)
+	a := hireOf(t, l.bob, "ops")
+	requiretest.That(t, a.OwnKey && a.KeyFrom == "Ada Lovelace" && a.Model == plan.Model, "sub state: %+v", a.Status)
 
-			runCalls(t,
-				callCase{l.bob, "PUT", "agents/ops", plan, 403},
-				callCase{l.ada, "PUT", "agents/ops", noUse, 400},
-				callCase{l.ada, "PUT", "agents/ops", badAt, 400},
-				callCase{l.ada, "PUT", "agents/ops", plan, 200},
-				callCase{l.ada, "PUT", "agents/ops", hireapi.Settings{Model: hireapi.Model{Model: subAstra}}, 400},
-			)
-			check := func() consoleAgent {
-				a := hireOf(t, l.ada, "ops")
-				requiretest.That(t, a.Agent == before.Agent && a.Permissions == before.Permissions && slices.Equal(a.Machines, before.Machines) && a.People == before.People, "changed identity or permissions")
-				return a
-			}
-			a := check()
-			requiretest.That(t, a.OwnKey && a.KeyFrom == "Ada Lovelace" && a.Model == plan.Model, "sub state: %+v", a.Status)
+	resume := stallWorker(t, w)
+	labCall(t, l.bob, "POST", "agents/ops/messages", map[string]string{"text": "stall once"}, nil, 202)
+	<-w.Stalled
+	back := hireapi.Settings{Key: "sk-ant-right"}
+	labCall(t, l.ada, "PUT", "agents/ops", back, nil, 409)
+	resume()
+	wantSubToken(t, w, 0, "at-1")
+	waitFor(t, "turn finished", func() bool { return hireOf(t, l.ada, "ops").Waiting == 0 })
 
-			resume := stallWorker(t, w)
-			say(t, l, "stall once")
-			<-w.Stalled
-			back := hireapi.Settings{Key: "sk-ant-right"}
-			say(t, l, "queued")
-			labCall(t, l.ada, "PUT", "agents/ops", back, nil, 409)
-			resume()
-			wantSubToken(t, w, 0, "at-1")
-			waitFor(t, "turn finished", func() bool { return check().Waiting == 0 })
-
-			if !personal {
-				signIn(t, l.ada, s)
-				requiretest.That(t, !check().OwnKey, "reconnected without consent")
-				runCalls(t,
-					callCase{l.ada, "PUT", "agents/ops", plan, 400},
-					callCase{l.ada, "PUT", "agents/ops", opsPlan(t, l, subSol), 200},
-				)
-			}
-			labCall(t, l.ada, "PUT", "agents/ops", back, nil, 200)
-			a = check()
-			requiretest.That(t, a.OwnKey && a.KeyFrom == "" && a.Provider != subChatGPT, "not back on key: %+v", a.Status)
-		})
-	}
+	signIn(t, l.ada, s)
+	say(t, l, "again?")
+	failedWith(t, l, "sign-in changed")
+	requiretest.Equal(t, len(w.Given()), 1)
+	runCalls(t,
+		callCase{l.ada, "PUT", "agents/ops", plan, 400},
+		callCase{l.ada, "PUT", "agents/ops", opsPlan(t, l, subSol), 200},
+		callCase{l.ada, "PUT", "agents/ops", back, 200},
+	)
+	a = hireOf(t, l.ada, "ops")
+	requiretest.That(t, a.OwnKey && a.KeyFrom == "" && a.Provider != subChatGPT, "not back on key: %+v", a.Status)
 }
 
 func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
@@ -511,14 +493,16 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "scout", Model: edit.Model, PlanAt: second.At}, nil, 201)
 	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "plan-laptop"}, pool.AcceptOrg)
 	fromCLI := hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: subChatGPT, Model: subSol}}
-	var changed hireapi.Status
-	must(t, laptop.Client, "agents/edit", fromCLI, &changed)
+	l.approved(t, laptop.Client, "agents/edit", fromCLI)
+	changed := hireOf(t, l.ada, "scout")
 	requiretest.That(t, changed.Model.Credential == second.ID && changed.Model.Model == subSol, "CLI edit: %+v", changed.Model)
 
 	// Reconnecting invalidates prior consent for CLI edits, messaging, and stale PUTs.
 	connect(map[string]any{"slot": second.ID})
 	fromCLI.Model.Model = subAstra
-	err := laptop.Post(t.Context(), "agents/edit", fromCLI, nil)
+	ask, done := asking(t, laptop.Client, func(c pool.Client) error { return c.Post(t.Context(), "agents/edit", fromCLI, nil) })
+	requiretest.Equal(t, decide(l.ada, ask, true), http.StatusNoContent)
+	err := finished(t, "a stale edit", done)
 	requiretest.That(t, err != nil && strings.Contains(err.Error(), "sign-in changed"), "old consent reused: %v", err)
 	say(t, l, "do not infer new consent")
 	failedWith(t, l, "sign-in changed")

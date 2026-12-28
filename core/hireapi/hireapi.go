@@ -12,11 +12,10 @@ import (
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
 // what it was.
 type Settings struct {
-	SenderPlan  bool      `json:"sender_plan,omitempty"`
-	UsePlan     string    `json:"use_plan,omitempty"`
-	PlanAt      time.Time `json:"plan_at,omitzero"`
-	SharedPayer string    `json:"-"` // set only by the authenticated console edit handler
-	Name        string    `json:"name"`
+	SenderPlan bool      `json:"sender_plan,omitempty"`
+	UsePlan    string    `json:"use_plan,omitempty"`
+	PlanAt     time.Time `json:"plan_at,omitzero"`
+	Name       string    `json:"name"`
 
 	// Key is a key of its own for the model, sealed once tried. Without one, a new agent thinks with saved
 	// credentials (see credentials.go), or else the server's model. KeySaved puts one that has a key of its own,
@@ -24,11 +23,8 @@ type Settings struct {
 	Key      string `json:"key,omitempty"`
 	KeySaved bool   `json:"key_saved,omitempty"`
 	Model
-	// Machines are the machines whose agents it reads and messages: ["*"] for every one, ["mine"] for
-	// its person's, or their names.
+	// Machines are the machines whose agents it reads and messages: ["*"] for every one, or their names.
 	Machines []string `json:"machines"`
-	// People is who it messages directly and who messages it: "owner" or "org".
-	People string `json:"people,omitempty"`
 	// Channels are the Slack channels it posts in and reads, by ID, or ["*"] for every one; "none"
 	// alone takes them all away. ChannelNames are how they were given, to show.
 	Channels     []string `json:"channels,omitempty"`
@@ -59,27 +55,8 @@ func ValidName(name string) bool { return hireName.MatchString(name) }
 // None, as the only channel, gives a hire no channels.
 const None = "none"
 
-// Who a hire may message among people, and who may message it.
-const (
-	// PeopleOwner is the person it works for, and nobody else.
-	PeopleOwner = "owner"
-	// PeopleOrg is anyone in the org.
-	PeopleOrg = "org"
-)
-
 // All, in a list of machines or channels, is every one.
 const All = "*"
-
-// Permissions are independent of the model and of the machine allowlist.
-// Only a hire made for one person before permissions were kept speaks as its creator or receives their DMs.
-type Permissions struct {
-	CreatorEdits    bool `json:"creator_edits"`
-	PrivateHistory  bool `json:"private_history"`
-	MemberConsole   bool `json:"member_console"`
-	DelegateCreator bool `json:"delegate_creator"`
-	CreatorDM       bool `json:"creator_dm"`
-	OrgKeys         bool `json:"org_keys"`
-}
 
 // StatusApp is an app created for a hire at a connected source that still needs
 // approval or installation at the provider.
@@ -100,18 +77,14 @@ type Status struct {
 	Agent   string `json:"agent"`
 	ByName  bool   `json:"by_name,omitempty"`
 	Running bool   `json:"running"`
-	Permissions
-	Owner string `json:"owner,omitempty"`
 	Model
 	// OwnKey is set when it has what it thinks with from the org and not the server: a key of its own, or saved
 	// credentials. KeyFrom is whose saved credentials those are: "org",
 	// or a person's name; empty for a key of its own.
 	OwnKey  bool   `json:"own_key"`
 	KeyFrom string `json:"key_from,omitempty"`
-	// Machines are the machines it reads and messages agents on: "*" for every one, "mine" for its
-	// person's.
+	// Machines are the machines it reads and messages agents on: "*" for every one.
 	Machines []string `json:"machines"`
-	People   string   `json:"people"`
 	// Channels are the channels it was given, as they were given.
 	Channels []string `json:"channels"`
 	Repos    []string `json:"repos,omitempty"`

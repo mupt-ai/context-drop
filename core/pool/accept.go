@@ -13,8 +13,8 @@ import (
 const (
 	// AcceptOrg accepts messages from anyone in the org: every machine, mods, and people via extensions.
 	AcceptOrg = "org"
-	// AcceptMine accepts messages only from this machine, the machines added by the person who added
-	// it, and that person's own personal agents. A machine nobody added accepts only its own.
+	// AcceptMine accepts messages only from this machine, the person who added it, and the other machines they
+	// added. A machine nobody added accepts only its own.
 	AcceptMine = "mine"
 	// AcceptNone accepts no messages or questions; the org can still list and read the machine's
 	// shared agents.
@@ -31,7 +31,7 @@ const AcceptHeader = "X-Context-Drop-Accept"
 // came with, never as the message says.
 type Origin struct {
 	// Machine is the machine that asks, and Owner the ID of the person it belongs to. Without a machine, Owner is
-	// the person who asks, or whom a hire speaks for, and Person their name.
+	// the person who asks, and Person their name.
 	Machine string `json:"machine,omitempty"`
 	Owner   string `json:"owner,omitempty"`
 	Person  string `json:"person,omitempty"`

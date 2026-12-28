@@ -175,7 +175,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 		writeAgentError(w, err)
 		return
 	}
-	// A mod reads as nobody in particular, which a personal hire refuses.
+	// A mod reads as nobody in particular.
 	origin := &pool.Origin{}
 	if c.mod == nil {
 		origin = &pool.Origin{Machine: c.machine, Sender: c.machineSource(), Owner: s.store.Owner(c.org, c.machine)}

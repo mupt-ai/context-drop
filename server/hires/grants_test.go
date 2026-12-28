@@ -98,15 +98,16 @@ func TestAnExtensionsToolsKeepToTheirNames(t *testing.T) {
 	requiretest.That(t, len(specs) == 2 && specs[1].Name == sendTool && strings.Contains(specs[1].Description, "On fax."), "%+v", specs)
 }
 
-// A hire that speaks for its person starts agents as them, but not for a message that came with an API key that may
-// not: whoever owns the machine is asked then.
-func TestAKeyedMessageIsNotItsPersonsRequest(t *testing.T) {
-	c := hire{Name: "ops", Owner: "u_ada", Permissions: hireapi.Permissions{DelegateCreator: true}, Turn: "m"}
+// A hire acts for whoever the server knows sent the message it is on, and for nobody when it knows of none. One that came
+// with an API key is its person's request only where the key may start agents.
+func TestAHireActsForWhoSentTheMessage(t *testing.T) {
+	c := hire{Name: "ops", Turn: "m"}
 	for _, tc := range []struct {
 		j    job
 		want string
 	}{
-		{job{ID: "m"}, "u_ada"},
+		{job{ID: "m"}, ""},
+		{job{ID: "m", Requester: "u_ada"}, "u_ada"},
 		{job{ID: "m", OrgKey: "key_1", KeyOwner: "u_ada"}, ""},
 		{job{ID: "m", OrgKey: "key_1", KeyOwner: "u_ada", Requester: "u_ada"}, "u_ada"},
 		{job{ID: "m", OrgKey: "key_2", App: &pool.App{Message: "1"}}, ""},

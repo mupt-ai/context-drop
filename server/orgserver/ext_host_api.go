@@ -529,7 +529,6 @@ func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Req
 		Kind      string `json:"kind"`
 		Channel   string `json:"channel"`
 		User      string `json:"user"`
-		Person    string `json:"person"`
 		Read      bool   `json:"read"`
 		Overheard bool   `json:"overheard"`
 		Member    bool   `json:"member"`
@@ -546,7 +545,7 @@ func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Req
 		kind = g.Extension
 	}
 	err := (host{s: s, ext: g.Extension}).MayReach(org, in.Machine, sdk.Reach{
-		Kind: kind, Channel: in.Channel, User: in.User, Person: in.Person,
+		Kind: kind, Channel: in.Channel, User: in.User,
 		Read: in.Read, Overheard: in.Overheard, Member: in.Member,
 	})
 	if err != nil {

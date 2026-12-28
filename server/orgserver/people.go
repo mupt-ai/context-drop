@@ -10,8 +10,7 @@ import (
 )
 
 // People stand beside agents in an org (see pool.Person). A person owns agents: the ones on the machines they
-// added, the ones started for them from another machine (starters.go), and the hires they made,
-// which the extension that keeps those knows (an sdk.Keeper).
+// added, and the ones started for them from another machine (starters.go). A hire is the org's, so nobody's.
 
 // MachineOwners maps each machine someone added to an org to their user ID.
 func (s *Store) MachineOwners(org string) (map[string]string, error) {
@@ -44,13 +43,9 @@ func (s *Server) keeper() sdk.Keeper {
 }
 
 // owners returns who each agent in an org belongs to, by user ID ("" for nobody), reading what it needs once:
-// a hire's person; else whoever it, or the agent it runs inside, was started for from another
-// machine, which a start for nobody makes nobody; else whoever added its machine.
+// whoever it, or the agent it runs inside, was started for from another machine, which a start for nobody makes
+// nobody; else whoever added its machine, which nobody did a hire's.
 func (s *Server) owners(org string) func(a pool.Agent) string {
-	kept := map[string]string{}
-	if k := s.keeper(); k != nil {
-		kept = k.AgentOwners(org)
-	}
 	started, err := s.store.Starters(org)
 	if err != nil {
 		s.log.Warn("owners", "err", err)
@@ -60,16 +55,12 @@ func (s *Server) owners(org string) func(a pool.Agent) string {
 		s.log.Warn("owners", "err", err)
 	}
 	return func(a pool.Agent) string {
-		machine := cmp.Or(a.Machine, strings.Split(a.ID, "/")[0])
-		if pool.IsAgentMachine(machine) {
-			return kept[machine]
-		}
 		for _, id := range []string{a.ID, a.Root} {
 			if by, ok := started[id]; ok && id != "" {
 				return by.Person
 			}
 		}
-		return machines[machine]
+		return machines[cmp.Or(a.Machine, strings.Split(a.ID, "/")[0])]
 	}
 }
 

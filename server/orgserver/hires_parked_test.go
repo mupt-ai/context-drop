@@ -43,10 +43,9 @@ func archiveParked(b *browser, path, agent, input string, confirm bool) int {
 
 const orgParked = "agents/ops/parked?org=lab"
 
-func TestHireParkedEndpointRequiresEditorAndExactInput(t *testing.T) {
+func TestHireParkedEndpointRequiresOwnerAndExactInput(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
-	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", People: hireapi.PeopleOrg, Key: "sk-ant-right"}).Agent
-	personal := makeHire(t, l.bob, hireapi.Settings{Name: "personal", Key: "sk-ant-right"}).Agent
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
 	const input, linked, scope = "uncertain-input", "linked-input", "synthetic-old-scope"
 	const note, at = "private pending message", "2026-12-25T08:00:00Z"
 	setPending(t, l, "ops",
@@ -57,7 +56,6 @@ func TestHireParkedEndpointRequiresEditorAndExactInput(t *testing.T) {
 	saved := sdk.Entry{Seq: 1, ID: input, Data: `{"role":"user","text":"private pending message"}`}
 	requiretest.NoError(t, l.server.store.AppendLog(journal, "lab", saved))
 
-	const ownParked = "agents/personal/parked?org=lab"
 	for _, tc := range []struct {
 		b           *browser
 		path, agent string
@@ -65,7 +63,6 @@ func TestHireParkedEndpointRequiresEditorAndExactInput(t *testing.T) {
 	}{
 		{newBrowser(t, l.srv.URL), orgParked, ops, http.StatusUnauthorized},
 		{l.bob, orgParked, ops, http.StatusForbidden},
-		{l.ada, ownParked, personal, http.StatusForbidden},
 		{l.ada, "agents/ops/parked?org=elsewhere", ops, http.StatusForbidden},
 	} {
 		requiretest.Equal(t, tc.b.call("GET", tc.path, true, nil, nil), tc.want)
@@ -81,7 +78,6 @@ func TestHireParkedEndpointRequiresEditorAndExactInput(t *testing.T) {
 		requiretest.That(t, code == http.StatusOK && out.Agent == agent, "parked list %s: HTTP %d %+v", path, code, out)
 		return out.Parked
 	}
-	requiretest.Equal(t, len(list(l.bob, ownParked, personal)), 0)
 	if got := list(l.ada, orgParked, ops); len(got) != 1 || len(got[0]) != 2 || got[0]["id"] != input || got[0]["at"] != at {
 		t.Fatalf("the list should expose only parked ID and time, not inputs, offers or journal scope: %+v", got)
 	}
@@ -93,7 +89,7 @@ func TestHireParkedEndpointRequiresEditorAndExactInput(t *testing.T) {
 		{"without confirmation", ops, input, false, http.StatusBadRequest},
 		{"with a stale hire ID", ops + "-old-session", input, true, http.StatusBadRequest},
 		{"of a linked offer by itself", ops, linked, true, http.StatusConflict},
-		{"by the editor", ops, input, true, http.StatusNoContent},
+		{"by an owner", ops, input, true, http.StatusNoContent},
 		{"repeated", ops, input, true, http.StatusConflict},
 	} {
 		requiretest.Equal(t, archiveParked(l.ada, orgParked, tc.agent, tc.input, tc.confirm), tc.want)
@@ -128,7 +124,7 @@ func TestHireParkedArchiveSurvivesInFlightSettingsEdit(t *testing.T) {
 	ext.Worker = gated.URL
 	l := newLab(t, ext)
 	defer unblock()
-	id := makeHire(t, l.ada, hireapi.Settings{Name: "ops", People: hireapi.PeopleOrg, Key: "sk-ant-right"}).Agent
+	id := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
 	const old, scope = "stalled-input", "synthetic-parked-scope"
 	setPending(t, l, "ops", map[string]any{"id": old, "scope": scope, "parked": true})
 	hold.Store(true)

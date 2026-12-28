@@ -66,7 +66,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	// A hire posts only where it was given or its bot was invited, through its bot as through
 	// the app, and in a thread under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
-		reach := e.reachOf(org, conv, false)
+		reach := reachOf(conv, false)
 		reach.Overheard = e.overheardThread(org, b.AppID, conv.channel, conv.thread, agent)
 		err := e.host.MayReach(org, machine, reach)
 		if err != nil && !conv.dm && memberOf(ctx, cl, conv.channel) {

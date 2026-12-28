@@ -1,10 +1,8 @@
 package hires
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -18,16 +16,13 @@ import (
 )
 
 // The console's pages for hires do what `cdrop hire` does at a terminal: make one, change
-// what it was given, and remove it. Everyone in the org sees each agent; whoever it belongs to changes it.
+// what it was given, and remove it. Everyone in the org sees and messages each one; an owner makes and changes them.
 
 // webAgent is a hire as the console shows it.
 type webAgent struct {
 	hireapi.Status
-	// CanEdit is whether whoever is looking may change it, and CanRemove whether they may remove it: an
-	// owner removes anyone's.
-	CanEdit   bool `json:"can_edit"`
-	CanRemove bool `json:"can_remove"`
-	// Console messaging is independent of transcript access.
+	// CanEdit is whether whoever is looking may change it and remove it, and CanMessage whether they may message it.
+	CanEdit    bool `json:"can_edit"`
 	CanMessage bool `json:"can_message"`
 	// Subscription is what the plan it thinks with is called, for one on a plan.
 	Subscription string `json:"subscription,omitempty"`
@@ -126,32 +121,13 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h sdk.Host) {
 	e.registerMachineAccess(mux, h)
 }
 
-// Creator-only editing protects the payer's credentials. Otherwise an administrator must edit.
-func mayEdit(c sdk.WebCaller, a hire) bool {
-	if c.UserID == "" {
-		return false
-	}
-	if a.CreatorEdits {
-		return a.Owner == c.UserID
-	}
-	return c.Owner
-}
-
-// mayRemove reports whether a person in the console may remove a hire: whoever may change it,
-// and an owner, who removes anyone's.
-func mayRemove(c sdk.WebCaller, a hire) bool {
-	return mayEdit(c, a) || (c.UserID != "" && c.Owner)
-}
-
-// mayMessage reports whether a person in the console, who is in the org, may message a hire there.
-func mayMessage(c sdk.WebCaller, a hire) bool {
-	return c.UserID != "" && (a.MemberConsole || a.People != hireapi.PeopleOwner || a.Owner == c.UserID)
-}
+// mayEdit reports whether a person in the console makes, changes and removes the org's hires: its owners do.
+func mayEdit(c sdk.WebCaller) bool { return c.UserID != "" && c.Owner }
 
 func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, tools toolCatalog) webAgent {
 	sources := e.host.Sources(r.Context(), c.Org, a.id(c.Org))
 	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, func() []sdk.AgentSource { return sources }))
-	return webAgent{Status: status, CanEdit: mayEdit(c, a), CanRemove: mayRemove(c, a), CanMessage: mayMessage(c, a),
+	return webAgent{Status: status, CanEdit: mayEdit(c), CanMessage: c.UserID != "",
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
@@ -188,7 +164,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 			providers = append(providers, p)
 		}
 	}
-	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: c.UserID != "" && !e.off(),
+	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: mayEdit(c) && !e.off(),
 		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: hireapi.MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, st, *a, tools))
@@ -203,17 +179,12 @@ func (e *Ext) webNamed(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) 
 	return cur, succeeded(w, err)
 }
 
-// webMine admits a change to a hire from whoever it belongs to; anyone else is told whose it is.
-func webMine(w http.ResponseWriter, c sdk.WebCaller, a hire) bool {
-	if mayEdit(c, a) {
-		return true
+// webOwner admits an owner, who makes and changes the org's hires; anyone else is told so.
+func webOwner(w http.ResponseWriter, c sdk.WebCaller) bool {
+	if !mayEdit(c) {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only an owner of "+c.Org+", signed in, makes and changes its hires here")
 	}
-	whose := "an owner of " + c.Org + " changes"
-	if a.CreatorEdits {
-		whose = cmp.Or(a.OwnerName, "its person") + " changes"
-	}
-	sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("only %s the hire %s", whose, a.Name))
-	return false
+	return mayEdit(c)
 }
 
 // webSettings reads the settings a console call sends. Channel names ("#deploys", all, none) are
@@ -249,22 +220,18 @@ func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c sdk.WebCalle
 }
 
 func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
+	if !webOwner(w, c) {
+		return
+	}
 	in, ok := e.webSettings(w, r, c)
 	if !ok {
 		return
 	}
-	switch {
-	case c.UserID == "":
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to make a hire here, or make one with `cdrop hire create`")
-		return
-	case !onlyReduces(nil, in.Machines):
+	if !onlyReduces(nil, in.Machines) {
 		bad(w, "Create the hire first, then request machine access in its Settings.")
 		return
-	case (in.SenderPlan || (in.Front != nil && *in.Front)) && !c.Owner:
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "owner approval required")
-		return
 	}
-	made, err := e.create(w, r, c.Org, in, maker{admin: c.Owner, user: c.UserID, name: c.Name, by: c.Name}, func(hire) bool { return true })
+	made, err := e.create(w, r, c.Org, in, c.UserID, c.Name, func() bool { return true })
 	if !succeeded(w, err) {
 		return
 	}
@@ -276,7 +243,7 @@ func (e *Ext) handleWebCreate(w http.ResponseWriter, r *http.Request, c sdk.WebC
 // stays as it was.
 func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
-	if !ok || !webMine(w, c, cur) {
+	if !ok || !webOwner(w, c) {
 		return
 	}
 	if id := r.URL.Query().Get("agent"); id != "" && id != cur.id(c.Org) {
@@ -297,9 +264,6 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 			bad(w, "Confirm use of your subscription for this hire first.")
 			return
 		}
-		if !cur.CreatorEdits && c.Owner {
-			in.SharedPayer = c.UserID
-		}
 	} else if in.UsePlan != "" || !in.PlanAt.IsZero() {
 		bad(w, "Choose a subscription provider first.")
 		return
@@ -316,11 +280,7 @@ func (e *Ext) handleWebEdit(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 // conversation, as `hire remove` does.
 func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
-	if !ok {
-		return
-	}
-	if !mayRemove(c, cur) {
-		webMine(w, c, cur)
+	if !ok || !webOwner(w, c) {
 		return
 	}
 	_, apps, err := e.remove(r.Context(), c.Org, cur.Name)
@@ -334,7 +294,7 @@ func (e *Ext) handleWebRemove(w http.ResponseWriter, r *http.Request, c sdk.WebC
 // handleWebAddApp gives a hire an app of its own at one of its sources, named for it.
 func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
-	if !ok || !webMine(w, c, cur) {
+	if !ok || !webOwner(w, c) {
 		return
 	}
 	if cur.ModelFrom == senderPlan {
@@ -351,7 +311,7 @@ func (e *Ext) handleWebAddApp(w http.ResponseWriter, r *http.Request, c sdk.WebC
 // handleWebRemoveApp deletes one of a hire's apps at a source, by its name.
 func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
-	if !ok || !webMine(w, c, cur) {
+	if !ok || !webOwner(w, c) {
 		return
 	}
 	if err := e.host.RemoveApp(r.Context(), r.PathValue("kind"), c.Org, cur.id(c.Org), r.PathValue("app")); err != nil {
@@ -394,12 +354,8 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.Web
 	if !ok {
 		return
 	}
-	if !mayMessage(c, cur) {
-		who := "people in " + c.Org
-		if !cur.MemberConsole && cur.People == hireapi.PeopleOwner {
-			who = cmp.Or(cur.OwnerName, "its person")
-		}
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("the hire %s takes messages only from %s", cur.Name, who))
+	if c.UserID == "" {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to message a hire here")
 		return
 	}
 	var in struct {

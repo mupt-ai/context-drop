@@ -87,9 +87,6 @@ func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) strin
 	if in.Machines == nil {
 		in.Machines = []string{hireapi.All}
 	}
-	if in.People == "" {
-		in.People = hireapi.PeopleOrg
-	}
 	if in.Key == "" {
 		in.Key = "sk-ant-right"
 	}
@@ -140,19 +137,6 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
 	}
 	waitFor(t, "the desk's agents", func() bool { return len(o.server.agents("acme")) == 2 })
 	return desk, c
-}
-
-func TestOnlyCreatorCanChangeCreatorControlledHire(t *testing.T) {
-	o := staffedOrg(t)
-	_, desk := o.people(t)
-	o.create(t, o.c, hireapi.Settings{Name: "ada", People: hireapi.PeopleOwner})
-	ctx := context.Background()
-	requiretest.Equal(t, code(desk.Post(ctx, "agents/edit", hireapi.Settings{Name: "ada", People: "org"}, nil)), "forbidden")
-	requiretest.Equal(t, code(desk.Post(ctx, "agents/remove", map[string]string{"name": "ada"}, nil)), "forbidden")
-	nobody := o.join(&fakeMachine{name: "kiosk"})
-	for _, people := range []string{hireapi.PeopleOwner, "me", "mine"} {
-		requiretest.Equal(t, code(nobody.Post(ctx, "agents/create", hireapi.Settings{Name: "kiosk", People: people, Key: "sk-ant-right"}, nil)), "forbidden")
-	}
 }
 
 // On a server with no E2B account, a hire is made only with a key for its computer, and the
@@ -515,9 +499,9 @@ unknown: online, lets you start agents, 0 active agents
 	tell(t, o.c, ops, "force call list_machines {}")
 	said(t, o.c, ops, "tool list_machines: refused: you were not given list_machines")
 
-	caller := Caller{"acme", sdk.ToolCaller{ReplyTo: ops, UserID: "u_ada", Mine: true}}
+	caller := Caller{"acme", sdk.ToolCaller{ReplyTo: ops, Requester: "u_ada", Machines: []string{"laptop"}}}
 	if got, err := o.server.CallTool(ctx, caller, "list_machines", nil); err != nil || got != "laptop: owned by Ada, who you are working for now, online, does not let you start agents, 1 active agent" {
-		t.Fatalf("only Ada's machines: %q, %v", got, err)
+		t.Fatalf("only the laptop: %q, %v", got, err)
 	}
 	console := o.server.AgentMachines(ctx, caller, true)
 	if mini.asks.Load() != 2 || mini.details.Load() != 1 {
