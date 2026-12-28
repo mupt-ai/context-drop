@@ -558,5 +558,5 @@ func heading(in pool.LocalSend, now time.Time) string {
 	case from != "":
 		return fmt.Sprintf("[%s] Not from a person in the org: %s.", at, from)
 	}
-	return fmt.Sprintf("[%s] From someone in the org.", at)
+	return fmt.Sprintf("[%s] Not from a person in the org.", at)
 }

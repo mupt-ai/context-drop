@@ -1,6 +1,30 @@
 package orgserver
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"contextdrop.dev/context-drop/core/pool"
+)
+
+// Someone who asks a machine for something and goes away, as when they close a page, leaves it connected for the rest.
+func TestAnAbandonedCallKeepsTheMachineConnected(t *testing.T) {
+	o := newOrg(t)
+	o.join(&fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/app", "main", "", "")}})
+	waitFor(t, "the laptop", func() bool { return len(o.server.agents("acme")) == 1 })
+	before, _, _ := o.server.store.Holder("acme", "laptop")
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 20 {
+		_, _ = o.server.call(gone, "acme", "laptop", "read", pool.LocalRead{ID: "cc-00000001"})
+		if _, err := o.server.call(t.Context(), "acme", "laptop", "read", pool.LocalRead{ID: "cc-00000001"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if now, _, _ := o.server.store.Holder("acme", "laptop"); now != before {
+		t.Errorf("the laptop reconnected: %q, was %q", now, before)
+	}
+}
 
 func TestReclaimNeverTakesPresenceFromANewerConnection(t *testing.T) {
 	st := testStore(t)

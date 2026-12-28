@@ -136,7 +136,7 @@ func (s *Store) addLink(org, userID, channel, address, sealed, label string) (Li
 // whoever proved it last, so it is no one else's link any more.
 func (s *Store) verifyLink(token, userID string) (l Link, err error) {
 	gone := &goneError{Code: "expired", Msg: "this link was used, has expired, or is for someone else; send another test from the console"}
-	if err := s.db.QueryRow(`SELECT org FROM links WHERE token_hash = ?`, hash(token)).Scan(&l.org); db.NoRows(err) {
+	if err := s.db.QueryRow(`SELECT org FROM links WHERE token_hash = ? AND user_id = ?`, hash(token), userID).Scan(&l.org); db.NoRows(err) {
 		return l, gone
 	} else if err != nil {
 		return l, err

@@ -51,10 +51,10 @@ func (t tableWriter) flush() error {
 		cells := append([]string(nil), r...)
 		for i := range cells {
 			switch {
-			case i < len(t.columns) && t.columns[i] == "STATUS":
-				cells[i] = p.status(cells[i])
 			case cells[i] == "-":
 				cells[i] = p.dim("-")
+			case i < len(t.columns) && t.columns[i] == "STATUS":
+				cells[i] = p.status(cells[i])
 			}
 		}
 		rows = append(rows, cells)

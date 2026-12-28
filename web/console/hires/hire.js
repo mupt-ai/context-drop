@@ -52,7 +52,7 @@ export function drawHire(hire, wanted) {
   // The viewer's plans name a subscription's models, and may come after the rest.
   const model = head.querySelector(".hire-model-label");
   if (model) model.textContent = modelLabel(hire);
-  if (tab !== "api") leaveKeys(hire);
+  leaveKeys(tab === "api" && hire.name);
   sync(body, [!["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire), ...TABS[tab][1](hire)].filter(Boolean));
   const opened = body.dataset.tab !== hire.name + "/" + tab;
   body.dataset.tab = hire.name + "/" + tab;
@@ -62,7 +62,7 @@ export function drawHire(hire, wanted) {
 // loadingHire keeps the real tabs and cards on screen before the first list comes: we know the address,
 // not what the hire has or the viewer may do.
 export function loadingHire(name, wanted) {
-  const tab = TABS[wanted] ? wanted : "activity";
+  const tab = Object.hasOwn(TABS, wanted) ? wanted : "activity";
   const { head, body } = drawFrame(name, Object.keys(TABS), tab);
   body.inert = true;
   delete head.dataset.key;

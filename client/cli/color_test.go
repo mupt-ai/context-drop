@@ -91,6 +91,7 @@ func TestWhatOthersWroteDoesNothingToTheTerminal(t *testing.T) {
 		"a header":  func(w io.Writer) { printReadHeader(w, wrote, "claude", "idle", "/app") },
 		"a message": func(w io.Writer) { printMessage(w, message{From: party{Name: wrote}}) },
 		"a warning": func(w io.Writer) { sayWarning(w, "%s", wrote) },
+		"a step":    func(w io.Writer) { sayStep(w, "✓ "+wrote) },
 		"a failure": func(w io.Writer) { PrintError(w, errors.New(wrote)) },
 		"a table": func(w io.Writer) {
 			table := newTable(w, "NAME")

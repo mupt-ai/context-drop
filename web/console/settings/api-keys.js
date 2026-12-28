@@ -24,6 +24,7 @@ let level = "read", approve = false, tab = 0;
 export function drawApiKeys() {
   if (on) return;
   on = true;
+  draw();
   load();
 }
 

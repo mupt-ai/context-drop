@@ -26,7 +26,8 @@ export const removeLink = (link) => api("DELETE", linkPath(link));
 export function whyNot(channel) {
   if (channel.off || channel.name !== "browser") return channel.off || "";
   // An iPhone lets a website notify only once it is on the Home Screen, and opened from there (app.webmanifest).
-  if (!window.PushManager && /iPhone|iPad/.test(navigator.userAgent)) return "Add this site to your Home Screen from the Share menu, then open it there";
+  // An iPad says it is a Mac, but one with a touchscreen.
+  if (!window.PushManager && navigator.maxTouchPoints && /iPhone|iPad|Macintosh/.test(navigator.userAgent)) return "Add this site to your Home Screen from the Share menu, then open it there";
   if (!navigator.serviceWorker || !window.PushManager || !window.Notification) return "This browser can't show notifications from a website";
   return Notification.permission === "denied" ? "Notifications are blocked. Allow them for this site in your browser's settings" : "";
 }
@@ -37,15 +38,14 @@ export async function add(channel) {
   const subscription = channel.name === "browser" ? await subscribe(channel.key) : undefined;
   const link = { channel: channel.name, label: subscription ? browserName() : channel.title, subscription };
   // A push service can take a few seconds to know the subscription it just gave out.
-  for (let tries = subscription ? 5 : 0; tries > 0; tries--) {
+  for (let retries = subscription ? 5 : 0; ; retries--) {
     try {
       return await api("POST", inOrg("links"), link);
     } catch (e) {
-      if (e.code !== "failed") throw e;
+      if (!retries || e.code !== "failed") throw e;
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
-  await api("POST", inOrg("links"), link);
 }
 
 // subscribe asks the person to allow notifications, and this browser's push service for somewhere to send them.
@@ -58,7 +58,7 @@ async function subscribe(key) {
   const made = pushManager.subscribe(options).catch(async (e) => {
     // It is subscribed with a key the server no longer has. Anything else leaves the subscription other orgs use too.
     if (e.name !== "InvalidStateError") throw e;
-    await (await pushManager.getSubscription()).unsubscribe();
+    await (await pushManager.getSubscription())?.unsubscribe();
     return pushManager.subscribe(options);
   });
   // A browser that cannot reach its push service may never say so.

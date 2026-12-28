@@ -198,7 +198,11 @@ func (s *Server) callLocal(ctx context.Context, timeout time.Duration, org, name
 	conn := m.conn
 	m.pending[id] = ch
 	s.mu.Unlock()
-	if err := wsjson.Write(ctx, conn, pool.Frame{Type: "call", ID: id, Name: method, Input: raw}); err != nil {
+	// A write cut short closes the machine's connection, on every other call to it too, so it is not cut short when
+	// whoever asked goes away.
+	write, stop := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer stop()
+	if err := wsjson.Write(write, conn, pool.Frame{Type: "call", ID: id, Name: method, Input: raw}); err != nil {
 		s.forget(org, name, id)
 		return nil, pool.Errorf("offline", "machine %s: %v", name, err)
 	}

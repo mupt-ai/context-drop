@@ -103,6 +103,7 @@ func sayMarked(w io.Writer, code, mark, text string) {
 
 // sayStep prints a line that has its ✓ or ✗ already, plain output included, with the mark in color.
 func sayStep(w io.Writer, line string) {
+	plain(&line)
 	p := paintFor(w)
 	for mark, code := range map[string]string{"✓": ansiGreen, "✗": ansiRed} {
 		if rest, ok := strings.CutPrefix(line, mark); ok {

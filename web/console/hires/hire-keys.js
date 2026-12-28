@@ -24,10 +24,10 @@ export function keysTab(hire) {
     got.endpoint && cardOnce(hire, "api-calls", got.endpoint, () => callsCard(got.endpoint))];
 }
 
-// leaveKeys puts away a key made here once it was shown. One still being made waits for the tab.
-export function leaveKeys(hire) {
-  const got = known.get(hire.name);
-  if (got?.made?.shown) got.made = null;
+// leaveKeys puts away the keys made here once they were shown, but for those of the hire whose tab is still open. One
+// still being made waits for its tab.
+export function leaveKeys(open) {
+  for (const [name, got] of known) if (name !== open && got.made?.shown) got.made = null;
 }
 
 export const loadingKeys = () => el("div", { class: "hire-row hire-key-name" }, loadingWords("keys"), bone(240, 32), bone(88, 28));

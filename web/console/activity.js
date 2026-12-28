@@ -76,7 +76,7 @@ function describe(e) {
     case "org.style": return e.detail === "reset" ? [a, " reset how agents write to people"] : [a, " changed how agents write to people"];
     case "mod.deployed": return [a, " changed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
-    case "console.changed": return [a, /^(the|their|how) /.test(e.target) ? " changed " : " changed the ", t];
+    case "console.changed": return [a, /^(an|the|their|how) /.test(e.target) ? " changed " : " changed the ", t];
     // A hire is logged as it was when Connections listed them.
     case "connection.added":
       if (e.target?.startsWith(HIRE)) return [a, " made the hire ", e.target.slice(HIRE.length), e.detail ? " (" + e.detail + ")" : ""];

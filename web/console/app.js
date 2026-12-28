@@ -10,6 +10,7 @@ import { fail } from "./components/controls.js";
 import { bone, endLoading, isLoading, loadingTable, startLoading, tableBones } from "./components/loading.js";
 import { connectReturned, drawConnections, loadingConnections } from "./connections/connections.js";
 import { leaveCredentials } from "./hires/credentials.js";
+import { leaveKeys } from "./hires/hire-keys.js";
 import { drawHires, loadingHires, preloadHires, watchHires } from "./hires/hires.js";
 import { maybeIntro } from "./intro.js";
 import { drawMachines } from "./machines.js";
@@ -40,7 +41,7 @@ import { trackView } from "./telemetry.js";
 // is read; loading stands in for its data before the first answer; leave runs once another page opens.
 const VIEWS = {
   agents: { draw: drawAgents, loading: loadingAgents },
-  hires: { draw: drawHires, loading: loadingHires },
+  hires: { draw: drawHires, loading: loadingHires, leave: leaveKeys },
   messages: { draw: drawMessages, loading: loadingMessages, leave: leaveMessages },
   machines: { draw: drawMachines, loading: () => tableBones($("machines-rows")) },
   people: { draw: drawPeople, loading: () => tableBones($("people-rows")) },
