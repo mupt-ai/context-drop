@@ -90,7 +90,7 @@ func webHeaders(w http.ResponseWriter) {
 func contentPolicy(connect ...string) string {
 	return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src " +
 		strings.Join(append([]string{"'self'"}, connect...), " ") +
-		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		"; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
 // handleConsole serves the dashboard's page.
@@ -118,12 +118,13 @@ const pushWorker = "console/push-worker.js"
 
 // webTypes are the kinds of file the pages load.
 var webTypes = map[string]string{
-	".js":    "text/javascript; charset=utf-8",
-	".css":   "text/css; charset=utf-8",
-	".svg":   "image/svg+xml",
-	".png":   "image/png",
-	".woff2": "font/woff2",
-	".txt":   "text/plain; charset=utf-8",
+	".js":          "text/javascript; charset=utf-8",
+	".css":         "text/css; charset=utf-8",
+	".svg":         "image/svg+xml",
+	".png":         "image/png",
+	".woff2":       "font/woff2",
+	".txt":         "text/plain; charset=utf-8",
+	".webmanifest": "application/manifest+json",
 }
 
 // handleWebFile serves a file the pages load, at its path in the web folder. Pictures and fonts may be

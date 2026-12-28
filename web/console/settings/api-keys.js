@@ -71,7 +71,7 @@ function draw() {
 // Each of the levels includes the ones before it; approving, which answers prompts, stands alone. Managing the org is
 // for its owners.
 const LEVELS = ["read", "message", "start", "manage"];
-const POWERS = [["read", "See", "eye"], ["message", "Message", "message"], ["start", "Start", "play"], ["manage", "Manage", "settings"], ["approve", "Approve", "check"]];
+const POWERS = [["read", "Read", "eye"], ["message", "Message", "message"], ["start", "Start", "play"], ["manage", "Manage", "settings"], ["approve", "Approve", "check"]];
 const has = (key, power) => (power === "approve" ? key.approve : LEVELS.indexOf(key.can) >= LEVELS.indexOf(power));
 
 function card(key) {
@@ -126,10 +126,11 @@ $("api-key-form").addEventListener("submit", (e) => {
 
 // Each is a call as curl writes it: a path, and what else the call takes.
 const EXAMPLES = [
-  ["Agents", "/v1/agents"],
-  ["Watch", "/v1/agents/AGENT_ID/events", "-H \"Accept: text/event-stream\""],
-  ["Message", "/v1/agents/AGENT_ID/messages", "-d '{\"text\": \"Also check mobile\"}'"],
-  ["Start", "/v1/agents", "-d '{\"machine\": \"MACHINE\", \"harness\": \"claude\", \"path\": \"/path/to/code\", \"prompt\": \"Fix the failing tests\"}'"],
+  ["Members", "/v1/members"],
+  ["Message", "/v1/messages", "-d '{\"to\": \"NAME\", \"text\": \"Also check mobile\"}'"],
+  ["Inbox", "/v1/messages?to=me"],
+  ["Start", "/v1/members", "-d '{\"kind\": \"agent\", \"machine\": \"MACHINE\", \"harness\": \"claude\", \"path\": \"/path/to/code\", \"prompt\": \"Fix the failing tests\"}'"],
+  ["Watch", "/v1/members/AGENT_ID/events", "-H \"Accept: text/event-stream\""],
   ["Approvals", "/v1/approvals"],
 ];
 
@@ -143,7 +144,7 @@ $("api-code").replaceChildren(el("pre", {}, code), copy);
 
 function drawExample() {
   const [label, path, more] = EXAMPLES[tab];
-  const lines = ["curl " + (label === "Watch" ? "-N " : "") + url + path, "-H \"Authorization: Bearer " + (made?.key || "$CDROP_KEY") + "\"", more];
+  const lines = ["curl " + (label === "Watch" ? "-N " : "") + "\"" + url + path + "\"", "-H \"Authorization: Bearer " + (made?.key || "$CDROP_KEY") + "\"", more];
   const text = url && lines.filter(Boolean).join(" \\\n  "); // there is no call to show until the server says where the API is
   copy.disabled = !url;
   // Writing the same text again would drop a selection in it.

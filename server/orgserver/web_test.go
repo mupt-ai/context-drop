@@ -263,8 +263,8 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 	}
 	// Each file is read for the files it names in turn: by their address, or, for a script's imports,
 	// by their place beside it.
-	named := regexp.MustCompile(`["(](/(?:console|home|shared)/[a-z0-9./-]+\.(?:css|js|svg|woff2))[")]| from "([a-z0-9./-]+\.js)"`)
-	types := map[string]string{".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+	named := regexp.MustCompile(`["(](/(?:console|home|shared)/[a-z0-9./-]+\.(?:css|js|svg|png|webmanifest|woff2))[")]| from "([a-z0-9./-]+\.js)"`)
+	types := map[string]string{".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 	served := map[string]bool{}
 	var follow func(from, text string)
 	follow = func(from, text string) {
@@ -285,13 +285,13 @@ func TestTheDashboardServesEveryFileItsPageUses(t *testing.T) {
 		}
 	}
 	follow("/", html)
-	for _, ref := range []string{"/shared/fonts/geist.woff2", "/shared/dom.js", "/console/hires/hires.js", "/console/mods/mod-highlight.js"} {
+	for _, ref := range []string{"/shared/fonts/geist.woff2", "/shared/dom.js", "/console/hires/hires.js", "/console/mods/mod-highlight.js", "/console/app.webmanifest", "/shared/mark.png"} {
 		if !served[ref] {
 			t.Errorf("the page does not lead to %s", ref)
 		}
 	}
-	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "font-src 'self'") || !strings.Contains(csp, "default-src 'none'") {
-		t.Errorf("the page's policy does not allow just its own fonts: %s", csp)
+	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "font-src 'self'") || !strings.Contains(csp, "manifest-src 'self'") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("the page's policy does not allow just its own files: %s", csp)
 	}
 	if resp, err := http.Get(o.srv.URL + "/shared/fonts/..%2Fdom.js"); err != nil || resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a path out of the fonts folder: %v %v", resp, err)

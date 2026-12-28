@@ -12,6 +12,9 @@ export const setState = (value) => { state = value; };
 export const onTailnet = () => !!me?.tailnet;
 export const grantsOnly = () => !!me?.grants_only;
 
+// On a server nobody signs in to, a machine's session is all there is, and does what a person would.
+export const noSignIn = () => !me.user && !me.logins.length;
+
 export const isOwner = () => state?.role === "owner";
 export const isMe = (person) => person.id === me.user?.id;
 export const orgName = () => state.org_name || state.org;

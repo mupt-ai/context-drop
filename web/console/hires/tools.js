@@ -9,10 +9,9 @@ import { hireHref, hiresChanged, loadHires, roster, sameHire } from "./store.js"
 
 // Context Drop's own tools, in the words the page has for them. An extension's come from the server.
 const TOOLS = [
-  ["Agents", { list_agents: "List", read_agent: "Read", message_agent: "Message", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", peek_pane: "Read Terminal", send_keys: "Send Control Keys" }],
-  ["Machines", { list_machines: "List", list_sessions: "List Sessions" }],
-  ["People", { list_people: "List" }],
-  ["Apps", { message_app: "Reply to App" }],
+  ["Members", { members: "List", send_to_agents: "Message Agents", send_to_people: "Message People", reply: "Reply to Apps" }],
+  ["Agents", { read_agent: "Read", ask_agent: "Ask", agent_messages: "Read Their Messages", start_agent: "Start", stop_agent: "Stop", peek_pane: "Read Terminal", send_keys: "Send Control Keys" }],
+  ["Machines", { list_machines: "List", list_sessions: "List Sessions", request_machine_access: "Request Access" }],
   ["Mods", { list_mods: "List", call_mod: "Run" }],
   ["Its Computer", { bash: "Run Commands", read: "Read Files", write: "Write Files", edit: "Edit Files" }],
 ];

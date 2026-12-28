@@ -4,7 +4,6 @@ import { el } from "../shared/dom.js";
 import { capital } from "./format.js";
 import { state } from "./session.js";
 
-// The words for each change, and how it joins the org's name.
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
   "mod.deploy": ["deploy the mod ", " to "], "machine.remove": ["remove ", " from "],

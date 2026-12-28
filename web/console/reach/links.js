@@ -25,6 +25,8 @@ export const removeLink = (link) => api("DELETE", linkPath(link));
 // whyNot says why a channel cannot be added here, or "" when it can.
 export function whyNot(channel) {
   if (channel.off || channel.name !== "browser") return channel.off || "";
+  // An iPhone lets a website notify only once it is on the Home Screen, and opened from there (app.webmanifest).
+  if (!window.PushManager && /iPhone|iPad/.test(navigator.userAgent)) return "Add this site to your Home Screen from the Share menu, then open it there";
   if (!navigator.serviceWorker || !window.PushManager || !window.Notification) return "This browser can't show notifications from a website";
   return Notification.permission === "denied" ? "Notifications are blocked. Allow them for this site in your browser's settings" : "";
 }

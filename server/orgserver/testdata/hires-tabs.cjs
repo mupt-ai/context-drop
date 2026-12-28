@@ -288,11 +288,11 @@ async function checkMachines(page, server) {
 // Keep writes under manual control so a refresh, a reversal and a failure can
 // all arrive while the first click is outstanding, without relying on timers.
 async function checkTools(page, server) {
-  const core = ["ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys", "message_app"];
-  const tools = [...core, "watch", "merge"];
+  const core = ["members", "send_to_agents", "send_to_people", "reply", "ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys"];
+  const tools = [...core, "send_to_chat", "watch", "merge"];
   const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
     repos: ["team/demo"], denied: ["merge", "watch"], tools: core };
-  server.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" }];
+  server.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" }, { name: "chat", title: "Chat", connected: true }];
   const answers = [];
   server.writes = [];
   server.answer = (method, file, body) => {
@@ -304,7 +304,8 @@ async function checkTools(page, server) {
       resolve(structuredClone(hire));
     }));
     return { agents: [hire], providers: [], sandbox_tools: [], tools,
-      extension_tools: ["watch", "merge"].map(name => ({ name, extension: "code", requires_repos: true, default_denied: name === "merge" })) };
+      extension_tools: [{ name: "send_to_chat", label: "Post", extension: "chat" },
+        ...["watch", "merge"].map(name => ({ name, extension: "code", requires_repos: true, default_denied: name === "merge" }))] };
   };
   await page.evaluate(async () => {
     await (await import("/console/session.js")).refresh();
@@ -321,7 +322,8 @@ async function checkTools(page, server) {
   assert.equal(await watch.count(), 0);
   await page.locator(".hire-tabs").getByText("Tools", { exact: true }).click();
   await watch.waitFor();
-  for (const label of ["Machines: List", "Machines: List Sessions", "Agents: Read Terminal", "Agents: Send Control Keys", "Apps: Reply to App"]) {
+  for (const label of ["Members: List", "Members: Message Agents", "Members: Message People", "Members: Reply to Apps", "Chat: Post",
+    "Machines: List", "Machines: List Sessions", "Agents: Read Terminal", "Agents: Send Control Keys"]) {
     assert.equal(await button(label).getAttribute("aria-pressed"), "true");
   }
   assert.ok(await merge.isHidden());
@@ -346,6 +348,28 @@ async function checkTools(page, server) {
   assert.equal(await merge.getAttribute("aria-pressed"), "true");
   assert.equal(await advanced.getAttribute("aria-expanded"), "false");
   assert.ok(await page.locator(".hire-tools").evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth)));
+}
+
+// On a server nobody signs in to, a machine's session makes keys to a hire, but not to one its creator alone changes.
+async function checkNoSignIn(browser) {
+  const keys = [];
+  const hire = { can_edit: false, sources: [], tools: [], denied: [] };
+  const server = { writes: [], answer(method, file, body) {
+    if (file !== "/keys") return { agents: [{ ...hire, name: "atlas", agent: "agent-atlas/pi-test" }, { ...hire, name: "own", agent: "agent-own/pi-test", creator_edits: true }] };
+    if (method === "POST") keys.push({ id: "key_1", label: body.label, created: 1 });
+    return method === "POST" ? { ...keys[0], key: "cdk_secret" } : { keys, url: "https://drop.invalid" };
+  } };
+  const page = await open(browser, {}, server);
+  await page.route("**/api/me", route => route.fulfill({ json: { machine: "desk", logins: [], orgs: [{ id: "studio" }] } }));
+  await page.goto("https://console.invalid/#hires/atlas/api");
+  await page.getByRole("textbox", { name: "Label" }).fill("billing");
+  await page.getByRole("button", { name: "Make Key" }).click();
+  await page.getByText("cdk_secret").waitFor();
+  assert.equal(await page.getByText("Sign in as a person").count(), 0);
+  await page.evaluate(() => { location.hash = "#hires/own/api"; });
+  await page.locator('.hire-tabs [aria-current][data-title="Activity"]').waitFor();
+  assert.equal(await page.locator('.hire-tabs [data-title="API"]').count(), 0);
+  await page.close();
 }
 
 async function checkReview(browser, mobile) {
@@ -421,6 +445,7 @@ async function checkReview(browser, mobile) {
     const browser = await engine.launch();
     try {
       await check(browser, engine === webkit);
+      await checkNoSignIn(browser);
       await checkReview(browser, engine === webkit);
     }
     finally { await browser.close(); }

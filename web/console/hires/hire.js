@@ -9,7 +9,7 @@ import { cancelButton, closeDialog, confirmDo, dialogText, openDialog } from "..
 import { bone, loadingWords } from "../components/loading.js";
 import { menuButton } from "../components/menu.js";
 import { day } from "../format.js";
-import { me, orgName } from "../session.js";
+import { me, noSignIn, orgName } from "../session.js";
 import { messagingTab } from "./bots.js";
 import { card, cardOnce, chip, keyOf, row } from "./cards.js";
 import { answersAs, modelLabel, standing } from "./catalog.js";
@@ -38,7 +38,7 @@ const TABS = {
 // A hire each sender pays for is messaged only here, and its API is seen only by whoever changes it.
 const HAS = {
   messaging: (hire) => !hire.sender_plan && hire.sources.length > 0,
-  api: (hire) => !hire.sender_plan && hire.can_edit,
+  api: (hire) => !hire.sender_plan && (hire.can_edit || (noSignIn() && !hire.creator_edits)),
 };
 
 const tabsOf = (hire) => Object.keys(TABS).filter((tab) => !HAS[tab] || HAS[tab](hire));
@@ -53,7 +53,7 @@ export function drawHire(hire, wanted) {
   const model = head.querySelector(".hire-model-label");
   if (model) model.textContent = modelLabel(hire);
   if (tab !== "api") leaveKeys(hire);
-  sync(body, [tab !== "activity" && !hire.can_edit && readOnly(hire), ...TABS[tab][1](hire)].filter(Boolean));
+  sync(body, [!["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire), ...TABS[tab][1](hire)].filter(Boolean));
   const opened = body.dataset.tab !== hire.name + "/" + tab;
   body.dataset.tab = hire.name + "/" + tab;
   if (tab === "activity" && opened) readActivity();
