@@ -1,36 +1,48 @@
-# Puts a read-only copy of one repository at ~/repos/$REPO before a hire works. $TOKEN downloads it
-# and is given to that one git command, which runs in a folder the hire's own checkout can't configure.
+# Puts a read-only copy of each of $REPOS at ~/repos/<owner>/<repo> before a hire works. $TOKEN
+# downloads them from $BASE and is given to that one git command, which runs in a folder the hire's own
+# checkout can't configure.
 set -eu
 umask 077
-target=$HOME/repos/$REPO token=$TOKEN
+repos=$HOME/repos token=$TOKEN
 unset TOKEN
-temp=$(mktemp -d)
-trap 'rm -rf "$temp"' EXIT
-cd "$temp"
-export HOME="$temp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export HOME="$work" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token ;; *) printf "%%s\\n" "$TOKEN" ;; esac\n' >"$work/askpass"
+chmod 700 "$work/askpass"
 
-# An existing checkout is the hire's. Its objects are reused, without the token.
-[ -d "$target/.git" ] && git clone --quiet --template= --bare --local -- "$target" seed
-
-printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token ;; *) printf "%%s\\n" "$TOKEN" ;; esac\n' >askpass
-chmod 700 askpass
 download() {
-	TOKEN=$token GIT_ASKPASS=$temp/askpass GIT_ALLOW_PROTOCOL=https \
+	TOKEN=$token GIT_ASKPASS=$work/askpass GIT_ALLOW_PROTOCOL=https \
 		git -c credential.helper= -c http.followRedirects=false "$@"
 }
-if [ -d seed ]; then
-	download -C seed fetch --quiet --prune --no-recurse-submodules -- "$URL" '+refs/heads/*:refs/heads/*'
-else
-	download clone --quiet --template= --bare -- "$URL" seed
-fi
 
-unset token
-# Its branch and uncommitted files stay as they are; only a new checkout is moved into place.
-if [ -d "$target/.git" ]; then
-	git -C "$target" -c core.hooksPath=/dev/null fetch --quiet --no-tags --no-recurse-submodules -- "$temp/seed" '+refs/heads/*:refs/remotes/origin/*'
-elif [ ! -e "$target" ]; then
-	mkdir -p "$(dirname "$target")"
-	git clone --quiet --template= --no-hardlinks -- "$temp/seed" checkout
-	git -C checkout remote set-url origin "$URL"
-	mv checkout "$target"
-fi
+clone() {
+	target=$repos/$1 url=$BASE/$1.git
+	mkdir "$work/$2"
+	cd "$work/$2"
+	# An existing checkout is the hire's. Its objects are reused, without the token.
+	[ -d "$target/.git" ] && git clone --quiet --template= --bare --local -- "$target" seed
+	if [ -d seed ]; then
+		download -C seed fetch --quiet --prune --no-recurse-submodules -- "$url" '+refs/heads/*:refs/heads/*'
+	else
+		download clone --quiet --template= --bare -- "$url" seed
+	fi
+	# Its branch and uncommitted files stay as they are; only a new checkout is moved into place.
+	if [ -d "$target/.git" ]; then
+		git -C "$target" -c core.hooksPath=/dev/null fetch --quiet --no-tags --no-recurse-submodules -- "$PWD/seed" '+refs/heads/*:refs/remotes/origin/*'
+	elif [ ! -e "$target" ]; then
+		mkdir -p "$(dirname "$target")"
+		git clone --quiet --template= --no-hardlinks -- seed checkout
+		git -C checkout remote set-url origin "$url"
+		mv checkout "$target"
+	fi
+}
+
+# Each in a shell of its own, so one that fails stops neither the others nor set -e within it.
+failed=0 n=0
+for repo in $REPOS; do
+	n=$((n + 1))
+	clone "$repo" "$n" &
+	wait $! || failed=1
+done
+exit $failed

@@ -151,7 +151,7 @@ func TestAppAuthorizationAndCloneGrants(t *testing.T) {
 	if err != nil || len(grant) != 1 {
 		t.Fatal(grant, err)
 	}
-	if grant[0].Env["REPO"] != "octo/one" || grant[0].Env["URL"] != "https://github.com/octo/one.git" || !reflect.DeepEqual(minted[1], map[string]any{"permissions": map[string]any{"contents": "read"}, "repositories": []any{"one"}}) {
+	if grant[0].Env["REPOS"] != "octo/one" || grant[0].Env["BASE"] != "https://github.com" || !reflect.DeepEqual(minted[1], map[string]any{"permissions": map[string]any{"contents": "read"}, "repositories": []any{"one"}}) {
 		t.Fatal(minted, grant[0])
 	}
 	again, err := e.Setup(t.Context(), "acme", "agent-id", []string{"octo/one"})

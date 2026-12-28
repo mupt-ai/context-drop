@@ -21,18 +21,27 @@ func TestCloneScriptKeepsTheHiresWorkAndLeavesNoToken(t *testing.T) {
 		return string(out)
 	}
 	author := []string{"GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.com", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.com"}
-	run(root, author, "git", "init", "-q", "-b", "main", ".")
-	run(root, author, "git", "commit", "-q", "--allow-empty", "-m", "first")
+	origin := filepath.Join(root, "octo", "docs.git")
+	if err := os.MkdirAll(origin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run(origin, author, "git", "init", "-q", "-b", "main", ".")
+	run(origin, author, "git", "commit", "-q", "--allow-empty", "-m", "first")
 	script := strings.Replace(cloneScript, "GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=file", 1)
+	// A repository that is not there fails the script, and stops none of the others.
 	clone := func() {
-		run(home, []string{"HOME=" + home, "REPO=octo/docs", "URL=file://" + root, "TOKEN=fixture-credential"}, "sh", "-c", script)
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Env = append(os.Environ(), "HOME="+home, "REPOS=octo/gone octo/docs", "BASE=file://"+root, "TOKEN=fixture-credential")
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("the missing repository went unreported: %s", out)
+		}
 	}
 	clone()
 	target := filepath.Join(home, "repos", "octo", "docs")
 	if err := os.WriteFile(filepath.Join(target, "draft"), []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run(root, author, "git", "commit", "-q", "--allow-empty", "-m", "second")
+	run(origin, author, "git", "commit", "-q", "--allow-empty", "-m", "second")
 	clone()
 	if got := run(target, nil, "git", "log", "-1", "--format=%s", "origin/main"); got != "second\n" {
 		t.Fatalf("origin/main is at %q", got)

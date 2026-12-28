@@ -240,7 +240,7 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 	return out.Token, nil
 }
 
-// cloneScript puts one repository on a hire's computer.
+// cloneScript puts repositories on a hire's computer.
 //
 //go:embed clone.sh
 var cloneScript string
@@ -272,9 +272,7 @@ func (e *Ext) Setup(ctx context.Context, org, agent string, scope []string) ([]s
 		if err != nil {
 			return nil, err
 		}
-		for _, n := range batch {
-			setup = append(setup, sdk.Setup{Script: cloneScript, Env: map[string]string{"REPO": n, "URL": "https://github.com/" + n + ".git", "TOKEN": token}})
-		}
+		setup = append(setup, sdk.Setup{Script: cloneScript, Env: map[string]string{"BASE": "https://github.com", "REPOS": strings.Join(batch, " "), "TOKEN": token}})
 	}
 	return setup, nil
 }
