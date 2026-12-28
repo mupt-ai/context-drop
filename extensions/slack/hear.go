@@ -65,7 +65,7 @@ const maxOverheard = 10 * time.Minute
 // may answer in a thread under the message and nowhere else it was not given. The org's app hears for the
 // agents that were given the channel and have no bot of their own, since one with a bot hears what its
 // bot is in.
-func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot *Bot) {
+func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev event, bot *Bot) {
 	via := viaApp
 	if bot != nil {
 		via = viaBot
@@ -114,18 +114,12 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 		return
 	}
 	who.Name = e.userName(ctx, cl, org, ev.User)
-	// The app or bot that heard the message marks it: 📨 once an agent has it queued, and 👀 beside it when
-	// one takes it in (see Receipts). A message no agent was handed gets no mark. 📨 goes on only after a
-	// hand-over succeeds, so the agent may take the message in first; 📨 is never taken off, so neither
-	// order leaves a wrong mark, however many agents are handed it and whenever. Nobody asked the agents,
-	// so the watch names no conversation: the channel hears nothing of an agent slow to take it in, or
-	// ended first.
-	app := ""
+	// Nobody asked the hires: the watch names no conversation, so there are no slow or ended notices.
+	app, as := "", "org"
 	if bot != nil {
-		app = bot.AppID
+		app, as = bot.AppID, bot.AppID
 	}
 	watch := sdk.Watch{Message: watched(ev.Channel, ev.TS, app)}
-	var queued sync.Once
 	var wg sync.WaitGroup
 	for _, l := range listeners {
 		wg.Add(1)
@@ -152,14 +146,11 @@ func (e *Ext) overhear(ctx context.Context, org string, cl Client, ev event, bot
 					return
 				}
 			}
-			if perr := e.host.DeliverWatched(asWriter(ctx, who, ev), org, l.Agent, overheardText(who, ev), who.Name+" on Slack", watch); perr != nil {
+			if perr := e.host.DeliverWatched(asWriter(ctx, who, team, ev), org, l.Agent, overheardText(who, as, ev), who.Name+" on Slack", watch); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return
 			}
-			queued.Do(func() {
-				_, _ = cl.Call(ctx, "reactions.add", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
-			})
 			e.count(org, via, heardIt)
 		}()
 	}
@@ -276,11 +267,11 @@ func stale(ts string, d time.Duration) bool {
 
 // overheardText is a channel message as a hire that overheard it gets it: with what its
 // tools take to answer in a thread under it, and why it reached the agent at all.
-func overheardText(w writer, ev event) string {
+func overheardText(w writer, as string, ev event) string {
 	return fmt.Sprintf("Slack message from %s (user %s), in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
 		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer, in a thread "+
 		"under it, only if it is for you and you can help; otherwise do nothing.\n"+
-		"channel: %s\nthread: %s\nts: %s\n\n%s", w.known(), w.ID, ev.Channel, ev.Channel, ev.TS, ev.TS, content(ev))
+		"channel: %s\nthread: %s\nts: %s\nslack app: %s\n\n%s", w.known(), w.ID, ev.Channel, ev.Channel, ev.TS, ev.TS, as, content(ev))
 }
 
 // ── threads: agents hear each other ────────────────────────────────────────

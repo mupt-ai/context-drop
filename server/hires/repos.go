@@ -29,7 +29,7 @@ func (e *Ext) AgentRepoScope(org, machine, host, directTool string) ([]string, e
 	if !e.agentPermits(context.Background(), org, c, directTool) {
 		return nil, pool.Errorf("forbidden", "agent was not given %s", directTool)
 	}
-	if why := c.mayCallNow(directTool, ""); why != "" {
+	if why := c.mayCallNow(directTool); why != "" {
 		return nil, pool.Errorf("forbidden", "%s", why)
 	}
 	return c.Repos, nil

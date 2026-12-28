@@ -303,6 +303,14 @@ func TestAHireIsAnAgentLikeAnyOther(t *testing.T) {
 		}
 		return asked && answered
 	})
+	// A different key from the same owner does not inherit this conversation.
+	for _, can := range []string{canRead, canMessage, canStart} {
+		other := l.makeKeyTo(l.ada, "another "+can, can).Key
+		status, out, code := l.do(other, "GET", "/v1/agents/"+id+"/events", nil)
+		if raw, _ := json.Marshal(out); status != http.StatusOK || strings.Contains(string(raw), "status?") {
+			t.Fatalf("%s key read another key's scoped input: %d %s %s", can, status, code, raw)
+		}
+	}
 	var machines struct{ Machines []apiMachine }
 	l.get(key, "/v1/machines", &machines)
 	for _, m := range machines.Machines {

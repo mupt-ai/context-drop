@@ -11,7 +11,7 @@ import (
 )
 
 // Trace is a structured, ordered recording of calls and events across the live multi-binary stack
-// written under internal/e2e/testdata/trace-*.json for showcase replay.
+// written under e2e/testdata/trace-*.json for showcase replay.
 type Trace struct {
 	Scenario    string       `json:"scenario"`
 	Description string       `json:"description"`

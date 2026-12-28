@@ -25,8 +25,27 @@ import (
 type tool struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args"`
-	// Turn is the message the call was made for.
-	Turn string `json:"turn,omitempty"`
+	// Turn is the message the call was made for, and Scope the conversation it was made in (see hire.inputScope).
+	Turn  string `json:"turn,omitempty"`
+	Scope string `json:"scope,omitempty"`
+}
+
+// agentOf is the hire a call by its worker is made as; when it is none's, it has answered.
+func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c sdk.Caller) (hire, bool) {
+	if !pool.IsAgentMachine(c.Machine) {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only a hire's own worker calls this")
+		return hire{}, false
+	}
+	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
+	switch {
+	case err == nil && a.hosts(r.Header.Get("Authorization")):
+		return a, true
+	case err == nil, errors.Is(err, errNoAgent):
+		sdk.WriteError(w, http.StatusNotFound, "not_found", errNoAgent.Error())
+	default:
+		sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+	}
+	return hire{}, false
 }
 
 func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
@@ -41,18 +60,21 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	if len(in.Args) == 0 || string(in.Args) == "null" {
 		in.Args = json.RawMessage("{}")
 	}
+	j := ch.turnJob()
+	if in.Scope == "" || in.Turn == "" || j == nil || j.ID != in.Turn || j.Scope != in.Scope || ch.inputScope(*j) != in.Scope {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "the input no longer owns this tool context")
+		return
+	}
 	if !e.agentHas(r.Context(), c.Org, ch, in.Tool) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
-	if j := ch.turnJob(); j != nil {
-		if ok, err := e.currentMember(c.Org, *j); err != nil || !ok {
-			sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify the sender's membership")
-			return
-		}
+	if ok, err := e.currentMember(c.Org, *j); err != nil || !ok {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify the sender's membership")
+		return
 	}
 	// An app's message gives the hire only what its key was given (see api.go).
-	if why := ch.mayCallNow(in.Tool, in.Turn); why != "" {
+	if why := ch.mayCallNow(in.Tool); why != "" {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", why)
 		return
 	}
@@ -108,7 +130,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return delivered(id), nil
 	case appTool:
-		return e.appReply(org, ch, a.Text)
+		return e.appReply(ctx, auth, org, ch, a.Text)
 	case "list_mods":
 		var res json.RawMessage
 		if err := server("mods", struct{}{}, &res); err != nil {

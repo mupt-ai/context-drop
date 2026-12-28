@@ -1,188 +1,139 @@
 package hires
 
 import (
+	"cmp"
 	"context"
-	"errors"
-	"net/http"
 	"slices"
-	"time"
 
-	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // A message that comes while the hire works on another may join that turn rather than wait for it to
-// end: pi-durable steers it into the running work after the current tool round. The worker running the turn asks
-// this server for such messages while the turn runs (handleSteer), since only it holds the conversation open, and
-// any server answers it from the hire's record.
+// end: pi-durable steers it into the running work after the current tool round. The server that has the hire offers
+// such messages to the worker on the connection the turn runs on (see deliver).
 //
-// A message joins a turn only when the turn would give it exactly what its own turn would: the same requester, so
-// the tools act for the same person (toolCaller), and no app on either side, so an app's message keeps its key's
-// tools and its own conversation, and a person's never reaches message_app. Messages join in the order they came:
-// the first one that may not stops the rest behind it, which wait for turns of their own.
+// A message joins a turn only when the turn would give it exactly what its own turn would: the same sender in the
+// same scope, and no app or sender-paid message on either side. Messages join in the order they came: the first one
+// that may not stops the rest behind it, which wait for turns of their own.
 //
-// Nothing is lost or answered twice when the turn and a steer race. A message handed to a turn is marked with it
-// (job.Steer) and stays on the record until the worker's answer for the turn says the conversation took it; one it
+// Nothing is lost or answered twice when the turn and a steer race. A message offered to a turn is marked with it
+// (job.Steer) and stays on the record until the worker's receipt for the turn says the conversation took it; one it
 // did not take goes back to waiting when the turn is finished, for a turn of its own. The worker submits a message
-// under its ID whether it is steered or has a turn of its own, and pi-durable takes a request ID once: a message the
-// conversation took before a worker or server stopped is found again, not given to the model twice, and one it took
-// back before the model saw it is submitted again under the next ID after it (the worker's admission).
+// under its ID either way, and pi-durable takes a request ID once.
 
-// steerable reports whether waiting may join the turn the hire is on: no app or sender grant, the same
-// requester and membership, and never started on its own.
+// steerable reports whether waiting may join the turn the hire is on, for all that is known of who sent the two.
 func steerable(turn, waiting job) bool {
 	return turn.Grant == nil && waiting.Grant == nil && turn.API == nil && waiting.API == nil &&
-		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince && waiting.Tries == 0
+		waiting.OrgKey == turn.OrgKey && waiting.KeyOwner == turn.KeyOwner &&
+		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince &&
+		waiting.Sender == turn.Sender && waiting.Tries == 0 &&
+		(turn.OrgKey != "" || turn.Requester != "" || turn.Sender != "")
 }
 
-// steered reports whether j was handed to the turn the hire is on now.
+// steered reports whether j was offered to the turn the hire is on now.
 func (c hire) steered(j job) bool { return j.Steer != "" && j.Steer == c.Turn }
 
-// taken reports whether the hire has taken in a waiting message: started on it, or handed it to the turn
+// taken reports whether the hire has taken in a waiting message: started on it, or offered it to the turn
 // it is on.
 func (c hire) taken(j job) bool { return j.Tries > 0 || c.steered(j) }
 
-// steer hands the turn the messages that may join it, marking them, and returns those handed to it that the worker
-// does not have yet. turn is the turn the worker asks for: once the hire is on another, nothing joins.
-// changed is set when it marked any.
-func (c *hire) steer(turn string, have []string) (out []job, changed bool) {
+// opensSteering reports whether messages may join turn: the hire is still on it, in the scope it began in.
+func (c *hire) opensSteering(turn string) bool {
 	t := c.turnJob()
-	if t == nil || turn == "" || turn != c.Turn || c.ModelFrom == senderPlan || t.Grant != nil || t.API != nil {
+	return t != nil && t.Scope != "" && c.inputScope(*t) == t.Scope && turn == c.Turn &&
+		c.ModelFrom != senderPlan && t.Grant == nil && t.API == nil
+}
+
+// steer offers the turn the messages that may join it, marking them, and returns up to limit of those the worker
+// does not have yet. changed is set when it marked any.
+func (c *hire) steer(turn string, have []string, limit int) (out []job, changed bool) {
+	if !c.opensSteering(turn) {
 		return nil, false
 	}
+	t, ready := c.turnJob(), c.runnable()
 	for i := range c.Pending {
 		j := &c.Pending[i]
-		switch {
-		case j.ID == t.ID:
+		// ready is Pending without what waits behind a parked message, in the same order.
+		if len(ready) == 0 || j.ID != ready[0].ID {
 			continue
-		case steerable(*t, *j):
-			if !c.steered(*j) {
-				j.Steer, changed = t.ID, true
-			}
-		default:
-			// Messages keep their order: what came after this one waits behind it.
-			return out, changed
+		}
+		ready = ready[1:]
+		if j.ID == t.ID {
+			continue
+		}
+		if !steerable(*t, *j) || c.inputScope(*j) != t.Scope || (j.Scope != "" && j.Scope != t.Scope) {
+			break
+		}
+		if !c.steered(*j) {
+			j.Steer, j.Scope, changed = t.ID, t.Scope, true
 		}
 		if !slices.Contains(have, j.ID) {
 			out = append(out, *j)
+			if len(out) == limit {
+				break
+			}
 		}
 	}
 	return out, changed
 }
 
-// settle applies how a turn ended to the messages handed to it: those the worker says the conversation took are
+// settle applies how a turn ended to the messages offered to it: those the worker says the conversation took are
 // done with along with it, and the rest wait for turns of their own.
 func (c *hire) settle(turn string, steered []string) {
 	c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.Steer == turn && slices.Contains(steered, p.ID) })
 	for i := range c.Pending {
 		if c.Pending[i].Steer == turn {
-			c.Pending[i].Steer = ""
+			c.Pending[i].Steer, c.Pending[i].Scope = "", ""
 		}
 	}
 }
 
-// steerSpec is a message as the worker steers it into a turn.
-type steerSpec struct {
-	ID     string      `json:"id"`
-	Text   string      `json:"text"`
-	Images []imageSpec `json:"images,omitempty"`
-}
-
-// handleSteer gives the worker running a hire's turn the messages that may join it, as handleTool runs its tools. The
-// worker asks no more once it is told not_found: this server no longer has the hire run there, or it is gone.
-func (e *Ext) handleSteer(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	var in struct {
-		Turn string   `json:"turn"`
-		Have []string `json:"have"`
+// steerOffers marks the messages that may join turn on the hire's record, and returns them as the worker takes them,
+// without those it has. It fails with errNoAgent once the turn, its worker, or its requester's membership is over.
+func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, have []string) ([]inputSpec, error) {
+	preview := ch
+	preview.Pending = slices.Clone(ch.Pending)
+	given, _ := preview.steer(turn, have, maxPending)
+	if len(given) == 0 {
+		return nil, nil
 	}
-	ch, ok := e.agentOf(w, r, c)
-	if !ok || !sdk.Decode(w, r, &in) {
-		return
-	}
-	// The worker asks every few seconds, and mostly nothing has come: the record is written only when a message
-	// joins the turn.
-	given, changed := ch.steer(in.Turn, in.Have)
-	if changed {
-		var err error
-		if given, err = e.joinTurn(r.Context(), c.Org, ch.Name, r.Header.Get("Authorization"), in.Turn, in.Have); err != nil {
-			steerFailed(w, err)
-			return
-		}
-	}
-	// Replays may not have written anything. Check them too, and recheck
-	// after potentially slow attachment fetches before disclosing the input.
-	current := func() bool {
-		if len(given) == 0 {
-			return true
-		}
-		ok, err := e.currentMember(c.Org, given[0])
-		if err == nil && !ok {
-			err = errNoAgent
-		}
-		if err != nil {
-			steerFailed(w, err)
-		}
-		return err == nil
-	}
-	if !current() {
-		return
-	}
-	fetched := false
-	out := make([]steerSpec, 0, len(given))
-	for _, j := range given {
-		s := steerSpec{ID: j.ID, Text: j.Text}
-		if len(j.Files) > 0 {
-			fetched = true
-			var notes []string
-			s.Images, notes = e.attached(r.Context(), c.Org, ch.id(c.Org), j)
-			s.Text = withNotes(s.Text, notes)
-		}
-		out = append(out, s)
-	}
-	if fetched && !current() {
-		return
-	}
-	sdk.WriteJSON(w, http.StatusOK, map[string]any{"messages": out})
-}
-
-func steerFailed(w http.ResponseWriter, err error) {
-	if errors.Is(err, errNoAgent) {
-		sdk.WriteError(w, http.StatusNotFound, "not_found", err.Error())
-		return
-	}
-	sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
-}
-
-// joinTurn marks the messages that may join a turn on the hire's record, and returns those the worker lacks. It fails
-// with errNoAgent once the turn, its worker, or its requester's membership is over.
-func (e *Ext) joinTurn(ctx context.Context, org, name, auth, turn string, have []string) (given []job, err error) {
-	var st orgState
-	err = e.host.UpdateWithMembership(ctx, Name, org, &st, func(check corehost.CheckMembership) error {
-		p := st.Agents[name]
-		if p == nil || !p.hosts(auth) || p.Turn != turn {
-			return errNoAgent
-		}
-		// All eligible jobs share the turn's requester and epoch. Lock that
-		// membership through commit, not just before waiting for the hire row.
-		if t := p.turnJob(); t != nil && t.MemberSince != "" {
-			if ok, err := check(t.Requester, t.MemberSince); err != nil {
-				return err
-			} else if !ok {
+	fenced := func(mark bool) error {
+		return r.updateHosted(ctx, token, false, func(p *hire, check corehost.CheckMembership) error {
+			t := p.turnJob()
+			if !p.opensSteering(turn) || t.Scope != given[0].Scope {
 				return errNoAgent
 			}
-		}
-		var changed bool
-		if given, changed = p.steer(turn, have); !changed {
-			return errNoChange
-		}
-		return nil
-	})
-	if errors.Is(err, errNoChange) {
-		err = nil
+			// All that join share the turn's sender and epoch: this locks that membership until the marks are kept.
+			if t.MemberSince != "" {
+				if ok, err := check(cmp.Or(t.KeyOwner, t.Requester), t.MemberSince, t.OrgKey); err != nil {
+					return err
+				} else if !ok {
+					return errNoAgent
+				}
+			}
+			if !mark {
+				return errNoChange
+			}
+			marked, changed := p.steer(turn, have, len(given))
+			if !slices.EqualFunc(marked, given, func(a, b job) bool { return a.ID == b.ID }) {
+				return errNoAgent
+			}
+			if !changed {
+				return errNoChange
+			}
+			return nil
+		})
 	}
-	return given, err
+	// Files are fetched only for a sender who is still a member, and fetching them can take a while, so the
+	// membership is checked before it and again after.
+	if slices.ContainsFunc(given, func(j job) bool { return len(j.Files) > 0 }) {
+		if err := fenced(false); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]inputSpec, len(given))
+	for i, j := range given {
+		out[i] = r.input(ctx, j)
+	}
+	return out, fenced(true)
 }
-
-// steerWindow is how much of a turn's time messages may join it in: a turn that took them in later could run out of
-// time on them, and be stopped with them.
-func (e *Ext) steerWindow() time.Duration { return e.turnTimeout() / 2 }

@@ -54,14 +54,65 @@ func (e *Ext) senderGrant(ctx context.Context, org string, a hire, user string, 
 	if err != nil {
 		return senderGrant{}, errSenderUnavailable
 	}
-	if cr == nil || cr.Since == "" {
+	at, ok := planSignIn(cr, choice)
+	if !ok || cr.Since == "" {
 		return senderGrant{}, errors.New(needPlan)
+	}
+	return senderGrant{Choice: choice, Since: cr.Since, At: at}, nil
+}
+
+// planSignIn is when a person signed in to the subscription choice names, if it serves that model now.
+func planSignIn(cr *creds, choice hireapi.Model) (time.Time, bool) {
+	if cr == nil {
+		return time.Time{}, false
 	}
 	k := cr.Keys[choice.Slot()]
 	if k == nil || k.Provider != choice.Provider || k.Sub == nil || k.Sub.Ended || k.At.IsZero() || !slices.Contains(k.Sub.Models, choice.Model) {
-		return senderGrant{}, errors.New(needPlan)
+		return time.Time{}, false
 	}
-	return senderGrant{Choice: choice, Since: cr.Since, At: k.At}, nil
+	return k.At, true
+}
+
+// hasSenderGrant reports whether the sign-in j's sender allowed for it still stands, as st has it.
+func (st orgState) hasSenderGrant(a hire, j job) bool {
+	if a.ModelFrom != senderPlan || a.CreatorEdits || j.Grant == nil || j.Requester == "" || j.Requester == hireapi.CredsOrg {
+		return false
+	}
+	cr := st.Creds[j.Requester]
+	at, ok := planSignIn(cr, j.Grant.Choice)
+	return ok && cr.Since == j.Grant.Since && at.Equal(j.Grant.At)
+}
+
+// maxPaidHistory is how many of the messages a person paid for lately they may read back.
+const maxPaidHistory = 30
+
+// paidHistory is the scopes of those messages, for one membership of the org's.
+type paidHistory struct {
+	Since  string   `json:"since"`
+	Scopes []string `json:"scopes"`
+}
+
+func (c *hire) recordPaidHistory(input job) {
+	if input.Grant == nil || input.Grant.Since == "" || input.Requester == "" || input.Scope == "" || input.API != nil {
+		return
+	}
+	if c.PaidHistory == nil {
+		c.PaidHistory = map[string]paidHistory{}
+	}
+	h := c.PaidHistory[input.Requester]
+	if h.Since != input.Grant.Since {
+		h = paidHistory{Since: input.Grant.Since}
+	}
+	h.Scopes = append(h.Scopes, input.Scope)
+	h.Scopes = h.Scopes[max(0, len(h.Scopes)-maxPaidHistory):]
+	c.PaidHistory[input.Requester] = h
+}
+
+func (c hire) paidScopes(requester, since string) []string {
+	if h := c.PaidHistory[requester]; requester != "" && since != "" && h.Since == since {
+		return h.Scopes
+	}
+	return nil
 }
 
 // Only an authenticated person can authorize this one message. In particular,
@@ -83,12 +134,12 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.Web
 	now := time.Now().UTC()
 	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them", Origin: &pool.Origin{Human: true}}
 	j := job{ID: newID(), At: now, Text: heading(from, now) + "\n\n" + text, Requester: c.UserID, Grant: &grant}
-	err = e.update(c.Org, a.Name, func(cur *hire) error {
+	err = e.updateInbox(context.Background(), c.Org, a.Name, func(cur *hire) error {
 		if cur.Session != a.Session || cur.thinking() != a.thinking() || !mayMessage(c, *cur) {
 			return errNoAgent
 		}
 		if len(cur.Pending) >= maxPending {
-			return errors.New("queue full")
+			return errQueueFull
 		}
 		cur.Pending = append(cur.Pending, j)
 		return nil
@@ -99,9 +150,6 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.Web
 	}
 	e.host.KeepWords(c.Org, c.UserID, a.id(c.Org), text)
 	e.forget(c.Org)
-	if run := e.runner(c.Org, a.Name); run != nil {
-		run.poke()
-	}
 	sdk.WriteJSON(w, http.StatusAccepted, map[string]string{"sent": a.Name})
 }
 
@@ -150,9 +198,9 @@ func (r *runner) senderConfig(ctx context.Context, a hire, j job) (hireapi.Model
 // The durable worker resumes unfinished work before accepting a new input.
 // Do not let a different message pay for such a resume, even after a timeout,
 // a server restart or the first sender disconnecting during a retry.
-func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
+func (r *runner) markSenderTurn(ctx context.Context, j job) error {
 	current := func(c *hire) bool {
-		return c.Turn == j.ID && slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID && p.Tries == attempt })
+		return c.Turn == j.ID && slices.ContainsFunc(c.Pending, func(p job) bool { return p.ID == j.ID && p.Tries == j.Tries })
 	}
 	fresh := false
 	err := r.update(func(c *hire) error {
@@ -163,10 +211,9 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 		if c.ModelFrom != senderPlan || !current(c) || c.CreatorEdits || (c.Unsettled != "" && c.Unsettled != j.ID) {
 			return errors.New("unsettled sender turn")
 		}
-		c.Unsettled = j.ID
+		c.Unsettled, c.UnsettledScope = j.ID, j.Scope
 		return nil
 	})
-
 	if err != nil || ctx.Err() == nil {
 		return err
 	}
@@ -175,7 +222,7 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 	if fresh {
 		if undo := r.update(func(c *hire) error {
 			if current(c) && c.Unsettled == j.ID {
-				c.Unsettled = ""
+				c.Unsettled, c.UnsettledScope = "", ""
 				return nil
 			}
 			return errNoChange
@@ -186,21 +233,22 @@ func (r *runner) markSenderTurn(ctx context.Context, j job, attempt int) error {
 	return ctx.Err()
 }
 
-// A restart can lose the worker's acknowledgement even after a durable answer.
-// Inspect only the journal, before retry limits and grant checks. Missing or
-// nonterminal evidence never authorizes another payer to resume the work.
+// reconcileSender settles a sender-paid turn left unsettled, as when a restart lost the worker's receipt after a
+// durable answer. It inspects only that turn's journal, before retry limits and grant checks: missing or nonterminal
+// evidence never authorizes another payer to resume the work. It reports whether the queue is to be looked at again.
 func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token string) bool {
 	probe, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
 	model, _ := r.e.modelOf(st)
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "id": st.Unsettled, "model": workerModel(model)}
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token,
+		"id": st.Unsettled, "scope": st.UnsettledScope, "model": workerModel(model)}
 	var res struct {
 		Status string `json:"status"`
 	}
+	if r.e.worker(probe, "turn/status", req, &res) != nil || (res.Status != "done" && res.Status != "unanswered") {
+		return false
+	}
 	if st.Unsettled == j.ID {
-		if r.e.worker(probe, "turn/status", req, &res) != nil || (res.Status != "done" && res.Status != "unanswered") {
-			return false
-		}
 		with := st.thinking()
 		done := turnResult{with: &with, confirmedSender: true}
 		if res.Status == "unanswered" {
@@ -209,21 +257,18 @@ func (r *runner) reconcileSender(ctx context.Context, st hire, j job, token stri
 		r.finish(ctx, j, done)
 		return true
 	}
-	// The previous job is no longer queued. Require a fenced, idle journal
-	// before handing it to anyone else, even if its input never arrived.
-	req["next"] = j.ID
-	if r.e.worker(probe, "turn/retire", req, &res) != nil || res.Status != "retired" {
-		return false
-	}
+	// The unsettled turn is an earlier one, no longer queued. j, which was claimed, is put back to be claimed anew.
 	if err := r.update(func(c *hire) error {
-		if c.Unsettled != st.Unsettled || c.Turn != j.ID {
-			return errNoChange
+		input := c.turnJob()
+		if c.Unsettled != st.Unsettled || c.UnsettledScope != st.UnsettledScope ||
+			input == nil || input.ID != j.ID || input.Tries != j.Tries || input.Scope != j.Scope {
+			return errNoAgent
 		}
-		c.Unsettled = ""
+		c.Unsettled, c.UnsettledScope, c.Turn = "", "", ""
+		input.Tries--
 		return nil
 	}); err != nil {
 		pause(ctx, r.e.retry())
-		return true
 	}
-	return false
+	return true
 }

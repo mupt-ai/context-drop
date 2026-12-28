@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/requiretest"
 )
 
 func TestRevokeRemovedAgentByAlias(t *testing.T) {
@@ -13,9 +14,8 @@ func TestRevokeRemovedAgentByAlias(t *testing.T) {
 	srv.keepsList(nil, opsID, "agent-ops", replacement)
 	srv.folders = map[string][]string{opsID: {"/work"}}
 	srv.args = []string{opsID}
-	if _, err := srv.run(t, &scripted{}, "start-here", "dispatch", "--off"); err != nil {
-		t.Fatal(err)
-	}
+	_, err := srv.run(t, &scripted{}, "start-here", "dispatch", "--off")
+	requiretest.NoError(t, err)
 	if !slices.Equal(srv.starters, []string{replacement}) || len(srv.folders[opsID]) != 0 || len(srv.args) != 0 {
 		t.Fatalf("remaining grants: %v %v %v", srv.starters, srv.folders, srv.args)
 	}

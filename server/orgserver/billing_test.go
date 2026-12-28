@@ -109,7 +109,7 @@ func TestAnOrgIsBilledForItsAgentsComputerOnTheServersAccount(t *testing.T) {
 	m.mu.Lock()
 	m.refuse = nil
 	m.mu.Unlock()
-	fakeWorkerOf(t, ext).down.Store(1)
+	fakeWorkerOf(t, ext).Down.Store(1)
 	said("run: retry", "tool bash: ran retry in e2b-server-key")
 	waitFor(t, "the retried message settled", func() bool { _, s, _ := m.state(); return len(s) == 3 })
 	held, _, charged = m.state()

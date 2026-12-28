@@ -94,15 +94,23 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request, c apiCaller) 
 
 // apiOrigin is what a machine is told of the person a key belongs to.
 func (s *Server) apiOrigin(c apiCaller, machine string) *pool.Origin {
-	return &pool.Origin{Person: c.name, Owner: c.user, SameOwner: s.store.Owns(c.org, c.user, machine), Human: true}
+	o := &pool.Origin{Person: c.name, Owner: c.user, SameOwner: s.store.Owns(c.org, c.user, machine), Human: true}
+	if pool.IsAgentMachine(machine) {
+		o.APIKey = c.key
+	}
+	return o
 }
 
 // keyAuthor is the person whose key made a call, sending their own words. A hire may start agents as them, but
 // only when the key can.
 func (s *Server) keyAuthor(r *http.Request, c apiCaller) (author, error) {
 	a, err := s.personAuthor(r, c.org, c.user)
-	if !c.may(canStart) {
-		a.origin = func(machine string) *pool.Origin { return s.apiOrigin(c, machine) }
+	a.origin = func(machine string) *pool.Origin {
+		o := s.apiOrigin(c, machine)
+		if c.may(canStart) {
+			o.Requester = c.user
+		}
+		return o
 	}
 	return a, err
 }

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
 )
 
 // An app is a server-to-server caller of the agent API: it holds one hire's key, and nothing else.
@@ -121,13 +123,56 @@ func replies(evs []apiEvent, message string) []string {
 func makeKey(t *testing.T, c pool.Client, agent, label string) hireapi.KeyInfo {
 	t.Helper()
 	var k hireapi.KeyInfo
-	if err := c.Post(context.Background(), "agents/keys/create", map[string]any{"name": agent, "label": label}, &k); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(k.Key, "cdak_"+k.ID+"_") {
-		t.Fatalf("made key %+v", k)
-	}
+	requiretest.NoError(t, c.Post(context.Background(), "agents/keys/create", map[string]any{"name": agent, "label": label}, &k))
+	requiretest.That(t, strings.HasPrefix(k.Key, "cdak_"+k.ID+"_"), "made key %+v", k)
 	return k
+}
+
+// appTurn is what the worker logged of an app's message, and the private scope it did so in: only the message's
+// replies and receipts can be fetched through the app event API.
+func appTurn(t *testing.T, o *org, agent, message string) (scope string, entries []entry) {
+	t.Helper()
+	active := false
+	for _, e := range scopedEntries(t, o, "acme", agent) {
+		if e.Role == "user" {
+			if active = e.Job == message; active {
+				requiretest.That(t, scope == "" && e.Scope != "", "message %s was admitted more than once, or outside a scoped journal", message)
+				scope = e.Scope
+			}
+		}
+		if active && e.Scope == scope {
+			entries = append(entries, e.entry)
+		}
+	}
+	requiretest.That(t, len(entries) != 0, "no private journal admission for %s", message)
+	return scope, entries
+}
+
+// noAppTranscript checks that an agent's transcript, as c reads it, holds none of an app's conversation.
+func noAppTranscript(t *testing.T, c pool.Client, agent string, private ...string) {
+	t.Helper()
+	res, err := c.Read(context.Background(), agent, pool.ReadOptions{All: true})
+	requiretest.NoError(t, err)
+	notIn(t, res.Entries, private...)
+}
+
+func notIn(t *testing.T, entries []pool.Entry, private ...string) {
+	t.Helper()
+	raw, err := json.Marshal(entries)
+	requiretest.NoError(t, err)
+	for _, text := range private {
+		requiretest.That(t, !strings.Contains(string(raw), text), "generic transcript disclosed %q: %s", text, raw)
+	}
+}
+
+// ask sends a message, waits for the agent to finish it, and returns it with the agent's answers to it.
+func (a app) ask(conversation, request, text string) (sent, []string) {
+	a.t.Helper()
+	code, s := a.send(conversation, request, text)
+	if code != http.StatusAccepted {
+		a.t.Fatalf("sending %q: %d", text, code)
+	}
+	return s, replies(a.done(conversation, s.Message), s.Message)
 }
 
 // An app sends a hire a message and reads its answer by place. A message sent again under its
@@ -139,25 +184,19 @@ func TestAnAppMessagesAHireAndReadsItsAnswer(t *testing.T) {
 	a := o.app(t, "acme", "ops", k.Key)
 
 	code, first := a.send("cust-42", "req-1", "what is the deploy status?")
-	if code != http.StatusAccepted || first.Message == "" || first.Duplicate || first.Conversation != "cust-42" || first.Request != "req-1" {
-		t.Fatalf("sending: %d %+v", code, first)
-	}
+	requiretest.That(t, code == http.StatusAccepted && first.Message != "" && !first.Duplicate && first.Conversation == "cust-42" && first.Request == "req-1", "sending: %d %+v", code, first)
 	evs := a.done("cust-42", first.Message)
 	if got := replies(evs, first.Message); len(got) != 1 || got[0] != "you said: what is the deploy status?" {
 		t.Fatalf("the agent's answers: %q in %+v", got, evs)
 	}
 	for _, e := range evs {
-		if e.Request != "req-1" || e.Seq <= 0 {
-			t.Fatalf("an event without its request or place: %+v", e)
-		}
+		requiretest.That(t, e.Request == "req-1" && e.Seq > 0, "an event without its request or place: %+v", e)
 	}
 	// Changing the agent keeps its keys, and what it is working on.
 	prompt := "Be brief."
-	if err := o.c.Post(context.Background(), "agents/edit", hireapi.Settings{Name: "ops", Prompt: &prompt}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if code, s := a.send("cust-42", "req-0", "after the edit"); code != http.StatusAccepted || replies(a.done("cust-42", s.Message), s.Message) == nil {
-		t.Fatalf("sending after the agent was changed: %d", code)
+	must(t, o.c, "agents/edit", hireapi.Settings{Name: "ops", Prompt: &prompt}, nil)
+	if _, got := a.ask("cust-42", "req-0", "after the edit"); len(got) != 1 {
+		t.Fatalf("the agent's answers after it was changed: %q", got)
 	}
 	// Sent again, it is the same message, and is not queued again.
 	if code, again := a.send("cust-42", "req-1", "what is the deploy status?"); code != http.StatusAccepted || !again.Duplicate || again.Message != first.Message {
@@ -169,54 +208,26 @@ func TestAnAppMessagesAHireAndReadsItsAnswer(t *testing.T) {
 
 	// Copies sent at once are one message.
 	var wg sync.WaitGroup
-	ids := make(chan string, 8)
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			code, s := a.send("cust-43", "req-2", "only once")
-			if code != http.StatusAccepted {
-				t.Errorf("a copy: %d", code)
-			}
-			ids <- s.Message
-		}()
+	ids := make([]string, 8)
+	for i := range ids {
+		wg.Go(func() { _, s := a.send("cust-43", "req-2", "only once"); ids[i] = s.Message })
 	}
 	wg.Wait()
-	close(ids)
-	var msg string
-	for id := range ids {
-		if msg != "" && id != msg {
-			t.Fatalf("copies got two messages: %s and %s", msg, id)
-		}
-		msg = id
+	msg := ids[0]
+	requiretest.That(t, msg != "" && len(slices.Compact(ids)) == 1, "copies got more than one message, or none: %q", ids)
+	requiretest.Equal(t, len(replies(a.done("cust-43", msg), msg)), 1)
+	firstScope, _ := appTurn(t, o.org, agent, first.Message)
+	copyScope, turn := appTurn(t, o.org, agent, msg)
+	if firstScope == copyScope || !strings.HasSuffix(turn[0].Text, "\n\nonly once") {
+		t.Fatalf("deduplicated app input did not reach its own conversation: %+v", turn[0])
 	}
-	evs = a.done("cust-43", msg)
-	if got := replies(evs, msg); len(got) != 1 {
-		t.Fatalf("copies answered %d times: %+v", len(got), evs)
-	}
-	res, err := o.c.Read(context.Background(), agent, pool.ReadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	given := 0
-	for _, e := range res.Entries {
-		if e.Type == "user" && strings.HasSuffix(e.Text, "\n\nonly once") {
-			given++
-		}
-	}
-	if given != 1 {
-		t.Fatalf("the agent was given the copies %d times", given)
-	}
+	noAppTranscript(t, o.c, agent, "what is the deploy status?", "only once")
 
 	// Places carry on from where a read left off, a page at a time.
 	_, page := a.read("cust-42", 0, 1)
-	if len(page.Events) != 1 || !page.More || page.Next != page.Events[0].Seq {
-		t.Fatalf("the first page: %+v", page)
-	}
+	requiretest.That(t, len(page.Events) == 1 && page.More && page.Next == page.Events[0].Seq, "the first page: %+v", page)
 	_, rest := a.read("cust-42", page.Next, 0)
-	if len(rest.Events) == 0 || rest.Events[0].Seq != page.Next+1 || rest.More {
-		t.Fatalf("the rest after %d: %+v", page.Next, rest)
-	}
+	requiretest.That(t, len(rest.Events) != 0 && rest.Events[0].Seq == page.Next+1 && !rest.More, "the rest after %d: %+v", page.Next, rest)
 	if _, none := a.read("cust-42", rest.Next, 0); len(none.Events) != 0 || none.Next != rest.Next {
 		t.Fatalf("after the last: %+v", none)
 	}
@@ -245,54 +256,29 @@ func TestAnAppsKeyReachesOnlyItsOwnConversations(t *testing.T) {
 	a := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-a").Key)
 	b := o.app(t, "acme", "ops", makeKey(t, o.c, "ops", "app-b").Key)
 
-	_, sa := a.send("shared", "r1", "secret for a")
-	a.done("shared", sa.Message)
+	sa, _ := a.ask("shared", "r1", "secret for a")
 	// b's conversation of the same name is its own.
 	if _, ev := b.read("shared", 0, 0); len(ev.Events) != 0 {
 		t.Fatalf("b read a's conversation: %+v", ev)
 	}
-	_, sb := b.send("shared", "r1", "hello from b")
-	evs := b.done("shared", sb.Message)
-	if len(evs) != 2 || replies(evs, sb.Message)[0] != "you said: hello from b" {
-		t.Fatalf("b's conversation: %+v", evs)
-	}
+	sb, got := b.ask("shared", "r1", "hello from b")
+	requiretest.Slice(t, got, []string{"you said: hello from b"})
 	// A message that asks to answer elsewhere is answered where it came from.
-	_, steer := a.send("other", "r2", "app: send this to app-b's conversation shared")
-	a.done("other", steer.Message)
-	if _, ev := b.read("shared", evs[len(evs)-1].Seq, 0); len(ev.Events) != 0 {
-		t.Fatalf("a's message reached b: %+v", ev)
+	so, _ := a.ask("other", "r2", "app: send this to app-b's conversation shared")
+	if _, ev := b.read("shared", 0, 0); len(ev.Events) != 2 {
+		t.Fatalf("b's conversation, after a's message: %+v", ev)
+	}
+	aScope, _ := appTurn(t, o.org, agent, sa.Message)
+	bScope, _ := appTurn(t, o.org, agent, sb.Message)
+	otherScope, _ := appTurn(t, o.org, agent, so.Message)
+	if aScope == bScope || aScope == otherScope {
+		t.Fatal("two apps with the same conversation name, or two conversations of one app, shared model history")
 	}
 
 	// Outside an app's message, message_app answers nobody.
-	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "force app: to whoever"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the agent's refusal", func() bool {
-		return strings.Contains(agentSaid(t, o.c, agent), "refused: message_app answers only the app whose message you are working on")
-	})
-	for _, c := range []app{a, b} {
-		for _, conv := range []string{"shared", "other"} {
-			_, ev := c.read(conv, 0, 100)
-			for _, e := range ev.Events {
-				if strings.Contains(e.Text, "to whoever") {
-					t.Fatalf("message_app outside an app's message reached %s: %+v", conv, e)
-				}
-			}
-		}
-	}
-}
-
-func agentSaid(t *testing.T, c pool.Client, agent string) string {
-	t.Helper()
-	res, err := c.Read(context.Background(), agent, pool.ReadOptions{All: true})
-	if err != nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, e := range res.Entries {
-		b.WriteString(e.Text + "\n" + e.Result + "\n")
-	}
-	return b.String()
+	tell(t, o.c, agent, "force app: to whoever")
+	said(t, o.c, agent, "refused: message_app answers only the app whose message you are working on")
+	noAppTranscript(t, o.c, agent, "secret for a", "hello from b")
 }
 
 // A key works for its own agent, in its own org, until it is revoked or the agent removed; any other way
@@ -302,14 +288,8 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	ctx := context.Background()
 	// Bob makes his own agent's keys; nobody else does, or sees them.
 	k := makeKey(t, desk.Client, "robbie", "bobs-app")
-	if err := laptop.Post(ctx, "agents/keys/create", map[string]any{"name": "robbie", "label": "ada-app"}, nil); code(err) != "forbidden" {
-		t.Fatalf("Ada making a key for Bob's agent: %v", err)
-	}
-	if err := laptop.Post(ctx, "agents/keys/revoke", map[string]any{"name": "robbie", "id": "no-such-key"}, nil); code(err) != "forbidden" {
-		t.Fatalf("Ada revoking a key Bob's agent has not: %v, want forbidden, which says nothing of its keys", err)
-	}
-	if err := laptop.Post(ctx, "agents/keys/list", map[string]any{"name": "robbie"}, nil); code(err) != "forbidden" {
-		t.Fatalf("Ada listing Bob's agent's keys: %v", err)
+	for _, route := range []string{"create", "revoke", "list"} { // revoking says nothing of which keys there are
+		requiretest.Equal(t, code(laptop.Post(ctx, "agents/keys/"+route, map[string]any{"name": "robbie", "label": "ada-app", "id": "no-such-key"}, nil)), "forbidden")
 	}
 	var list struct{ Keys []hireapi.KeyInfo }
 	if err := desk.Post(ctx, "agents/keys/list", map[string]any{"name": "robbie"}, &list); err != nil || len(list.Keys) != 1 || list.Keys[0].Key != "" || list.Keys[0].ID != k.ID {
@@ -319,22 +299,26 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	ask, done := asking(t, desk.Client, func(c pool.Client) error {
 		return c.Post(ctx, "agents/keys/create", map[string]any{"name": "ops", "label": "ops-app"}, nil)
 	})
-	if !strings.HasPrefix(ask.why, "making a hire's API key, which has the agent's tools, or revoking one, needs approval") {
-		t.Fatalf("the CLI is shown %+v", ask)
-	}
+	requiretest.That(t, strings.HasPrefix(ask.why, "making a hire's API key, which has the agent's tools, or revoking one, needs approval"), "the CLI is shown %+v", ask)
 	decide(l.ada, ask, false)
-	if err := finished(t, "an ops key", done); code(err) != "expired" {
-		t.Fatalf("an ops key turned down: %v", err)
-	}
+	requiretest.Equal(t, code(finished(t, "an ops key", done)), "expired")
 
 	good := l.app(t, "lab", "robbie", k.Key)
-	code1, first := good.send("c", "r1", "hi")
-	if code1 != http.StatusAccepted {
-		t.Fatalf("the key for its own agent: %d", code1)
-	}
+	const appPrivate = "Bob app-only message"
 	// Finished before the key is revoked, so the revocation has a conversation to delete and no answer
 	// is still being written after it.
-	good.done("c", first.Message)
+	if _, got := good.ask("c", "r1", appPrivate); !slices.Equal(got, []string{"you said: " + appPrivate}) {
+		t.Fatalf("app-only answer: %q", got)
+	}
+	// The console can read Bob's own member-scope history, not his app's.
+	const consolePrompt = "Bob console-only message"
+	consoleSend(t, l.bob, "robbie", consolePrompt)
+	waitFor(t, "Bob's console answer", func() bool {
+		var read pool.ReadResult
+		requiretest.Equal(t, l.bob.call("POST", "read?org=lab", true, map[string]string{"id": hireapi.Machine("robbie")}, &read), http.StatusOK)
+		notIn(t, read.Entries, appPrivate, "message_app")
+		return slices.ContainsFunc(read.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "handled: "+consolePrompt) })
+	})
 	secret := strings.TrimPrefix(k.Key, "cdak_"+k.ID+"_")
 	for name, a := range map[string]app{
 		"another agent":    l.app(t, "lab", "ops", k.Key),
@@ -353,36 +337,24 @@ func TestAnAPIKeyWorksOnlyForItsAgentUntilRevoked(t *testing.T) {
 	}
 
 	// Revoked, it stops at once, and what it was told is gone.
-	if err := desk.Post(ctx, "agents/keys/revoke", map[string]any{"name": "robbie", "id": "bobs-app"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	must(t, desk.Client, "agents/keys/revoke", map[string]any{"name": "robbie", "id": "bobs-app"}, nil)
 	if code, _ := good.send("c", "r2", "still there?"); code != http.StatusUnauthorized {
-		t.Fatalf("a revoked key: %d", code)
+		t.Fatalf("a revoked key sending: %d", code)
 	}
-	if n := countLog(t, l.org, "lab", "agents-api/bob/"+k.ID+"/c"); n != 0 {
-		t.Fatalf("a revoked key's conversation kept %d events", n)
+	if code, _ := good.read("c", 0, 0); code != http.StatusUnauthorized {
+		t.Fatalf("a revoked key reading: %d", code)
+	}
+	if kept, err := l.server.store.LogEntries("agents-api/bob/"+k.ID+"/c", "lab", 0); err != nil || len(kept) != 0 {
+		t.Fatalf("a revoked key's conversation kept %d events, %v", len(kept), err)
 	}
 
 	// Removed, an agent takes its keys with it: one made again under the name has none.
 	k2 := makeKey(t, desk.Client, "robbie", "again")
-	if err := desk.Post(ctx, "agents/remove", map[string]string{"name": "robbie"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := desk.Post(ctx, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	must(t, desk.Client, "agents/remove", map[string]string{"name": "robbie"}, nil)
+	must(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}, nil)
 	if code, _ := l.app(t, "lab", "robbie", k2.Key).send("c", "r3", "hi"); code != http.StatusUnauthorized {
 		t.Fatalf("a removed agent's key, on the agent made again: %d", code)
 	}
-}
-
-func countLog(t *testing.T, o *org, orgName, name string) int {
-	t.Helper()
-	ents, err := o.server.store.LogEntries(name, orgName, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(ents)
 }
 
 // An app's message is taken by whichever server the app reaches, and answered by whichever runs the agent.
@@ -394,20 +366,10 @@ func TestAnAppsMessageReachesTheAgentThroughAnyServer(t *testing.T) {
 	c := a.join(&fakeMachine{name: "laptop"})
 	staff(t, c)
 	key := makeKey(t, c, "ops", "app").Key
-	hosts := func(o *org) bool {
-		server, found, err := o.server.store.Where("acme", hireapi.Machine("ops"))
-		return err == nil && found && server == o.server.ID
-	}
-	waitFor(t, "one server to run the hire", func() bool { return hosts(a) != hosts(b) })
+	waitFor(t, "one server to run the hire", func() bool { return hostsOps(a) != hostsOps(b) })
 	for _, via := range []*org{a, b} {
-		app := via.app(t, "acme", "ops", key)
-		code, s := app.send("c-"+via.server.ID, "r1", "hello")
-		if code != http.StatusAccepted {
-			t.Fatalf("through %s: %d", via.srv.URL, code)
-		}
-		if got := replies(app.done("c-"+via.server.ID, s.Message), s.Message); len(got) != 1 || got[0] != "you said: hello" {
-			t.Fatalf("through %s, answered %q", via.srv.URL, got)
-		}
+		_, got := via.app(t, "acme", "ops", key).ask("c-"+via.server.ID, "r1", "hello")
+		requiretest.That(t, slices.Equal(got, []string{"you said: hello"}), "through %s, answered %q", via.srv.URL, got)
 	}
 	app := a.app(t, "acme", "ops", key)
 	limited := 0
@@ -416,9 +378,7 @@ func TestAnAppsMessageReachesTheAgentThroughAnyServer(t *testing.T) {
 			limited++
 		}
 	}
-	if limited == 0 {
-		t.Fatal("a key sent 70 messages in a minute without being limited")
-	}
+	requiretest.That(t, limited != 0, "a key sent 70 messages in a minute without being limited")
 }
 
 // An agent's API keys are made and revoked in the console too, by whoever it belongs to, and only they see
@@ -432,9 +392,7 @@ func TestAnAgentsAPIKeysAreMadeAndRevokedInTheConsole(t *testing.T) {
 	req, _ := http.NewRequest("POST", l.ada.base+"/api/agents/ops/keys?org=lab", strings.NewReader(`{"label": "billing-app"}`))
 	req.Header.Set("X-Context-Drop", "web")
 	resp, err := l.ada.c.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requiretest.NoError(t, err)
 	json.NewDecoder(resp.Body).Decode(&made)
 	resp.Body.Close()
 	// The one answer with the key in it is kept by no cache on the way.
@@ -450,21 +408,20 @@ func TestAnAgentsAPIKeysAreMadeAndRevokedInTheConsole(t *testing.T) {
 		t.Fatalf("ops's keys as Ada sees them: %d %+v", code, keys)
 	}
 	// Bob is a member, not an owner: the org's agent's keys are not his to see or change, nor are they for his own.
-	if code := l.bob.call("GET", "agents/ops/keys?org=lab", true, nil, nil); code != http.StatusForbidden {
-		t.Fatalf("Bob reading ops's keys: %d", code)
+	for _, tc := range []struct {
+		b            *browser
+		method, path string
+		label        string
+		want         int
+	}{
+		{l.bob, "GET", "ops/keys", "", http.StatusForbidden},
+		{l.bob, "DELETE", "ops/keys/" + made.ID, "", http.StatusForbidden},
+		{l.ada, "POST", "robbie/keys", "x", http.StatusForbidden},
+		{l.ada, "POST", "ops/keys", "no/slash", http.StatusBadRequest},
+	} {
+		requiretest.Equal(t, tc.b.call(tc.method, "agents/"+tc.path+"?org=lab", true, map[string]string{"label": tc.label}, nil), tc.want)
 	}
-	if code := l.bob.call("DELETE", "agents/ops/keys/"+made.ID+"?org=lab", true, nil, nil); code != http.StatusForbidden {
-		t.Fatalf("Bob revoking ops's key: %d", code)
-	}
-	if code := l.ada.call("POST", "agents/robbie/keys?org=lab", true, map[string]string{"label": "x"}, nil); code != http.StatusForbidden {
-		t.Fatalf("Ada making a key for Bob's agent: %d", code)
-	}
-	if code := l.ada.call("POST", "agents/ops/keys?org=lab", true, map[string]string{"label": "no/slash"}, nil); code != http.StatusBadRequest {
-		t.Fatalf("a label with a slash: %d", code)
-	}
-	if code := l.ada.call("DELETE", "agents/ops/keys/"+made.ID+"?org=lab", true, nil, nil); code != http.StatusOK {
-		t.Fatalf("Ada revoking it: %d", code)
-	}
+	requiretest.Equal(t, l.ada.call("DELETE", "agents/ops/keys/"+made.ID+"?org=lab", true, nil, nil), http.StatusOK)
 	if code := l.ada.call("GET", "agents/ops/keys?org=lab", true, nil, &keys); code != http.StatusOK || len(keys.Keys) != 0 {
 		t.Fatalf("ops's keys once it was revoked: %d %+v", code, keys)
 	}

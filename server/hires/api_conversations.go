@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // apiState is what the API keeps of one hire's apps: their conversations, by key and conversation.
@@ -191,40 +193,6 @@ func (e *Ext) dropAPIWhere(org, agent string, drop func(key string) bool) {
 	e.dropLogs(org, agent, dropped, false)
 }
 
-// event adds an event to a conversation's log, at the place after its last.
-func (e *Ext) event(org, agent string, ref apiRef, ev apiEvent) error {
-	name := convLog(agent, ref.Key, ref.Conversation)
-	ev.Message, ev.Request, ev.At = ref.Message, ref.Request, time.Now().UTC()
-	for range 10 {
-		ents, err := e.host.Entries(name, org, 0)
-		if err != nil {
-			return err
-		}
-		// The same answer, or the same message done, is written once: a tool call cut off by a restart may
-		// be made again, and a message finished again after one.
-		for _, en := range ents {
-			var was apiEvent
-			if json.Unmarshal([]byte(en.Data), &was) == nil && was.Message == ev.Message && was.Type == ev.Type && was.Text == ev.Text {
-				return nil
-			}
-		}
-		ev.Seq = 1
-		if len(ents) > 0 {
-			ev.Seq = ents[len(ents)-1].Seq + 1
-		}
-		data, _ := json.Marshal(ev)
-		err = e.host.Append(name, org, sdk.Entry{Seq: ev.Seq, ID: ev.Message, Data: string(data)})
-		if errors.Is(err, sdk.ErrWritten) {
-			continue
-		}
-		if err == nil && ev.Seq > maxEvents {
-			err = e.host.Trim(name, org, ev.Seq-maxEvents+1)
-		}
-		return err
-	}
-	return errors.New("the conversation is being written too fast; try again")
-}
-
 // answered reports whether a conversation's log has an event of a message.
 func (e *Ext) answered(org, agent string, ref apiRef) bool {
 	ents, err := e.host.Entries(convLog(agent, ref.Key, ref.Conversation), org, 0)
@@ -240,25 +208,80 @@ func (e *Ext) answered(org, agent string, ref apiRef) bool {
 	return false
 }
 
-// apiDone tells the app a message of its is done, unless its key is gone. An error is the store's: the
-// message stays on the queue, to be finished again.
-func (e *Ext) apiDone(org, agent string, j job, failed string) error {
-	c, err := e.get(org, agent)
-	if errors.Is(err, errNoAgent) {
+// errAppKeyGone is an app's message whose key was revoked: the app hears no more of it.
+var errAppKeyGone = errors.New("the API key this app's message came with was revoked; nothing was sent")
+
+// apiDone tells the app a message of its is done, unless its key is gone. It is told before the message is off
+// the hire's record: an error leaves the message there, to be finished again.
+func (r *runner) apiDone(ctx context.Context, j job, failed string) error {
+	err := r.e.writeAppEvent(ctx, r.curToken(), r.org, r.name, r.session, j, apiEvent{Type: "done", Error: failed})
+	if errors.Is(err, errAppKeyGone) {
 		return nil
 	}
-	if err != nil {
-		return err
+	return err
+}
+
+// writeAppEvent adds an event to an app's conversation, after its last. One transaction checks that the hire is
+// still on j, with j's key, under the lease auth names, and writes the event: neither a server that lost the hire
+// nor a revoked key leaves an answer behind. The same answer, or the end of the same message, is written once.
+func (e *Ext) writeAppEvent(ctx context.Context, auth, org, name, session string, j job, ev apiEvent) error {
+	ref := *j.API
+	eventLog := convLog(name, ref.Key, ref.Conversation)
+	var st orgState
+	var trim int64
+	err := e.host.FencedLog(ctx, Name, org, hireapi.Machine(name), auth, &st, func(corehost.CheckMembership) (string, error) {
+		c := st.Agents[name]
+		if c == nil || c.session(org) != session || !c.hosts(auth) {
+			return "", errNoAgent
+		}
+		p := c.turnJob()
+		if p == nil || p.ID != j.ID || p.Tries != j.Tries || p.Scope != j.Scope || p.API == nil || *p.API != ref {
+			return "", errNoAgent
+		}
+		if c.key(ref.Key) == nil {
+			return "", errAppKeyGone
+		}
+		if ev.Type == "reply" {
+			e.bindPolicy(st, c)
+			if p.Scope == "" || c.inputScope(*p) != p.Scope {
+				return "", errNoAgent
+			}
+		}
+		return eventLog, nil
+	}, func(log corehost.LockedLog) error {
+		entries, err := log.Entries(0)
+		if err != nil {
+			return err
+		}
+		ev.Seq = 1
+		for _, entry := range entries {
+			ev.Seq = entry.Seq + 1
+			if entry.ID != ref.Message {
+				continue
+			}
+			var was apiEvent
+			if json.Unmarshal([]byte(entry.Data), &was) == nil && was.Type == ev.Type && (ev.Type == "done" || was.Text == ev.Text) {
+				return nil
+			}
+			if was.Type == "done" {
+				return errNoAgent
+			}
+		}
+		ev.Message, ev.Request, ev.At = ref.Message, ref.Request, time.Now().UTC()
+		data, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		if ev.Seq > maxEvents {
+			trim = ev.Seq - maxEvents + 1
+		}
+		return log.Append(sdk.Entry{Seq: ev.Seq, ID: ref.Message, Data: string(data)})
+	})
+	if errors.Is(err, corehost.ErrHeld) {
+		return errNoAgent
 	}
-	if c.key(j.API.Key) == nil {
-		return nil
+	if err == nil && trim != 0 {
+		_ = e.host.Trim(eventLog, org, trim)
 	}
-	if err := e.event(org, agent, *j.API, apiEvent{Type: "done", Error: failed}); err != nil {
-		return err
-	}
-	// Revoked while it was written: its conversations are deleted already, and this one goes too.
-	if now, err := e.get(org, agent); err == nil && now.key(j.API.Key) == nil {
-		e.dropLogs(org, agent, []string{convKey(j.API.Key, j.API.Conversation)}, false)
-	}
-	return nil
+	return err
 }

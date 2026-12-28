@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/requiretest"
 )
 
 // `hire app` says what each place did with the hire's app, and opens only the links that still need a person.
@@ -26,12 +27,8 @@ func TestAppSaysWhatEachPlaceDidAndOpensWhatNeedsApproving(t *testing.T) {
 		{Kind: "mail", Title: "Mail", Failed: "Mail made no app: its token expired"},
 	}
 	out, err := srv.run(t, &scripted{}, "app", "ops", "--on", "chat")
-	if err != nil {
-		t.Fatalf("app ops: %v\n%s", err, out)
-	}
-	if !slices.Equal(srv.appAsked, []hireapi.AppRequest{{Name: "ops", On: "chat"}}) {
-		t.Fatalf("asked %+v", srv.appAsked)
-	}
+	requiretest.NoError(t, err)
+	requiretest.That(t, slices.Equal(srv.appAsked, []hireapi.AppRequest{{Name: "ops", On: "chat"}}), "asked %+v", srv.appAsked)
 	for _, want := range []string{
 		"Made ops on TeamChat.", "Approve ops on TeamChat:\nhttps://chat.example/approve/ops",
 		"ops is installed on HelpDesk.",

@@ -17,6 +17,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/mcpremote/mcptest"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/server/orgserver/workertest"
 )
 
 // trackerServer is a remote MCP server behind OAuth, with a tool that reads and one that writes.
@@ -131,16 +132,16 @@ func runScenarioMCP(t *testing.T, s *e2eStack) {
 	}
 
 	// 4. A hire calls the tools it was given, and no others.
-	hire := func(text string) workerTurnRecord {
+	hire := func(text string) workertest.WorkerTurn {
 		t.Helper()
-		seen := len(s.worker.snapshotTurns())
-		if out, stderr, err := laptop.run("send", "agent-ops", text); err != nil {
+		seen := len(s.worker.Given())
+		if out, stderr, err := laptop.run("send", "agent-ops", "force "+text); err != nil {
 			t.Fatalf("cdrop send: %v\n%s\n%s", err, out, stderr)
 		}
-		var turn workerTurnRecord
+		var turn workertest.WorkerTurn
 		poll(t, 15*time.Second, "the hire's turn", func() bool {
-			for _, r := range s.worker.snapshotTurns()[seen:] {
-				if strings.HasSuffix(r.Text, text) {
+			for _, r := range s.worker.Given()[seen:] {
+				if r.Said != "" && strings.HasSuffix(r.Text, text) {
 					turn = r
 					return true
 				}

@@ -41,7 +41,7 @@ func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (
 }
 
 // CallTool implements sdk.ToolHandler for both agent MCP tools (slack_read) and
-// hire tools (message_slack, read_slack).
+// hire tools (message_slack, read_slack, react_slack).
 func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json.RawMessage) (string, error) {
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
@@ -94,6 +94,9 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 		}
 		return formatHireSent(res), nil
 
+	case reactSlack:
+		return e.react(ctx, c, args)
+
 	case "read_slack":
 		var in struct {
 			Channel string `json:"channel"`
@@ -122,7 +125,7 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 	}
 }
 
-// handleHireToolMethod handles message_slack and read_slack when called via HandleMethod /
+// handleHireToolMethod handles hire tools when called via HandleMethod /
 // RemoteBinding.CallTool (POST /call/{method}).
 func (e *Ext) handleHireToolMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, tool string) {
 	var raw json.RawMessage

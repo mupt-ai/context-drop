@@ -140,6 +140,9 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 	// No machine sent it, so only a machine that accepts the whole org takes it. Who it is from, when the
 	// extension knows, goes to a hire, to bind to the turn the message starts.
 	origin := &pool.Origin{Human: human}
+	if id := sdk.SenderOf(ctx); id != "" && pool.IsAgentMachine(machine) {
+		origin.Sender = "extension/" + h.ext + "/" + id
+	}
 	if who != "" && pool.IsAgentMachine(machine) {
 		if since == "" {
 			if _, since, _, err = h.Member(org, who); err != nil {
@@ -375,19 +378,124 @@ func (h host) Get(name, org string, v any) (bool, error) { return h.s.store.GetE
 func (h host) Update(ctx context.Context, name, org string, v any, fn func() error) error {
 	return h.s.store.UpdateExtension(ctx, name, org, v, fn)
 }
-func (h host) UpdateWithMembership(ctx context.Context, name, org string, v any, fn func(corehost.CheckMembership) error) error {
-	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
-		return fn(func(userID, since string) (bool, error) {
-			// A separate Member call here would deadlock on SQLite's single connection.
-			var epoch string
-			err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
+func (h host) UpdateAndSignal(ctx context.Context, name, org string, v any, topic string, fn func() error) error {
+	st := h.s.store
+	err := st.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		if err := fn(); err != nil {
+			return err
+		}
+		if st.db.PG {
+			// Postgres delivers NOTIFY only if the surrounding transaction commits.
+			_, err := tx.Exec(`SELECT pg_notify(?, ?)`, relayChannel, "signal|"+topic)
+			return err
+		}
+		return nil
+	})
+	if err == nil && !st.db.PG {
+		st.signals.wake(topic)
+	}
+	return err
+}
+
+func (h host) WatchSignal(topic string) (<-chan struct{}, func()) {
+	return h.s.store.signals.watch(topic)
+}
+
+// checkMembership checks within tx: a separate query would deadlock on SQLite's single connection.
+func checkMembership(tx *db.Tx, org string) corehost.CheckMembership {
+	return func(userID, since, keyID string) (bool, error) {
+		if keyID != "" {
+			var user string
+			err := tx.QueryRow(`SELECT user_id FROM keys WHERE org = ? AND id = ? AND can IN (?, ?, ?)`+tx.ForUpdate(), org, keyID, canMessage, canStart, canManage).Scan(&user)
 			if db.NoRows(err) {
 				return false, nil
 			}
-			return err == nil && epoch == since, err
-		})
+			if err != nil || userID != user {
+				return false, err
+			}
+		}
+		var epoch string
+		err := tx.QueryRow(`SELECT added_at FROM org_members WHERE org = ? AND user_id = ?`+tx.ForUpdate(), org, userID).Scan(&epoch)
+		if db.NoRows(err) {
+			return false, nil
+		}
+		return err == nil && epoch == since, err
+	}
+}
+
+// checkHosting fails with ErrHeld unless lease still holds the machine, and locks it until tx ends.
+func checkHosting(tx *db.Tx, org, machine, lease string) error {
+	var current string
+	err := tx.QueryRow(`SELECT conn FROM presence WHERE org = ? AND machine = ?`+tx.ForUpdate(), org, machine).Scan(&current)
+	if db.NoRows(err) || (err == nil && current != lease) {
+		return corehost.ErrHeld
+	}
+	return err
+}
+
+func (h host) UpdateAsHost(ctx context.Context, name, org, machine, credential string, v any, fn func(corehost.CheckMembership) error) error {
+	who, lease, ok := h.s.hostedCredential(credential)
+	if !ok || who.org != org || who.name != machine {
+		return corehost.ErrHeld
+	}
+	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		if err := checkHosting(tx, org, machine, lease); err != nil {
+			return err
+		}
+		return fn(checkMembership(tx, org))
 	})
 }
+
+func (h host) FencedLog(ctx context.Context, name, org, machine, credential string, v any, authorize func(corehost.CheckMembership) (string, error), op func(corehost.LockedLog) error) error {
+	who, lease, ok := h.s.hostedCredential(credential)
+	if !ok || who.org != org || who.name != machine {
+		return corehost.ErrHeld
+	}
+	st := h.s.store
+	return st.db.InTx(ctx, func(tx *db.Tx) error {
+		// Same lock order as UpdateAsHost. No state rewrite on a journal page or commit.
+		var data string
+		err := tx.QueryRow(`SELECT data FROM extension_state WHERE name = ? AND org = ?`+tx.ForUpdate(), name, org).Scan(&data)
+		if db.NoRows(err) {
+			return corehost.ErrHeld
+		}
+		if err != nil {
+			return err
+		}
+		if err := checkHosting(tx, org, machine, lease); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(data), v); err != nil {
+			return err
+		}
+		log, err := authorize(checkMembership(tx, org))
+		if err != nil {
+			return err
+		}
+		return op(lockedLog{tx, st.db.PG, log, org})
+	})
+}
+
+type lockedLog struct {
+	tx        *db.Tx
+	pg        bool
+	name, org string
+}
+
+func (l lockedLog) Append(e sdk.Entry) error {
+	if err := appendLog(l.tx, l.name, l.org, e); errors.Is(err, ErrWritten) {
+		return sdk.ErrWritten
+	} else {
+		return err
+	}
+}
+func (l lockedLog) Entries(from int64) ([]sdk.Entry, error) {
+	return logEntries(l.tx, l.name, l.org, from)
+}
+func (l lockedLog) Page(from int64, maxBytes, maxEntries int) ([]sdk.Entry, bool, error) {
+	return logPage(l.tx, l.pg, l.name, l.org, from, maxBytes, maxEntries)
+}
+
 func (h host) Claim(name, key, org string) error {
 	if err := h.s.store.ClaimKey(name, key, org); errors.Is(err, ErrTaken) {
 		return sdk.ErrTaken

@@ -84,7 +84,15 @@ func (w writer) known() string {
 
 // asWriter says in ctx who wrote a Slack message and what, for what is delivered of it. It also says which message
 // it is, so one message handed to several agents, or heard by several apps, is one message.
-func asWriter(ctx context.Context, w writer, ev event) context.Context {
+// For a hire, a DM is one conversation, and so is each thread, a message in a channel being the start of its own.
+func asWriter(ctx context.Context, w writer, team string, ev event) context.Context {
 	ctx = sdk.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
+	if team = cmp.Or(ev.UserTeam, team); team != "" && w.ID != "" && ev.Channel != "" {
+		thread := ev.ThreadTS
+		if thread == "" && ev.ChannelType != "im" {
+			thread = ev.TS
+		}
+		ctx = sdk.WithSender(ctx, team+"/"+w.ID+"/"+ev.Channel+"/"+thread)
+	}
 	return sdk.WithRequester(sdk.WithWords(ctx, cmp.Or(ev.Text, content(ev))), w.Person)
 }

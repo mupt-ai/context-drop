@@ -27,35 +27,38 @@ func ValidAccept(a string) bool { return a == AcceptOrg || a == AcceptMine || a 
 // AcceptHeader carries the daemon's choice when it connects, so the console can show it.
 const AcceptHeader = "X-Context-Drop-Accept"
 
-// Origin is where a message comes from, as the server vouches for it: the server takes the sending
-// machine from its credential, so no machine can claim to be another.
+// Origin is who a message, a read, or a start comes from, as the server vouches for it from the credential it
+// came with, never as the message says.
 type Origin struct {
-	// Machine is the machine that sent it; empty when a person via an extension, or a mod, did.
+	// Machine is the machine that asks, and Owner the ID of the person it belongs to. Without a machine, Owner is
+	// the person who asks, or whom a hire speaks for, and Person their name.
 	Machine string `json:"machine,omitempty"`
-	// Person names the person whose personal agent sent it, signed in to the org as them.
-	Person string `json:"person,omitempty"`
-	// SameOwner is set when the person who added the sending machine, or the person sending, also
-	// added the receiving one.
+	Owner   string `json:"owner,omitempty"`
+	Person  string `json:"person,omitempty"`
+	// SameOwner is set when the asking machine's owner, or the person who asks, also added the receiving machine.
 	SameOwner bool `json:"same_owner,omitempty"`
-	// Owner is the ID of the person who added the sending machine, if one did; set on a start.
-	Owner string `json:"owner,omitempty"`
 	// Agent is the full ID of the hire that asks, set on a start: a machine's list lets it in by
 	// that ID, which is that one agent's alone. ByName is set for one made before each had a session of its
 	// own, the one its name made: a list that names its machine alone (agent-ops) lets it in too, and lets in
 	// no hire made since.
 	Agent  string `json:"agent,omitempty"`
 	ByName bool   `json:"by_name,omitempty"`
-	// Human is set when a person wrote it themselves, as the server knows from how it arrived: signed in to
-	// the console, over an account they linked, or with their own API key. What they say can be permission.
-	// Anything else, an agent or a program acting for someone among them, only informs.
+	// Human is set when a person asks or wrote it themselves: signed in to the console, over an account they
+	// linked, or with their own API key. What they say can be permission. Anything else, an agent or a program
+	// acting for someone among them, only informs.
 	Human bool `json:"human,omitempty"`
+
+	// The rest is for a hire, which keeps apart what it hears from each sender.
+
 	// Requester is the ID of the person in the org the message is from, or on whose behalf an agent sends
-	// it, as the server knows them: never as the message says. A hire binds it to the turn the
-	// message starts, and starts agents on another person's machine only with that person's approval.
-	// Empty when the server knows of nobody in particular.
-	Requester string `json:"requester,omitempty"`
-	// MemberSince binds a console message to one uninterrupted org membership.
+	// it. A hire binds it to the turn the message starts, and starts agents on another person's machine only
+	// with that person's approval. MemberSince is the one uninterrupted membership of the org they sent it under.
+	Requester   string `json:"requester,omitempty"`
 	MemberSince string `json:"member_since,omitempty"`
+	// Sender names the machine or outside conversation it came from. It grants nothing.
+	Sender string `json:"sender,omitempty"`
+	// APIKey is the ID of the API key it came with, never its secret.
+	APIKey string `json:"api_key,omitempty"`
 }
 
 // ErrRevoked means the server no longer accepts this machine's credential: it left or was removed.

@@ -293,6 +293,21 @@ func WordsOf(ctx context.Context) string {
 	return words
 }
 
+// WithSender identifies the authenticated sender and, when available, their
+// conversation at the extension. The Host namespaces it to the extension; it
+// isolates conversation context and is not a grant of tool authority.
+func WithSender(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, senderKey{}, id)
+}
+
+type senderKey struct{}
+
+// SenderOf returns the extension-local identity supplied by WithSender, if any.
+func SenderOf(ctx context.Context) string {
+	id, _ := ctx.Value(senderKey{}).(string)
+	return id
+}
+
 // messageKey keys what one message is called in a context (see WithMessage).
 type messageKey struct{}
 

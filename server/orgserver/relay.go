@@ -56,12 +56,18 @@ func (r *relay) listenOnce(ctx context.Context) error {
 	if _, err := conn.Exec(ctx, "LISTEN "+relayChannel); err != nil {
 		return err
 	}
+	// LISTEN is committed. Catch up on state changed while this connection was down.
+	r.s.store.signals.wake("")
 	for {
 		n, err := conn.WaitForNotification(ctx)
 		if err != nil {
 			return err
 		}
 		kind, rest, _ := strings.Cut(n.Payload, "|")
+		if kind == "signal" && rest != "" {
+			r.s.store.signals.wake(rest)
+			continue
+		}
 		server, id, _ := strings.Cut(rest, "|")
 		if server != r.s.ID {
 			continue

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -43,6 +44,7 @@ type Store struct {
 	mu      sync.Mutex // guards sealKey
 	sealKey []byte     // seals extensions' tokens; nil means they cannot store any
 	changed atomic.Bool
+	signals stateSignals
 	objects storage.Objects // where photos are kept; see SetObjects
 }
 
@@ -345,20 +347,38 @@ var ErrWritten = errors.New("the log has an entry there")
 // AppendLog adds an entry to an extension's log for an org, at its place; it fails with ErrWritten when
 // the log has one there, so of two servers writing one log, one finds out.
 func (s *Store) AppendLog(name, org string, e sdk.Entry) error {
-	res, err := s.db.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
-	if err != nil {
+	if err := appendLog(s.db, name, org, e); err != nil {
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrWritten
 	}
 	s.changed.Store(true)
 	return nil
 }
 
+type logDB interface {
+	Exec(string, ...any) (sql.Result, error)
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+func appendLog(q logDB, name, org string, e sdk.Entry) error {
+	res, err := q.Exec(`INSERT INTO extension_log VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, org, seq) DO NOTHING`, name, org, e.Seq, e.ID, e.Data)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrWritten
+	}
+	return nil
+}
+
 // LogEntries returns a log's entries at from and after, in order.
 func (s *Store) LogEntries(name, org string, from int64) ([]sdk.Entry, error) {
-	rows, err := s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
+	return logEntries(s.db, name, org, from)
+}
+
+func logEntries(q logDB, name, org string, from int64) ([]sdk.Entry, error) {
+	rows, err := q.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq`, name, org, from)
 	if err != nil {
 		return nil, err
 	}
@@ -380,8 +400,12 @@ func (s *Store) LogEntries(name, org string, from int64) ([]sdk.Entry, error) {
 // entries' data than it returns. A page whose entries change between the two reads (the log trimmed or deleted
 // meanwhile) is read again, so a page is never shorter than the sizes said without saying so.
 func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) ([]sdk.Entry, bool, error) {
+	return logPage(s.db, s.db.PG, name, org, from, maxBytes, maxEntries)
+}
+
+func logPage(q logDB, pg bool, name, org string, from int64, maxBytes, maxEntries int) ([]sdk.Entry, bool, error) {
 	for range 3 {
-		es, more, want, err := s.logPage(name, org, from, maxBytes, maxEntries)
+		es, more, want, err := readLogPage(q, pg, name, org, from, maxBytes, maxEntries)
 		if err != nil || len(es) == want {
 			return es, more, err
 		}
@@ -389,12 +413,12 @@ func (s *Store) LogPage(name, org string, from int64, maxBytes, maxEntries int) 
 	return nil, false, errors.New("the log kept changing while it was read")
 }
 
-func (s *Store) logPage(name, org string, from int64, maxBytes, maxEntries int) (_ []sdk.Entry, more bool, taken int, _ error) {
+func readLogPage(q logDB, pg bool, name, org string, from int64, maxBytes, maxEntries int) (_ []sdk.Entry, more bool, taken int, _ error) {
 	size := "length(CAST(data AS BLOB))"
-	if s.db.PG {
+	if pg {
 		size = "octet_length(data)" // read from the stored value's header: the data itself is not fetched
 	}
-	rows, err := s.db.Query(`SELECT seq, `+size+` FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq LIMIT ?`, name, org, from, maxEntries+1)
+	rows, err := q.Query(`SELECT seq, `+size+` FROM extension_log WHERE name = ? AND org = ? AND seq >= ? ORDER BY seq LIMIT ?`, name, org, from, maxEntries+1)
 	if err != nil {
 		return nil, false, 0, err
 	}
@@ -419,7 +443,7 @@ func (s *Store) logPage(name, org string, from int64, maxBytes, maxEntries int) 
 	if taken == 0 {
 		return nil, false, 0, nil
 	}
-	rows, err = s.db.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? AND seq <= ? ORDER BY seq`, name, org, from, last)
+	rows, err = q.Query(`SELECT seq, id, data FROM extension_log WHERE name = ? AND org = ? AND seq >= ? AND seq <= ? ORDER BY seq`, name, org, from, last)
 	if err != nil {
 		return nil, false, 0, err
 	}
