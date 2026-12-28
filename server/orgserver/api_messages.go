@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -20,7 +21,7 @@ import (
 // goes back from a message in the other two.
 func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c apiCaller) {
 	q := r.URL.Query()
-	win := messageWindow{before: q.Get("before"), after: q.Get("after"), thread: q.Get("thread"), limit: messagePage}
+	win := messageWindow{before: q.Get("before"), after: q.Get("after"), thread: q.Get("thread"), limit: messagePage, whole: true}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > messagePage {
@@ -49,9 +50,9 @@ func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c api
 		}
 		more = len(msgs) > win.limit
 		msgs = msgs[:min(len(msgs), win.limit)]
-	case to == "" && (with == "") != (win.thread == "") && (win.after == "" || win.before == ""):
-		conv := ""
-		if with != "" {
+	case to == "" && (win.after == "" || win.before == "") && (c.only == "" && with != "" && win.thread == "" || c.only != "" && with == "" && win.thread != ""):
+		conv := conversationID(c.reader(), c.only)
+		if c.only == "" {
 			ids, perr := s.resolve(c.org, c.user, with)
 			if perr != nil || len(ids) != 1 {
 				writeError(w, http.StatusNotFound, "not_found", "with takes the ID or name of one member")
@@ -66,33 +67,27 @@ func (s *Server) handleAPIMessages(w http.ResponseWriter, r *http.Request, c api
 		writeError(w, http.StatusBadRequest, "bad_request", "say which messages: to=me, with=MEMBER, or for an app's key thread=NAME, and go on with after or before")
 		return
 	}
-	if err == nil {
-		err = s.asMemberIDs(c.org, func(id func(string) string) {
-			for i := range msgs {
-				msgs[i].From.ID, msgs[i].To.ID = id(msgs[i].From.ID), id(msgs[i].To.ID)
-			}
-		})
-	}
 	if err != nil {
 		storeError(w, err)
 		return
 	}
+	if len(msgs) > 0 {
+		id := s.memberIDs(c.org)
+		for i := range msgs {
+			msgs[i].From.ID, msgs[i].To.ID = id(msgs[i].From.ID), id(msgs[i].To.ID)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "more": more})
 }
 
-// asMemberIDs has fn put the IDs the API gives agents in place of the ones their machines do. An agent that is gone
-// keeps the latter, which every call takes too.
-func (s *Server) asMemberIDs(org string, fn func(id func(string) string)) error {
+// memberIDs returns the ID the API gives an agent for the one its machine does. An agent that is gone keeps the
+// latter, which every call takes too.
+func (s *Server) memberIDs(org string) func(id string) string {
 	_, ids, err := s.store.APIAgents(org)
-	if err == nil {
-		fn(func(id string) string {
-			if lasting := ids[id]; lasting != "" {
-				return lasting
-			}
-			return id
-		})
+	if err != nil {
+		s.log.Warn("presence", "err", err)
 	}
-	return err
+	return func(id string) string { return cmp.Or(ids[id], id) }
 }
 
 // handleAPISend sends as whoever's key it is: to whoever to names, or as the answer to the message in the path.
@@ -115,13 +110,9 @@ func (s *Server) handleAPISend(w http.ResponseWriter, r *http.Request, c apiCall
 		apiFail(w, perr)
 		return
 	}
-	err = s.asMemberIDs(c.org, func(id func(string) string) {
-		for i := range sent.Results {
-			sent.Results[i].ID = id(sent.Results[i].ID)
-		}
-	})
-	if err != nil {
-		s.log.Warn("presence", "err", err) // the message has gone, whatever it is called here
+	id := s.memberIDs(c.org)
+	for i := range sent.Results {
+		sent.Results[i].ID = id(sent.Results[i].ID)
 	}
 	writeJSON(w, http.StatusOK, sent)
 }

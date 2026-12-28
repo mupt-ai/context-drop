@@ -131,11 +131,12 @@ var apiCallFor = map[string]string{
 	"GET /api/links":                   "GET /v1/members/{id}/links",
 	"POST /api/links":                  "POST /v1/members/{id}/links",
 	"POST /api/links/{id}/test":        "POST /v1/members/{id}/links/{link}/test",
+	"PUT /api/links/{id}/prefer":       "PUT /v1/members/{id}/links/{link}/prefer",
 	"DELETE /api/links/{id}":           "DELETE /v1/members/{id}/links/{link}",
 
 	"POST /v1/{org}/list":                              "GET /v1/members",
 	"POST /v1/{org}/list/view":                         "GET /v1/members",
-	"POST /v1/{org}/people":                            "GET /v1/members",
+	"POST /v1/{org}/links":                             "POST /v1/members/{id}/links",
 	"POST /v1/{org}/machines":                          "GET /v1/machines",
 	"POST /v1/{org}/machines/remove":                   "DELETE /v1/machines/{name}",
 	"POST /v1/{org}/read":                              "GET /v1/members/{id}/events",
@@ -171,7 +172,7 @@ var apiCallFor = map[string]string{
 // noAPICall are the routes with no call in the API, by why.
 var noAPICall = map[string][]string{
 	"only a person signed in does it themselves, or what holds a key could give itself more": {
-		"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "PUT /api/links/{id}/prefer", "POST /api/reached/{token}",
+		"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "POST /api/reached/{token}",
 		"GET /api/approval", "POST /api/approval", "GET /api/device", "POST /api/device",
 		"GET /api/agent-machine-access/{id}", "POST /api/agent-machine-access/{id}/confirm",
 	},
@@ -261,7 +262,11 @@ func TestAKeyDoesWhatItsPersonDoesInTheConsole(t *testing.T) {
 		{message, "PATCH", "/v1/members/bob", body{"name": "robert"}, 400},
 		{message, "PATCH", "/v1/members/bob", body{"role": "owner"}, 403},
 		{message, "POST", "/v1/members", body{"kind": "group", "name": "devs", "members": []string{"bob", "ops"}}, 201},
+		{message, "POST", "/v1/members", body{"kind": "group", "name": "devs", "members": []string{"bob"}}, 409},
+		{message, "POST", "/v1/members", body{"kind": "group", "name": "../handle", "members": []string{"bob"}}, 400},
 		{message, "PATCH", "/v1/members/devs", body{"members": []string{"bob"}}, 200},
+		{read, "GET", "/v1/hires/%2e%2e/machines", nil, 400},
+		{bobs, "PATCH", "/v1/members/ops", body{}, 400},
 		{read, "DELETE", "/v1/members/devs", nil, 403},
 		{message, "DELETE", "/v1/members/devs", nil, 200},
 		{message, "POST", "/v1/members", body{"kind": "person"}, 400},
@@ -294,9 +299,14 @@ func TestAKeyDoesWhatItsPersonDoesInTheConsole(t *testing.T) {
 	var deployer apiMember
 	requiretest.Equal(t, manage.call("GET", "/v1/members/deployer", nil, &deployer), http.StatusOK)
 	requiretest.Slice(t, deployer.Can, []string{"message", "events", "change", "remove"})
-	var page map[string]string
-	requiretest.Equal(t, manage.call("POST", "/v1/members/me/links", map[string]string{"channel": "app"}, &page), http.StatusOK)
-	requiretest.That(t, strings.HasSuffix(page["open"], "/?org=lab#links") && len(l.links(l.ada)) == 0, "a key added a link: %v", page)
+	// A call that would change how Ada is notified changes nothing, and says where she does.
+	requiretest.Equal(t, l.ada.call("POST", "links?org=lab", true, map[string]string{"channel": "app", "label": "phone"}, nil), http.StatusCreated)
+	link := "/v1/members/me/links/" + l.links(l.ada)[0].ID
+	for _, call := range [][2]string{{"POST", "/v1/members/me/links"}, {"DELETE", link}, {"POST", link + "/test"}, {"PUT", link + "/prefer"}} {
+		var page map[string]string
+		requiretest.Equal(t, manage.call(call[0], call[1], map[string]string{"channel": "app"}, &page), http.StatusOK)
+		requiretest.That(t, strings.HasSuffix(page["open"], "/?org=lab#links") && len(l.links(l.ada)) == 1, "%v: %v", call, page)
+	}
 	// An owner no longer, their key manages nothing.
 	if _, err := l.server.store.db.Exec(`UPDATE org_members SET role = 'member' WHERE org = 'lab'`); err != nil {
 		t.Fatal(err)

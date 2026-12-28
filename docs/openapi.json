@@ -177,7 +177,7 @@
         "tags": [
           "Members"
         ],
-        "description": "`agent` starts one on a machine whose owner lets you. It opens in a terminal there, where a person can watch and take over. `hire` makes a [hire](/hires); one that uses what is the org's takes an owner's key that can **Manage**. `group` makes a group, or changes who is in the one with that name. Agents and hires need a key that can **Start**, groups one that can **Message**.",
+        "description": "`agent` starts one on a machine whose owner lets you. It opens in a terminal there, where a person can watch and take over. `hire` makes a [hire](/hires); one that uses what is the org's takes an owner's key that can **Manage**. `group` makes a group. Agents and hires need a key that can **Start**, groups one that can **Message**.",
         "requestBody": {
           "required": true,
           "content": {
@@ -251,66 +251,29 @@
                   },
                   {
                     "title": "Hire",
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": [
-                          "hire"
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/HireSettings"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "hire"
+                            ]
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "Lowercase letters, digits and dashes."
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
                         ]
-                      },
-                      "name": {
-                        "type": "string",
-                        "description": "Lowercase letters, digits and dashes."
-                      },
-                      "prompt": {
-                        "type": "string",
-                        "description": "What it is told to do and be."
-                      },
-                      "provider": {
-                        "type": "string"
-                      },
-                      "model": {
-                        "type": "string"
-                      },
-                      "key": {
-                        "type": "string",
-                        "description": "Its own key for the model. Without one it uses the org's saved credentials, or the server's."
-                      },
-                      "people": {
-                        "type": "string",
-                        "description": "Who it hears from: `owner` or `org`."
-                      },
-                      "channels": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "repos": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "allow": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        },
-                        "description": "Tools to give it."
-                      },
-                      "deny": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        },
-                        "description": "Tools to take away."
                       }
-                    },
-                    "required": [
-                      "kind",
-                      "name"
                     ]
                   },
                   {
@@ -344,12 +307,10 @@
               },
               "example": {
                 "kind": "agent",
-                "prompt": "Fix the flaky checkout test",
-                "machine": "mac-mini",
-                "harness": "claude",
-                "path": "/Users/avyay/code/app",
-                "branch": "fix-checkout-test",
-                "base": "origin/main"
+                "prompt": "Billing migration",
+                "machine": "ben-mbp",
+                "harness": "codex",
+                "path": "/Users/ben/code/app"
               }
             }
           }
@@ -526,7 +487,7 @@
         "tags": [
           "Members"
         ],
-        "description": "A hire takes any of the settings it is made with, and a new `name`. A group takes its `members`. A person takes a `role`, with a key that can **Manage**. You take a `name`.",
+        "description": "A hire takes any of the settings it is made with, and a new `name`, with a key that can **Start**, or **Manage** for one that is the org's. A group takes its `members`, and you a `name`, with one that can **Message**. A person takes a `role`, with one that can **Manage**.",
         "parameters": [
           {
             "name": "id",
@@ -544,31 +505,35 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "members": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
+                "allOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "members": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "member"
+                        ]
+                      }
                     }
                   },
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "owner",
-                      "member"
-                    ]
+                  {
+                    "$ref": "#/components/schemas/HireSettings"
                   }
-                }
+                ]
               },
               "example": {
-                "members": [
-                  "ben",
-                  "ops"
-                ]
+                "prompt": "You watch deploys."
               }
             }
           }
@@ -614,6 +579,22 @@
           },
           "429": {
             "$ref": "#/components/responses/SlowDown"
+          },
+          "409": {
+            "description": "The name is taken, or the org would be left with no owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "exists",
+                    "message": "the name ops already exists in acme"
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -623,7 +604,7 @@
         "tags": [
           "Members"
         ],
-        "description": "Stops an agent: closes the terminal the API or `cdrop start` opened for it, and removes the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Removes a hire, deletes a group, or, with a key that can **Manage**, takes a person out of the org.",
+        "description": "Stops an agent: closes the terminal the API or `cdrop start` opened for it, and removes the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Removes a hire, deletes a group, or takes a person out of the org. Needs a key that can **Start**, for a group **Message**, and for a person **Manage**.",
         "parameters": [
           {
             "name": "id",
@@ -782,6 +763,9 @@
           "403": {
             "$ref": "#/components/responses/NotAllowed"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -930,6 +914,9 @@
           "403": {
             "$ref": "#/components/responses/NotAllowed"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -1021,6 +1008,9 @@
           "403": {
             "$ref": "#/components/responses/NotAllowed"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -1052,7 +1042,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The person's ID, or its name.",
+            "description": "`me`, or your own ID or name.",
             "example": "me"
           }
         ],
@@ -1140,7 +1130,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The person's ID, or its name.",
+            "description": "`me`, or your own ID or name.",
             "example": "me"
           }
         ],
@@ -1198,7 +1188,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The person's ID, or its name.",
+            "description": "`me`, or your own ID or name.",
             "example": "me"
           },
           {
@@ -1265,7 +1255,74 @@
             "schema": {
               "type": "string"
             },
-            "description": "The person's ID, or its name.",
+            "description": "`me`, or your own ID or name.",
+            "example": "me"
+          },
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The link's ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "open": {
+                      "type": "string",
+                      "description": "The page of the console where you do it, signed in."
+                    }
+                  },
+                  "required": [
+                    "open"
+                  ]
+                },
+                "example": {
+                  "open": "https://app.cdrop.dev/?org=acme#links"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/links/{link}/prefer": {
+      "put": {
+        "summary": "Prefer a Link",
+        "operationId": "preferLink",
+        "tags": [
+          "Notifications"
+        ],
+        "description": "Only you, signed in, change how you are notified, so that nothing holding your key can have your messages sent to itself. This answers with the page you do it on.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`, or your own ID or name.",
             "example": "me"
           },
           {
@@ -1375,7 +1432,9 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
             },
             "description": "1 to 60."
           }
@@ -1406,7 +1465,7 @@
                 "example": {
                   "messages": [
                     {
-                      "id": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a64",
+                      "id": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2",
                       "at": 1798131731000,
                       "kind": "send",
                       "from": {
@@ -1504,10 +1563,10 @@
                 "example": {
                   "results": [
                     {
-                      "id": "agent_7f3a9c0b12de",
-                      "message": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a64",
+                      "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                      "message": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2",
                       "delivered": true,
-                      "via": "claude"
+                      "via": "slack"
                     }
                   ]
                 }
@@ -1561,7 +1620,7 @@
         "tags": [
           "Messages"
         ],
-        "description": "Answer a message sent to you: whoever sent it hears, in the same thread.",
+        "description": "Answer a message sent to you: whoever sent it hears, in the same thread. Needs a key that can **Message**.",
         "parameters": [
           {
             "name": "id",
@@ -1615,10 +1674,10 @@
                 "example": {
                   "results": [
                     {
-                      "id": "agent_7f3a9c0b12de",
-                      "message": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a64",
+                      "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                      "message": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2",
                       "delivered": true,
-                      "via": "claude"
+                      "via": "slack"
                     }
                   ]
                 }
@@ -2033,7 +2092,7 @@
         },
         "responses": {
           "201": {
-            "description": "For a person, the link to send them. For a machine, the commands that install cdrop and join it.",
+            "description": "For a person, `url` is the link to send them. For a machine, `command` is what it runs to join. Each works once.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2042,11 +2101,20 @@
                     "url": {
                       "type": "string"
                     },
+                    "token": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
                     "expires": {
                       "type": "string",
                       "format": "date-time"
                     }
-                  }
+                  },
+                  "required": [
+                    "expires"
+                  ]
                 },
                 "example": {
                   "url": "https://app.cdrop.dev/join/8f2c…",
@@ -2150,7 +2218,7 @@
       "key": {
         "type": "http",
         "scheme": "bearer",
-        "description": "An API key, made in the console under API Keys."
+        "description": "An API key, made in the console under API Keys. Each level includes those before it: Read, Message, Start, Manage. Approve is separate. A key to one hire works only on /v1/messages and /v1/messages/{id}/reply."
       }
     },
     "schemas": {
@@ -2696,6 +2764,73 @@
         "required": [
           "results"
         ]
+      },
+      "HireSettings": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What it is told to do and be."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "Its own key for the model. Without one it uses the org's saved credentials, or the server's.",
+            "writeOnly": true
+          },
+          "people": {
+            "type": "string",
+            "description": "Who it hears from and messages.",
+            "enum": [
+              "owner",
+              "org"
+            ]
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`all`, `none`, or names such as `#deploys`."
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allow": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tools to give it."
+          },
+          "deny": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tools to take away."
+          },
+          "front": {
+            "type": "boolean",
+            "description": "It takes what people say to the org's app."
+          },
+          "e2b_key": {
+            "type": "string",
+            "description": "An E2B key for its computer.",
+            "writeOnly": true
+          }
+        }
       }
     },
     "responses": {

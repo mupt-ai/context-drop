@@ -9,24 +9,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// apiKeyEnv holds a person's API key, as the API reference names it.
-const apiKeyEnv = "CDROP_KEY"
-
 func newApprovalsCommand() *cobra.Command {
 	var asJSON bool
-	// call reaches the approvals API with the person's key.
-	call := func(cmd *cobra.Command, method, path string, in, out any) error {
-		// The key goes to the server this machine's org is on, and never to one guessed at.
-		m, err := orgMembership()
-		if err != nil {
-			return err
-		}
-		key, err := userKey(cmd, apiKeyEnv, "your API key with Can Approve (console, under API Keys)")
-		if err != nil {
-			return err
-		}
-		return userDo(cmd.Context(), method, strings.TrimRight(m.Server, "/")+path, key, in, out)
-	}
 	cmd := &cobra.Command{
 		Use:   "approvals",
 		Short: "List and answer the permission prompts your agents wait at",
@@ -51,7 +35,7 @@ func newApprovalsCommand() *cobra.Command {
 				} `json:"unavailable"`
 			}
 			var raw json.RawMessage
-			if err := call(cmd, "GET", "/v1/approvals", nil, &raw); err != nil {
+			if err := asPerson(cmd, "Approve", "GET", "/v1/approvals", nil, &raw); err != nil {
 				return err
 			}
 			if asJSON {
@@ -83,7 +67,7 @@ func newApprovalsCommand() *cobra.Command {
 		if reason != "" {
 			in["reason"] = reason
 		}
-		if err := call(cmd, "POST", "/v1/approvals/"+url.PathEscape(id)+"/answer", in, &res); err != nil {
+		if err := asPerson(cmd, "Approve", "POST", "/v1/approvals/"+url.PathEscape(id)+"/answer", in, &res); err != nil {
 			return err
 		}
 		sayDone(cmd.OutOrStdout(), "%s %s", res.Status, id)

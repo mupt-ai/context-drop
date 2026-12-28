@@ -57,9 +57,9 @@ func TestListInAnOrgShowsEverySessionHereAndSaysWhichTheOrgCannotReach(t *testin
 	m, _ := membership()
 	f.inside(42)
 	srv := &mcpServer{client: pool.Client{Membership: m}, out: io.Discard}
-	got, err := srv.call(context.Background(), "list", nil)
+	got, err := srv.call(context.Background(), "members", nil)
 	if err != nil || !strings.Contains(got, "laptop/"+taxes) || !strings.Contains(got, `"here_only": true`) {
-		t.Fatalf("the list tool: %v\n%s", err, got)
+		t.Fatalf("the members tool: %v\n%s", err, got)
 	}
 	for _, id := range []string{"laptop/" + taxes, taxes} {
 		before := strings.Count(f.commands(), "tmux send-keys -t %43")

@@ -75,7 +75,7 @@ var memberCalls = map[string][]struct{ call, need string }{
 // apiMembers are an org's members as the API lists them: its people, its groups, then its agents and hires, those who
 // need someone first. also is an agent known to run that its machine may not have reported yet.
 func (s *Server) apiMembers(c apiCaller, also ...pool.Agent) ([]apiMember, error) {
-	people, err := s.people(c.org, "")
+	people, err := s.people(c.org)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +99,12 @@ func (s *Server) apiMembers(c apiCaller, also ...pool.Agent) ([]apiMember, error
 	agents := make([]apiMember, 0, len(shared))
 	for _, a := range shared {
 		m := apiAgentMember(a, ids[a.ID], owner(a))
-		if m.Can = []string{}; m.Status != pool.StatusOffline {
-			m.Can = c.calls(m.Kind, m.Kind != kindHire || s.keeper().KeyTo(me, a.ID) == nil)
+		m.Can = c.calls(m.Kind, true)
+		if m.Status == pool.StatusOffline {
+			m.Can = []string{}
+		} else if k := s.keeper(); m.Kind == kindHire && k != nil {
+			err := k.KeyTo(me, a.ID)
+			m.Can = c.calls(m.Kind, err == nil || pool.AsError(err).Code != "forbidden")
 		}
 		agents = append(agents, m)
 	}
@@ -110,11 +114,12 @@ func (s *Server) apiMembers(c apiCaller, also ...pool.Agent) ([]apiMember, error
 	return append(out, agents...), nil
 }
 
-// calls are what the key does with a member of a kind, without what changes it when its person may not.
+// calls are what the key does with a member of a kind, without what changes it when its person may not. An owner of
+// the org removes anyone's hire all the same.
 func (c apiCaller) calls(kind string, changes bool) []string {
 	out := []string{}
 	for _, call := range memberCalls[kind] {
-		if c.may(call.need) && (changes || call.call != "change" && call.call != "remove") {
+		if c.may(call.need) && (changes || call.call != "change" && (call.call != "remove" || c.may(canManage))) {
 			out = append(out, call.call)
 		}
 	}
@@ -218,7 +223,7 @@ type refusals struct {
 func (w *refusals) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *refusals) WriteHeader(status int) {
-	if w.refused = status >= 400; w.refused {
+	if w.refused = status >= 300; w.refused {
 		w.ResponseWriter.WriteHeader(status)
 	}
 }
@@ -268,6 +273,7 @@ func (s *Server) handleAPICreate(w http.ResponseWriter, r *http.Request, c apiCa
 	}
 	kind, _ := in["kind"].(string)
 	name, _ := in["name"].(string)
+	name = strings.TrimSpace(name)
 	switch kind {
 	case kindAgent:
 		if allowsKey(w, c, canStart) {
@@ -278,12 +284,22 @@ func (s *Server) handleAPICreate(w http.ResponseWriter, r *http.Request, c apiCa
 			s.showMember(w, r, c, http.StatusCreated, name, kindHire)
 		}
 	case kindGroup:
-		if s.doAtConsole(w, r, c, "PUT", "/api/groups/"+url.PathEscape(name), in) {
+		if taken, err := s.named(c.org, name); err != nil {
+			storeError(w, err)
+		} else if taken != "" {
+			writeError(w, http.StatusConflict, "exists", name+" is a person or a group already; PATCH /v1/members/"+name+" changes who is in a group")
+		} else if s.doAtConsole(w, r, c, "PUT", "/api/groups/"+url.PathEscape(name), in) {
 			s.showMember(w, r, c, http.StatusCreated, name, kindGroup)
 		}
 	default:
 		writeError(w, http.StatusBadRequest, "bad_request", "kind is agent, hire, or group; POST /v1/invites brings a person")
 	}
+}
+
+// step is one of the console's calls that a change takes.
+type step struct {
+	need, method, path string
+	body               any
 }
 
 // handleAPIChange changes a member by the fields sent: a hire's settings and name, who is in a group, a person's role,
@@ -295,31 +311,34 @@ func (s *Server) handleAPIChange(w http.ResponseWriter, r *http.Request, c apiCa
 		return
 	}
 	name, _ := in["name"].(string)
+	name = strings.TrimSpace(name)
+	delete(in, "name")
 	at := url.PathEscape(m.Name)
-	changed := false
+	var steps []step
 	switch {
-	case m.Kind == kindHire:
-		if !allowsKey(w, c, canStart) {
-			return
+	case m.Kind == kindHire && len(in) > 0:
+		steps = append(steps, step{canStart, "PUT", "/api/agents/" + at, in})
+		fallthrough
+	case m.Kind == kindHire && name != "":
+		if name != "" && name != m.Name {
+			steps = append(steps, step{canStart, "POST", "/api/agents/" + at + "/rename", map[string]string{"new_name": name}})
 		}
-		changed = name == "" || name == m.Name || s.doAtConsole(w, r, c, "POST", "/api/agents/"+at+"/rename", map[string]string{"new_name": name})
-		delete(in, "name")
-		changed = changed && (len(in) == 0 || s.doAtConsole(w, r, c, "PUT", "/api/agents/"+at, in))
-	case m.Kind == kindGroup && in["members"] != nil:
-		name = ""
-		changed = s.doAtConsole(w, r, c, "PUT", "/api/groups/"+at, in)
-	case m.Kind == kindPerson && in["role"] != nil:
-		name = ""
-		changed = allowsKey(w, c, canManage) && s.doAtConsole(w, r, c, "POST", "/api/people/"+m.ID+"/role", in)
-	case m.ID == c.user && name != "":
-		changed = s.doAtConsole(w, r, c, "PUT", "/api/handle", in)
+	case m.Kind == kindGroup && in["members"] != nil && name == "":
+		steps = append(steps, step{canMessage, "PUT", "/api/groups/" + at, in})
+	case m.Kind == kindPerson && in["role"] != nil && name == "":
+		steps = append(steps, step{canManage, "POST", "/api/people/" + m.ID + "/role", in})
+	case m.ID == c.user && len(in) == 0 && name != "":
+		steps = append(steps, step{canMessage, "PUT", "/api/handle", map[string]string{"name": name}})
 	default:
 		writeError(w, http.StatusBadRequest, "bad_request", "a hire takes its settings and a name, a group its members, a person a role, and you a name")
 		return
 	}
-	if changed {
-		s.showMember(w, r, c, http.StatusOK, cmp.Or(name, m.Name), m.Kind)
+	for _, do := range steps {
+		if !allowsKey(w, c, do.need) || !s.doAtConsole(w, r, c, do.method, do.path, do.body) {
+			return
+		}
 	}
+	s.showMember(w, r, c, http.StatusOK, cmp.Or(name, m.Name), m.Kind)
 }
 
 // handleAPIRemove stops an agent, removes a hire or a person, or deletes a group.
@@ -332,6 +351,7 @@ func (s *Server) handleAPIRemove(w http.ResponseWriter, r *http.Request, c apiCa
 	switch m.Kind {
 	case kindAgent:
 		if allowsKey(w, c, canStart) {
+			r.SetPathValue("id", m.ID)
 			s.handleAPIStop(w, r, c)
 		}
 		return

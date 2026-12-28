@@ -199,9 +199,9 @@ func (e *Ext) toolCaller(org string, ch hire) sdk.ToolCaller {
 	// It works for whoever sent the message it is on, as the server bound them to the turn.
 	// Only an existing delegation can supply a fallback requester.
 	if j := ch.turnJob(); j != nil {
-		tc.Requester = j.Requester
+		tc.Requester, tc.Keyed = j.Requester, j.OrgKey != ""
 	}
-	if tc.Requester == "" && ch.DelegateCreator {
+	if tc.Requester == "" && ch.DelegateCreator && !tc.Keyed {
 		tc.Requester = ch.Owner
 	}
 	return tc

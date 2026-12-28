@@ -188,26 +188,22 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	if _, _, err := executeRoot(t, "ask", "#eng", "ready?"); err == nil {
 		t.Fatal("ask took a person's target")
 	}
-	// A name no agent here goes by goes to the org, which knows whose it is; ask and send --wait say a person
-	// takes a message only.
+	// A person's ID goes to the org, and a name nobody there goes by is looked for here. Looking for agents here is no
+	// part of reaching a person, so it cannot stop an answer to one.
 	const nobody = "u_000000000000000000000000"
-	for _, name := range []string{nobody, "avyay"} {
-		if _, _, err := executeRoot(t, "send", name, "the plan is ready"); err == nil || !strings.Contains(err.Error(), `in acme is called "`+name+`"`) {
-			t.Fatalf("send to %s: %v", name, err)
-		}
-	}
-	// Looking for agents here is no part of reaching a person, so it cannot stop an answer to one.
 	found := newEnv
 	newEnv = func() (*agents.Env, error) { return nil, errors.New("no process list") }
 	_, _, err = executeRoot(t, "send", nobody, "the plan is ready")
 	newEnv = found
-	if err == nil || !strings.Contains(err.Error(), "in acme is called") {
-		t.Fatalf("send to an ID with no way to find agents: %v", err)
+	if err == nil || !strings.Contains(err.Error(), `in acme is called "`+nobody+`"`) {
+		t.Fatalf("send to nobody's ID with no way to find agents: %v", err)
 	}
-	if _, _, err := executeRoot(t, "ask", "Avyay", "ready?"); err == nil || !strings.Contains(err.Error(), "send them the question by the name") {
-		t.Fatalf("ask a name: %v", err)
+	for _, args := range [][]string{{"send", "avyay", "the plan is ready"}, {"ask", "Avyay", "ready?"}} {
+		if _, _, err := executeRoot(t, args...); err == nil || !strings.Contains(err.Error(), "no live session matches") {
+			t.Fatalf("%v: %v", args, err)
+		}
 	}
-	if _, _, err := executeRoot(t, "send", "--wait", nobody, "ready?"); err == nil || !strings.Contains(err.Error(), "a person takes a message only") {
+	if _, _, err := executeRoot(t, "send", "--wait", nobody, "ready?"); err == nil || !strings.Contains(err.Error(), "takes a message only") {
 		t.Fatalf("send --wait to a person: %v", err)
 	}
 	out, _, err = executeRoot(t, "leave")

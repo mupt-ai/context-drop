@@ -224,8 +224,8 @@ func TestListOfALargeOrgAsksForASearchAndTheServerSendsNoAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := (pool.Client{Membership: m}).ListView(context.Background(), pool.ListQuery{Limit: pool.ListCap})
-	if err != nil || len(page.Agents) != 0 || page.Matched != pool.ListCap+1 {
-		t.Fatalf("ListView = %d agents, %d matched (%v)", len(page.Agents), page.Matched, err)
+	if err != nil || len(page.Members) != 0 || page.Matched != pool.ListCap+1 {
+		t.Fatalf("ListView = %d agents, %d matched (%v)", len(page.Members), page.Matched, err)
 	}
 }
 
@@ -270,7 +270,7 @@ func TestListStartedByJSONAndTable(t *testing.T) {
 	}}
 	client := pool.Client{Membership: m}
 	page, err := client.ListView(t.Context(), q)
-	if err != nil || page.Matched != 2 || len(page.Agents) != 0 || page.Hidden != 1 {
+	if err != nil || page.Matched != 2 || len(page.Members) != 0 || page.Hidden != 1 {
 		t.Fatalf("filtered page cap or here-only root: %+v (%v)", page, err)
 	}
 	// Replacing the org's offline copy with local presence keeps server-owned provenance.
@@ -287,7 +287,7 @@ func TestListStartedByJSONAndTable(t *testing.T) {
 	local.Status = pool.StatusWorking
 	q.Selector, q.Here = pool.Selector{Machine: "laptop"}, []pool.Agent{local}
 	page, err = client.ListView(t.Context(), q)
-	if err != nil || len(page.Agents) != 1 || !page.Agents[0].HereOnly || page.Agents[0].StartedBy != starter {
+	if err != nil || len(page.Members) != 1 || !page.Members[0].HereOnly || page.Members[0].StartedBy != starter {
 		t.Fatalf("offline org session replaced by local: %+v (%v)", page, err)
 	}
 }

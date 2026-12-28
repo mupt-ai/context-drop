@@ -28,8 +28,14 @@ type Caller struct {
 	sdk.ToolCaller
 }
 
-// requester is the person on whose behalf a hire acts: whoever its turn is for, or else its own person.
-func (c Caller) requester() string { return cmp.Or(c.Requester, c.UserID) }
+// requester is the person on whose behalf a hire acts: whoever its turn is for, or else its own person, but for a
+// message that came with an API key.
+func (c Caller) requester() string {
+	if c.Keyed {
+		return c.Requester
+	}
+	return cmp.Or(c.Requester, c.UserID)
+}
 
 // hire is the machine of the hire.
 func (c Caller) hire() string {
@@ -190,8 +196,6 @@ func (s *Server) CallTool(ctx context.Context, c Caller, name string, args json.
 	switch name {
 	case "list_agents":
 		return s.toolListAgents(c, args)
-	case "list_people":
-		return s.toolListPeople(c, args)
 	case "list_machines":
 		return s.listMachines(ctx, c), nil
 	case "list_sessions":
@@ -246,32 +250,6 @@ func (s *Server) toolListAgents(c Caller, args json.RawMessage) (string, error) 
 		return "", err
 	}
 	return listAgents(c.Org, snapshot, in.Selector, given, f, s.ownerOf(c.Org)), nil
-}
-
-func (s *Server) toolListPeople(c Caller, args json.RawMessage) (string, error) {
-	var in pool.PeopleRequest
-	_ = json.Unmarshal(args, &in)
-	people, err := s.people(c.Org, c.Machine)
-	if err != nil {
-		return "", err
-	}
-	given := s.given(c)
-	for i := range people {
-		people[i].You = people[i].ID == c.requester()
-		// The agents a hire may not read are not told of, even as someone's.
-		people[i].Agents = slices.DeleteFunc(people[i].Agents, func(a pool.Owned) bool {
-			machine, _, _ := strings.Cut(a.ID, "/")
-			return !given(machine)
-		})
-	}
-	if in.Person != "" {
-		p, err := findPerson(c.Org, people, in.Person)
-		if err != nil {
-			return "", err
-		}
-		people = []pool.Person{p}
-	}
-	return peopleText(c.Org, people), nil
 }
 
 func (s *Server) toolListSessions(ctx context.Context, c Caller, args json.RawMessage) (string, error) {

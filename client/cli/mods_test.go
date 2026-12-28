@@ -252,7 +252,7 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 	if !strings.Contains(string(byID["1"]), `"listChanged":true`) {
 		t.Fatalf("initialize = %s", byID["1"])
 	}
-	for _, tool := range []string{`"name":"list"`, `"name":"read"`, `"name":"send"`, `"name":"start"`, `"name":"stop"`, `"name":"machines"`,
+	for _, tool := range []string{`"name":"members"`, `"name":"read"`, `"name":"send"`, `"name":"start"`, `"name":"stop"`, `"name":"machines"`,
 		`"name":"mods"`, `"name":"upload"`, `"name":"greet"`, `"description":"Org mod (by laptop; can use nothing of the org's): Greets people, as a table"`} {
 		if !strings.Contains(string(byID["2"]), tool) {
 			t.Fatalf("tools/list lacks %s: %s", tool, byID["2"])

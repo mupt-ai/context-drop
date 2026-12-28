@@ -69,7 +69,7 @@ func TestAHireMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 			t.Helper()
 			page, err := o.c.ListView(ctx, pool.ListQuery{StartedBy: "agent-ops", View: pool.View{All: true}})
 			requiretest.NoError(t, err)
-			return page.Agents
+			return page.Members
 		}
 		if rows := fleet(); len(rows) != 1 || rows[0].ID != child || rows[0].StartedBy != old || rows[0].StarterLabel() != "agent-ops" {
 			t.Fatalf("the fleet by name: %+v", rows)

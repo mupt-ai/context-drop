@@ -46,10 +46,12 @@ func AgentRow(a Agent) Row {
 	return r
 }
 
-// rank orders rows: blocked first, then the working (and unknown), then the idle that were active within
+// rank orders rows: people and groups first, then the blocked, then the working (and unknown), then the idle that were active within
 // RecentWindow of now, then the other idle and the offline. Rows ranked below 3 are the ones list shows.
 func rank(r Row, now time.Time) int {
 	switch r.Status {
+	case "":
+		return -1
 	case StatusBlocked:
 		return 0
 	case StatusIdle:
@@ -133,7 +135,8 @@ func Arrange[T any](v View, rows []T, describe func(T) Row) (kept []T, hidden in
 	return kept, hidden
 }
 
-// Listed is an agent as `cdrop list` shows it on a machine in an org.
+// Listed is a member as `cdrop list` shows it on a machine in an org. A person's or a group's ID is the name they go
+// by, and their Kind says which they are; a person's Name is their full name, and a group's says who is in it.
 type Listed struct {
 	Agent
 	// HereOnly is set for a session on the listing machine that the org cannot reach: the machine does
@@ -141,8 +144,18 @@ type Listed struct {
 	HereOnly bool `json:"here_only,omitempty"`
 	// StartedBy is the direct starter recorded by the org: a full agent ID or a machine.
 	StartedBy string `json:"started_by,omitempty"`
-	// Owner is the person the agent belongs to; nil when it is nobody's.
+	// Owner is the person the agent belongs to, and a person themselves; nil when it is nobody's.
 	Owner *Owner `json:"owner,omitempty"`
+	// You is set for the person who added the machine that asked.
+	You bool `json:"you,omitempty"`
+}
+
+// TypedAs is what people type for a listed member: a hire's name, or else its ID.
+func (a Listed) TypedAs() string {
+	if a.Kind == KindHire {
+		return strings.TrimPrefix(a.Address(), AgentPrefix)
+	}
+	return a.ID
 }
 
 // StarterLabel is the address of the direct starter as shown in a list.
@@ -180,11 +193,13 @@ func WithHere(org []Listed, sel Selector, here string, mine []Agent) []Listed {
 	return list
 }
 
-// Listing is agents as a list has them, before the org says anything more of them.
+// Listing is agents as a list has them, hires among them, before the org says anything more of them.
 func Listing(agents []Agent) []Listed {
 	out := make([]Listed, len(agents))
 	for i, a := range agents {
-		out[i] = Listed{Agent: a}
+		if out[i] = (Listed{Agent: a}); a.Role == RoleMain && IsAgentMachine(a.Machine) {
+			out[i].Kind = KindHire
+		}
 	}
 	return out
 }
@@ -199,7 +214,8 @@ type ListQuery struct {
 	Here []Agent `json:"here,omitempty"`
 	// Limit is the most agents the page holds; past it, the page holds none and says how many match.
 	Limit int `json:"limit,omitempty"`
-	// Statuses and Owner, when set, keep only agents in one of those statuses, and of that person's ID.
+	// Statuses and Owner, when set, keep only agents in one of those statuses, and what is that person's, by
+	// handle, ID, or me.
 	Statuses []string `json:"statuses,omitempty"`
 	Owner    string   `json:"owner,omitempty"`
 }
@@ -210,10 +226,10 @@ func (q ListQuery) Keeps(a Listed) bool {
 		(q.Owner == "" || a.Owner != nil && a.Owner.ID == q.Owner)
 }
 
-// ListPage is the answer to a ListQuery: the agents to list, in order.
+// ListPage is the answer to a ListQuery: the members to list, in order.
 type ListPage struct {
-	Agents []Listed `json:"agents"`
-	// Matched is how many agents the view keeps, Hidden how many it leaves out for being idle or offline.
+	Members []Listed `json:"members"`
+	// Matched is how many members the view keeps, Hidden how many it leaves out for being idle or offline.
 	Matched int `json:"matched"`
 	Hidden  int `json:"hidden"`
 }
@@ -223,9 +239,9 @@ func (q ListQuery) Page(list []Listed) ListPage {
 	// Before the cap, so that a few of a large org's agents can always be asked for.
 	list = slices.DeleteFunc(slices.Clone(list), func(a Listed) bool { return !q.Keeps(a) })
 	kept, hidden := Arrange(q.View, list, func(a Listed) Row { return AgentRow(a.Agent) })
-	page := ListPage{Agents: []Listed{}, Matched: len(kept), Hidden: hidden}
+	page := ListPage{Members: []Listed{}, Matched: len(kept), Hidden: hidden}
 	if q.Limit <= 0 || len(kept) <= q.Limit {
-		page.Agents = append(page.Agents, kept...)
+		page.Members = append(page.Members, kept...)
 	}
 	return page
 }

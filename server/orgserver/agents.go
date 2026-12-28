@@ -88,8 +88,8 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleListView answers `cdrop list`: the agents its view keeps, so a large org sends only those. The
-// sessions the asking machine found on itself count only for that machine.
+// handleListView answers `cdrop list`: the members its view keeps, so a large org sends only those. The
+// sessions the asking machine found on itself count only for that machine. A selector's ID is the name of one member.
 func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller) {
 	if !allowed(w, c, "list") {
 		return
@@ -110,17 +110,48 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 		storeError(w, err)
 		return
 	}
-	rows := pool.WithHere(pool.Listing(snapshot), q.Selector, c.machine, q.Here)
-	owner := s.ownerOf(c.org)
-	kept := rows[:0]
-	for _, row := range rows {
-		if f.members != nil && !f.members[row.ID] {
-			continue
+	asker := s.store.Owner(c.org, c.machine)
+	kept, err := s.peopleAndGroups(c.org, asker)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if q.Owner != "" {
+		ids, perr := s.resolve(c.org, asker, q.Owner)
+		if perr != nil || len(ids) != 1 || !pool.IsPersonID(ids[0]) {
+			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("nobody in %s is called %q", c.org, q.Owner))
+			return
 		}
-		row.StartedBy, row.Owner = f.direct[row.ID], owner(row.Agent)
-		kept = append(kept, row)
+		q.Owner = ids[0]
+	}
+	one, sel := strings.ToLower(q.Selector.ID), q.Selector
+	sel.ID = ""
+	kept = slices.DeleteFunc(kept, func(m pool.Listed) bool {
+		return f.members != nil || len(q.Statuses) > 0 || !sel.Matches(m.Agent)
+	})
+	owner := s.ownerOf(c.org)
+	for _, row := range pool.WithHere(pool.Listing(snapshot), sel, c.machine, q.Here) {
+		if f.members == nil || f.members[row.ID] {
+			row.StartedBy, row.Owner = f.direct[row.ID], owner(row.Agent)
+			kept = append(kept, row)
+		}
+	}
+	if one != "" {
+		q.View.All = true
+		kept = slices.DeleteFunc(kept, func(m pool.Listed) bool { return m.TypedAs() != one && !(one == "me" && m.You) })
 	}
 	writeJSON(w, http.StatusOK, q.Page(kept))
+}
+
+// handleLinks tells a machine where its person changes how they are notified, which only they do, signed in.
+func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request, c caller) {
+	switch {
+	case !machinesOnly(w, c):
+	case !s.accounts():
+		writeError(w, http.StatusBadRequest, "unsupported", "nobody signs in to this server, so there is nobody to notify")
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"open": s.linksPage(r, c.org)})
+	}
 }
 
 func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {

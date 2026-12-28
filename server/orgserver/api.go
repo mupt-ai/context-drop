@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	pathpkg "path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -29,27 +30,28 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	s.mux, s.api = mux, http.NewServeMux()
 	mux.Handle("/v1/", s.api)
 	for pattern, h := range map[string]http.HandlerFunc{
-		"GET /v1/members":                         s.apiAuthed(canRead, s.handleAPIMembers),
-		"POST /v1/members":                        s.apiAuthed(canMessage, s.handleAPICreate),
-		"GET /v1/members/{id}":                    s.apiAuthed(canRead, s.handleAPIMember),
-		"PATCH /v1/members/{id}":                  s.apiAuthed(canMessage, s.handleAPIChange),
-		"DELETE /v1/members/{id}":                 s.apiAuthed(canMessage, s.handleAPIRemove),
-		"POST /v1/members/{id}/ask":               s.apiAuthed(canMessage, s.handleAPIAsk),
-		"GET /v1/members/{id}/events":             s.apiAuthed(canRead, s.handleAPIEvents),
-		"GET /v1/members/{id}/screen":             s.apiAuthed(canRead, s.handleAPIScreen),
-		"GET /v1/members/{id}/links":              s.apiAuthed(canRead, s.handleAPILinks),
-		"POST /v1/members/{id}/links":             s.apiAuthed(canRead, s.handleAPILinks),
-		"DELETE /v1/members/{id}/links/{link}":    s.apiAuthed(canRead, s.handleAPILinks),
-		"POST /v1/members/{id}/links/{link}/test": s.apiAuthed(canRead, s.handleAPILinks),
-		"GET /v1/messages":                        s.keyAuthed(canRead, s.handleAPIMessages),
-		"POST /v1/messages":                       s.keyAuthed(canMessage, s.handleAPISend),
-		"POST /v1/messages/{id}/reply":            s.keyAuthed(canMessage, s.handleAPISend),
-		"GET /v1/messages/graph":                  s.apiAuthed(canRead, s.handleAPIConversations),
-		"POST /v1/invites":                        s.apiAuthed(canManage, s.handleAPIInvite),
-		"GET /v1/approvals":                       s.apiApproves(s.handleAPIApprovals),
-		"POST /v1/approvals/{id}/answer":          s.apiApproves(s.handleAPIDecide),
-		"GET /v1/machines":                        s.apiAuthed(canRead, s.handleAPIMachines),
-		"POST /v1/mods/{name}/call":               s.apiAuthed(canStart, s.handleAPICallMod),
+		"GET /v1/members":                          s.apiAuthed(canRead, s.handleAPIMembers),
+		"POST /v1/members":                         s.apiAuthed(canMessage, s.handleAPICreate),
+		"GET /v1/members/{id}":                     s.apiAuthed(canRead, s.handleAPIMember),
+		"PATCH /v1/members/{id}":                   s.apiAuthed(canMessage, s.handleAPIChange),
+		"DELETE /v1/members/{id}":                  s.apiAuthed(canMessage, s.handleAPIRemove),
+		"POST /v1/members/{id}/ask":                s.apiAuthed(canMessage, s.handleAPIAsk),
+		"GET /v1/members/{id}/events":              s.apiAuthed(canRead, s.handleAPIEvents),
+		"GET /v1/members/{id}/screen":              s.apiAuthed(canRead, s.handleAPIScreen),
+		"GET /v1/members/{id}/links":               s.apiAuthed(canRead, s.handleAPILinks),
+		"POST /v1/members/{id}/links":              s.apiAuthed(canRead, s.handleAPILinks),
+		"DELETE /v1/members/{id}/links/{link}":     s.apiAuthed(canRead, s.handleAPILinks),
+		"POST /v1/members/{id}/links/{link}/test":  s.apiAuthed(canRead, s.handleAPILinks),
+		"PUT /v1/members/{id}/links/{link}/prefer": s.apiAuthed(canRead, s.handleAPILinks),
+		"GET /v1/messages":                         s.keyAuthed(canRead, s.handleAPIMessages),
+		"POST /v1/messages":                        s.keyAuthed(canMessage, s.handleAPISend),
+		"POST /v1/messages/{id}/reply":             s.keyAuthed(canMessage, s.handleAPISend),
+		"GET /v1/messages/graph":                   s.apiAuthed(canRead, s.handleAPIConversations),
+		"POST /v1/invites":                         s.apiAuthed(canManage, s.handleAPIInvite),
+		"GET /v1/approvals":                        s.apiApproves(s.handleAPIApprovals),
+		"POST /v1/approvals/{id}/answer":           s.apiApproves(s.handleAPIDecide),
+		"GET /v1/machines":                         s.apiAuthed(canRead, s.handleAPIMachines),
+		"POST /v1/mods/{name}/call":                s.apiAuthed(canStart, s.handleAPICallMod),
 		"/v1/": func(w http.ResponseWriter, _ *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "the API has no such call; docs.cdrop.dev/api lists them")
 		},
@@ -85,7 +87,7 @@ var consoleRoutes = []struct{ need, api, console string }{
 	{canStart, "POST /v1/hires/{name}/parked", "POST /api/agents/{name}/parked"},
 	{canStart, "PUT /v1/hires/{name}/photo", "PUT /api/agents/{name}/photo"},
 	{canStart, "DELETE /v1/hires/{name}/photo", "DELETE /api/agents/{name}/photo"},
-	{canStart, "POST /v1/hires/{name}/photo/{kind}/{app}", "POST /api/agents/{name}/photo/{kind}/{app}"},
+	{canManage, "POST /v1/hires/{name}/photo/{kind}/{app}", "POST /api/agents/{name}/photo/{kind}/{app}"},
 	{canStart, "DELETE /v1/hires/{name}/apps/{kind}/{app}", "DELETE /api/agents/{name}/apps/{kind}/{app}"},
 
 	{canRead, "GET /v1/credentials", "GET /api/agent-credentials"},
@@ -94,7 +96,7 @@ var consoleRoutes = []struct{ need, api, console string }{
 	{canStart, "DELETE /v1/credentials/{whose}/{kind}", "DELETE /api/agent-credentials/{whose}/{kind}"},
 	{canStart, "POST /v1/credentials/subscriptions/{kind}", "POST /api/agent-credentials/subscriptions/{kind}"},
 	{canStart, "POST /v1/credentials/subscriptions/{kind}/finish", "POST /api/agent-credentials/subscriptions/{kind}/finish"},
-	{canRead, "GET /v1/credentials/mine/{kind}/usage", "POST /api/agent-credentials/mine/{kind}/usage"},
+	{canStart, "POST /v1/credentials/mine/{kind}/usage", "POST /api/agent-credentials/mine/{kind}/usage"},
 
 	{canStart, "DELETE /v1/machines/{name}", "DELETE /api/machines/{name}"},
 	{canStart, "PUT /v1/machines/{name}/photo", "PUT /api/machines/{name}/photo"},
@@ -134,12 +136,13 @@ type keyedContext struct{}
 func (s *Server) atConsole(w http.ResponseWriter, r *http.Request, c apiCaller, method, path string) {
 	to := r.Clone(context.WithValue(r.Context(), keyedContext{}, c))
 	to.Method, to.URL = method, &url.URL{RawQuery: r.URL.RawQuery}
-	var err error
-	if to.URL.Path, err = url.PathUnescape(path); err != nil {
+	// A name that is empty, or that would lead elsewhere (..), is none of anything's.
+	plain, err := url.PathUnescape(path)
+	if err != nil || pathpkg.Clean(plain) != plain {
 		writeError(w, http.StatusBadRequest, "bad_request", "that is no name")
 		return
 	}
-	to.URL.RawPath = path
+	to.URL.Path, to.URL.RawPath = plain, path
 	s.mux.ServeHTTP(w, to)
 }
 

@@ -16,6 +16,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// apiKeyEnv holds a person's API key, as the API reference names it.
+const apiKeyEnv = "CDROP_KEY"
+
 // Some things only a person should do: answer an agent's permission prompt, or read what agents send them.
 // Setup lets agents run every cdrop command without asking, so this machine's credential is not enough for
 // them: they take a key that the person holds, from env or typed at a terminal, and never from a flag, which
@@ -31,6 +34,20 @@ func userKey(cmd *cobra.Command, env, what string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("this takes %s: set %s, or run it in a terminal and type it. Don't set it where your agents run, or they can use it too", what, env)
+}
+
+// asPerson calls the API of the server this machine's org is on with the person's own key, which goes there and never
+// to a server guessed at. can is what the key was made to do.
+func asPerson(cmd *cobra.Command, can, method, path string, in, out any) error {
+	m, err := orgMembership()
+	if err != nil {
+		return err
+	}
+	key, err := userKey(cmd, apiKeyEnv, "your API key that can "+can+" (console, under API Keys)")
+	if err != nil {
+		return err
+	}
+	return userDo(cmd.Context(), method, strings.TrimRight(m.Server, "/")+path, key, in, out)
 }
 
 // userDo calls the server with a person's key.

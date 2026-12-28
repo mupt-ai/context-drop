@@ -53,7 +53,7 @@ func TestATableInColorLinesUpAsThePlainOneDoes(t *testing.T) {
 // Help in color is written here rather than by cobra, so it must not lose a command or a flag.
 func TestHelpInColorSaysWhatPlainHelpDoes(t *testing.T) {
 	root := NewRootCommand(BuildInfo{})
-	for _, path := range [][]string{{}, {"list"}, {"send"}, {"machines"}, {"people", "key", "create"}, {"start"}, {"stop"}} {
+	for _, path := range [][]string{{}, {"list"}, {"send"}, {"machines"}, {"group", "list"}, {"start"}, {"stop"}} {
 		cmd, _, err := root.Find(path)
 		if err != nil {
 			t.Fatal(err)

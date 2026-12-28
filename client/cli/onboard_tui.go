@@ -856,15 +856,15 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 		case owner != "" && id == owner:
 			(*orgs)[1].item.checked = true
 		case pool.IsPersonID(id):
-			person, found := s.orgPerson(id)
-			if found && person.You && owner == "" {
+			person, you := s.orgPerson(id)
+			if you && owner == "" {
 				(*orgs)[1].item.checked = true
 				continue
 			}
 			it := &checkItem{label: id}
-			if found {
-				it.label, it.note = person.Name, "any machine they added"
-				s.people[id] = person.Name
+			if person != "" {
+				it.label, it.note = person, "any machine they added"
+				s.people[id] = person
 			}
 			*persons = append(*persons, line{it, id})
 		case pool.IsHireID(id):
@@ -899,20 +899,20 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 	return items, ids
 }
 
-// orgPerson is one of the org's people by ID, for a line of the start page the org's machines do not name;
-// not found where the server has no such person or cannot be asked.
-func (s *setupPages) orgPerson(id string) (pool.Person, bool) {
+// orgPerson is what one of the org's people is called, by ID, for a line of the start page the org's machines do not
+// name, and whether they added this machine; empty where the server has no such person or cannot be asked.
+func (s *setupPages) orgPerson(id string) (name string, you bool) {
 	m := s.p.state.member
 	if m.Org == "" {
-		return pool.Person{}, false
+		return "", false
 	}
 	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
 	defer cancel()
-	people, err := pool.Client{Membership: m}.People(ctx, pool.PeopleRequest{Person: id})
-	if err != nil || len(people) != 1 || people[0].ID != id {
-		return pool.Person{}, false
+	page, err := (pool.Client{Membership: m}).ListView(ctx, pool.ListQuery{Selector: pool.Selector{Kind: pool.KindPerson}, Owner: id})
+	if err != nil || len(page.Members) != 1 {
+		return "", false
 	}
-	return people[0], true
+	return page.Members[0].Name, page.Members[0].You
 }
 
 // orgAgents are the org's hires, which a machine may let start agents on it; none where the

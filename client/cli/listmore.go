@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,18 +20,6 @@ func checkStatuses(statuses []string) error {
 		}
 	}
 	return nil
-}
-
-// ownerID is the ID of the person --owner names: an ID, a name, an email, or me.
-func ownerID(ctx context.Context, m pool.Membership, person string) (string, error) {
-	people, err := (pool.Client{Membership: m}).People(ctx, pool.PeopleRequest{Person: person})
-	if err != nil {
-		return "", err
-	}
-	if len(people) != 1 {
-		return "", fmt.Errorf("--owner names one person: `cdrop people` lists them")
-	}
-	return people[0].ID, nil
 }
 
 // listConversations is `list --conversations`: who has been writing to whom.

@@ -148,7 +148,7 @@ func TestAToolResultSaysWhichModsCameAndWentOnce(t *testing.T) {
 	louder := greet
 	louder.Description = "Greets, loudly"
 	standup := mods.Summary{Name: "standup", Description: "Post the standup", Author: "laptop/cc-1", Can: []string{"list", "slack"}}
-	srv.sawMods([]mods.Summary{louder, standup, {Name: "list", Description: "shadowed"}})
+	srv.sawMods([]mods.Summary{louder, standup, {Name: "members", Description: "shadowed"}})
 	note := srv.modsNote()
 	for _, want := range []string{
 		"[context-drop] The org's mods changed",

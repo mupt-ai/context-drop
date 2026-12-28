@@ -219,6 +219,9 @@ type Person struct {
 	// Managed is set when the tailnet's policy put them in the org: it alone changes their role or
 	// takes them out.
 	Managed bool `json:"managed,omitempty"`
+	// Handle is the name they go by, and Machines the machines they added, where they were looked up (Server.people).
+	Handle   string   `json:"handle,omitempty"`
+	Machines []string `json:"machines,omitempty"`
 }
 
 // People lists an org's people, owners first.

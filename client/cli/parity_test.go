@@ -31,17 +31,17 @@ func TestEveryAPICallHasACommand(t *testing.T) {
 		"GET /v1/members/{id}/events":    {"read", "--full", "--follow", "--messages"},
 		"GET /v1/members/{id}/screen":    {"read", "--screen", "--messages"},
 		"POST /v1/members/{id}/ask":      {"ask"},
-		"GET /v1/messages":               nil, // a person's inbox, which takes their own key: the console shows it
+		"GET /v1/messages":               {"inbox", "--read"},
 		"POST /v1/messages":              {"send", "--idempotency-key"},
-		"POST /v1/messages/{id}/reply":   {"send"},
+		"POST /v1/messages/{id}/reply":   {"reply"},
 		"GET /v1/messages/graph":         {"list", "--conversations", "--since"},
 		"GET /v1/approvals":              {"approvals"},
 		"POST /v1/approvals/{id}/answer": {"approvals allow", "approvals deny"},
 		"GET /v1/machines":               {"machines"},
 		"POST /v1/invites":               {"machines invite"},
 		"POST /v1/mods/{name}/call":      {"mods"},
-		// How a person is notified is theirs to change, in the console.
-		"GET /v1/members/{id}/links": nil, "POST /v1/members/{id}/links": nil, "DELETE /v1/members/{id}/links/{link}": nil, "POST /v1/members/{id}/links/{link}/test": nil,
+		"GET /v1/members/{id}/links":     {"link"}, "POST /v1/members/{id}/links": {"link"}, "DELETE /v1/members/{id}/links/{link}": {"link"},
+		"POST /v1/members/{id}/links/{link}/test": {"link"}, "PUT /v1/members/{id}/links/{link}/prefer": {"link"},
 	}
 	data, err := os.ReadFile("../../docs/openapi.json")
 	if err != nil {

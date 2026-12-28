@@ -420,6 +420,9 @@ type ToolCaller struct {
 	// Requester is the person whose message the hire is working on, as the server bound them to
 	// the turn (pool.Origin.Requester); empty when it knows of nobody in particular.
 	Requester string
+	// Keyed is set when that message came with an API key: Requester is then who may start agents with it, and
+	// nobody when the key may not, whoever the hire speaks for.
+	Keyed bool
 }
 
 // Summary is one extension's connection, as the dashboard shows it.

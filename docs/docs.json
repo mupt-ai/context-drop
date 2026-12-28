@@ -140,7 +140,8 @@
               "GET /v1/members/{id}/links",
               "POST /v1/members/{id}/links",
               "DELETE /v1/members/{id}/links/{link}",
-              "POST /v1/members/{id}/links/{link}/test"
+              "POST /v1/members/{id}/links/{link}/test",
+              "PUT /v1/members/{id}/links/{link}/prefer"
             ]
           },
           {

@@ -26,10 +26,10 @@ func newStyleCommand() *cobra.Command {
 			"Agents are told it where they write to people: in the `send` tool's description, and under each message\n" +
 			"a person sends them. It is for the whole org, and the org's owners can also set it in the dashboard,\n" +
 			"under Settings. An agent that is running picks a change up within a minute.",
-		Example: "  cdrop people style\n" +
-			"  cdrop people style 'Two or three sentences, no headers or bullet lists. Lead with what you need from me.'\n" +
-			"  cdrop people style - < style.md\n" +
-			"  cdrop people style --reset",
+		Example: "  cdrop style\n" +
+			"  cdrop style 'Two or three sentences, no headers or bullet lists. Lead with what you need from me.'\n" +
+			"  cdrop style - < style.md\n" +
+			"  cdrop style --reset",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if reset && len(args) > 0 {
 				return fmt.Errorf("--reset takes no text")

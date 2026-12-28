@@ -31,27 +31,3 @@ func askOwner(cmd *cobra.Command) func(why string, a pool.Approval) {
 func extensionCommands() []*cobra.Command {
 	return []*cobra.Command{newExtensionCommand()}
 }
-
-// sendToPeople sends to a person-facing target through the extension that owns it on the org server.
-func sendToPeople(cmd *cobra.Command, target, text, from string) error {
-	m, err := orgMembership()
-	if err != nil {
-		return err
-	}
-	out, err := orgClient(cmd, m).Send(cmd.Context(), pool.SendRequest{To: target, Text: text, From: from, Agent: callerAgent(cmd.Context())})
-	if err != nil {
-		return err
-	}
-	for _, r := range out.Results {
-		switch {
-		case r.Error != nil:
-			fmt.Fprintf(cmd.ErrOrStderr(), "not sent to %s: %s\n", r.ID, r.Error.Message)
-		case r.Reason != "":
-			sayDone(cmd.ErrOrStderr(), "saved for %s: %s", target, r.Reason)
-		default:
-			sayDone(cmd.ErrOrStderr(), "sent to %s via %s", r.ID, r.Via)
-		}
-		fmt.Fprintln(cmd.OutOrStdout(), r.ID)
-	}
-	return nil
-}

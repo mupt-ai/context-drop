@@ -154,10 +154,12 @@ func (s *Store) conversations(org, reader, conv string) ([]Conversation, error) 
 }
 
 // messageWindow says which messages of a conversation to return: the newest, or those on one side of a
-// message, or those around it, at most limit of them. thread keeps to one of an app's own conversations.
+// message, or those around it, at most limit of them. thread keeps to one of an app's own conversations, and whole
+// has long ones in full.
 type messageWindow struct {
 	before, after, around, thread string
 	limit                         int
+	whole                         bool
 }
 
 // Messages returns a page of a conversation, oldest first, and whether there are older and newer
@@ -166,7 +168,11 @@ func (s *Store) Messages(org, reader, conv string, win messageWindow) (msgs []Me
 	page := func(cond, order string, limit int, arg string) ([]Message, bool, error) {
 		may, args := readable(org, reader)
 		q := `SELECT ` + messageColumns("") + ` FROM messages WHERE ` + may
-		args = append(cutTo(textShown), args...)
+		shown := textShown
+		if win.whole {
+			shown = 1 << 30
+		}
+		args = append(cutTo(shown), args...)
 		if conv != "" {
 			q += ` AND conv = ?`
 			args = append(args, conv)

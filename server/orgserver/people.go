@@ -2,8 +2,6 @@ package orgserver
 
 import (
 	"cmp"
-	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -77,13 +75,13 @@ func (s *Server) owners(org string) func(a pool.Agent) string {
 // someone who is not in the org's people, as on a server without accounts.
 func (s *Server) ownerOf(org string) func(a pool.Agent) *pool.Owner {
 	who := s.owners(org)
-	people, err := s.store.People(org)
+	people, err := s.people(org)
 	if err != nil {
 		s.log.Warn("owners", "err", err)
 	}
 	named := map[string]pool.Owner{}
 	for _, p := range people {
-		named[p.ID] = pool.Owner{ID: p.ID, Name: p.Name, Email: p.Email}
+		named[p.ID] = p.owner()
 	}
 	return func(a pool.Agent) *pool.Owner {
 		if o, ok := named[who(a)]; ok {
@@ -93,10 +91,13 @@ func (s *Server) ownerOf(org string) func(a pool.Agent) *pool.Owner {
 	}
 }
 
-// people lists an org's people as agents see them: each one's names, the machines they added, and the main
-// agents that are theirs. asker is the machine asking, whose person is You.
-func (s *Server) people(org, asker string) ([]pool.Person, error) {
-	list, err := s.store.People(org)
+func (p Person) owner() pool.Owner {
+	return pool.Owner{ID: p.ID, Handle: p.Handle, Name: p.Name, Email: p.Email}
+}
+
+// people lists an org's people, owners first, each with the name they go by and the machines they added.
+func (s *Server) people(org string) ([]Person, error) {
+	people, err := s.store.People(org)
 	if err != nil {
 		return nil, err
 	}
@@ -104,123 +105,53 @@ func (s *Server) people(org, asker string) ([]pool.Person, error) {
 	if err != nil {
 		return nil, err
 	}
-	handles, err := s.handles(org, list)
+	handles, err := s.handles(org, people)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]pool.Person, len(list))
-	at := make(map[string]int, len(list))
-	for i, p := range list {
-		at[p.ID] = i
-		out[i] = pool.Person{ID: p.ID, Handle: handles[p.ID], Name: p.Name, Email: p.Email, Role: p.Role,
-			You: asker != "" && machines[asker] == p.ID, Machines: []string{}, Agents: []pool.Owned{}}
-	}
-	for machine, user := range machines {
-		if i, ok := at[user]; ok {
-			out[i].Machines = append(out[i].Machines, machine)
+	for i := range people {
+		people[i].Handle, people[i].Machines = handles[people[i].ID], []string{}
+		for machine, user := range machines {
+			if user == people[i].ID {
+				people[i].Machines = append(people[i].Machines, machine)
+			}
 		}
+		slices.Sort(people[i].Machines)
 	}
-	for i := range out {
-		slices.Sort(out[i].Machines)
+	return people, nil
+}
+
+// peopleAndGroups are the members of an org that are no agents, as a list has them. asker is the person who asks, or "".
+func (s *Server) peopleAndGroups(org, asker string) ([]pool.Listed, error) {
+	people, err := s.people(org)
+	if err != nil {
+		return nil, err
 	}
-	who := s.owners(org)
-	for _, a := range s.agents(org) {
-		if a.Role != pool.RoleMain {
-			continue
+	groups, err := s.store.Groups(org)
+	if err != nil {
+		return nil, err
+	}
+	agents, ids, err := s.store.APIAgents(org)
+	if err != nil {
+		return nil, err
+	}
+	called := map[string]string{}
+	for _, a := range pool.Listing(agents) {
+		called[ids[a.ID]] = a.TypedAs()
+	}
+	var out []pool.Listed
+	for _, p := range people {
+		self := p.owner()
+		called[p.ID] = p.Handle
+		out = append(out, pool.Listed{Agent: pool.Agent{ID: p.Handle, Kind: pool.KindPerson, Name: p.Name}, Owner: &self, You: p.ID == asker})
+	}
+	for _, g := range groups {
+		in := []string{}
+		for _, m := range g.Members {
+			in = append(in, cmp.Or(called[m], m))
 		}
-		if i, ok := at[who(a)]; ok {
-			out[i].Agents = append(out[i].Agents, pool.Owned{ID: a.Address(), Kind: a.Kind, Status: a.Status, Name: strings.Join(strings.Fields(a.Name), " "), Cwd: a.Cwd})
-		}
+		slices.Sort(in)
+		out = append(out, pool.Listed{Agent: pool.Agent{ID: g.Name, Kind: pool.KindGroup, Name: strings.Join(in, ", ")}})
 	}
 	return out, nil
-}
-
-// findPerson returns the person name stands for among people. It is tried as each kind of name in turn,
-// across everyone, and the first kind that names someone decides: "me" for the asker's person, a user ID, a
-// handle, an email, a full name, then a first name. A kind that names more than one person is refused rather than guessed
-// at, with their emails, which always name one.
-func findPerson(org string, people []pool.Person, name string) (pool.Person, error) {
-	name = strings.TrimSpace(name)
-	want := strings.ToLower(strings.Join(strings.Fields(name), " "))
-	if want == "" {
-		return pool.Person{}, pool.Errorf("bad_request", "name a person, by their name or email; people lists them")
-	}
-	full := func(p pool.Person) string { return strings.ToLower(strings.Join(strings.Fields(p.Name), " ")) }
-	kinds := []func(pool.Person) bool{
-		func(p pool.Person) bool { return want == "me" && p.You },
-		func(p pool.Person) bool { return want == strings.ToLower(p.ID) },
-		func(p pool.Person) bool { return want == p.Handle },
-		func(p pool.Person) bool { return want == strings.ToLower(p.Email) },
-		func(p pool.Person) bool { return want == full(p) },
-		func(p pool.Person) bool { first, _, _ := strings.Cut(full(p), " "); return want == first },
-	}
-	for _, named := range kinds {
-		var found []pool.Person
-		for _, p := range people {
-			if named(p) {
-				found = append(found, p)
-			}
-		}
-		switch {
-		case len(found) == 1:
-			return found[0], nil
-		case len(found) > 1:
-			var who []string
-			for _, p := range found {
-				who = append(who, p.ID+" ("+p.Name+" <"+p.Email+">)")
-			}
-			return pool.Person{}, pool.Errorf("bad_request", "%d people in %s are called %s: %s; name one by their ID", len(found), org, name, strings.Join(who, ", "))
-		}
-	}
-	if want == "me" {
-		return pool.Person{}, pool.Errorf("not_found", "nobody in %s added this machine", org)
-	}
-	return pool.Person{}, pool.Errorf("not_found", "nobody in %s is called %s; people lists who is", org, name)
-}
-
-// handlePeople answers `cdrop people`: the org's people, or the one asked for.
-func (s *Server) handlePeople(w http.ResponseWriter, r *http.Request, c caller) {
-	if !allowed(w, c, "list") {
-		return
-	}
-	var in pool.PeopleRequest
-	if !decode(w, r, &in) {
-		return
-	}
-	people, err := s.people(c.org, c.machine)
-	if err != nil {
-		storeError(w, err)
-		return
-	}
-	if in.Person != "" {
-		p, err := findPerson(c.org, people, in.Person)
-		if err != nil {
-			perr := pool.AsError(err)
-			fail(w, perr)
-			return
-		}
-		people = []pool.Person{p}
-	}
-	writeJSON(w, http.StatusOK, people)
-}
-
-// peopleText says who is in an org, a line for each person, for a tool's answer.
-func peopleText(org string, people []pool.Person) string {
-	if len(people) == 0 {
-		return "Nobody in " + org + " has an account here, so there are only its machines and their agents."
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%d people in %s. Each line: name (send takes it) · full name · email · role · the agents they own.\n", len(people), org)
-	for _, p := range people {
-		var agents []string
-		for _, a := range p.Agents {
-			agents = append(agents, a.ID)
-		}
-		owns := "no agents"
-		if len(agents) > 0 {
-			owns = "owns " + strings.Join(agents, ", ")
-		}
-		fmt.Fprintf(&b, "\n%s · %s · %s · %s · %s", p.Handle, p.Name, p.Email, p.Role, owns)
-	}
-	return b.String()
 }

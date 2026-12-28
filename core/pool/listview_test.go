@@ -17,15 +17,15 @@ func TestPageMarksHereOnlyFromEveryAgentNotFromThoseListed(t *testing.T) {
 	}
 	page := ListQuery{View: View{All: true, Search: []string{"api"}}}.Page(WithHere(Listing(org), Selector{}, "laptop", here))
 	got := map[string]bool{}
-	for _, a := range page.Agents {
+	for _, a := range page.Members {
 		got[a.ID] = a.HereOnly
 	}
-	if len(page.Agents) != 3 || got["laptop/pi-1"] || !got["laptop/pi-3"] || got["devbox/pi-2"] {
+	if len(page.Members) != 3 || got["laptop/pi-1"] || !got["laptop/pi-3"] || got["devbox/pi-2"] {
 		t.Fatalf("page = %+v", page)
 	}
 	// Without All, the idle ones are counted, not sent.
 	page = ListQuery{}.Page(WithHere(Listing(org), Selector{}, "laptop", here))
-	if len(page.Agents) != 1 || page.Agents[0].ID != "laptop/pi-3" || page.Hidden != 2 || page.Matched != 1 {
+	if len(page.Members) != 1 || page.Members[0].ID != "laptop/pi-3" || page.Hidden != 2 || page.Matched != 1 {
 		t.Fatalf("page = %+v", page)
 	}
 }
@@ -36,7 +36,7 @@ func TestStatusAndOwnerFilterBeforeTheCap(t *testing.T) {
 	}
 	list := []Listed{listed("m/cc-1", "idle", "u_a"), listed("m/cc-2", "blocked", "u_a"), listed("m/cc-3", "blocked", "u_b")}
 	page := ListQuery{View: View{All: true}, Limit: 1, Statuses: []string{"blocked"}, Owner: "u_a"}.Page(list)
-	if page.Matched != 1 || len(page.Agents) != 1 || page.Agents[0].ID != "m/cc-2" {
+	if page.Matched != 1 || len(page.Members) != 1 || page.Members[0].ID != "m/cc-2" {
 		t.Fatalf("page = %+v", page)
 	}
 	if list[0].ID != "m/cc-1" {

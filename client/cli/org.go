@@ -594,16 +594,7 @@ func mine(ctx context.Context, m pool.Membership, sel pool.Selector) []pool.Agen
 	return list
 }
 
-// orgAgents lists the org's agents, with every session on this machine among them.
-func orgAgents(ctx context.Context, m pool.Membership, sel pool.Selector) ([]pool.Listed, error) {
-	shared, err := (pool.Client{Membership: m}).List(ctx, sel)
-	if err != nil {
-		return nil, err
-	}
-	return pool.WithHere(shared, sel, m.Machine, mine(ctx, m, sel)), nil
-}
-
-// orgList prints the agents `list` shows across the org. The server picks them, so a large org sends
+// orgList prints the members `list` shows across the org. The server picks them, so a large org sends
 // only those.
 func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON bool) error {
 	q.Here, q.Limit = mine(cmd.Context(), m, q.Selector), pool.ListCap
@@ -614,16 +605,16 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	if page.Matched > pool.ListCap {
 		return errListTooLong(page.Matched)
 	}
-	list, hidden := page.Agents, page.Hidden
+	list, hidden := page.Members, page.Hidden
 	if asJSON {
 		sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 		return writeJSON(cmd.OutOrStdout(), list)
 	}
 	if len(list) == 0 {
 		if hidden > 0 {
-			fmt.Fprintf(cmd.OutOrStdout(), "No agents in org %s are working or blocked.\n", m.Org)
+			fmt.Fprintf(cmd.OutOrStdout(), "Nobody in org %s matches, or is working or blocked.\n", m.Org)
 		} else {
-			fmt.Fprintf(cmd.OutOrStdout(), "No agents in org %s.\n", m.Org)
+			fmt.Fprintf(cmd.OutOrStdout(), "Nobody in org %s matches.\n", m.Org)
 		}
 		sayHidden(cmd.ErrOrStderr(), hidden, "idle or offline")
 		return nil
@@ -634,8 +625,8 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 			hereOnly++
 		}
 	}
-	columns := []string{"ID", "AGENT", "STATUS", "ACTIVE", "CWD", "NAME", "WHERE"}
-	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil })
+	columns := []string{"ID", "KIND", "STATUS", "ACTIVE", "CWD", "NAME", "WHERE"}
+	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil && a.Kind != pool.KindPerson })
 	if hasOwner {
 		columns = append(columns, "OWNER")
 	}
@@ -648,24 +639,24 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 	}
 	t := newTable(cmd.OutOrStdout(), columns...)
 	for _, a := range list {
-		id := a.Address()
-		if a.Role != pool.RoleMain {
+		id, name := a.TypedAs(), a.Name
+		if a.Root != "" || a.Parent != "" {
 			id = "└ " + id
+		}
+		if a.You {
+			name += " (you)"
 		}
 		active, _ := time.Parse(time.RFC3339Nano, a.LastActive)
 		cwd := a.Cwd
 		if a.Machine == m.Machine {
 			cwd = shortPath(cwd)
 		}
-		row := []string{id, a.Kind, a.Status, ago(active), cwd,
-			truncateRunes(strings.Join(strings.Fields(a.Name), " "), 70), cmp.Or(a.LocationLabel, "-")}
+		row := []string{id, a.Kind, cmp.Or(a.Status, "-"), ago(active), cmp.Or(cwd, "-"),
+			truncateRunes(strings.Join(strings.Fields(name), " "), 70), cmp.Or(a.LocationLabel, "-")}
 		if hasOwner {
 			owner := "-"
-			if a.Owner != nil {
-				owner = truncateRunes(a.Owner.Name, 30)
-				if a.Owner.ID != "" {
-					owner += " (" + a.Owner.ID + ")"
-				}
+			if a.Owner != nil && a.Kind != pool.KindPerson {
+				owner = a.Owner.Handle
 			}
 			row = append(row, owner)
 		}
@@ -741,13 +732,39 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 	return pool.SendResult{ID: m.Machine + "/" + target.ID, Delivered: true, Via: got.Delivery}, nil
 }
 
-// notAnAgent is what ask says of a target no agent here has, which may be meant for a person: a person is asked
-// with send.
-func notAnAgent(target string, err error) error {
-	if errors.Is(err, agents.ErrNotFound) && pool.MayBePerson(target) {
-		return fmt.Errorf("no agent here is called %q. If that is a person, send them the question by the name `cdrop people` lists: ask is for agents, and a person's answer comes back to the agent that sent it", target)
+// orgMember is the person, group, or hire of the org that goes by a name, before any session here that does. It is nil
+// when none does, for what is no name, such as an agent's ID, and on a machine in no org.
+func orgMember(ctx context.Context, name string) (*pool.Listed, error) {
+	m, isJoined, err := joined()
+	if err != nil || !isJoined || !pool.MayBeName(name) {
+		return nil, err
 	}
-	return err
+	page, err := (pool.Client{Membership: m}).ListView(ctx, pool.ListQuery{Selector: pool.Selector{ID: name}})
+	if err != nil {
+		return nil, fmt.Errorf("could not ask the org who %s is, so name a session here by its ID: %w", name, err)
+	}
+	if len(page.Members) == 0 {
+		return nil, nil
+	}
+	return &page.Members[0], nil
+}
+
+// agentCalled is what names an agent for ask, or for a read: a hire's full ID in place of its name, and any other
+// target as it is. A person or a group is no agent, and is returned as who.
+func agentCalled(ctx context.Context, target string) (id string, who *pool.Listed, err error) {
+	who, err = orgMember(ctx, target)
+	if err != nil || who == nil {
+		return target, nil, err
+	}
+	if who.Kind == pool.KindHire {
+		return who.ID, nil, nil
+	}
+	return target, who, nil
+}
+
+// errNotAsked refuses a question for a person or a group.
+func errNotAsked(target string) error {
+	return fmt.Errorf("ask is for agents, whose copy answers: send %s the question, and the answer comes back to the agent that sent it", target)
 }
 
 // localAsk answers a question about a session on this machine from its transcript, as the agent this
@@ -759,7 +776,7 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 	}
 	s, err := idx.Resolve(session)
 	if err != nil {
-		return "", notAnAgent(session, err)
+		return "", err
 	}
 	opts := agents.SendOptions{From: from}
 	me, selfErr := agents.Self(ctx, env, idx, selfPID())
@@ -795,25 +812,15 @@ func printReadHeader(w io.Writer, id, kind, status, cwd string) {
 	fmt.Fprintf(w, "%s\n\n", head)
 }
 
-// orgSend sends to the selected org agents and reports each result.
-func orgSend(cmd *cobra.Command, m pool.Membership, target pool.Selector, text, from, agent string) error {
-	out, err := (pool.Client{Membership: m}).Send(cmd.Context(), pool.SendRequest{Target: target, Text: text, From: from, Agent: agent})
+// orgSend sends to whoever of the org req names or selects, as the agent this command runs under, and says how it
+// went to each.
+func orgSend(cmd *cobra.Command, m pool.Membership, req pool.SendRequest) error {
+	req.Agent = callerAgent(cmd.Context())
+	sent, err := orgClient(cmd, m).Send(cmd.Context(), req)
 	if err != nil {
 		return err
 	}
-	failed := 0
-	for _, r := range out.Results {
-		if r.Error != nil {
-			sayFailed(cmd.ErrOrStderr(), "failed to send to %s: %s", r.ID, r.Error.Message)
-			failed++
-			continue
-		}
-		sayDone(cmd.ErrOrStderr(), "sent to %s via %s", r.ID, r.Via)
-	}
-	if failed > 0 {
-		return fmt.Errorf("%d of %d agents did not get the message", failed, len(out.Results))
-	}
-	return nil
+	return saySent(cmd, req.To, sent)
 }
 
 // callerAgent is the ID of the agent session running this command, or "" when
@@ -844,7 +851,7 @@ var orgWaitEvery = 2 * time.Second
 
 // orgSendWait sends to one org agent, then reads it until it has answered and
 // settled, and prints the answer.
-func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent string, timeout time.Duration) error {
+func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from string, timeout time.Duration) error {
 	c := pool.Client{Membership: m}
 	before, err := c.Read(cmd.Context(), id, pool.ReadOptions{Last: 1})
 	// An agent this machine may not read, such as someone's personal hire, still takes its
@@ -854,7 +861,7 @@ func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from, agent st
 	if err != nil && !unread {
 		return err
 	}
-	if err := orgSend(cmd, m, pool.Selector{ID: id}, text, from, agent); err != nil {
+	if err := orgSend(cmd, m, pool.SendRequest{To: id, Text: text, From: from}); err != nil {
 		return err
 	}
 	if unread {
@@ -896,28 +903,4 @@ func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, pri
 		case <-time.After(orgWaitEvery):
 		}
 	}
-}
-
-// sendOnce sends one org agent a message that is delivered once, however often it is sent with this key.
-func sendOnce(cmd *cobra.Command, target, text, from, key string) error {
-	m, _, _, isOrg, err := orgID(target)
-	if err != nil {
-		return err
-	}
-	if !isOrg {
-		return fmt.Errorf("--idempotency-key takes an agent's org ID (<machine>/<session>): the org's server is what remembers the key")
-	}
-	out, err := (pool.Client{Membership: m}).Send(cmd.Context(), pool.SendRequest{Target: pool.Selector{ID: target}, Text: text, From: from, Agent: callerAgent(cmd.Context()), IdempotencyKey: key})
-	if err != nil {
-		return err
-	}
-	for _, r := range out.Results {
-		if out.Duplicate {
-			sayDone(cmd.ErrOrStderr(), "already sent to %s", r.ID)
-		} else {
-			sayDone(cmd.ErrOrStderr(), "sent to %s via %s", r.ID, r.Via)
-		}
-		fmt.Fprintln(cmd.OutOrStdout(), r.ID)
-	}
-	return nil
 }

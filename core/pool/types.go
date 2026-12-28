@@ -16,16 +16,16 @@ import (
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.
 type Agent struct {
 	ID        string `json:"id"` // "<machine>/<session>", e.g. "alex-mbp/cc-49901f7f"
-	Machine   string `json:"machine"`
+	Machine   string `json:"machine,omitempty"`
 	Preferred string `json:"preferred,omitempty"`
-	Kind      string `json:"kind"` // claude, codex, pi, opencode, agy
-	Role      string `json:"role"` // main, subagent, workflow
+	Kind      string `json:"kind"`           // claude, codex, pi, opencode, agy
+	Role      string `json:"role,omitempty"` // main, subagent, workflow
 	// Parent is who started a subagent; Root is the main session it runs in.
 	Parent        string    `json:"parent,omitempty"`
 	Root          string    `json:"root,omitempty"`
 	AgentType     string    `json:"agent_type,omitempty"`
-	Status        string    `json:"status"` // working, idle, blocked, unknown, offline
-	Cwd           string    `json:"cwd"`
+	Status        string    `json:"status,omitempty"` // working, idle, blocked, unknown, offline
+	Cwd           string    `json:"cwd,omitempty"`
 	Name          string    `json:"name,omitempty"`
 	Location      *Location `json:"location,omitempty"`
 	LocationLabel string    `json:"location_label,omitempty"`

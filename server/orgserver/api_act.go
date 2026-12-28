@@ -223,6 +223,10 @@ func (s *Server) handleAPIAsk(w http.ResponseWriter, r *http.Request, c apiCalle
 	if !ok {
 		return
 	}
+	if pool.IsAgentMachine(a.Machine) {
+		writeError(w, http.StatusConflict, "hire", "a hire answers messages, not asks: send it the question")
+		return
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
 	describe := s.members(c.org)
 	answer, perr := s.ask(r.Context(), c.org, a.Machine, Message{From: describe(c.user), To: describe(a.ID), Text: in.Question, Human: true},
@@ -312,7 +316,8 @@ func (s *Server) apiStart(w http.ResponseWriter, r *http.Request, c apiCaller, f
 		return
 	}
 	var res pool.StartResult
-	if err := json.Unmarshal(out, &res); err != nil {
+	err := json.Unmarshal(out, &res)
+	if on, _, ok := pool.SplitID(res.ID); err != nil || res.ID != "" && (!ok || on != in.Machine) {
 		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
 		return
 	}
