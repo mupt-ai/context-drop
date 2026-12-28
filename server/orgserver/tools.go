@@ -541,7 +541,7 @@ func splitAgent(id string) (machine, session string, err error) {
 // for a hire that is gone, even when another has its name now.
 func (s *Server) resolveAgent(org, id string) (full, machine, session string, err error) {
 	if !isAgent(id) {
-		if ids, perr := s.resolve(org, "", id); perr == nil && len(ids) == 1 {
+		if ids, perr := s.resolve(org, "", id); perr == nil && len(ids) == 1 && isAgent(ids[0]) {
 			id = ids[0]
 		}
 	}

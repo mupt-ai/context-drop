@@ -181,13 +181,18 @@ func (e *Ext) botAccess(ctx context.Context, c sdk.Caller, in *BotsRequest) (wha
 	if in.Agent, err = e.agentID(ctx, c, in.Agent); err != nil {
 		return "", err
 	}
-	switch {
-	case in.Op == "restart" && in.Agent == "":
-		return "people reach the agent of the archived bot " + in.Name + " again", nil
-	case in.Op == "restart", in.Op == "create" && in.Agent != "":
-		return "people reach " + in.Agent + " through the bot " + in.Name, nil
+	agent := in.Agent
+	if in.Op == "restart" && agent == "" {
+		b, err := e.botNamed(c.Org, in.Name)
+		if err != nil {
+			return "", err
+		}
+		agent = b.Agent // it is brought back for the one it had
 	}
-	return "", nil
+	if agent == "" || in.Op != "restart" && in.Op != "create" {
+		return "", nil
+	}
+	return "people reach " + agent + " through the bot " + in.Name, nil
 }
 
 // runBots does one operation on the org's bots. create and install return the bot.

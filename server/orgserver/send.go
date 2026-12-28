@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -100,8 +99,8 @@ func checkText(text string) *pool.Error {
 	return nil
 }
 
-// sendTo sends m to whoever a word someone typed names (see resolve); with no word, to whoever sent the message
-// it answers (m.ReplyTo), which must have been sent to a. One member of a group that cannot be sent to does not
+// sendTo sends m to whoever a word someone typed names (see resolve), or, when it answers a message (m.ReplyTo),
+// to whoever sent that one to a. One member of a group that cannot be sent to does not
 // stop the others: each has a result. once, when set, makes the same message safe to send again: it says
 // which one it is to the credential it came with.
 func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, once string) (sent pool.SendResponse, perr *pool.Error) {
@@ -109,11 +108,12 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		return sent, perr
 	}
 	if m.ReplyTo != "" {
-		var sender string
-		if s.store.db.QueryRow(`SELECT sender FROM messages WHERE org = ? AND id = ? AND recipient = ?`, a.org, m.ReplyTo, a.ID).Scan(&sender) != nil {
-			return sent, pool.Errorf("not_found", "no message %s was sent to you", m.ReplyTo)
+		if typed != "" {
+			return sent, pool.Errorf("bad_request", "an answer goes to whoever sent the message: leave out who it is for")
 		}
-		typed = cmp.Or(typed, sender)
+		if s.store.db.QueryRow(`SELECT sender FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed) != nil {
+			return sent, pool.Errorf("not_found", "nobody to answer: no member sent you a message %s", m.ReplyTo)
+		}
 	}
 	ids, perr := s.resolve(a.org, s.personOf(a), typed)
 	// Refused before it is told that nobody goes by the name, which is what a mod with no send may not learn.

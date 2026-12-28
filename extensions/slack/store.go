@@ -199,11 +199,12 @@ func (e *Ext) install(ctx context.Context, in Workspace, token string) error {
 	}
 	if old != "" && old != in.TeamID {
 		_ = e.host.Release(Name, old, in.Org)
+		return e.host.UnlinkAccounts(in.Org)
 	}
 	return nil
 }
 
-// uninstall forgets an org's workspace and its routes. It keeps the org's own app, so
+// uninstall forgets an org's workspace, its people's accounts there, and its routes. It keeps the org's own app, so
 // `slack setup` can put it back, unless dropApp is set.
 func (e *Ext) uninstall(org string, dropApp bool) error {
 	var teams []string
@@ -223,7 +224,7 @@ func (e *Ext) uninstall(org string, dropApp bool) error {
 	for _, t := range teams {
 		_ = e.host.Release(Name, t, org)
 	}
-	return nil
+	return e.host.UnlinkAccounts(org)
 }
 
 // restricted says only linked people may reach the org's agents: by its install, or by the policy kept from

@@ -602,6 +602,9 @@ type Host interface {
 	// reached, called label, and sends it a test message. They open its link, signed in, to say it is
 	// theirs: until then the account is nobody's.
 	LinkAccount(r *http.Request, org, userID, address, label string) error
+	// UnlinkAccounts forgets every account linked in the org through the extension, whose addresses mean
+	// nothing once the org is connected to somewhere else, or nowhere.
+	UnlinkAccounts(org string) error
 	// LinkedPerson is the user ID of the person in the org whose account at address is, or "".
 	LinkedPerson(org, address string) string
 	// Person returns the person who added a machine to the org: their user ID and name.

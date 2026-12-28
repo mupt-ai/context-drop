@@ -255,6 +255,11 @@ func (h host) LinkAccount(r *http.Request, org, userID, address, label string) e
 	return err
 }
 
+// UnlinkAccounts implements sdk.Host.
+func (h host) UnlinkAccounts(org string) error {
+	return h.s.store.exec(`DELETE FROM links WHERE org = ? AND channel = ?`, org, h.ext)
+}
+
 // LinkedPerson implements sdk.Host.
 func (h host) LinkedPerson(org, address string) string {
 	return h.s.store.linkedPerson(org, h.ext, address)

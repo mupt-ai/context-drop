@@ -564,6 +564,13 @@ func TestAPersonLinksTheirSlackAccountFromTheConsole(t *testing.T) {
 	if err != nil || res.Results[0].Via != "slack" {
 		t.Errorf("a message to Ada: %+v, %v", res, err)
 	}
+	// An account is one in this workspace: with another in its place it is nobody's.
+	if err := ext.Connect(slack.Workspace{Org: "lab", TeamID: "T2", TeamName: "Elsewhere"}, "xoxb-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := c.Send(context.Background(), pool.SendRequest{To: "ada", Text: "shipped"}); err != nil || res.Results[0].Delivered {
+		t.Errorf("a message to Ada after the org moved to another workspace: %+v, %v", res, err)
+	}
 }
 
 // Who reaches agents from Slack, and what becomes of what they say, is an owner's to change: a machine's command
