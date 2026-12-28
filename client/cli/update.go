@@ -88,7 +88,7 @@ func runUpdate(cmd *cobra.Command, current, release string, check bool) error {
 	}
 	if current == want {
 		fmt.Fprintf(out, "cdrop %s is already installed at %s\n", want, target)
-		return nil
+		return refreshSkills()
 	}
 
 	err = update.Install(cmd.Context(), client, want, target)
