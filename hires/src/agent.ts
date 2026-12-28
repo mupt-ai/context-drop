@@ -5,7 +5,7 @@ import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import { inputOf } from "./input.ts";
 import { fencedModels } from "./session.ts";
-import { FinishAtBoundary, registryFor } from "./tools.ts";
+import { registryFor } from "./tools.ts";
 import { admission, authorize, receipt, type Receipt, withTrace } from "./trace.ts";
 import type { TurnRequest } from "./types.ts";
 import { messageOf } from "./util.ts";
@@ -35,13 +35,13 @@ export class Conversation {
 		return this.pending;
 	}
 
-	private async afterTools() {
+	private async drainInputs() {
 		let batch;
 		do {
 			batch = this.pending;
 			await batch;
 		} while (batch !== this.pending);
-		if (this.handoff) return { tasks: [pi.hookTask(FinishAtBoundary, null)] };
+		return this.handoff;
 	}
 
 	async open(req: TurnRequest, signal: AbortSignal) {
@@ -52,7 +52,7 @@ export class Conversation {
 			result = await withTrace(req, async (storage) => {
 				const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal);
 				const harness = await pi.Harness.open(storage, {
-					models, registry: registryFor(req, signal, () => this.afterTools()),
+					models, registry: registryFor(req, signal, () => this.drainInputs()),
 					env: () => (computer ? sandbox.env(computer, use) : undefined),
 					identity: { attribution: { name: "Context Drop", url: "https://contextdrop.dev" } },
 					settings: {

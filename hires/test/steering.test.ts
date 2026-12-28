@@ -188,3 +188,30 @@ test("lost sender receipt, opaque A->B->A isolation, uncertain live disconnect, 
 		assert.deepEqual([next.requestId, !!next.record], [`job~${count}`, replay]);
 	}
 });
+
+for (const phase of ["tools", "model"] as const) {
+	test(`20 messages during ${phase} reach the next model request in order`, { timeout: 12000 }, async (t) => {
+		const c = await w.connect(t);
+		const texts = Array.from({ length: 20 }, (_, i) => `DM number ${i + 1}`);
+		const ids = texts.map((_, i) => `dm-${i + 1}`);
+		const burst = async () => {
+			for (const [i, text] of texts.entries()) await offer(c, ids[i], text);
+			await offer(c, ids[0], texts[0]);
+			// All frames reached the worker. Do not wait for journal commits before ending the round.
+			const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
+			c.socket.ping();
+			await pong;
+		};
+		const org = await orgServer(t, { list_agents: async () => { await burst(); return "working"; } });
+		const model = await scriptedModel(t, [
+			phase === "tools" ? { call: ["list_agents", {}] } : async () => { await burst(); return { say: "first" }; },
+			{ say: "done" },
+		]);
+		const { req, res } = await runSteered(t, `burst-${phase}`, org, model, c);
+		assert.deepEqual(userTexts(model.seen[1]), [req.text, ...texts]);
+		assert.equal(model.seen.length, 2);
+		assert.deepEqual(res?.result, { failed: "", accepted: ids });
+		const replay = await w.turn({ ...req, agent: "ops-cold", replay: ids }, t);
+		assert.deepEqual([replay.status, replay.body, model.seen.length], [200, res?.result, 2]);
+	});
+}

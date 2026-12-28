@@ -23,7 +23,7 @@ async function callTool(req: TurnRequest, tool: string, args: Record<string, unk
 
 // FinishAtBoundary ends the turn after its current tools, before another model request, when a message of another
 // scope waits.
-export const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { terminate: true }>({
+const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { terminate: true }>({
 	name: "context-drop/handoff",
 	version: 1,
 	initial: () => ({ phase: "finish" }),
@@ -37,18 +37,23 @@ export const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { 
 	},
 });
 
-type AfterTools = () => Promise<{ tasks: readonly durable.HookTask[] } | undefined>;
-
-// registryFor holds what the agent is told and the tools the server lets it use for one turn. afterTools runs between a
-// round of tools and the next model request.
-export function registryFor(req: TurnRequest, signal: AbortSignal, afterTools: AfterTools) {
+// Wait for received inputs to reach the durable inbox before pi selects steers at either boundary.
+// Only a tool round needs an explicit handoff. A final answer already ends the run.
+export function registryFor(req: TurnRequest, signal: AbortSignal, drainInputs: () => Promise<boolean>) {
 	const tools = req.tools ?? [];
 	const registry = durable.createRegistry();
 	registry.install(
 		durable.defineExtension({
 			name: "agent",
 			tasks: [FinishAtBoundary],
-			hooks: [durable.hook(durable.GenerationTask, { afterTools })],
+			hooks: [durable.hook(durable.GenerationTask, {
+				async afterTools() {
+					if (await drainInputs()) return { tasks: [durable.hookTask(FinishAtBoundary, null)] };
+				},
+				async onYield() {
+					await drainInputs();
+				},
+			})],
 			// Its own text, not a coding agent's: it replaces any default preamble.
 			sections: [durable.section("preamble", () => req.system ?? "", { tag: false })],
 			tools: tools
