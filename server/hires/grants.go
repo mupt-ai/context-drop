@@ -220,15 +220,15 @@ func (tools toolCatalog) expandTools(given []string) []string {
 	return out
 }
 
-// DropTools takes tools that are no longer what they were back from every hire that was given them.
+// DropTools takes tools that are no longer what they were back from every hire that was given them. One it was denied
+// stays denied, whatever has the name next.
 func (e *Ext) DropTools(_ context.Context, org string, tools []string) error {
 	gone := func(t string) bool { return slices.Contains(tools, t) }
 	return e.change(org, func(st *orgState) error {
 		changed := false
 		for _, c := range st.Agents {
-			changed = changed || slices.ContainsFunc(c.EnabledWrites, gone) || slices.ContainsFunc(c.Denied, gone)
+			changed = changed || slices.ContainsFunc(c.EnabledWrites, gone)
 			c.EnabledWrites = slices.DeleteFunc(c.EnabledWrites, gone)
-			c.Denied = slices.DeleteFunc(c.Denied, gone)
 		}
 		if !changed {
 			return errNoChange

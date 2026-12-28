@@ -187,6 +187,29 @@ func (e *Ext) currentMember(org string, j job) (bool, error) {
 	return ok && since == epoch, err
 }
 
+// mayGoOn reports whether the hire may go on with j, the message it is on: whoever sent it is still in the org, and has
+// not disconnected the plan they pay for it with.
+func (e *Ext) mayGoOn(org string, c hire, j job) (bool, error) {
+	if j.Grant != nil {
+		if st, err := e.all(org); err != nil || !st.hasSenderGrant(c, j) {
+			return false, err
+		}
+	}
+	return e.currentMember(org, j)
+}
+
+// lookAgain has a hire's turn see at once that what it rests on was taken away. Its computer is reached without the
+// server, so refusing its next tool is not enough.
+func (e *Ext) lookAgain(org, agent string) {
+	c, err := e.byID(org, agent)
+	if err == nil {
+		err = e.updateInbox(context.Background(), org, c.Name, func(*hire) error { return nil })
+	}
+	if err != nil && !errors.Is(err, errNoAgent) {
+		e.host.Log().Warn("hire: a message may go on that should not", "org", org, "agent", agent, "err", err)
+	}
+}
+
 // claim puts the hire on the first message it may work on, and returns the hire as it is then; its Turn is empty when
 // there is none.
 func (r *runner) claim() (hire, error) {

@@ -71,7 +71,8 @@ const (
 
 var terminalEscapes = regexp.MustCompile(osc + "|" + controlString + "|" + csi + `|\x1b[ -/]*[0-~]`)
 
-func paneText(raw, pane string, lines, limit int) string {
+// PlainText is text with nothing in it that a terminal would act on: only its words, lines and tabs.
+func PlainText(raw string) string {
 	// Some terminals use single-byte C1 controls. Keep valid UTF-8 intact.
 	if !utf8.ValidString(raw) {
 		var fixed strings.Builder
@@ -87,12 +88,16 @@ func paneText(raw, pane string, lines, limit int) string {
 	}
 	s := terminalEscapes.ReplaceAllString(raw, "")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {
 			return -1
 		}
 		return r
 	}, s)
+}
+
+func paneText(raw, pane string, lines, limit int) string {
+	s := PlainText(raw)
 	if secretDump(s) {
 		return "[redacted]"
 	}

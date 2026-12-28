@@ -161,6 +161,7 @@ func writeEvent(w io.Writer, e pool.Event) {
 	if at, err := time.Parse(time.RFC3339Nano, e.At); err == nil {
 		when = " · " + at.Local().Format("Jan 2 15:04")
 	}
+	plain(&head, &body)
 	p := paintFor(w)
 	line := p.entryHead(strings.TrimSpace(head), when)
 	if p && e.State == "failed" {

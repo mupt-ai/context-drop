@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -53,6 +54,30 @@ func TestStoredGrantsKeepTheirReach(t *testing.T) {
 			c = hire{}
 			requiretest.NoError(t, json.Unmarshal(raw, &c))
 		}
+	}
+}
+
+// stateHost keeps one hire, over fakeRepoHost's extension tools.
+type stateHost struct {
+	fakeRepoHost
+	c hire
+}
+
+func (h *stateHost) Update(_ context.Context, _, _ string, v any, fn func() error) error {
+	v.(*orgState).Agents = map[string]*hire{"ops": &h.c}
+	return fn()
+}
+
+// Taking back a tool that changed never gives it to a hire that was denied it.
+func TestATakenBackToolStaysDenied(t *testing.T) {
+	h := &stateHost{fakeRepoHost: fakeRepoHost{connected: true, tools: fakeRepoTools()}}
+	e := Ext{E2BKey: "test", host: h}
+	for _, fresh := range []bool{true, false} {
+		h.c = hire{Repos: []string{"*"}}
+		requiretest.NoError(t, e.apply("org", &h.c, hireapi.Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh))
+		requiretest.That(t, e.agentHas(t.Context(), "org", h.c, "git_comment") && !e.agentHas(t.Context(), "org", h.c, "git_read_pr"), "made with %+v", h.c)
+		requiretest.NoError(t, e.DropTools(t.Context(), "org", []string{"git_comment", "git_read_pr"}))
+		requiretest.That(t, !e.agentHas(t.Context(), "org", h.c, "git_comment") && !e.agentHas(t.Context(), "org", h.c, "git_read_pr"), "after it was taken back: %+v", h.c)
 	}
 }
 

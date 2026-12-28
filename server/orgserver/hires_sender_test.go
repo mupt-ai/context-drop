@@ -2,12 +2,15 @@ package orgserver
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/hires"
 )
 
 func TestSenderPlans(t *testing.T) {
@@ -91,6 +94,23 @@ func TestSenderPlans(t *testing.T) {
 	for _, turn := range w.Given() {
 		requiretest.That(t, turn.Computer != nil && turn.Computer.Key == ext.E2BKey && !strings.Contains(turn.Text, "at-") && turn.Agent == w.Given()[0].Agent, "secret in prompt or wrong worker")
 	}
+}
+
+// Disconnecting a plan stops the message it is paying for: its tools are refused, and the worker is cut off, since the
+// hire's computer is reached without the server.
+func TestDisconnectingAPlanStopsItsMessageInProgress(t *testing.T) {
+	l, w, team := senderPlanLab(t)
+	l.server.Extensions[0].(*hires.Ext).TurnTimeout = time.Hour // only disconnecting ends the stalled message
+	signIn(t, l.ada, w.subs)
+	stalledOn(t, w, func() { paidSend(t, l.ada, team, "stall once") })
+	turn := w.Given()[0]
+	tool := app{t, l.srv.URL, turn.Token}
+	call := map[string]any{"tool": "members", "turn": turn.ID, "scope": turn.Scope}
+	requiretest.Equal(t, tool.call("POST", "/v1/lab/agents/tool", call, nil), http.StatusOK)
+	requiretest.Equal(t, l.ada.call("DELETE", "agent-credentials/mine/"+subChatGPT+"?org=lab", true, nil, nil), http.StatusOK)
+	requiretest.Equal(t, tool.call("POST", "/v1/lab/agents/tool", call, nil), http.StatusForbidden)
+	waitFor(t, "the message to be given up", func() bool { return strings.Contains(consoleAgents(t, l.ada)["team"].Failed, "conversation is paused") })
+	requiretest.Equal(t, len(w.Given()), 1)
 }
 
 func TestSenderPlanRequiresOptIn(t *testing.T) {

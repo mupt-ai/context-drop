@@ -56,6 +56,7 @@ func newApprovalsCommand() *cobra.Command {
 			}
 			p := paintFor(cmd.OutOrStdout())
 			for _, a := range res.Approvals {
+				plain(&a.ID, &a.Name, &a.Harness, &a.Machine, &a.Prompt)
 				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s %s\n    %s\n\n", p.accent(a.ID), p.bold(a.Name), p.dim("("+a.Harness+" on "+a.Machine+")"),
 					strings.ReplaceAll(strings.TrimSpace(a.Prompt), "\n", "\n    "))
 			}

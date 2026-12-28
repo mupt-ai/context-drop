@@ -126,6 +126,52 @@ func TestAnAccountIsLinkedByOpeningItsTestMessage(t *testing.T) {
 	}
 }
 
+// Two people who prove one account at the same moment both get an answer, and one of them has it.
+func TestTwoProveAnAccountAtOnce(t *testing.T) {
+	chat := &accountExt{fakeExt: newFakeExt("chat", "TeamChat")}
+	l := newLab(t, chat)
+	people := []*browser{l.ada, l.bob}
+	for range 20 {
+		tokens := []string{l.account(l.ada, chat, "chat:shared"), l.account(l.bob, chat, "chat:shared")}
+		var wg sync.WaitGroup
+		for i, b := range people {
+			wg.Go(func() {
+				if code := b.call("POST", "reached/"+tokens[i], true, nil, nil); code != http.StatusOK && code != http.StatusGone {
+					t.Errorf("proving it: %d", code)
+				}
+			})
+		}
+		wg.Wait()
+		if n := len(l.links(l.ada)) + len(l.links(l.bob)); n != 1 {
+			t.Fatalf("%d people have the account", n)
+		}
+		if _, err := l.server.store.db.Exec(`DELETE FROM links`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Signing in to an account over and over sends its holder only so many test messages, and leaves no link behind.
+func TestTestMessagesAreFew(t *testing.T) {
+	chat := &accountExt{fakeExt: newFakeExt("chat", "TeamChat")}
+	l := newLab(t, chat)
+	ada := l.ada.me().User.ID
+	link := func() error {
+		return host{s: l.server, ext: "chat"}.LinkAccount(httptest.NewRequest("GET", l.srv.URL, nil), "lab", ada, "chat:ada", "Ada")
+	}
+	for range approvalStarts {
+		if err := link(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := link(); code(err) != "rate_limited" || len(chat.sent) != approvalStarts || len(l.links(l.ada)) != 0 {
+		t.Errorf("one more: %v, %d sent, links %+v", err, len(chat.sent), l.links(l.ada))
+	}
+	if code := l.ada.call("POST", "links?org=lab", true, map[string]string{"channel": "app"}, nil); code != http.StatusTooManyRequests {
+		t.Errorf("another way to be notified: %d", code)
+	}
+}
+
 // Only a person signed in to the console adds, prefers, and removes how they are notified: an agent, with its
 // person's machine credential or a key of theirs, cannot have their messages sent to itself.
 func TestOnlyASignedInPersonChangesHowTheyAreNotified(t *testing.T) {

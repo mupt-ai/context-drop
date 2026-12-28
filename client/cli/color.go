@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -65,6 +66,14 @@ func (p painter) status(s string) string {
 	return p.dim("○ " + s)
 }
 
+// plain takes out of texts what a terminal would act on. Every one that comes from someone else goes through it before
+// it is printed: a message could otherwise clear the screen, or write the clipboard.
+func plain(texts ...*string) {
+	for _, s := range texts {
+		*s = agents.PlainText(*s)
+	}
+}
+
 // sayDone, sayFailed, and sayWarning print one line on how something went, with a mark in color.
 func sayDone(w io.Writer, format string, args ...any) {
 	sayMarked(w, ansiGreen, "✓", fmt.Sprintf(format, args...))
@@ -76,6 +85,7 @@ func sayFailed(w io.Writer, format string, args ...any) {
 
 func sayWarning(w io.Writer, format string, args ...any) {
 	text := fmt.Sprintf(format, args...)
+	plain(&text)
 	if paintFor(w) {
 		sayMarked(w, ansiYellow, "!", text)
 		return
@@ -84,6 +94,7 @@ func sayWarning(w io.Writer, format string, args ...any) {
 }
 
 func sayMarked(w io.Writer, code, mark, text string) {
+	plain(&text)
 	if p := paintFor(w); p {
 		text = p.in(code, mark) + " " + text
 	}
@@ -146,13 +157,13 @@ func (p painter) prose(s string) string {
 
 // styleHelp gives root and every command under it help in color at a terminal, and cobra's own elsewhere.
 func styleHelp(root *cobra.Command) {
-	plain := root.HelpFunc()
+	uncolored := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		if w := cmd.OutOrStdout(); colorful(w) {
 			writeHelp(w, cmd)
 			return
 		}
-		plain(cmd, args)
+		uncolored(cmd, args)
 	})
 }
 

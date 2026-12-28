@@ -20,7 +20,12 @@ func newTable(out io.Writer, columns ...string) tableWriter {
 	return tableWriter{out: out, columns: columns, rows: new([][]string)}
 }
 
-func (t tableWriter) row(cells ...string) { *t.rows = append(*t.rows, cells) }
+func (t tableWriter) row(cells ...string) {
+	for i := range cells {
+		plain(&cells[i])
+	}
+	*t.rows = append(*t.rows, cells)
+}
 
 func (t tableWriter) flush() error {
 	p := paintFor(t.out)

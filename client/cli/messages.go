@@ -63,6 +63,7 @@ func readMessages(cmd *cobra.Command, call personCall, query url.Values, asJSON 
 }
 
 func printMessage(w io.Writer, m message) {
+	plain(&m.ID, &m.Text, &m.From.ID, &m.From.Name, &m.From.Kind)
 	p, about := paintFor(w), time.UnixMilli(m.At).Local().Format("Jan 2 15:04")
 	if !m.Human { // whose sender may be named like a person
 		about = cmp.Or(m.From.Kind, "not a person") + ", " + about
@@ -126,6 +127,7 @@ func newReplyCommand() *cobra.Command {
 func saySent(cmd *cobra.Command, typed string, sent pool.SendResponse) error {
 	failed := 0
 	for _, r := range sent.Results {
+		plain(&r.ID)
 		if pool.IsPersonID(r.ID) && len(sent.Results) == 1 {
 			r.ID = typed
 		}

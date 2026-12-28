@@ -215,9 +215,9 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 			return none, nil, err
 		case !st.hosts(token) || st.Turn != j.ID:
 			return none, nil, errNoAgent
-		case j.App != nil:
-			if ok, err := r.e.currentMember(r.org, j); err != nil || !ok {
-				return none, nil, errors.New("API key revoked while input is unresolved")
+		case j.App != nil || j.Grant != nil:
+			if ok, err := r.e.mayGoOn(r.org, st, j); err != nil || !ok {
+				return none, nil, errors.New("the message's API key or plan was taken away while it is unresolved")
 			}
 		}
 		offers, err := r.steerOffers(ctx, st, token, j.ID, sent)

@@ -277,6 +277,7 @@ func newReadCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				plain(&res.Screen)
 				fmt.Fprintln(cmd.OutOrStdout(), res.Screen)
 				return nil
 			case isOrg:
@@ -745,6 +746,7 @@ func runAsk(cmd *cobra.Command, target, question, from string, asJSON bool) erro
 	if asJSON {
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
+	plain(&res.Answer)
 	fmt.Fprintln(cmd.OutOrStdout(), res.Answer)
 	return nil
 }

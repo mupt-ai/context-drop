@@ -134,29 +134,37 @@ func (s *Store) addLink(org, userID, channel, address, sealed, label string) (Li
 
 // verifyLink uses up a test message's token, for the person whose link it tests. An account belongs to
 // whoever proved it last, so it is no one else's link any more.
-func (s *Store) verifyLink(token, userID string) (org string, l Link, err error) {
-	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+func (s *Store) verifyLink(token, userID string) (l Link, err error) {
+	gone := &goneError{Code: "expired", Msg: "this link was used, has expired, or is for someone else; send another test from the console"}
+	if err := s.db.QueryRow(`SELECT org FROM links WHERE token_hash = ?`, hash(token)).Scan(&l.org); db.NoRows(err) {
+		return l, gone
+	} else if err != nil {
+		return l, err
+	}
+	// Holding the org's row, as two people proving one address at once each take away the other's link.
+	err = s.inOrg(l.org, func(tx *db.Tx) error {
 		now := time.Now().UnixMilli()
 		err := tx.QueryRow(`UPDATE links SET verified = ?, token_hash = '' WHERE token_hash = ? AND token_expires > ? AND user_id = ?
-			AND org IN (SELECT org FROM org_members WHERE user_id = ?) RETURNING id, org, channel, address, label`,
-			now, hash(token), now, userID, userID).Scan(&l.ID, &org, &l.Channel, &l.address, &l.Label)
+			AND org IN (SELECT org FROM org_members WHERE user_id = ?) RETURNING id, channel, address, label`,
+			now, hash(token), now, userID, userID).Scan(&l.ID, &l.Channel, &l.address, &l.Label)
 		if db.NoRows(err) {
-			return &goneError{Code: "expired", Msg: "this link was used, has expired, or is for someone else; send another test from the console"}
+			return gone
 		}
 		if err != nil || l.address == "" {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM links WHERE org = ? AND channel = ? AND address = ? AND id <> ?`, org, l.Channel, l.address, l.ID)
+		_, err = tx.Exec(`DELETE FROM links WHERE org = ? AND channel = ? AND address = ? AND id <> ?`, l.org, l.Channel, l.address, l.ID)
 		return err
 	})
-	if err == nil {
-		s.changed.Store(true)
-	}
-	return org, l, err
+	return l, err
 }
 
-// testLink sends a test message over a person's link, whose link to the console verifies it.
+// testLink sends a test message over a person's link, whose link to the console verifies it: a few dozen an hour from
+// one person.
 func (s *Server) testLink(r *http.Request, userID string, l Link) error {
+	if !s.devices.allow("test:"+userID, approvalStarts) {
+		return pool.Errorf("rate_limited", "too many test messages; try again in an hour")
+	}
 	token := secret()
 	if err := s.store.exec(`UPDATE links SET token_hash = ?, token_expires = ? WHERE org = ? AND user_id = ? AND id = ?`,
 		hash(token), time.Now().Add(testTTL).UnixMilli(), l.org, userID, l.ID); err != nil {
@@ -168,7 +176,10 @@ func (s *Server) testLink(r *http.Request, userID string, l Link) error {
 		_, err := s.keepMessage(l.org, Message{Kind: kindSend, From: Member{Name: "Context Drop"}, To: s.members(l.org)(userID), Text: text})
 		return err
 	}
-	return s.notify(r.Context(), l, sdk.NewCaller(l.org, "", "", nil), notice{From: "Context Drop", Text: text, Open: page})
+	if err := s.notify(r.Context(), l, sdk.NewCaller(l.org, "", "", nil), notice{From: "Context Drop", Text: text, Open: page}); err != nil {
+		return pool.Errorf("failed", "the test message was not taken: %v", err)
+	}
+	return nil
 }
 
 // addTested adds a link and sends its test message, or adds none when that does not go.
@@ -179,7 +190,7 @@ func (s *Server) addTested(r *http.Request, org, userID, channel, address, seale
 	}
 	if err := s.testLink(r, userID, l); err != nil {
 		_ = s.store.exec(`DELETE FROM links WHERE id = ? AND verified = 0`, l.ID)
-		return l, pool.Errorf("failed", "the test message was not taken: %v", err)
+		return l, err
 	}
 	return l, nil
 }
@@ -358,9 +369,6 @@ func (s *Server) handleWebAddLink(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "bad_request", "channel is browser or app")
 		return
 	}
-	if !s.mayTest(w, c) {
-		return
-	}
 	l, err := s.addTested(r, org, c.user.ID, in.Channel, address, sealed, in.Label)
 	if err != nil {
 		storeError(w, err)
@@ -388,22 +396,13 @@ func (s *Server) ownLink(w http.ResponseWriter, r *http.Request, c webCaller) (L
 	return links[i], true
 }
 
-// mayTest admits a few dozen test messages an hour from one person; when it is more, it has answered.
-func (s *Server) mayTest(w http.ResponseWriter, c webCaller) bool {
-	if s.devices.allow("test:"+c.user.ID, approvalStarts) {
-		return true
-	}
-	writeError(w, http.StatusTooManyRequests, "rate_limited", "too many test messages; try again in an hour")
-	return false
-}
-
 func (s *Server) handleWebTestLink(w http.ResponseWriter, r *http.Request, c webCaller) {
 	l, ok := s.ownLink(w, r, c)
-	if !ok || !s.mayTest(w, c) {
+	if !ok {
 		return
 	}
 	if err := s.testLink(r, c.user.ID, l); err != nil {
-		writeError(w, http.StatusBadGateway, "failed", "the test message was not taken: "+err.Error())
+		storeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -441,11 +440,11 @@ func (s *Server) handleWebRemoveLink(w http.ResponseWriter, r *http.Request, c w
 
 // handleWebReached verifies the link whose test message the person signed in opened.
 func (s *Server) handleWebReached(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, l, err := s.store.verifyLink(r.PathValue("token"), c.user.ID)
+	l, err := s.store.verifyLink(r.PathValue("token"), c.user.ID)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	s.record(r, org, Event{Event: evChanged, Actor: c.user.Name, Target: "how they are notified", Detail: "added " + l.Label})
-	writeJSON(w, http.StatusOK, map[string]string{"org": org, "channel": l.Channel, "label": l.Label})
+	s.record(r, l.org, Event{Event: evChanged, Actor: c.user.Name, Target: "how they are notified", Detail: "added " + l.Label})
+	writeJSON(w, http.StatusOK, map[string]string{"org": l.org, "channel": l.Channel, "label": l.Label})
 }

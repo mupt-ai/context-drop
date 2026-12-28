@@ -69,8 +69,8 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("you were not given %s", in.Tool))
 		return
 	}
-	if ok, err := e.currentMember(c.Org, *j); err != nil || !ok {
-		sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify the sender's membership")
+	if ok, err := e.mayGoOn(c.Org, ch, *j); err != nil || !ok {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify that the sender may still have this done")
 		return
 	}
 	// A tool may wait on a machine for longer than the server gives a request to answer: an ask, a

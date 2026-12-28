@@ -792,11 +792,17 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 
 // printEntries prints a transcript in this machine's time zone.
 func printEntries(w io.Writer, entries []pool.Entry) {
+	entries = slices.Clone(entries)
+	for i := range entries {
+		e := &entries[i]
+		plain(&e.Type, &e.Text, &e.Name, &e.Input, &e.Result, &e.Trigger)
+	}
 	pool.WriteStyledEntries(w, entries, time.Local, entryStyle(w))
 }
 
 // printReadHeader names the agent being read and what it is doing.
 func printReadHeader(w io.Writer, id, kind, status, cwd string) {
+	plain(&id, &kind, &status, &cwd)
 	p := paintFor(w)
 	parts := []string{p.bold(id), kind}
 	if status != "" && status != pool.StatusUnknown {

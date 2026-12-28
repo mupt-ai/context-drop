@@ -40,7 +40,7 @@ func memberServer(t *testing.T) (calls func() []string) {
 		case r.URL.Path == "/v1/acme/links":
 			fmt.Fprint(w, `{"open":"https://app.example.com/?org=acme#links"}`)
 		case r.Method == "GET":
-			fmt.Fprint(w, `{"messages":[{"id":"m1","at":1798131731000,"from":{"id":"u_1","name":"Ben Hong"},"text":"ship it?","human":true}]}`)
+			fmt.Fprint(w, `{"messages":[{"id":"m1","at":1798131731000,"from":{"id":"u_1","name":"Ben\u001b[2J Hong"},"text":"\u001b]52;c;aGk=\u0007ship it?","human":true}]}`)
 		default:
 			fmt.Fprint(w, `{"results":[{"id":"u_1","delivered":false,"reason":"Ben Hong has not set up notifications"}]}`)
 		}
@@ -104,6 +104,6 @@ func TestAPersonsMessagesTakeTheirKey(t *testing.T) {
 	} {
 		out, _, err := executeRoot(t, strings.Fields(tc.args)...)
 		all := calls()
-		requiretest.That(t, err == nil && strings.Contains(out, tc.out) && all[len(all)-1] == tc.call, "%s: %q, %v, called %q", tc.args, out, err, all)
+		requiretest.That(t, err == nil && strings.Contains(out, tc.out) && !strings.ContainsAny(out, "\x1b\x07") && all[len(all)-1] == tc.call, "%s: %q, %v, called %q", tc.args, out, err, all)
 	}
 }

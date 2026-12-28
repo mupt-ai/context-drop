@@ -740,6 +740,8 @@ func StatusFor(e *Error) int {
 		return http.StatusBadRequest
 	case "refused", "conflict", "unconfirmed":
 		return http.StatusConflict
+	case "rate_limited":
+		return http.StatusTooManyRequests
 	case "unavailable":
 		return http.StatusServiceUnavailable
 	}

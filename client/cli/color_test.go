@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -77,6 +78,31 @@ func TestHelpInColorSaysWhatPlainHelpDoes(t *testing.T) {
 	out, _, err := executeRoot(t, "machines", "--help")
 	if err != nil || !strings.Contains(out, ansiMint+"invite") || !strings.Contains(out, ansiBold+"Usage"+ansiReset) {
 		t.Fatalf("machines --help in color: %v\n%q", err, out)
+	}
+}
+
+// What someone else wrote is printed without what a terminal acts on, wherever it is printed.
+func TestWhatOthersWroteDoesNothingToTheTerminal(t *testing.T) {
+	const wrote, words = "\x1b]52;c;aGk=\x07\x1b[2Jhi\u009b1A\r there", "hi there"
+	for name, print := range map[string]func(io.Writer){
+		"an entry":  func(w io.Writer) { printEntries(w, []pool.Entry{{Type: "user", Text: wrote}}) },
+		"a tool":    func(w io.Writer) { printEntries(w, []pool.Entry{{Type: "tool", Name: "Bash", Input: wrote}}) },
+		"an event":  func(w io.Writer) { writeEvent(w, pool.Event{Type: pool.EventMessage, From: "user", Text: wrote}) },
+		"a header":  func(w io.Writer) { printReadHeader(w, wrote, "claude", "idle", "/app") },
+		"a message": func(w io.Writer) { printMessage(w, message{From: party{Name: wrote}}) },
+		"a warning": func(w io.Writer) { sayWarning(w, "%s", wrote) },
+		"a failure": func(w io.Writer) { PrintError(w, errors.New(wrote)) },
+		"a table": func(w io.Writer) {
+			table := newTable(w, "NAME")
+			table.row(wrote)
+			_ = table.flush()
+		},
+	} {
+		var out bytes.Buffer
+		print(&out)
+		if !strings.Contains(out.String(), words) || strings.ContainsAny(out.String(), "\x1b\x07\r\u009b") {
+			t.Errorf("%s: %q", name, out.String())
+		}
 	}
 }
 

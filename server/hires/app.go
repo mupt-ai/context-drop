@@ -82,13 +82,5 @@ func (e *Ext) KeyTo(c sdk.WebCaller, agent string) error {
 	return nil
 }
 
-// KeyRevoked implements sdk.Keeper: the hire's turn, if it is for the key, looks again and stops.
-func (e *Ext) KeyRevoked(org, agent string) {
-	c, err := e.byID(org, agent)
-	if err == nil {
-		err = e.updateInbox(context.Background(), org, c.Name, func(*hire) error { return nil })
-	}
-	if err != nil && !errors.Is(err, errNoAgent) {
-		e.host.Log().Warn("hire: a revoked key's message may go on", "org", org, "agent", agent, "err", err)
-	}
-}
+// KeyRevoked implements sdk.Keeper: the hire's turn, if it is for the key, stops.
+func (e *Ext) KeyRevoked(org, agent string) { e.lookAgain(org, agent) }

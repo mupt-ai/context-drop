@@ -164,10 +164,18 @@ func (e *Ext) unsave(org, id, kind string, expected *time.Time) error {
 		}
 		return nil
 	})
-	if err == nil {
-		e.dropComputers(org, id, e2b)
+	if err != nil {
+		return err
 	}
-	return err
+	e.dropComputers(org, id, e2b)
+	if st, err := e.all(org); err == nil {
+		for _, a := range st.Agents {
+			if j := a.turnJob(); j != nil && j.Grant != nil && j.Requester == id {
+				e.lookAgain(org, a.id(org))
+			}
+		}
+	}
+	return nil
 }
 
 // credentialWrite is what a console save adds or replaces. A replacement names the slot, and when it was last

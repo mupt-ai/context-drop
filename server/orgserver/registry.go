@@ -772,8 +772,6 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 			switch perr.Code {
 			case "approval_required":
 				status = http.StatusForbidden
-			case "rate_limited":
-				status = http.StatusTooManyRequests
 			case "expired":
 				status = http.StatusGone
 			}
