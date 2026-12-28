@@ -75,14 +75,21 @@ func (e *Ext) sendsTo(ctx context.Context, org string, c hire) []string {
 // snapshot for a response, never shared across requests or authorization checks.
 type toolCatalog []sdk.RegisteredTool
 
-// An extension's tool takes no name of the core's, and one that lets a hire send does so to that extension alone.
+// An extension's tool takes no name of the core's, nor of an extension's before it, which is the one a call would reach
+// (sdk.Registry.FindTool), and one that lets a hire send does so to that extension alone.
 func (e *Ext) catalog(ctx context.Context, org string) toolCatalog {
 	if e == nil || e.host == nil {
 		return nil
 	}
+	taken := append([]string{sendTool}, hireapi.Tools...)
 	return slices.DeleteFunc(e.host.ExtensionTools(ctx, org, sdk.AudienceHires), func(rt sdk.RegisteredTool) bool {
-		to, sends := strings.CutPrefix(rt.Tool.Name, hireapi.SendsTo)
-		return sends && to != rt.Extension || rt.Tool.Name == sendTool || slices.Contains(hireapi.Tools, rt.Tool.Name)
+		name := rt.Tool.Name
+		to, sends := strings.CutPrefix(name, hireapi.SendsTo)
+		if sends && to != rt.Extension || slices.Contains(taken, name) {
+			return true
+		}
+		taken = append(taken, name)
+		return false
 	})
 }
 

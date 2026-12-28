@@ -47,7 +47,7 @@ curl "https://cdrop.dev/v1/messages?to=me&after=LAST_ID" -H "Authorization: Bear
 }
 ```
 
-Ask every few seconds while you wait. You get what the hire sent you in every thread, oldest first. `after` is the last `id` you handled: it and what came before it are marked read. Leave it out the first time.
+Ask every few seconds while you wait, in one loop for all your threads: you get what the hire sent in any of them, oldest first. `after` is the last `id` you handled: it and what came before it are marked read. Leave it out the first time.
 
 - `thread=customer-4821` instead of `to=me` reads one conversation, both sides, the newest page.
 - The hire may answer several times, or not at all.
@@ -57,9 +57,9 @@ Ask every few seconds while you wait. You get what the hire sent you in every th
 
 **Whoever holds a key can have the hire do anything you gave it.** Keep it on your server, never in a web page or a mobile app.
 
-- **The app is not you.** The hire is told the key's label and that no person wrote. The app's words are [never permission](/concepts#who-counts-as-a-person), and with them the hire neither stops agents nor presses keys in their terminals. Starting one takes its machine's owner's approval.
+- **The app is not you.** The hire is told the key's label and that no person wrote. The app's words are [never permission](/concepts#who-counts-as-a-person), and for them the hire neither stops agents, nor presses keys in their terminals, nor messages other hires. Starting one takes the approval of whoever owns the machine.
 - **It reads its own threads,** not the hire's transcript or other conversations.
 - **Your app decides who asks.** The hire has the same tools for every thread, so whoever writes through your app can ask it for anything those reach.
-- **Revoking works at once.** The hire stops working on the app's message, and the key's messages are deleted. The same happens when the hire is removed or whoever made the key leaves the org.
+- **Revoking works at once.** The hire stops working on the app's message, and the key's messages are deleted. A key ends the same way with its hire, or when whoever made it leaves the org.
 
 A hire that [each sender pays for](/hires#bring-your-own-subscription) takes no keys.

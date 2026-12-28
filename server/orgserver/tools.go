@@ -129,7 +129,7 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 // the hire's person, and whether they added that machine, or else the hire's own machine.
 func (s *Server) originOf(c Caller, machine string) *pool.Origin {
 	o := &pool.Origin{Machine: c.Machine}
-	if c.UserID != "" && !(c.onlyMessages() && pool.IsAgentMachine(machine)) { // or another hire would work for them
+	if c.UserID != "" {
 		o = &pool.Origin{Person: c.For, Owner: c.UserID, SameOwner: s.store.Owns(c.Org, c.UserID, machine)}
 	}
 	if pool.IsAgentMachine(machine) {
@@ -388,6 +388,8 @@ func (s *Server) maySendTo(c Caller, id string, size int) error {
 		return fmt.Errorf("%s was not given leave to message %s", c.Name, what)
 	case id == c.ReplyTo || hire && machine == c.hire():
 		return fmt.Errorf("that is you")
+	case hire && c.onlyMessages(): // or that one would do for it what this one may not
+		return fmt.Errorf("this message came with an API key that may only message, so no other hire is messaged for it")
 	case hire && size > maxPeerText:
 		return fmt.Errorf("the message is %d bytes, and one to a hire may be %d at most", size, maxPeerText)
 	case to == hireapi.SendAgents && !hire && !s.given(c)(machine):

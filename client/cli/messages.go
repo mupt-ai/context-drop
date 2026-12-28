@@ -64,8 +64,8 @@ func readMessages(cmd *cobra.Command, call personCall, query url.Values, asJSON 
 
 func printMessage(w io.Writer, m message) {
 	p, about := paintFor(w), time.UnixMilli(m.At).Local().Format("Jan 2 15:04")
-	if m.From.Kind != pool.KindPerson { // which anyone may name like a person
-		about = m.From.Kind + ", " + about
+	if !m.Human { // whose sender may be named like a person
+		about = cmp.Or(m.From.Kind, "not a person") + ", " + about
 	}
 	fmt.Fprintf(w, "%s %s\n%s\n%s\n\n", p.bold(cmp.Or(m.From.Name, m.From.ID)), p.dim("("+about+")"), m.Text, p.dim(m.ID))
 }

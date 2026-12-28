@@ -62,6 +62,7 @@ func TestAnExtensionsToolsKeepToTheirNames(t *testing.T) {
 	for _, name := range []string{"start_agent", "bash", "send", "send_to_agents", "send_to_slack", "send_to_fax", "fax_read"} {
 		tools = append(tools, sdk.RegisteredTool{Extension: "fax", Tool: sdk.ToolSpec{Name: name, Description: "On fax."}})
 	}
+	tools = append(tools, sdk.RegisteredTool{Extension: "other", Tool: sdk.ToolSpec{Name: "fax_read"}})
 	e := &Ext{host: &fakeRepoHost{connected: true, tools: tools}}
 	var got []string
 	for _, rt := range e.catalog(t.Context(), "acme") {

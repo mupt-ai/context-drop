@@ -40,7 +40,7 @@ func memberServer(t *testing.T) (calls func() []string) {
 		case r.URL.Path == "/v1/acme/links":
 			fmt.Fprint(w, `{"open":"https://app.example.com/?org=acme#links"}`)
 		case r.Method == "GET":
-			fmt.Fprint(w, `{"messages":[{"id":"m1","at":1798131731000,"from":{"id":"u_1","name":"Ben Hong"},"text":"ship it?"}]}`)
+			fmt.Fprint(w, `{"messages":[{"id":"m1","at":1798131731000,"from":{"id":"u_1","name":"Ben Hong"},"text":"ship it?","human":true}]}`)
 		default:
 			fmt.Fprint(w, `{"results":[{"id":"u_1","delivered":false,"reason":"Ben Hong has not set up notifications"}]}`)
 		}
