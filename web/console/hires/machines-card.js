@@ -4,6 +4,7 @@ import { el } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { actions, button, errorBox, iconButton, note, showError, working } from "../components/controls.js";
 import { cancelButton, closeDialog, dialogOpen, dialogOpener, openDialog, returnFocusTo } from "../components/dialog.js";
+import { machinePermissionsRoute } from "../router.js";
 import { card, cardOnce, chip, choice, keyBox, none } from "./cards.js";
 import { access, accessPath, given, legacy, readAccess, readInto, reviewLink, stale } from "./machine-access.js";
 import { requestMachine } from "./machine-request.js";
@@ -15,7 +16,8 @@ export function machinesCard(hire) {
   if (stale(access.get(hire.agent))) readAccess(hire);
   const { answer, error, loading } = access.get(hire.agent);
   if (answer?.machines.some((machine) => machine.legacy_given && !machine.grant && !machine.revoked && !machine.legacy_target) && stale(legacy.get(hire.agent))) readInto(legacy, hire, hirePath(hire, "/machines"));
-  const node = cardOnce(hire, "machines", hire.agent, machineEditor);
+  const owned = machinePermissionsRoute()?.machine;
+  const node = cardOnce(hire, owned ? "owned-machine" : "machines", [hire.agent, owned], () => machineEditor(owned));
   const folders = new Map((legacy.get(hire.agent)?.answer || []).map((machine) => [machine.name, machine.lets ? machine.folders : null]));
   node.show(hire, (answer?.machines || []).map((machine) => ({ ...machine, starts: folders.get(machine.name) })), answer ? "" : loading ? "loading" : error);
   return node;
@@ -25,7 +27,7 @@ export function machinesCard(hire) {
 
 // machineEditor is made once for a hire, so its search, its filter and its page stay as they are while what
 // it shows changes. show gives it the machines.
-function machineEditor() {
+function machineEditor(owned) {
   let hire, machines = [], page = 0, drawnFrom = "";
   const search = keyBox("Search by machine or owner", "Search by machine or owner");
   search.type = "search";
@@ -57,17 +59,20 @@ function machineEditor() {
     keepFocus(rows, search, () => rows.replaceChildren(...matches.slice(from, to).map((machine) => machineRow(hire, machine)),
       ...(machines.length && !matches.length ? [none("No matching machines.")] : [])));
   }
-  const node = card("Machines", { side: count, tip: "The machine owner approves exact scope. Access here never overrides the machine’s own sharing rules or enables tools that are off." },
-    searching, el("div", { class: "hire-machine-notice" }, notice, retry), rows, pager);
+  const feedback = el("div", { class: "hire-machine-notice" }, notice, retry);
+  const node = owned ? el("div", {}, feedback, rows)
+    : card("Machines", { side: count, tip: "The machine owner approves exact scope. Access here never overrides the machine’s own sharing rules or enables tools that are off." },
+      searching, feedback, rows, pager);
   const rank = (m) => (m.legacy_target === "future" ? 0 : m.legacy_target === "unjoined" ? 1 : 2);
   node.show = (now, list, problem) => {
     hire = now;
+    if (owned) list = list.filter(m => m.can_manage && m.name === owned);
     const key = JSON.stringify([list, problem, hire.can_edit, hire.tools.includes("start_agent")]);
     if (key === drawnFrom) return;
     drawnFrom = key;
     machines = list.toSorted((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
     const loading = problem === "loading";
-    notice.textContent = loading ? "Loading machine access…" : problem ? "Couldn’t load machine access: " + problem : machines.length ? "" : "No machines in the organization yet.";
+    notice.textContent = loading ? "Loading machine access…" : problem ? "Couldn’t load machine access: " + problem : machines.length ? "" : owned ? "This machine is no longer available to your account." : "No machines in the organization yet.";
     notice.parentElement.hidden = !notice.textContent;
     retry.hidden = !problem || loading;
     searching.hidden = !machines.length;

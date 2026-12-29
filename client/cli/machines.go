@@ -26,7 +26,8 @@ func newMachinesCommand() *cobra.Command {
 			"messages it accepts (its daemon's --accept; - when it has not said), whether `cdrop start --machine` from\n" +
 			"this machine would start an agent on it (its daemon's --allow-start; no when it has not said), who added\n" +
 			"it, when it joined, and when it last reported. `machines invite` adds one, `machines rm NAME` takes one out, and\n" +
-			"`machines sessions [NAME]` lists the multiplexer sessions `cdrop start --session` can name on one.",
+			"`machines sessions [NAME]` lists the multiplexer sessions `cdrop start --session` can name on one.\n" +
+			"Use cdrop hire permissions to manage hire access on this machine.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := orgMembership()

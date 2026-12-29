@@ -258,7 +258,8 @@ func startHereCommand(env hireEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start-here NAME [DIR...]",
 		Short: "Let a hire start and stop agents on this machine, in the folders you name",
-		Long: "A hire starts a new coding agent with start_agent, on a machine that lets it, in a folder that\n" +
+		Long: "For owner-approved machine access, use cdrop hire permissions NAME. This command changes local daemon settings.\n\n" +
+			"A hire starts a new coding agent with start_agent, on a machine that lets it, in a folder that\n" +
 			"machine gave it. This puts NAME on this machine's list of who may start agents here (what `cdrop setup` asks as\n" +
 			"\"Who Can Start Agents Here?\"), and names the folders: each DIR, and the folders below it. With no DIR it keeps\n" +
 			"the folders NAME has here, and gives one that has none the folder you run this in. --anywhere gives it every\n" +

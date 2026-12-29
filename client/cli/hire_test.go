@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -39,5 +40,38 @@ func TestPromptFlagsSayWhatToDoWithThePrompt(t *testing.T) {
 	}
 	if _, err := settings("", "--prompt", "x", "--prompt-file", file); err == nil {
 		t.Fatal("both flags were taken")
+	}
+}
+
+func TestHirePermissionsUsesOnlyThisJoinedMachine(t *testing.T) {
+	old := openBrowser
+	t.Cleanup(func() { openBrowser = old })
+	var opened string
+	openBrowser = func(link string) error { opened = link; return nil }
+	env := hireEnv{org: func() (pool.Membership, error) {
+		return pool.Membership{Server: "https://example.invalid/?token=discard#login=discard", Org: "org&two", Machine: "my desk", Credential: "secret"}, nil
+	}}
+	run := func(args ...string) (string, error) {
+		cmd := hireCommand(env)
+		var out strings.Builder
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"permissions"}, args...))
+		err := cmd.Execute()
+		return strings.TrimSpace(out.String()), err
+	}
+	if got, err := run("--print", "ops&hire=other"); err != nil || got != "https://example.invalid/?hire=ops%26hire%3Dother&hire_access=my+desk&org=org%26two" || opened != "" {
+		t.Fatalf("print: %q opened %q %v", got, opened, err)
+	}
+	if got, err := run(); err != nil || got != "https://example.invalid/?hire_access=my+desk&org=org%26two" || opened != got {
+		t.Fatalf("open: %q opened %q %v", got, opened, err)
+	}
+	opened = ""
+	if _, err := run("ops", "another-machine"); err == nil || opened != "" {
+		t.Fatal("accepted another machine")
+	}
+	env.org = func() (pool.Membership, error) { return pool.Membership{}, pool.ErrNotJoined }
+	if _, err := run(); err != pool.ErrNotJoined || opened != "" {
+		t.Fatalf("unjoined: %v, opened %q", err, opened)
 	}
 }

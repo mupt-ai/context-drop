@@ -57,7 +57,7 @@ export function drawHire(hire, wanted) {
   const model = head.querySelector(".hire-model-label");
   if (model) model.textContent = modelLabel(hire);
   leaveKeys(tab === "api" && hire.name);
-  sync(body, [!["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire), ...TABS[tab][1](hire)].filter(Boolean));
+  sync(body, [!["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire, tab), ...TABS[tab][1](hire)].filter(Boolean));
   if (activity) readActivity(hire);
 }
 
@@ -152,7 +152,8 @@ function heading(hire) {
 }
 
 // readOnly says who changes a hire, to someone who doesn't.
-const readOnly = (hire) => cardOnce(hire, "read-only", [], () => el("div", { class: "notice quiet" },
+const readOnly = (hire, tab) => cardOnce(hire, "read-only", tab, () => el("div", { class: "notice quiet" },
+  me.user && tab === "permissions" ? "You can manage access to your own machines. Only an org owner can change other hire settings." :
   me.user ? "Only an owner of " + orgName() + " changes this agent." : "Sign in as a person to change this agent."));
 
 // ———— Renaming and removing it ————

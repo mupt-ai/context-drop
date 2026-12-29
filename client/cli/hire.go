@@ -57,8 +57,40 @@ func hireCommand(env hireEnv) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
-	cmd.AddCommand(hireRenameCommand(env), hireAppCommand(env))
+	cmd.AddCommand(hireRenameCommand(env), hireAppCommand(env), hirePermissionsCommand(env))
 	cmd.AddCommand(hireCreateCommand(env), hireEditCommand(env), hireListCommand(env), startHereCommand(env), hireCredentialsCommand(env), hireRemoveCommand(env))
+	return cmd
+}
+
+// The link selects a machine. The browser signs in separately and the server checks ownership.
+func hirePermissionsCommand(env hireEnv) *cobra.Command {
+	var printOnly bool
+	cmd := &cobra.Command{
+		Use:   "permissions [NAME]",
+		Short: "Review, request or revoke a hire's access to this machine in the console",
+		Long: "Open this joined machine's Hire Permissions in the console. Choose a hire there or name one here. " +
+			"Sign in as the machine owner to request, approve or revoke access. " +
+			"Opening the link never grants access or changes the local daemon.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			m, err := env.org()
+			if err != nil {
+				return err
+			}
+			u, err := url.Parse(m.Server)
+			if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+				return errors.New("invalid joined server URL")
+			}
+			q := url.Values{"org": {m.Org}, "hire_access": {m.Machine}}
+			if len(args) != 0 {
+				q.Set("hire", args[0])
+			}
+			u.Path, u.RawPath, u.RawQuery, u.Fragment = "/", "", q.Encode(), ""
+			showLink(cmd, u.String(), !printOnly)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&printOnly, "print", false, "print the console link without opening it")
 	return cmd
 }
 
