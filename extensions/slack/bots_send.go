@@ -66,19 +66,17 @@ func (e *Ext) sendAsBot(ctx context.Context, org, recipient string, b Bot, tok, 
 	// the app, and in a thread under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
 		reach := reachOf(conv, false)
-		// Only a named teammate with a matching verified link can start a new DM.
-		// A Slack handle alone or a raw conversation ID still needs an existing grant.
-		reach.User = ""
-		if recipient != "" {
-			if !conv.dm || !userID.MatchString(conv.user) || target != "@"+conv.user ||
-				!channelID.MatchString(conv.channel) || !strings.HasPrefix(conv.channel, "D") ||
-				dmPeer(ctx, cl, conv.channel) != conv.user || e.host.LinkedPerson(org, target) != recipient {
-				return pool.SendResult{}, pool.Errorf("forbidden", "cannot verify this Slack DM belongs to the intended org member")
-			}
-			reach.User = conv.user
-		}
+		reach.User = "" // check existing grants first, including conversations where the person wrote
 		reach.Overheard = e.overheardThread(org, b.AppID, conv.channel, conv.thread, agent)
 		err := e.host.MayReach(org, machine, reach)
+		// Only a named teammate can qualify for first contact. Check the bot's actual
+		// DM peer and current org link, even for a cached conversation.
+		if err != nil && recipient != "" && conv.dm && userID.MatchString(conv.user) &&
+			target == "@"+conv.user && channelID.MatchString(conv.channel) && strings.HasPrefix(conv.channel, "D") &&
+			dmPeer(ctx, cl, conv.channel) == conv.user && e.host.LinkedPerson(org, target) == recipient {
+			reach.User = conv.user
+			err = e.host.MayReach(org, machine, reach)
+		}
 		if err != nil && !conv.dm && memberOf(ctx, cl, conv.channel) {
 			reach.Member = true
 			err = e.host.MayReach(org, machine, reach)

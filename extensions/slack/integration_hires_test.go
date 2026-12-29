@@ -534,8 +534,15 @@ func TestHireBotFirstContactWithLinkedTeammate(t *testing.T) {
 	requiretest.NoError(t, err)
 	deny("u_bob", "@U0000BOB")
 
+	requiretest.Equal(t, len(o.posts()), 1)
+	// An existing DM grant still permits the handle fallback without a verified link.
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"D1000BOB"}}, nil)
+	requiretest.NoError(t, send("bob"))
+	requiretest.Equal(t, len(o.posts()), 2)
+	requiretest.Equal(t, o.posts()[1]["channel"], "D1000BOB")
+
 	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_slack"}}, nil)
 	err = send("ada")
 	requiretest.That(t, err != nil && strings.Contains(err.Error(), "was not given send_to_slack"), "missing send grant: %v", err)
-	requiretest.Equal(t, len(o.posts()), 1)
+	requiretest.Equal(t, len(o.posts()), 2)
 }
