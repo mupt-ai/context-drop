@@ -343,8 +343,9 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 	var toClear []string
 	var stoppedIDs []string
 	var promotedList []promoted
+	var reassertThread bool
 	_ = e.update(org, func(s *state) error {
-		toClear, stoppedIDs, promotedList = nil, nil, nil
+		toClear, stoppedIDs, promotedList, reassertThread = nil, nil, nil, false
 		hasActive := false
 		oldestPending := -1
 		for i, t := range s.Typing {
@@ -358,6 +359,13 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 			}
 		}
 		if !hasActive && oldestPending < 0 {
+			// Still check if another agent is actively working in this thread so we can restore
+			// the thread status that Slack auto-cleared on this post.
+			if threadTS != "" {
+				reassertThread = slices.ContainsFunc(s.Typing, func(t Typing) bool {
+					return t.Active && t.App == app && t.Channel == channel && t.Thread == threadTS
+				})
+			}
 			return errNoChange
 		}
 		kept := make([]Typing, 0, len(s.Typing))
@@ -385,6 +393,11 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 			}
 		}
 		s.Typing = kept
+		if threadTS != "" {
+			reassertThread = slices.ContainsFunc(s.Typing, func(t Typing) bool {
+				return t.Active && t.App == app && t.Channel == channel && t.Thread == threadTS
+			})
+		}
 		seen := map[string]bool{}
 		for _, th := range clearedActiveThreads {
 			if seen[th] {
@@ -405,6 +418,13 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 	for _, p := range promotedList {
 		e.scheduleTypingTimer(org, p.id, app, channel, p.thread, cl)
 	}
+	if reassertThread {
+		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+			"channel_id": channel,
+			"thread_ts":  threadTS,
+			"status":     "is typing…",
+		})
+	}
 	for _, th := range toClear {
 		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
 			"channel_id": channel,
@@ -414,9 +434,9 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 	}
 }
 
-// clearTypingReceipt updates typing state when one agent ends or goes offline for a specific message.
-// In a multi-agent thread, removing one agent leaves typing active while other delivered agents are
-// still working, and clears Slack only when no active or pending turn remains for that thread.
+// clearTypingReceipt updates typing state when an agent ends or goes offline in a conversation.
+// It removes that agent from every matching entry in the thread (or top-level DM when threadTS is empty)
+// so sibling in-flight messages do not keep a stale indicator, while leaving other working agents intact.
 func (e *Ext) clearTypingReceipt(ctx context.Context, org, app string, cl Client, channel, threadTS, messageTS, agent string) {
 	if channel == "" || (threadTS == "" && messageTS == "") {
 		return
@@ -425,10 +445,13 @@ func (e *Ext) clearTypingReceipt(ctx context.Context, org, app string, cl Client
 		if t.App != app || t.Channel != channel {
 			return false
 		}
-		if messageTS != "" && t.MessageTS != "" {
-			return t.MessageTS == messageTS
+		if messageTS != "" && (t.MessageTS == messageTS || t.Thread == messageTS) {
+			return true
 		}
-		return t.Thread == threadTS || (messageTS != "" && t.Thread == messageTS)
+		if threadTS != "" {
+			return t.Thread == threadTS
+		}
+		return t.TopLevel
 	}
 
 	type promoted struct {

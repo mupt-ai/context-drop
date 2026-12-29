@@ -416,7 +416,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 		case sdk.ReceiptSlow:
 			if r.Status == pool.StatusOffline {
 				_, thread, _ := unwatched(r.Conversation)
-				e.clearTypingReceipt(ctx, org, app, s.cl, channel, cmp.Or(thread, ts), ts, agentID)
+				e.clearTypingReceipt(ctx, org, app, s.cl, channel, thread, ts, agentID)
 			}
 			if r.Conversation == "" {
 				continue // said to nobody, as a message an agent overheard: there is no one to tell
@@ -428,7 +428,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 			continue
 		case sdk.ReceiptEnded:
 			_, endThread, _ := unwatched(r.Conversation)
-			e.clearTypingReceipt(ctx, org, app, s.cl, channel, cmp.Or(endThread, ts), ts, agentID)
+			e.clearTypingReceipt(ctx, org, app, s.cl, channel, endThread, ts, agentID)
 			if r.Conversation == "" {
 				break // the same: no route to drop and no one to tell
 			}
