@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -111,7 +112,7 @@ func (e *Ext) cancelTyping(ctx context.Context, org, id string, cl Client) {
 	var removed Typing
 	var hadActive, covered bool
 	var promotedID string
-	_ = e.update(org, func(s *state) error {
+	uerr := e.update(org, func(s *state) error {
 		removed, hadActive, covered, promotedID = Typing{}, false, false, ""
 		found := -1
 		for i, t := range s.Typing {
@@ -131,7 +132,7 @@ func (e *Ext) cancelTyping(ctx context.Context, org, id string, cl Client) {
 		}
 		return nil
 	})
-	if !hadActive {
+	if (uerr != nil && !errors.Is(uerr, errNoChange)) || !hadActive {
 		return
 	}
 	if promotedID != "" {
@@ -208,7 +209,7 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 	// Narrow the reserved entry to agents that actually received the message; if all of them already
 	// answered or ended while delivery was in flight, skip setting Slack status.
 	var remaining bool
-	_ = e.update(org, func(s *state) error {
+	uerr := e.update(org, func(s *state) error {
 		remaining = false
 		for i := range s.Typing {
 			if s.Typing[i].ID != id {
@@ -224,6 +225,9 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 		}
 		return errNoChange
 	})
+	if uerr != nil && !errors.Is(uerr, errNoChange) {
+		return
+	}
 	if !remaining {
 		e.cancelTyping(ctx, org, id, cl)
 		return
@@ -239,7 +243,7 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 	}
 	var stillPending, covered bool
 	var promotedID string
-	_ = e.update(org, func(s *state) error {
+	uerr = e.update(org, func(s *state) error {
 		stillPending, covered, promotedID = false, false, ""
 		for i := range s.Typing {
 			if s.Typing[i].ID == id {
@@ -254,6 +258,10 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 		}
 		return errNoChange
 	})
+	if uerr != nil && !errors.Is(uerr, errNoChange) {
+		e.scheduleTypingTimer(org, id, app, channel, threadTS, cl)
+		return
+	}
 	if !stillPending {
 		if promotedID != "" {
 			e.scheduleTypingTimer(org, promotedID, app, channel, threadTS, cl)
@@ -274,7 +282,7 @@ func (e *Ext) expireTyping(org, id, app, channel, threadTS string, cl Client) {
 	e.stopTypingTimer(id)
 	var wasActive, covered bool
 	var promotedID string
-	_ = e.update(org, func(s *state) error {
+	uerr := e.update(org, func(s *state) error {
 		wasActive, covered, promotedID = false, false, ""
 		found := -1
 		for i, t := range s.Typing {
@@ -293,7 +301,7 @@ func (e *Ext) expireTyping(org, id, app, channel, threadTS string, cl Client) {
 		}
 		return nil
 	})
-	if !wasActive {
+	if (uerr != nil && !errors.Is(uerr, errNoChange)) || !wasActive {
 		return
 	}
 	if promotedID != "" {
@@ -344,7 +352,7 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 	var stoppedIDs []string
 	var promotedList []promoted
 	var reassertThread bool
-	_ = e.update(org, func(s *state) error {
+	uerr := e.update(org, func(s *state) error {
 		toClear, stoppedIDs, promotedList, reassertThread = nil, nil, nil, false
 		hasActive := false
 		oldestPending := -1
@@ -412,6 +420,9 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 		}
 		return nil
 	})
+	if uerr != nil && !errors.Is(uerr, errNoChange) {
+		return
+	}
 	for _, id := range stoppedIDs {
 		e.stopTypingTimer(id)
 	}
@@ -426,23 +437,24 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 		}); err == nil {
 			var covered bool
 			var promotedID string
-			_ = e.update(org, func(s *state) error {
+			if rerr := e.update(org, func(s *state) error {
 				covered, promotedID = false, ""
 				promotedID, covered = handOffActive(s.Typing, app, channel, threadTS)
 				if promotedID != "" {
 					return nil
 				}
 				return errNoChange
-			})
-			if promotedID != "" {
-				e.scheduleTypingTimer(org, promotedID, app, channel, threadTS, cl)
-			} else if !covered {
-				// The remaining turn finished while reassert was in flight: undo immediately.
-				_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
-					"channel_id": channel,
-					"thread_ts":  threadTS,
-					"status":     "",
-				})
+			}); rerr == nil || errors.Is(rerr, errNoChange) {
+				if promotedID != "" {
+					e.scheduleTypingTimer(org, promotedID, app, channel, threadTS, cl)
+				} else if !covered {
+					// The remaining turn finished while reassert was in flight: undo immediately.
+					_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+						"channel_id": channel,
+						"thread_ts":  threadTS,
+						"status":     "",
+					})
+				}
 			}
 		}
 	}
@@ -481,7 +493,7 @@ func (e *Ext) clearTypingReceipt(ctx context.Context, org, app string, cl Client
 	var toClear []string
 	var stoppedIDs []string
 	var promotedList []promoted
-	_ = e.update(org, func(s *state) error {
+	uerr := e.update(org, func(s *state) error {
 		toClear, stoppedIDs, promotedList = nil, nil, nil
 		changed := false
 		kept := make([]Typing, 0, len(s.Typing))
@@ -525,6 +537,9 @@ func (e *Ext) clearTypingReceipt(ctx context.Context, org, app string, cl Client
 		}
 		return nil
 	})
+	if uerr != nil && !errors.Is(uerr, errNoChange) {
+		return
+	}
 	for _, id := range stoppedIDs {
 		e.stopTypingTimer(id)
 	}
