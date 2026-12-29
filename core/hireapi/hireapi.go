@@ -67,6 +67,16 @@ type StatusApp struct {
 	InstallURL string `json:"install_url,omitempty"`
 }
 
+// ParkedSummary describes unresolved inputs parked because delivery or authorization could not be confirmed.
+// When ActiveScope is false, the parked input belongs to an earlier scope superseded by a settings or
+// permission change and current conversations continue normally.
+type ParkedSummary struct {
+	Inputs      int       `json:"inputs"`
+	Held        int       `json:"held,omitempty"`
+	OldestAt    time.Time `json:"oldest_at,omitzero"`
+	ActiveScope bool      `json:"active_scope"`
+}
+
 // Status is a hire as `hire list` shows it.
 type Status struct {
 	SenderPlan bool     `json:"sender_plan,omitempty"`
@@ -97,13 +107,14 @@ type Status struct {
 	Sandbox bool   `json:"sandbox"`
 	OwnE2B  bool   `json:"own_e2b"`
 	E2BFrom string `json:"e2b_from,omitempty"`
-	// Waiting counts the messages it has not finished with, and Failed is why its model could not answer
-	// the last one, if it could not.
-	Waiting int         `json:"waiting"`
-	Failed  string      `json:"failed,omitempty"`
-	By      string      `json:"by,omitempty"`
-	At      time.Time   `json:"at,omitzero"`
-	Apps    []StatusApp `json:"apps,omitempty"`
+	// Waiting counts the messages it has not finished with, Failed is why its model could not answer
+	// the last one (or a parked-input notice for compatibility), and Parked summarizes unresolved parked inputs.
+	Waiting int            `json:"waiting"`
+	Failed  string         `json:"failed,omitempty"`
+	Parked  *ParkedSummary `json:"parked,omitempty"`
+	By      string         `json:"by,omitempty"`
+	At      time.Time      `json:"at,omitzero"`
+	Apps    []StatusApp    `json:"apps,omitempty"`
 }
 
 // List is what `hire list` returns.

@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -77,9 +78,133 @@ func (p machineAccessPolicy) active(t corehost.MachineAccessTarget) *machineScop
 	return p.Grant
 }
 
+// snapshotMachineAccess captures the hire's effective machine grants at the start of a turn.
+// Only active policy entries (grants or denial generations) are included, never pending requests.
+func (c hire) snapshotMachineAccess() *turnMachineAccess {
+	snap := &turnMachineAccess{
+		Machines: slices.Clone(c.Machines),
+	}
+	for name, entry := range c.MachineAccess {
+		if entry.Generation != "" || entry.Grant != nil {
+			if snap.MachineAccess == nil {
+				snap.MachineAccess = map[string]machineAccessPolicy{}
+			}
+			entry.Request = nil
+			if entry.Grant != nil {
+				g := *entry.Grant
+				g.Folders = slices.Clone(g.Folders)
+				entry.Grant = &g
+			}
+			snap.MachineAccess[name] = entry
+		}
+	}
+	return snap
+}
+
+// machineScopeCovers reports whether live authorizes everything old authorized.
+func machineScopeCovers(live, old machineScope) bool {
+	if old.Read && !live.Read {
+		return false
+	}
+	if !old.Start {
+		return true
+	}
+	if !live.Start || (old.Args && !live.Args) || (old.AllFolders && !live.AllFolders) {
+		return false
+	}
+	if live.AllFolders {
+		return true
+	}
+	for _, folder := range old.Folders {
+		if !slices.Contains(live.Folders, folder) {
+			return false
+		}
+	}
+	return true
+}
+
+// stillAllowsMachineAccess reports whether every machine permission active in snap is still
+// authorized under c's live machine settings. Any revocation, narrowing, ownership/instance
+// change, or replacement of a legacy machine grant with a scoped grant returns false.
+func (c hire) stillAllowsMachineAccess(snap *turnMachineAccess) bool {
+	if snap == nil {
+		return false
+	}
+	if slices.Contains(snap.Machines, hireapi.All) {
+		if !slices.Contains(c.Machines, hireapi.All) {
+			return false
+		}
+		// Any machine that relied on legacy "*" (not overridden in snap.MachineAccess) cannot
+		// acquire a scoped override or revocation without losing legacy terminal control or access.
+		for name, live := range c.MachineAccess {
+			if live.Generation == "" && live.Grant == nil {
+				continue
+			}
+			if _, had := snap.MachineAccess[name]; !had {
+				return false
+			}
+		}
+	}
+	for _, name := range snap.Machines {
+		if name == hireapi.All {
+			continue
+		}
+		if _, overridden := snap.MachineAccess[name]; overridden {
+			continue
+		}
+		if !slices.Contains(c.Machines, hireapi.All) && !slices.Contains(c.Machines, name) {
+			return false
+		}
+		if live := c.MachineAccess[name]; live.Generation != "" || live.Grant != nil {
+			return false
+		}
+	}
+	for name, old := range snap.MachineAccess {
+		if old.Grant == nil {
+			continue
+		}
+		live := c.MachineAccess[name]
+		if live.Grant == nil || live.Target != old.Target || live.Owner != old.Owner || live.OwnerSince != old.OwnerSince {
+			return false
+		}
+		if !machineScopeCovers(*live.Grant, *old.Grant) {
+			return false
+		}
+	}
+	return true
+}
+
+// turnMachineAccessFor computes the effective machine policy for an in-flight turn whose live
+// machine grants expanded since claim: permissions are capped to snap intersected with live policy.
+func (c hire) turnMachineAccessFor(snap *turnMachineAccess, t corehost.MachineAccessTarget) corehost.MachineAccess {
+	live := c.MachineAccess[t.Name]
+	old, hadOld := snap.MachineAccess[t.Name]
+	if !hadOld {
+		if live.Generation != "" || live.Grant != nil {
+			return corehost.MachineAccess{ID: "turn-snapshot"}
+		}
+		return corehost.MachineAccess{}
+	}
+	out := corehost.MachineAccess{ID: cmp.Or(old.Generation, live.Generation, "turn-snapshot")}
+	oldActive := old.active(t)
+	liveActive := live.active(t)
+	if oldActive == nil || liveActive == nil {
+		return out
+	}
+	out.Read = oldActive.Read && liveActive.Read
+	if oldActive.Start && liveActive.Start && c.has("start_agent") {
+		scope := oldActive.HireStartScope
+		scope.Folders = slices.Clone(scope.Folders)
+		out.Start = &pool.AuthorizedHireStart{HireStartScope: scope, TargetCredentialHash: t.CredentialHash}
+	}
+	return out
+}
+
 // MachineAccess is used by the core tools. An override with an invalid machine or ownership epoch
-// fails closed instead of falling through to the hire's own list of machines.
-func (e *Ext) MachineAccess(org, id string, t corehost.MachineAccessTarget) (corehost.MachineAccess, error) {
+// fails closed instead of falling through to the hire's own list of machines. When turn is non-empty,
+// access is also bound to that active turn and capped to the turn's pre-grant snapshot so an in-flight
+// turn never gains expanded permissions mid-turn.
+func (e *Ext) MachineAccess(org, id, turn string, t corehost.MachineAccessTarget) (corehost.MachineAccess, error) {
 	if !e.ready {
 		return corehost.MachineAccess{}, errNoAgent
 	}
@@ -90,6 +215,15 @@ func (e *Ext) MachineAccess(org, id string, t corehost.MachineAccessTarget) (cor
 	c, err := e.get(org, strings.TrimPrefix(m, pool.AgentPrefix))
 	if err != nil || c.id(org) != id {
 		return corehost.MachineAccess{}, errNoAgent
+	}
+	if turn != "" {
+		j := c.turnJob()
+		if j == nil || j.ID != turn || !c.turnScopeValid(*j) {
+			return corehost.MachineAccess{ID: "turn-ended"}, nil
+		}
+		if j.TurnAccess != nil && c.inputScope(*j) != j.Scope {
+			return c.turnMachineAccessFor(j.TurnAccess, t), nil
+		}
 	}
 	p := c.MachineAccess[t.Name]
 	out := corehost.MachineAccess{ID: p.Generation}

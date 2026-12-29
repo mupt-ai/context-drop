@@ -139,14 +139,14 @@ func (s *Server) hirePolicy(c Caller, machine string) corehost.MachineAccess {
 	}
 	for _, ext := range s.Extensions {
 		if grants, ok := ext.(interface {
-			MachineAccess(string, string, corehost.MachineAccessTarget) (corehost.MachineAccess, error)
+			MachineAccess(string, string, string, corehost.MachineAccessTarget) (corehost.MachineAccess, error)
 		}); ok {
 			t, err := scanMachineAccess(s.store.db.QueryRow(machineAccessSelect+` AND m.name=?`, c.Org, machine))
 			if db.NoRows(err) {
 				t.Name, err = machine, nil
 			}
 			if err == nil {
-				if policy, err := grants.MachineAccess(c.Org, c.ReplyTo, t); err == nil {
+				if policy, err := grants.MachineAccess(c.Org, c.ReplyTo, c.Turn, t); err == nil {
 					return policy
 				}
 			}

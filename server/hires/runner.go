@@ -231,10 +231,15 @@ func (r *runner) claim() (hire, error) {
 				c.resume(j, j.ReplyAgent)
 			}
 			if j.Callback != "" && c.inputScope(*j) != j.CallbackScope {
-				// Policy or archive generation changed after this callback was bound: run it in the machine's scope.
+				// Policy or archive generation changed after this callback was bound: re-check the
+				// delegation against the live scope (additive machine grants stay bound; revocations
+				// or other policy changes fall back to the machine's scope).
+				agent := j.Callback
 				j.Direct, j.Address, j.Callback, j.CallbackScope, j.Prefix = false, "", "", "", ""
+				c.resume(j, agent)
 			}
 			j.Scope = c.inputScope(*j)
+			j.TurnAccess = c.snapshotMachineAccess()
 			c.recordActivity(*j)
 			if !slices.Contains(c.Scopes, j.Scope) {
 				c.Scopes = append(c.Scopes, j.Scope)

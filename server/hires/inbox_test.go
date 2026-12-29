@@ -190,6 +190,41 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		requiretest.That(t, len(w.agent.Pending) == 0 && w.agent.Turn == "", "receipt did not settle inputs")
 	})
 
+	t.Run("reconnect after mid-turn machine grant resumes original scope", func(t *testing.T) {
+		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "follow", Sender: "alpha"})
+		w.mu.Lock()
+		w.agent.Machines = []string{"mini"}
+		w.mu.Unlock()
+
+		w.dial()
+		first := w.read("input", "primary")
+		w.read("input", "follow")
+
+		// Expand machine access mid-turn, then drop the connection so routeInbox retries prepareInput (Tries == 2).
+		w.mu.Lock()
+		w.agent.MachineAccess = map[string]machineAccessPolicy{
+			"desk": {Target: "m-desk", Generation: "g1", Owner: "u_bob", OwnerSince: "2026-01-01T00:00:00Z", Grant: &machineScope{Read: true}},
+		}
+		w.mu.Unlock()
+		w.CloseNow()
+		requiretest.That(t, w.wait() != nil, "expected disconnect error")
+
+		// Reconnecting resumes primary in its original pre-grant scope without parking or expanding its permissions,
+		// and requests handoff because follow now belongs to the post-grant scope.
+		w.dial()
+		resumed := w.read("input", "primary")
+		requiretest.Equal(t, resumed.Scope, first.Scope)
+		w.read("handoff", "primary")
+		w.receipt("primary", 200)
+
+		// The follow-up message was not accepted by primary and now starts its own turn in the new post-grant scope.
+		next := w.read("input", "follow")
+		requiretest.That(t, next.Scope != first.Scope, "post-grant follow-up reused pre-grant scope")
+		w.receipt("follow", 200)
+		requiretest.NoError(t, w.wait())
+		requiretest.That(t, len(w.agent.Pending) == 0 && w.agent.Turn == "", "turns did not settle cleanly: %+v", w.agent.Pending)
+	})
+
 	t.Run("locked receipt parks uncertain scope", func(t *testing.T) {
 		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "alpha"}, job{ID: "other", Sender: "beta"}, job{ID: "later", Sender: "alpha"})
 		w.dial()
@@ -382,4 +417,263 @@ func TestRecentActivityCountsOnlyCompletedMessages(t *testing.T) {
 	if len(c.Recent) != 5 || !c.Recent[0].Failed || c.Recent[1].Failed || c.Recent[0].Messages != 2 || c.Recent[0].At.IsZero() {
 		t.Fatalf("recent activity: %+v", c.Recent)
 	}
+}
+
+func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
+	deskTarget := corehost.MachineAccessTarget{
+		ID: "m-desk", Name: "desk", Owner: "u_bob", OwnerSince: "2026-01-01T00:00:00Z", CredentialHash: "cred-desk",
+	}
+	laptopTarget := corehost.MachineAccessTarget{
+		ID: "m-laptop", Name: "laptop", Owner: "u_ada", OwnerSince: "2026-01-01T00:00:00Z", CredentialHash: "cred-laptop",
+	}
+	grant := func(read, start, allFolders, args bool, folders ...string) *machineScope {
+		if folders == nil {
+			folders = []string{}
+		}
+		return &machineScope{Read: read, Start: start, HireStartScope: pool.HireStartScope{Folders: folders, AllFolders: allFolders, Args: args}}
+	}
+	policy := func(target corehost.MachineAccessTarget, gen string, g *machineScope) machineAccessPolicy {
+		p := machineAccessPolicy{Target: target.ID, Generation: gen, Grant: g}
+		if g != nil {
+			p.Owner, p.OwnerSince = target.Owner, target.OwnerSince
+		}
+		return p
+	}
+	claimed := func(base hire) (hire, job) {
+		j := job{ID: "turn-1", Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", Tries: 1}
+		j.Scope = base.inputScope(j)
+		j.TurnAccess = base.snapshotMachineAccess()
+		// Round-trip through JSON to match storage persistence.
+		raw, err := json.Marshal(j)
+		requiretest.NoError(t, err)
+		var persisted job
+		requiretest.NoError(t, json.Unmarshal(raw, &persisted))
+		base.Turn = persisted.ID
+		base.Pending = []job{persisted}
+		return base, persisted
+	}
+
+	// 1. Adding a new machine grant alongside an existing legacy machine stays valid, while capping the new machine.
+	h, j := claimed(hire{Machines: []string{"legacy-mini"}})
+	h.MachineAccess = map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, true, false, false, "/work"))}
+	requiretest.That(t, h.inputScope(j) != j.Scope, "grant should advance live scope")
+	requiretest.That(t, h.turnScopeValid(j), "additive grant should not fence in-flight turn")
+	capped := h.turnMachineAccessFor(j.TurnAccess, deskTarget)
+	requiretest.That(t, capped.ID != "" && !capped.Read && capped.Start == nil, "in-flight turn must not gain new machine: %+v", capped)
+	requiretest.That(t, h.turnMachineAccessFor(j.TurnAccess, corehost.MachineAccessTarget{Name: "legacy-mini"}).ID == "", "existing legacy machine stays unaffected")
+
+	// 2. Widening an existing scoped grant stays valid and caps in-flight tool access to the pre-grant scope.
+	h, j = claimed(hire{
+		Machines:      []string{},
+		MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, true, false, false, "/work/a"))},
+	})
+	h.MachineAccess["desk"] = policy(deskTarget, "g2", grant(true, true, false, true, "/work/a", "/work/b"))
+	requiretest.That(t, h.turnScopeValid(j), "widening grant should not fence in-flight turn")
+	capped = h.turnMachineAccessFor(j.TurnAccess, deskTarget)
+	requiretest.That(t, capped.Read && capped.Start != nil && !capped.Start.Args && len(capped.Start.Folders) == 1 && capped.Start.Folders[0] == "/work/a",
+		"in-flight turn must remain capped to pre-grant scope: %+v", capped)
+
+	// 3. Re-granting a previously revoked machine stays valid for the in-flight turn while keeping it denied.
+	h, j = claimed(hire{
+		Machines:      []string{hireapi.All},
+		MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "rev-1", nil)},
+	})
+	h.MachineAccess["desk"] = policy(deskTarget, "g-new", grant(true, false, false, false))
+	requiretest.That(t, h.turnScopeValid(j), "re-granting previously denied machine should not fence")
+	capped = h.turnMachineAccessFor(j.TurnAccess, deskTarget)
+	requiretest.That(t, capped.ID == "rev-1" && !capped.Read && capped.Start == nil, "previously denied machine must stay denied mid-turn: %+v", capped)
+
+	// 4. Every narrowing, revocation, legacy-to-scoped replacement, ownership change, or non-machine edit fences immediately.
+	cases := []struct {
+		name   string
+		start  hire
+		mutate func(*hire, *job)
+	}{
+		{
+			name:  "revoke scoped grant",
+			start: hire{Machines: []string{}, MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, false, false, false))}},
+			mutate: func(c *hire, _ *job) {
+				c.MachineAccess["desk"] = policy(deskTarget, "rev", nil)
+			},
+		},
+		{
+			name:  "drop read permission",
+			start: hire{Machines: []string{}, MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, true, false, false, "/work"))}},
+			mutate: func(c *hire, _ *job) {
+				c.MachineAccess["desk"] = policy(deskTarget, "g2", grant(false, true, false, false, "/work"))
+			},
+		},
+		{
+			name:  "drop start folder",
+			start: hire{Machines: []string{}, MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, true, false, false, "/work/a", "/work/b"))}},
+			mutate: func(c *hire, _ *job) {
+				c.MachineAccess["desk"] = policy(deskTarget, "g2", grant(true, true, false, false, "/work/a"))
+			},
+		},
+		{
+			name:  "drop args permission",
+			start: hire{Machines: []string{}, MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(false, true, true, true))}},
+			mutate: func(c *hire, _ *job) {
+				c.MachineAccess["desk"] = policy(deskTarget, "g2", grant(false, true, true, false))
+			},
+		},
+		{
+			name:  "change machine owner epoch",
+			start: hire{Machines: []string{}, MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, false, false, false))}},
+			mutate: func(c *hire, _ *job) {
+				p := c.MachineAccess["desk"]
+				p.OwnerSince = "2026-02-01T00:00:00Z"
+				c.MachineAccess["desk"] = p
+			},
+		},
+		{
+			name:  "replace legacy named machine with scoped grant",
+			start: hire{Machines: []string{"desk"}},
+			mutate: func(c *hire, _ *job) {
+				c.Machines = []string{}
+				c.MachineAccess = map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, true, true, true))}
+			},
+		},
+		{
+			name:  "revoke legacy named machine",
+			start: hire{Machines: []string{"desk"}},
+			mutate: func(c *hire, _ *job) {
+				c.Machines = []string{}
+				c.MachineAccess = map[string]machineAccessPolicy{"desk": policy(deskTarget, "rev", nil)}
+			},
+		},
+		{
+			name:  "override machine under legacy wildcard with scoped grant",
+			start: hire{Machines: []string{hireapi.All}},
+			mutate: func(c *hire, _ *job) {
+				c.MachineAccess = map[string]machineAccessPolicy{"laptop": policy(laptopTarget, "g1", grant(true, true, true, true))}
+			},
+		},
+		{
+			name:  "revoke legacy wildcard",
+			start: hire{Machines: []string{hireapi.All}},
+			mutate: func(c *hire, _ *job) {
+				c.Machines = []string{"desk"}
+			},
+		},
+		{
+			name:  "non-machine change alongside additive grant",
+			start: hire{Machines: []string{}},
+			mutate: func(c *hire, _ *job) {
+				c.MachineAccess = map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, false, false, false))}
+				c.Denied = []string{"start_agent"}
+			},
+		},
+		{
+			name:  "archive rotation on scope",
+			start: hire{Machines: []string{}},
+			mutate: func(c *hire, j *job) {
+				c.ScopeGeneration = map[string]string{j.Scope: "archived-1"}
+			},
+		},
+		{
+			name:  "legacy job without TurnAccess snapshot",
+			start: hire{Machines: []string{}},
+			mutate: func(c *hire, j *job) {
+				j.TurnAccess = nil
+				c.MachineAccess = map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, false, false, false))}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, turn := claimed(tc.start)
+			tc.mutate(&c, &turn)
+			requiretest.That(t, !c.turnScopeValid(turn), "expected fence for %s", tc.name)
+		})
+	}
+}
+
+func TestParkedSummaryDistinguishesActiveAndSupersededScopes(t *testing.T) {
+	t1 := time.Date(2026, 12, 29, 5, 7, 38, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+
+	h := hire{scopePolicy: "p1", Machines: []string{"mini"}}
+	first := job{ID: "p1", Sender: "slack/C1", At: t1, Parked: true}
+	first.Scope = h.inputScope(first)
+	follow := job{ID: "f1", Sender: "slack/C1", At: t2}
+	h.Pending = []job{first, follow}
+
+	// Active scope: parked input blocks follow-up in the same scope.
+	active := h.parkedSummary()
+	requiretest.That(t, active != nil && active.Inputs == 1 && active.Held == 1 && active.ActiveScope && active.OldestAt.Equal(t1),
+		"active parked summary: %+v", active)
+
+	// After a machine grant change, the parked input belongs to an earlier superseded scope;
+	// current conversations (including new messages in slack/C1) are not held.
+	h.MachineAccess = map[string]machineAccessPolicy{
+		"laptop": {Target: "m1", Generation: "g1", Grant: &machineScope{Read: true}},
+	}
+	superseded := h.parkedSummary()
+	requiretest.That(t, superseded != nil && superseded.Inputs == 1 && superseded.Held == 0 && !superseded.ActiveScope && superseded.OldestAt.Equal(t1),
+		"superseded parked summary: %+v", superseded)
+
+	// A legacy unscoped parked job always marks ActiveScope because runnable() halts the queue.
+	unscoped := (hire{Pending: []job{{ID: "legacy", At: t1, Parked: true}, {ID: "next", At: t2}}}).parkedSummary()
+	requiretest.That(t, unscoped != nil && unscoped.Inputs == 1 && unscoped.Held == 1 && unscoped.ActiveScope,
+		"unscoped parked summary: %+v", unscoped)
+}
+
+func TestDelegationCallbackSurvivesAdditiveMachineGrantButDetachesOnRevocation(t *testing.T) {
+	const (
+		child  = "mini/cc-child"
+		source = "machine/mini/2026-01-01T00:00:00Z"
+	)
+	deskTarget := corehost.MachineAccessTarget{
+		ID: "m-desk", Name: "desk", Owner: "u_bob", OwnerSince: "2026-01-01T00:00:00Z",
+	}
+
+	e := &Ext{}
+	h := hire{Name: "team", Session: "session", Machines: []string{"mini"}}
+	e.bindPolicy(orgState{}, &h)
+	parent := job{ID: "parent-1", Direct: true, Address: "console", Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"}
+	parent.Scope = h.inputScope(parent)
+	parent.TurnAccess = h.snapshotMachineAccess()
+	h.delegate(parent, child, source)
+
+	// 1. Additive machine grant before child reports: resume binds callback into the live direct scope.
+	h.MachineAccess = map[string]machineAccessPolicy{
+		"desk": {Target: deskTarget.ID, Generation: "g1", Owner: deskTarget.Owner, OwnerSince: deskTarget.OwnerSince, Grant: &machineScope{Read: true}},
+	}
+	report := job{ID: "rep-1", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
+	h.resume(&report, child)
+	liveScope := h.inputScope(job{Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"})
+	requiretest.That(t, report.Direct && report.Callback == child && report.Address == "console" && report.CallbackScope == liveScope,
+		"child callback detached after additive grant: %+v", report)
+
+	// 2. A second additive machine grant while the report is already queued and bound: claim re-binds to the newest scope.
+	h.MachineAccess["desk"] = machineAccessPolicy{
+		Target: deskTarget.ID, Generation: "g2", Owner: deskTarget.Owner, OwnerSince: deskTarget.OwnerSince,
+		Grant: &machineScope{Read: true, Start: true, HireStartScope: pool.HireStartScope{AllFolders: true}},
+	}
+	h.Pending = []job{report}
+	host := &inboxHost{agent: h}
+	const token = "fake-lease"
+	host.agent.Host = hostOf(token)
+	e.host = host
+	r := &runner{e: e, org: "test", name: "team", session: "session", token: token}
+	claimed, err := r.claim()
+	requiretest.NoError(t, err)
+	got := claimed.turnJob()
+	newestScope := claimed.inputScope(job{Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"})
+	requiretest.That(t, got != nil && got.Direct && got.Callback == child && got.CallbackScope == newestScope && got.Scope == newestScope,
+		"queued callback detached on second additive grant: %+v", got)
+
+	// 3. Revoking the pre-grant legacy machine detaches the callback on resume and claim.
+	host.agent.Machines = []string{}
+	host.agent.MachineAccess["mini"] = machineAccessPolicy{Target: "m-mini", Generation: "rev-mini"}
+	revokedReport := job{ID: "rep-2", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
+	host.agent.resume(&revokedReport, child)
+	requiretest.That(t, !revokedReport.Direct && revokedReport.Callback == "", "callback stayed bound after revocation: %+v", revokedReport)
+
+	// 4. Archiving the originating scope detaches the callback even when machine access only expanded.
+	h.ScopeGeneration = map[string]string{parent.Scope: "archived-1"}
+	archivedReport := job{ID: "rep-3", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
+	h.resume(&archivedReport, child)
+	requiretest.That(t, !archivedReport.Direct && archivedReport.Callback == "", "callback stayed bound across archive rotation: %+v", archivedReport)
 }

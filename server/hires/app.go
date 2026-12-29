@@ -41,7 +41,7 @@ func (e *Ext) appReply(ctx context.Context, auth, org string, ch hire, text stri
 			return errNoAgent
 		}
 		e.bindPolicy(st, c)
-		if now := c.turnJob(); now == nil || now.ID != j.ID || now.Tries != j.Tries || now.Scope != j.Scope || c.inputScope(*now) != j.Scope {
+		if now := c.turnJob(); now == nil || now.ID != j.ID || now.Tries != j.Tries || now.Scope != j.Scope || !c.turnScopeValid(*now) {
 			return errNoAgent
 		}
 		return held.Answer(c.id(org), c.preferred(), j.OrgKey, *j.App, corehost.Answer{Text: text})

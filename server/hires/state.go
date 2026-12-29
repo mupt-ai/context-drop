@@ -137,6 +137,14 @@ type activitySummary struct {
 // maxConvos is how many conversations a hire remembers being reached in.
 const maxConvos = 200
 
+// turnMachineAccess is the hire's effective machine access snapshot taken when a turn is claimed.
+// An in-flight turn uses it to finish safely when machine grants expand mid-turn without gaining
+// expanded permissions before the next turn.
+type turnMachineAccess struct {
+	Machines      []string                       `json:"machines"`
+	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
+}
+
 // job is one message for a hire.
 type job struct {
 	Human         bool         `json:"human,omitempty"` // verified delivery, never a forwarded requester
@@ -155,6 +163,8 @@ type job struct {
 	Steer string `json:"steer,omitempty"`
 	// Scope is the conversation it is worked on in, once it is started or offered to a turn.
 	Scope string `json:"scope,omitempty"`
+	// TurnAccess records the machine access active when this turn was claimed (see machine_access.go).
+	TurnAccess *turnMachineAccess `json:"turn_access,omitempty"`
 	// Parked is set when nobody can say what became of it (see parked.go).
 	Parked bool `json:"parked,omitempty"`
 	// Tries counts the times the worker was given it, which tells one attempt from another. It is no limit.

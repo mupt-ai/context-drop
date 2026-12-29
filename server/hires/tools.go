@@ -67,7 +67,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		in.Args = json.RawMessage("{}")
 	}
 	j := ch.turnJob()
-	if in.Scope == "" || in.Turn == "" || j == nil || j.ID != in.Turn || j.Scope != in.Scope || ch.inputScope(*j) != in.Scope {
+	if in.Scope == "" || in.Turn == "" || j == nil || j.ID != in.Turn || j.Scope != in.Scope || !ch.turnScopeValid(*j) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "the input no longer owns this tool context")
 		return
 	}
@@ -89,7 +89,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 			return
 		}
 		fj := fresh.turnJob()
-		if !fresh.hosts(r.Header.Get("Authorization")) || fj == nil || fj.ID != in.Turn || fj.Scope != in.Scope || fresh.inputScope(*fj) != in.Scope {
+		if !fresh.hosts(r.Header.Get("Authorization")) || fj == nil || fj.ID != in.Turn || fj.Scope != in.Scope || !fresh.turnScopeValid(*fj) {
 			sdk.WriteError(w, http.StatusForbidden, "forbidden", "the input no longer owns this tool context")
 			return
 		}
@@ -135,10 +135,11 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		if j := ch.turnJob(); in.Tool == "start_agent" && j != nil && j.Direct && j.Address != "" {
 			ctx = context.WithValue(ctx, corehost.StartedAgentKey{}, corehost.StartedAgent(func(agent, source string) error {
 				return e.updateInbox(context.Background(), org, ch.Name, func(c *hire) error {
-					if c.Turn != j.ID || c.inputScope(*j) != j.Scope || !c.hosts(auth) {
+					now := c.turnJob()
+					if now == nil || now.ID != j.ID || now.Scope != j.Scope || !c.turnScopeValid(*now) || !c.hosts(auth) {
 						return errNoAgent
 					}
-					c.delegate(*j, agent, source)
+					c.delegate(*now, agent, source)
 					return nil
 				})
 			}))
@@ -207,11 +208,24 @@ func (c hire) allowsWebAddress(to string) bool {
 // server bound them to the turn. On a message from nobody the server knows, it acts for nobody.
 func (e *Ext) toolCaller(org string, ch hire) sdk.ToolCaller {
 	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), ByName: ch.Session == ""}
+	machines := ch.Machines
+	if j := ch.turnJob(); j != nil {
+		tc.Requester, tc.Keyed, tc.Turn = j.Requester, j.OrgKey != "", j.ID
+		if j.TurnAccess != nil {
+			machines = j.TurnAccess.Machines
+		}
+	}
+	if !slices.Contains(machines, hireapi.All) {
+		tc.Machines = append([]string{}, machines...)
+	}
+	return tc
+}
+
+// liveToolCaller is a hire as the console sees its live configured machine access, unbound to any in-flight turn.
+func (e *Ext) liveToolCaller(org string, ch hire) sdk.ToolCaller {
+	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), ByName: ch.Session == ""}
 	if !slices.Contains(ch.Machines, hireapi.All) {
 		tc.Machines = append([]string{}, ch.Machines...)
-	}
-	if j := ch.turnJob(); j != nil {
-		tc.Requester, tc.Keyed = j.Requester, j.OrgKey != ""
 	}
 	return tc
 }

@@ -502,11 +502,86 @@ async function checkActivity(browser) {
   await page.close();
 }
 
+async function checkParkedNotice(browser, mobile) {
+  const parked = [{ id: "parked-old-1", at: "2026-12-29T05:07:38Z" }];
+  const hire = {
+    name: "atlas", agent: "agent-atlas", by: "Ada", sources: [], running: true, can_edit: true, can_message: true,
+    waiting: 1,
+    failed: "An earlier unresolved input is parked from before a settings or permission change; current conversations continue normally.",
+    parked: { inputs: 1, held: 0, oldest_at: "2026-12-29T05:07:38Z", active_scope: false },
+  };
+  const writes = [];
+  const server = {
+    writes: [],
+    answer(method, file, body) {
+      if (file.endsWith("/parked") && method === "GET") return { agent: hire.agent, parked };
+      if (file.endsWith("/parked") && method === "POST") {
+        writes.push(body);
+        const i = parked.findIndex(p => p.id === body.input);
+        if (i >= 0) parked.splice(i, 1);
+        if (!parked.length) {
+          hire.parked = null;
+          hire.failed = "";
+          hire.waiting = 0;
+        }
+        return {};
+      }
+      return { agents: [hire], providers: [] };
+    },
+  };
+  const page = await open(browser, mobile ? devices["iPhone 15 Pro"] : {}, server);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.route("**/api/read?*", route => route.fulfill({ json: { entries: [] } }));
+
+  // 1. Superseded-scope parked input: warning notice, "Unresolved Input" standing (not "Model Failed"), actionable archive dialog.
+  await page.goto("https://console.invalid/#hires/atlas/activity");
+  await page.locator("#hire-detail .page-head").getByText("Unresolved Input", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Model Failed").count(), 0);
+  const notice = page.locator(".hire-parked-notice");
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /1 earlier unresolved input.*Current conversations continue normally/);
+  assert.equal(await page.getByText("Its model could not answer the last message").count(), 0);
+  assert.ok(await notice.evaluate(n => n.scrollWidth <= n.clientWidth));
+
+  await notice.getByRole("button", { name: "Review & Archive…" }).click();
+  const dialog = page.locator("#dialog");
+  await dialog.getByText("parked-old-1", { exact: true }).waitFor();
+  assert.ok(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth));
+  await dialog.getByRole("button", { name: "Archive Without Retrying" }).click();
+  await page.locator("#hire-detail .page-head").getByText("Running", { exact: true }).waitFor();
+  assert.equal(await notice.count(), 0);
+  assert.deepEqual(writes, [{ agent: "agent-atlas", input: "parked-old-1", confirm: true }]);
+
+  // 2. Active-scope parked input for non-owner: "Conversation Paused" alert, no archive button.
+  hire.can_edit = false;
+  hire.waiting = 2;
+  hire.parked = { inputs: 1, held: 1, oldest_at: "2026-12-29T05:07:38Z", active_scope: true };
+  hire.failed = "A conversation is paused because delivery or authorization for an earlier input could not be confirmed.";
+  await redraw(page);
+  await page.locator("#hire-detail .page-head").getByText("Conversation Paused", { exact: true }).waitFor();
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /1 unresolved input.*paused a conversation.*1 follow-up message in that conversation is waiting/);
+  assert.equal(await notice.getByRole("button", { name: "Review & Archive…" }).count(), 0);
+
+  // 3. Coexisting real model error + parked input: both cards render honestly and standing reflects Model Failed.
+  hire.can_edit = true;
+  hire.model_error = "provider returned 429";
+  await redraw(page);
+  await page.locator("#hire-detail .page-head").getByText("Model Failed", { exact: true }).waitFor();
+  await page.getByText("Its model could not answer the last message: provider returned 429").waitFor();
+  await notice.getByRole("button", { name: "Review & Archive…" }).waitFor();
+
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 (async () => {
   for (const engine of [webkit, chromium]) {
     const browser = await engine.launch();
     try {
       await checkActivity(browser);
+      await checkParkedNotice(browser, engine === webkit);
       await check(browser, engine === webkit);
       await checkNoSignIn(browser);
       await checkReview(browser, engine === webkit);
