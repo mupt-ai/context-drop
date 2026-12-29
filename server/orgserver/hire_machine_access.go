@@ -91,6 +91,46 @@ func (h host) UpdateMachineAccess(ctx context.Context, name, org string, v any, 
 	})
 }
 
+func (h host) UpdateLegacyMachineAccess(ctx context.Context, name, org string, v any, fn func(corehost.CheckLegacyMachineAccess) error) error {
+	return h.s.store.updateExtension(ctx, name, org, v, func(tx *db.Tx) error {
+		return fn(func(people ...string) (joined []corehost.MachineAccessTarget, members map[string]corehost.AccessMember, err error) {
+			members = make(map[string]corehost.AccessMember, len(people))
+			// Membership removal locks membership before machines. Use the same order.
+			people = slices.Clone(people)
+			slices.Sort(people)
+			for _, id := range slices.Compact(people) {
+				if id == "" {
+					continue
+				}
+				var role, since string
+				err = tx.QueryRow(`SELECT role, added_at FROM org_members WHERE org=? AND user_id=?`+tx.ForUpdate(), org, id).Scan(&role, &since)
+				if db.NoRows(err) {
+					continue
+				}
+				if err != nil {
+					return nil, nil, err
+				}
+				members[id] = corehost.AccessMember{Owner: role == roleOwner, Since: since}
+			}
+			rows, err := tx.Query(`SELECT name, joined_at FROM machines WHERE org=? ORDER BY name`+tx.ForUpdate(), org)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var machine, joinedAt string
+				if err := rows.Scan(&machine, &joinedAt); err != nil {
+					return nil, nil, err
+				}
+				if !pool.IsAgentMachine(machine) {
+					joined = append(joined, corehost.MachineAccessTarget{ID: machineAccessID(machine, joinedAt), Name: machine})
+				}
+			}
+			return joined, members, rows.Err()
+		})
+	})
+}
+
 // hirePolicy is resolved from the live hire, machine instance and owner rather than from a worker's
 // tool inputs or the copy of the caller saved with a per-start approval.
 func (s *Server) hirePolicy(c Caller, machine string) corehost.MachineAccess {
