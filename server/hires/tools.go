@@ -28,7 +28,12 @@ type tool struct {
 	// Turn is the message the call was made for, and Scope the conversation it was made in (see hire.inputScope).
 	Turn  string `json:"turn,omitempty"`
 	Scope string `json:"scope,omitempty"`
+	// Seen lists steered message IDs already placed in the model's context for this turn.
+	// Non-nil (including empty) when reported by the worker.
+	Seen []string `json:"seen,omitempty"`
 }
+
+const deferSendText = "A newer message from this conversation arrived before this send ran. Nothing was sent. Read the follow-up message next and send one consolidated reply."
 
 // agentOf is the hire a call by its worker is made as; when it is none's, it has answered.
 func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c sdk.Caller) (hire, bool) {
@@ -72,6 +77,29 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	if ok, err := e.mayGoOn(c.Org, ch, *j); err != nil || !ok {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "could not verify that the sender may still have this done")
 		return
+	}
+	if in.Tool == sendTool {
+		// Re-read authoritative state right before CallTool so any runner.Send committed before this read
+		// defers a stale outbound send. A follow-up committed after this read (or during external delivery)
+		// is not intercepted here and instead steers into the next boundary or runs as its own turn.
+		fresh, err := e.get(c.Org, ch.Name)
+		if err != nil {
+			sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+			return
+		}
+		fj := fresh.turnJob()
+		if !fresh.hosts(r.Header.Get("Authorization")) || fj == nil || fj.ID != in.Turn || fj.Scope != in.Scope || fresh.inputScope(*fj) != in.Scope {
+			sdk.WriteError(w, http.StatusForbidden, "forbidden", "the input no longer owns this tool context")
+			return
+		}
+		if pending := fresh.unseenSteers(in.Seen); len(pending) > 0 {
+			sdk.WriteJSON(w, http.StatusOK, map[string]any{
+				"text":     deferSendText,
+				"deferred": true,
+				"pending":  pending,
+			})
+			return
+		}
 	}
 	// A tool may wait on a machine for longer than the server gives a request to answer: an ask, a
 	// message waiting on its reply, a start. Cut off, the agent would never hear what came of it.

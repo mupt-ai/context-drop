@@ -3,7 +3,7 @@
 import { $, el, icon, show } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { kindMark, KINDS, STATUSES, statusOf } from "../components/agent-mark.js";
-import { hirePicture } from "../hires/picture.js";
+import { hirePhoto, hirePicture } from "../hires/picture.js";
 import { roster } from "../hires/store.js";
 import { hireOf } from "../agents/roster.js";
 import { machineAvatar, personAvatar } from "../components/avatar.js";
@@ -135,8 +135,14 @@ export function memberPicture(agent, saysStatus) {
     el("span", { class: "ava-kind" }, kindMark(agent.kind)));
 }
 
-// faces changes when any picture does, so rows that show one are drawn again.
-export const faces = () => [state.machines.map((m) => [m.name, m.photo, m.photo_source]), state.people?.map((p) => p.photo)];
+// Only a change to this member's picture needs to replace its row.
+export function face(member) {
+  if (!isAgent(member)) return state.people?.find((p) => p.id === member.id)?.photo;
+  const hire = roster?.agents.find((h) => h.agent === member.id);
+  if (hire) return ["hire", hirePhoto(hire), hire.name];
+  const machine = state.machines.find((m) => m.name === machineOf(member.id));
+  return [machine?.photo, machine?.photo_source];
+}
 
 // kept says how long messages are, for the end of a sentence.
 export const kept = () => (state.message_days ? "kept for " + plural(state.message_days, "day") : "");

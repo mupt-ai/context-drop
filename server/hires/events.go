@@ -30,7 +30,7 @@ func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsRe
 		if !hosting {
 			return pool.EventsResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
 		}
-		msgs, err := r.transcriptFor(ctx, token, in.Origin)
+		msgs, err := r.transcriptFor(ctx, token, in.Origin, false)
 		if err != nil {
 			return pool.EventsResult{}, err
 		}

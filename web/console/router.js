@@ -5,8 +5,8 @@ import { isOwner, me, state } from "./session.js";
 export const PAGES = {
   agents: "Agents",
   hires: "Hires",
-  messages: "Messages",
   inbox: "Direct Messages",
+  messages: "Agent Messages",
   activity: "Activity",
   people: "People",
   machines: "Machines",

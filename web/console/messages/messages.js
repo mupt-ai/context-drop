@@ -14,7 +14,7 @@ import { drawReply } from "./compose.js";
 import { catchUp, jump, openAt, readToEnd } from "./conversation.js";
 import { drawHead, drawSide, toggleSide } from "./details.js";
 import { drawBadge, drawList, markResult, openNext, openResult, search } from "./list.js";
-import { drawDay, drawLive, loadingThread } from "./thread.js";
+import { drawDay, drawLive, drawThread, loadingThread } from "./thread.js";
 
 let reading = false; // the server is being asked what changed
 
@@ -47,7 +47,7 @@ export function leaveMessages() {
 export function loadingMessages() {
   $("v-inbox").classList.toggle("reading", !!routeParts()[0]);
   pending($("chat-rows"), "conversations", [120, 104, 136, 86, 96, 108].map((w) =>
-    el("div", { class: "chat-row" }, bone(32, 32), el("div", { class: "chat-row-text" }, bone(w), bone("76%")))));
+    el("div", { class: "chat-row inbox-row" }, bone(56, 56), el("div", { class: "chat-row-text" }, bone(w), bone("76%")))));
   loadingThread();
 }
 
@@ -66,10 +66,6 @@ openChanged.on(() => {
   if (!chat.onScreen) return;
   drawFrame();
   drawOpen();
-});
-
-hiresLoaded.on(() => {
-  if (chat.onScreen) drawOpen();
 });
 
 // ———— Reading ————
@@ -114,6 +110,14 @@ async function poll() {
     reading = false;
   }
 }
+
+// The roster can arrive after both the list and the open thread.
+hiresLoaded.on(() => {
+  if (!chat.onScreen) return;
+  if (chat.conversations) drawList();
+  drawOpen();
+  if (chat.conversations) drawThread();
+});
 
 sent.on(poll);
 

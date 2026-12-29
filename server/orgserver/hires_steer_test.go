@@ -14,6 +14,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/server/hires"
+	"contextdrop.dev/context-drop/server/orgserver/workertest"
 )
 
 // steeringAgents is a hire extension whose stand-in worker hangs on "stall once" until resumed, and lets messages
@@ -204,6 +205,70 @@ func TestSteeringRechecksMembership(t *testing.T) {
 	})
 	tookNoSteer(t, w)
 	requiretest.Equal(t, len(w.Given()), 1)
+}
+
+// An outbound send tool call checks committed pending messages directly from the store before delivering:
+// a newer same-conversation follow-up defers the send with its ID until the worker reports it as seen,
+// while another requester's message (and anything queued behind it) never blocks the active turn's send.
+func TestSendDefersWhenUnseenSameConversationFollowUpCommitted(t *testing.T) {
+	ext, w := steeringAgents(t)
+	o := staffedOrg(t, ext)
+	o.people(t)
+	_ = o.ops(t)
+
+	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
+	turn := w.Given()[0]
+	o.personDM(t, "u_ada", "and kill the old agent")
+	tookSteer(t, w, "and kill the old agent")
+
+	log := &workertest.Log{API: o.srv.URL, Org: "acme", Token: turn.Token}
+	callSend := func(text string, seen []string) (int, struct {
+		Text     string   `json:"text"`
+		Deferred bool     `json:"deferred"`
+		Pending  []string `json:"pending"`
+	}) {
+		t.Helper()
+		payload := map[string]any{
+			"tool":  "send",
+			"args":  map[string]any{"to": "laptop/cc-00000001", "text": text},
+			"turn":  turn.ID,
+			"scope": turn.Scope,
+		}
+		if seen != nil {
+			payload["seen"] = seen
+		}
+		var out struct {
+			Text     string   `json:"text"`
+			Deferred bool     `json:"deferred"`
+			Pending  []string `json:"pending"`
+		}
+		code, err := log.Call("tool", payload, &out)
+		requiretest.NoError(t, err)
+		return code, out
+	}
+
+	// Worker reports no steered offers placed yet -> server defers send without delivering.
+	code, deferred := callSend("stale reply", []string{})
+	requiretest.Equal(t, code, 200)
+	requiretest.That(t, deferred.Deferred, "expected send to defer when same-conversation follow-up is unseen")
+	requiretest.Equal(t, len(deferred.Pending), 1)
+	requiretest.Equal(t, o.laptop.sentCount(), 0)
+
+	// Another requester's message (and an Ada follow-up queued behind it) cannot steer into this turn,
+	// so once the first follow-up is reported as seen, the consolidated send executes cleanly.
+	o.personDM(t, "u_bob", "unrelated bob message")
+	o.personDM(t, "u_ada", "ada behind bob")
+	code, sent := callSend("consolidated reply", deferred.Pending)
+	requiretest.Equal(t, code, 200)
+	requiretest.That(t, !sent.Deferred, "expected consolidated send not to defer once steerable follow-up is seen")
+	requiretest.Equal(t, o.laptop.sentCount(), 1)
+	o.laptop.mu.Lock()
+	gotText := o.laptop.sent[0].Text
+	o.laptop.mu.Unlock()
+	requiretest.Equal(t, gotText, "consolidated reply")
+
+	close(w.Resume)
+	waitFor(t, "all messages to settle", func() bool { return waiting(o.c) == 0 })
 }
 
 // postgresServers starts servers that share one Postgres database, each with a pool of its own.

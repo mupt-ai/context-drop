@@ -3,7 +3,7 @@
 import { $, el, icon, sync } from "../../shared/dom.js";
 import { KINDS } from "../components/agent-mark.js";
 import { updateBadge } from "./badge.js";
-import { agentLabel, ALL, chat, chatHref, doingNow, faces, isMine, kindAndID, listChanged, listed, memberPicture, nameOf, otherThanMe, plainName, readChat, threadChanged } from "./chat.js";
+import { agentLabel, ALL, chat, chatHref, doingNow, face, isMine, kindAndID, listChanged, listed, memberPicture, nameOf, otherThanMe, plainName, readChat, threadChanged } from "./chat.js";
 import { snippet, unmarked } from "./markdown.js";
 import { isoTime, listTime } from "./time.js";
 
@@ -42,11 +42,8 @@ export function drawList() {
   // All Messages sits in its own band at the top of the list, in line with the sidebar's logo, and
   // stays there while a search narrows the rows under it.
   const band = chat.conversations.length > 1 ? [allRow()] : [];
-  const mine = found.filter(otherThanMe), others = found.filter((c) => !otherThanMe(c));
   const nodes = [
-    ...mine.map(conversationRow),
-    mine.length && others.length && heading("Between Agents"),
-    ...others.map(conversationRow),
+    ...found.filter(otherThanMe).map(conversationRow),
     searching ? heading("Searching…") : hits.length && heading("Messages"),
     ...hits.map((m) => hitRow(m, query)),
   ].filter(Boolean);
@@ -64,16 +61,32 @@ const allRow = () => row(ALL, chatHref(ALL), chat.openID === ALL, "", () =>
       el("span", { class: "names" }, el("span", { class: "clip" }, "All Messages")),
       el("span", { class: "chat-all-sub clip" }, "Every conversation, as it happens"))));
 
+// The web conversation already includes its latest visible message. File-only
+// sends carry the first filename as their text.
+function preview(message) {
+  const { text = "", files = [] } = message;
+  const caption = unmarked(text).replace(/\s+/g, " ").trim();
+  const prefix = isMine(message.from) ? "You: " : "";
+  if (files.length && (!caption || text === files[0].name)) {
+    return prefix + (files.length === 1 ? "Attachment · " + files[0].name : files.length + " attachments");
+  }
+  return caption ? prefix + caption : "No messages yet";
+}
+
 function conversationRow(c) {
   const unread = c.id === chat.openID ? 0 : c.unread, other = otherThanMe(c);
-  const participant = (agent) => el("span", { class: "chat-participant" }, memberPicture(agent, true), el("span", { class: "chat-participant-name" }, plainName(agent)));
-  const sig = JSON.stringify([c, unread, [c.a, c.b].map((agent) => [doingNow(agent.id), nameOf(agent)]), listTime(c.last.at), faces()]);
+  const time = listTime(c.last.at), name = plainName(other);
+  const sig = JSON.stringify([c, unread, doingNow(other.id), name, time, face(other)]);
   return row(c.id, chatHref(c.id), chat.openID === c.id, sig, () =>
-    el("a", { class: "chat-row chat-conversation" + (unread ? " unread" : ""), title: [c.a, c.b].filter((member) => !isMine(member)).map(kindAndID).join(" and ") },
-      other ? participant(other) : el("span", { class: "chat-participants" }, participant(c.a), participant(c.b)),
-      el("span", { class: "chat-conversation-meta" },
-        el("time", { datetime: isoTime(c.last.at) }, listTime(c.last.at)),
-        unread > 0 && el("span", { class: "unread-count", "aria-label": unread + " unread" }, unread))));
+    el("a", { class: "chat-row inbox-row" + (unread ? " unread" : ""), title: kindAndID(other) },
+      memberPicture(other, true),
+      el("span", { class: "chat-row-text" },
+        el("span", { class: "chat-row-top" },
+          el("span", { class: "clip inbox-name" }, name),
+          el("time", { datetime: isoTime(c.last.at) }, time)),
+        el("span", { class: "chat-row-top" },
+          el("span", { class: "clip inbox-preview", dir: "auto" }, preview(c.last)),
+          unread > 0 && el("span", { class: "unread-count", "aria-label": unread + " unread" }, unread)))));
 }
 
 const hitRow = (m, query) => row("hit:" + m.id, chatHref(m.conv, m.id), chat.target === m.id, JSON.stringify([m, query]), () =>
