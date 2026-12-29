@@ -327,7 +327,7 @@ async function runSuite(browser, mobile) {
     client_id: "with-file", receipt: "waiting", files: [{ name: "notes.txt", type: "text/plain", size: 5 }] });
   version++;
   await queued.waitFor();
-  coderATrace.push({ type: "user", text: "Review this  [Attachment notes.txt] hello", time: new Date().toISOString() });
+  coderATrace.push({ type: "user", text: "[context-drop] From a person in your org: Dr. Ada. Review this  [Attachment notes.txt] hello", time: new Date().toISOString() });
   await thread.locator(".chat-trace").getByText(/Attachment notes/).waitFor();
   await queued.waitFor({ state: "detached" });
 

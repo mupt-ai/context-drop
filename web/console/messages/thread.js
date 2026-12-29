@@ -120,8 +120,16 @@ function tracePending(opened, other) {
       if (!Number.isFinite(at) || at < m.at - 2000) return false;
       if (matchesPrompt(body, text, m.files, m.cut)) return true;
       // A non-owner DM can carry the sender line from agents.SenderLine.
-      const sender = /^\[context-drop\] From a person in your org: .*?\. (?:Reply with: cdrop send \S+ "\.\.\." +)?/;
-      return sender.test(body) && matchesPrompt(body.replace(sender, "").trimStart(), text, m.files, m.cut);
+      if (!body.startsWith("[context-drop] From a person in your org: ")) return false;
+      // Names may contain periods. Check the whole message at each possible
+      // boundary, including the end of an optional reply instruction.
+      for (const end of ['"..." ', ". "]) {
+        const boundary = end + text;
+        for (let i = body.indexOf(boundary); i >= 0; i = body.indexOf(boundary, i + 1)) {
+          if (matchesPrompt(body.slice(i + end.length), text, m.files, m.cut)) return true;
+        }
+      }
+      return false;
     }) : -1;
     if (match >= 0) {
       prompts.splice(match, 1);
