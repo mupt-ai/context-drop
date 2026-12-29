@@ -1,6 +1,7 @@
 package slack_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,7 +11,9 @@ import (
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/server/orgserver"
 )
 
 func (o *staffed) people(t *testing.T) pool.Client {
@@ -299,4 +302,126 @@ func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
 	sendSlack("C4", msgEvent("U0000NEW", "D0000NEW", "recall", "1700000103.000000"))
 	unlinkedTurn := turnOf(t, w, "ts: 1700000103.000000")
 	requiretest.That(t, unlinkedTurn.Scope != dmTurn.Scope && !strings.Contains(unlinkedTurn.Said, "hello from"), "unlinked DM leaked direct history: %+v", unlinkedTurn)
+}
+
+func TestHireSendAppSlackVsConsole(t *testing.T) {
+	fs := &fakeSlack{}
+	ext := &slack.Ext{API: newFakeSlackServer(t, fs)}
+	agents := newAgents(t, "")
+	l := newLab(t, ext, agents)
+	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
+	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{
+		Name: "ops", Front: new(true), Key: "sk-ant-right",
+		Machines: []string{hireapi.All}, Channels: []string{"C0000DEP"}, ChannelNames: []string{"#deploys"},
+	})
+	connect(t, l.Org, ext, "lab")
+	adaID := l.Ada.Me().User.ID
+	_, err := l.Server.Store().DB().Exec(
+		`INSERT INTO links (id, org, user_id, channel, address, label, verified, preferred, created) VALUES ('link_ada', 'lab', ?, 'slack', '@U0000ALX', 'Ada', 1, TRUE, 1)`,
+		adaID,
+	)
+	requiretest.NoError(t, err)
+	opsID := l.Server.Agents("lab")[0].ID
+	for _, a := range l.Server.Agents("lab") {
+		if strings.HasPrefix(a.ID, "agent-ops/") {
+			opsID = a.ID
+		}
+	}
+
+	callSend := func(payload map[string]any) (string, error) {
+		raw, err := json.Marshal(payload)
+		requiretest.NoError(t, err)
+		return l.Server.CallTool(t.Context(), orgserver.Caller{
+			Org: "lab",
+			ToolCaller: sdk.ToolCaller{
+				Name: "ops", ReplyTo: opsID,
+				Sends:     []string{hireapi.SendAgents, hireapi.SendPeople, "slack"},
+				Requester: adaID,
+			},
+		}, "send", raw)
+	}
+
+	// 1. app: "console" delivers to Ada's Console DM (with files) and NEVER posts to Slack.
+	said, err := callSend(map[string]any{
+		"to": "ada", "app": "console", "text": "console status update",
+		"files": []map[string]string{{"name": "notes.txt", "text": "ready"}},
+	})
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, said, "Delivered to Ada Lovelace in console")
+	requiretest.Equal(t, len(fs.called("chat.postMessage")), 0)
+
+	var webMsgs struct {
+		Messages []struct {
+			Text  string `json:"text"`
+			Files []struct {
+				Name string `json:"name"`
+			} `json:"files"`
+		} `json:"messages"`
+	}
+	requiretest.Equal(t, l.Ada.Call("GET", "messages?org=lab&conv="+pool.ConversationID(opsID, adaID), true, nil, &webMsgs), http.StatusOK)
+	requiretest.Equal(t, len(webMsgs.Messages), 1)
+	requiretest.Equal(t, webMsgs.Messages[0].Text, "console status update")
+	requiretest.That(t, len(webMsgs.Messages[0].Files) == 1 && webMsgs.Messages[0].Files[0].Name == "notes.txt", "files: %+v", webMsgs.Messages[0].Files)
+
+	// 2. app: "slack" with person handle resolves verified Slack link @U0000ALX -> posts to Slack DM, NOT Console.
+	said, err = callSend(map[string]any{"to": "ada", "app": "slack", "text": "ping on slack"})
+	requiretest.NoError(t, err)
+	posts := fs.called("chat.postMessage")
+	requiretest.Equal(t, len(posts), 1)
+	requiretest.Equal(t, posts[0]["channel"], "D0000ALX")
+	requiretest.Equal(t, posts[0]["text"], "ping on slack")
+	var webMsgsAfter struct {
+		Messages []struct{ Text string } `json:"messages"`
+	}
+	requiretest.Equal(t, l.Ada.Call("GET", "messages?org=lab&conv="+pool.ConversationID(opsID, adaID), true, nil, &webMsgsAfter), http.StatusOK)
+	requiretest.Equal(t, len(webMsgsAfter.Messages), 1)
+
+	// 3. app: "slack" with bare channel name and #channel posts to granted #deploys, and refuses ungranted channel.
+	_, err = callSend(map[string]any{"to": "deploys", "app": "slack", "text": "bare deploys"})
+	requiretest.NoError(t, err)
+	_, err = callSend(map[string]any{"to": "#deploys", "app": "slack", "text": "hash deploys"})
+	requiretest.NoError(t, err)
+	posts = fs.called("chat.postMessage")
+	requiretest.Equal(t, len(posts), 3)
+	requiretest.Equal(t, posts[1]["channel"], "C0000DEP")
+	requiretest.Equal(t, posts[2]["channel"], "C0000DEP")
+
+	_, err = callSend(map[string]any{"to": "C0000OTH", "app": "slack", "text": "not allowed"})
+	requiretest.That(t, err != nil && strings.Contains(err.Error(), "was not given channel C0000OTH"), "ungranted channel: %v", err)
+
+	// 4. app: "slack" preserves thread targeting for both slack:CHANNEL/TS and bare CHANNEL/TS.
+	_, err = callSend(map[string]any{"to": "slack:C0000DEP/1700000000.000100", "app": "slack", "text": "prefixed thread"})
+	requiretest.NoError(t, err)
+	_, err = callSend(map[string]any{"to": "C0000DEP/1700000000.000200", "app": "slack", "text": "bare thread"})
+	requiretest.NoError(t, err)
+	posts = fs.called("chat.postMessage")
+	requiretest.Equal(t, len(posts), 5)
+	requiretest.Equal(t, posts[3]["thread_ts"], "1700000000.000100")
+	requiretest.Equal(t, posts[4]["thread_ts"], "1700000000.000200")
+
+	// 5. Hire short name with app: "slack" is refused instead of falling through to #ops.
+	_, err = callSend(map[string]any{"to": "ops", "app": "slack", "text": "hire target"})
+	requiretest.That(t, err != nil && strings.Contains(err.Error(), "omit app to message an agent"), "hire name with app: %v", err)
+
+	// 6. Single-member group containing an unlinked member resolves to the member's handle (bob -> U0000BOB), not the group name (solo).
+	_, err = l.Server.SetGroup("lab", "", "solo", []string{"bob"})
+	requiretest.NoError(t, err)
+	_, err = callSend(map[string]any{"to": "solo", "app": "slack", "text": "hi solo"})
+	requiretest.NoError(t, err)
+	opens := fs.called("conversations.open")
+	requiretest.That(t, len(opens) > 0 && opens[len(opens)-1]["users"] == "U0000BOB", "single-member group opened wrong user: %+v", opens)
+
+	// 7. Bare name colliding with both an org handle and a Slack channel (including mixed case) asks for explicit
+	// disambiguation, while #deploys posts to the channel directly.
+	requiretest.Equal(t, l.Bob.Call("PUT", "handle?org=lab", true, map[string]string{"name": "deploys"}, nil), http.StatusNoContent)
+	for _, ambiguous := range []string{"deploys", "Deploys"} {
+		_, err = callSend(map[string]any{"to": ambiguous, "app": "slack", "text": "ambiguous"})
+		requiretest.That(t, err != nil && strings.Contains(err.Error(), "matches both an org member and a slack channel") && strings.Contains(err.Error(), "#deploys"),
+			"ambiguous bare handle/channel %q: %v", ambiguous, err)
+	}
+	_, err = callSend(map[string]any{"to": "#deploys", "app": "slack", "text": "explicit channel"})
+	requiretest.NoError(t, err)
+	posts = fs.called("chat.postMessage")
+	requiretest.Equal(t, len(posts), 7)
+	requiretest.Equal(t, posts[6]["channel"], "C0000DEP")
 }

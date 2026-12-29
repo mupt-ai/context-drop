@@ -75,11 +75,12 @@ func ExtensionManifest() sdk.Manifest {
 				HireDefault: true,
 				Name:        "send_to_slack",
 				Label:       "Post",
-				Description: "On Slack: slack:CHANNEL_ID posts in a channel or a DM, slack:CHANNEL_ID/TS in a thread, #channel by name, and " +
-					"@USER_ID or @name DMs someone, as the org's app. A Slack message says what answers it, after to. This is the only way " +
-					"anyone on Slack hears from you. Write in Slack's mrkdwn. Replies in a thread you posted in, and DMs to the app, come " +
-					"back to you. You may post only where you were let: the channels you were given or your own bot was invited to, " +
-					"conversations people messaged you in, and DMs with the people you may message.",
+				Description: "On Slack: pass app: \"slack\" with a person name (e.g. to: \"alex\"), channel name (to: \"deploys\" or \"#deploys\"), " +
+					"or thread/channel address (to: \"slack:CHANNEL_ID/TS\" or \"slack:CHANNEL_ID\"). Explicit Slack targets (#channel, @person, " +
+					"slack:CHANNEL_ID[/TS]) also work without app. A Slack message says what answers it, after to. This is the only way anyone on " +
+					"Slack hears from you. Write in Slack's mrkdwn. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
+					"post only where you were let: the channels you were given or your own bot was invited to, conversations people messaged you in, " +
+					"and DMs with the people you may message.",
 				Audience: []sdk.ToolAudience{sdk.AudienceHires},
 			},
 			{

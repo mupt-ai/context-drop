@@ -2,6 +2,7 @@ package orgserver
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -70,4 +71,104 @@ func TestAHireSendsOnlyWhereItMay(t *testing.T) {
 		err := call(ops, tool, args)
 		requiretest.That(t, err != nil && strings.Contains(err.Error(), "may only message"), "%s for such a key: %v", tool, err)
 	}
+}
+
+func TestHireSendAppConsoleAndExtensionRouting(t *testing.T) {
+	chat := newFakeExt("chat", "TeamChat")
+	l := newLab(t, chat)
+	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")}}
+	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
+	waitFor(t, "the agent", func() bool { a, _ := c.List(t.Context(), pool.Selector{}); return len(a) == 1 })
+	_, err := l.server.SetGroup("lab", "", "devs", []string{"bob", "desk/cc-00000001"})
+	requiretest.NoError(t, err)
+
+	bobID := l.bob.me().User.ID
+	adaID := l.ada.me().User.ID
+	_, err = l.server.store.db.Exec(
+		`INSERT INTO links (id, org, user_id, channel, address, label, verified, preferred, created) VALUES ('link_bob', 'lab', ?, 'chat', 'chat:bob-dm', 'Bob Chat', 1, TRUE, 1)`,
+		bobID,
+	)
+	requiretest.NoError(t, err)
+
+	const agents, people = hireapi.SendAgents, hireapi.SendPeople
+	sendAs := func(sends []string, requester string, payload map[string]any) (string, error) {
+		raw, err := json.Marshal(payload)
+		requiretest.NoError(t, err)
+		return l.server.CallTool(t.Context(), Caller{"lab", sdk.ToolCaller{
+			Name: "ops", ReplyTo: "agent-ops/pi-00000001", Sends: sends, Requester: requester,
+		}}, "send", raw)
+	}
+	chatSends := func() []string {
+		chat.mu.Lock()
+		defer chat.mu.Unlock()
+		return append([]string(nil), chat.sends...)
+	}
+
+	// 1. app: "console" delivers to Bob's console inbox with optional files and does NOT notify Bob's verified chat link.
+	said, err := sendAs([]string{people, "chat"}, adaID, map[string]any{
+		"to": "bob", "app": "console", "text": "console only update",
+		"files": []map[string]string{{"name": "report.txt", "text": "all green"}},
+	})
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, said, "Delivered to Bob in console")
+	requiretest.Equal(t, len(chatSends()), 0)
+
+	var bobMsgs messagesPage
+	labCall(t, l.bob, "GET", "messages?conv="+conversationID("agent-ops/pi-00000001", bobID), nil, &bobMsgs, http.StatusOK)
+	requiretest.Equal(t, len(bobMsgs.Messages), 1)
+	requiretest.Equal(t, bobMsgs.Messages[0].Text, "console only update")
+	requiretest.Equal(t, len(bobMsgs.Messages[0].Files), 1)
+	requiretest.Equal(t, bobMsgs.Messages[0].Files[0].Name, "report.txt")
+	var files []webFile
+	labCall(t, l.bob, "GET", "messages/files/"+bobMsgs.Messages[0].ID, nil, &files, http.StatusOK)
+	requiretest.That(t, len(files) == 1 && string(files[0].Data) == "all green", "files: %+v", files)
+
+	// 2. app: "chat" resolves Bob's verified chat link, delivers through chat only, and does NOT create a new console inbox message.
+	said, err = sendAs([]string{people, "chat"}, adaID, map[string]any{"to": "bob", "app": "chat", "text": "chat only update"})
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, said, "Delivered to chat:bob-dm")
+	requiretest.Equal(t, strings.Join(chatSends(), ","), "chat:bob-dm:chat only update")
+
+	var bobMsgsAfter messagesPage
+	labCall(t, l.bob, "GET", "messages?conv="+conversationID("agent-ops/pi-00000001", bobID), nil, &bobMsgsAfter, http.StatusOK)
+	requiretest.Equal(t, len(bobMsgsAfter.Messages), 1)
+
+	// 3. Bare channel/room name and explicit thread target work with app: "chat".
+	said, err = sendAs([]string{"chat"}, adaID, map[string]any{"to": "room", "app": "chat", "text": "bare room"})
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, said, "Delivered to chat:room")
+	said, err = sendAs([]string{"chat"}, adaID, map[string]any{"to": "chat:room/ts1", "app": "chat", "text": "in thread"})
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, said, "Delivered to chat:room/ts1")
+
+	// 4. Permissions, type mismatches, files, and unknown apps are enforced honestly.
+	for _, tc := range []struct {
+		name    string
+		sends   []string
+		payload map[string]any
+		wantErr string
+	}{
+		{"console denied without send_to_people", []string{agents, "chat"}, map[string]any{"to": "bob", "app": "console", "text": "hi"}, "was not given leave to message people"},
+		{"console refuses agent target", []string{agents, people}, map[string]any{"to": "desk/cc-00000001", "app": "console", "text": "hi"}, "console messages reach people in the org"},
+		{"console refuses extension target", []string{people, "chat"}, map[string]any{"to": "chat:room", "app": "console", "text": "hi"}, "console messages reach people in the org"},
+		{"ext denied without send_to_ext", []string{people}, map[string]any{"to": "bob", "app": "chat", "text": "hi"}, "was not given leave to message chat"},
+		{"ext person denied without send_to_people", []string{"chat"}, map[string]any{"to": "bob", "app": "chat", "text": "hi"}, "was not given leave to message people"},
+		{"ext refuses agent target", []string{agents, "chat"}, map[string]any{"to": "desk/cc-00000001", "app": "chat", "text": "hi"}, "omit app to message an agent"},
+		{"ext refuses files", []string{people, "chat"}, map[string]any{"to": "bob", "app": "chat", "text": "hi", "files": []map[string]string{{"name": "a.txt", "text": "x"}}}, "files require app \"console\""},
+		{"ext refuses web reply address", []string{people, "chat"}, map[string]any{"to": "web:0123", "app": "chat", "text": "hi"}, "go to console, not chat"},
+		{"ext refuses unlinked person when no AppTargeter", []string{people, "chat"}, map[string]any{"to": "ada", "app": "chat", "text": "hi"}, "no verified chat link"},
+		{"unknown app rejected", []string{people, "chat"}, map[string]any{"to": "bob", "app": "carrier-pigeon", "text": "hi"}, "unknown or unavailable app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := sendAs(tc.sends, adaID, tc.payload)
+			requiretest.That(t, err != nil && strings.Contains(err.Error(), tc.wantErr), "got %v, want %q", err, tc.wantErr)
+		})
+	}
+
+	// 5. Compatible caller omitting app still notifies Bob's verified chat link as before.
+	beforeChat := len(chatSends())
+	said, err = sendAs([]string{people, "chat"}, adaID, map[string]any{"to": "bob", "text": "compat default"})
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, said, "Delivered to Bob")
+	requiretest.Equal(t, len(chatSends()), beforeChat+1)
 }

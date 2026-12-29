@@ -96,6 +96,19 @@ func TestAnExtensionsToolsKeepToTheirNames(t *testing.T) {
 	requiretest.Equal(t, strings.Join(got, " "), "send_to_fax fax_read")
 	specs := e.toolsFor(t.Context(), "acme", []string{"send_to_fax", "send_to_slack", "fax_read"})
 	requiretest.That(t, len(specs) == 2 && specs[1].Name == sendTool && strings.Contains(specs[1].Description, "On fax."), "%+v", specs)
+	props := specs[1].Schema["properties"].(map[string]any)
+	appProp, ok := props["app"].(map[string]any)
+	requiretest.That(t, ok && strings.Contains(appProp["description"].(string), "fax"), "send app schema: %+v", props)
+
+	withPeople := e.toolsFor(t.Context(), "acme", []string{hireapi.SendsTo + hireapi.SendPeople, "send_to_fax"})
+	requiretest.Equal(t, len(withPeople), 1)
+	appDesc := withPeople[0].Schema["properties"].(map[string]any)["app"].(map[string]any)["description"].(string)
+	requiretest.That(t, strings.Contains(appDesc, "console") && strings.Contains(appDesc, "fax"), "send app desc: %q", appDesc)
+
+	agentsOnly := e.toolsFor(t.Context(), "acme", []string{hireapi.SendsTo + hireapi.SendAgents})
+	requiretest.Equal(t, len(agentsOnly), 1)
+	_, hasApp := agentsOnly[0].Schema["properties"].(map[string]any)["app"]
+	requiretest.That(t, !hasApp, "agents-only send should not advertise app: %+v", agentsOnly[0].Schema)
 }
 
 // A hire acts for whoever the server knows sent the message it is on, and for nobody when it knows of none. One that came

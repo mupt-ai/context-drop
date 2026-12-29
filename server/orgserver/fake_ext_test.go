@@ -27,6 +27,7 @@ type fakeExt struct {
 	ready       bool
 	addAppFn    func(org, by, agent, name string) (sdk.App, error)
 	addedApps   []string
+	sends       []string
 	places      map[string]string // "#name" -> "ID"
 }
 
@@ -117,7 +118,10 @@ func (f *fakeExt) Register(mux *http.ServeMux, h sdk.Host) error {
 
 func (f *fakeExt) Owns(target string) bool { return strings.HasPrefix(target, f.name+":") }
 
-func (f *fakeExt) Send(_ context.Context, _ sdk.Caller, target, _, _, _ string) (sdk.SendResult, *sdk.Error) {
+func (f *fakeExt) Send(_ context.Context, _ sdk.Caller, target, text, _, _ string) (sdk.SendResult, *sdk.Error) {
+	f.mu.Lock()
+	f.sends = append(f.sends, target+":"+text)
+	f.mu.Unlock()
 	return sdk.SendResult{ID: target, Via: f.name}, nil
 }
 

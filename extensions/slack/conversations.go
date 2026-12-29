@@ -376,6 +376,22 @@ func ref(channel, ts string) string {
 
 // ── send and read ───────────────────────────────────────────────────────────
 
+// AppTarget implements sdk.AppTargeter: normalizes a bare person name, channel name, or Slack ID
+// into a Slack-owned send target when the caller explicitly chooses app: "slack".
+func (e *Ext) AppTarget(target string, isPerson bool) string {
+	target = strings.TrimSpace(target)
+	if target == "" || e.Owns(target) {
+		return target
+	}
+	if isPerson || userID.MatchString(target) {
+		return "@" + strings.TrimPrefix(target, "@")
+	}
+	if ch, _, _ := strings.Cut(target, "/"); channelID.MatchString(ch) {
+		return "slack:" + target
+	}
+	return "#" + strings.ToLower(strings.TrimPrefix(target, "#"))
+}
+
 // Send posts a message for people. When an agent sends, replies in the thread it starts (or
 // continues), and in a DM it opens, are routed back to that agent.
 func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
