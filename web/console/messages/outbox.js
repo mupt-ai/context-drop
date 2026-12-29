@@ -3,7 +3,7 @@ import { api } from "../api.js";
 import { explicitSlot, plans, savedPlan, signedIn } from "../hires/catalog.js";
 import { freshCredentials, roster } from "../hires/store.js";
 import { inOrg, me } from "../session.js";
-import { chatFail, isMine, otherThanMe, readChat, sent, threadChanged } from "./chat.js";
+import { chat, chatFail, isMine, otherThanMe, readChat, sent, threadChanged } from "./chat.js";
 
 export async function send(message) {
   const hire = roster?.agents.find((h) => h.agent === message.to);
@@ -39,11 +39,15 @@ export function enqueue(to, text, files, encode, changed = () => {}, id = key())
   async function dispatch() {
     // Rebuild the dependency on each attempt. A rejected draft has no
     // admission to wait for, and a retry must never depend on its successor.
-    delete body.after;
+    // A reload can leave a persisted handoff with no local POST. Its key
+    // still orders the next request until admission is confirmed.
+    body.after = chat.messages.findLast((m) => m.client_id && m.client_id !== id &&
+      m.to.id === to.id && isMine(m.from) && m.receipt === "sending" && !outgoing.has(m.client_id))?.client_id;
     for (const earlier of outgoing.values()) {
       if (earlier === row) break;
-      if (earlier.to.id === to.id && !earlier.error && !earlier.accepted) body.after = earlier.client_id;
+      if (earlier.to.id === to.id && !earlier.accepted && (!earlier.error || earlier.handoff)) body.after = earlier.client_id;
     }
+    delete row.handoff;
     delete row.error;
     delete row.retry;
     draw();
@@ -55,6 +59,7 @@ export function enqueue(to, text, files, encode, changed = () => {}, id = key())
       row.receipt = result.delivered && result.message && to.kind !== "person" ? "waiting" : "";
       if (!result.message) outgoing.delete(id);
     } catch (e) {
+      if (e.status) delete row.handoff;
       if (e.code === "forbidden") delete body.plan;
       row.error = { code: e.code, message: e.message };
       if (e.code !== "timeout") row.retry = dispatch;
@@ -81,8 +86,12 @@ export function withOutbox(messages, conversation) {
     }
     if (latest.get(m.client_id) !== m) continue;
     const local = outgoing.get(m.client_id);
-    if (m.error && local) rows.push(local);
-    else {
+    // The server stores the address before handing off to the queue.
+    // Render the stored row but retain its ordering dependency during handoff.
+    if (local && (m.receipt === "sending" || m.error)) {
+      local.handoff = m.receipt === "sending";
+      rows.push(local.handoff ? m : local);
+    } else {
       outgoing.delete(m.client_id);
       rows.push(m.error && m.error.code !== "timeout" ? { ...m, retry: () => retrySaved(m) } : m);
     }

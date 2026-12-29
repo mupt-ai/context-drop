@@ -124,6 +124,25 @@ const assert = require("node:assert/strict");
     assert.equal(attempts[2].client_id, attempts[1].client_id);
     assert.equal(attempts[2].after, undefined);
     console.log("retry after rejected predecessor passed");
+    // Exercise the intermediate server state deterministically. A persisted
+    // address is visible to the history reader before queue admission.
+    const ordered = await page.evaluate(async () => {
+      const { enqueue, withOutbox } = await import("/console/messages/outbox.js");
+      const { conversation, otherThanMe } = await import("/console/messages/chat.js");
+      const thread = conversation(), to = otherThanMe(thread), posts = [];
+      window.fetch = (_, opts) => {
+        posts.push(JSON.parse(opts.body));
+        return new Promise(() => {});
+      };
+      enqueue(to, "waiting for queue", []);
+      const pending = withOutbox([], thread).at(-1);
+      const stored = { ...pending, id: "stored", local: false, receipt: "sending" };
+      const rows = withOutbox([stored], thread);
+      enqueue(to, "next", []);
+      return rows.filter((m) => m.client_id === stored.client_id).length === 1 &&
+        posts[1].after === posts[0].client_id;
+    });
+    assert.ok(ordered, "reconciliation lost predecessor");
   } catch (error) {
     console.error((await page.locator("body").innerText()).slice(-850));
     throw error;
