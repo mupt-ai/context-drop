@@ -3,7 +3,7 @@ import { api } from "../api.js";
 import { explicitSlot, plans, savedPlan, signedIn } from "../hires/catalog.js";
 import { freshCredentials, roster } from "../hires/store.js";
 import { inOrg, me } from "../session.js";
-import { chat, chatFail, isMine, otherThanMe, readChat, sent, threadChanged } from "./chat.js";
+import { chatFail, isMine, otherThanMe, readChat, sent, threadChanged } from "./chat.js";
 
 export async function send(message) {
   const hire = roster?.agents.find((h) => h.agent === message.to);
@@ -39,10 +39,7 @@ export function enqueue(to, text, files, encode, changed = () => {}, id = key())
   async function dispatch() {
     // Rebuild the dependency on each attempt. A rejected draft has no
     // admission to wait for, and a retry must never depend on its successor.
-    // A reload can leave a persisted handoff with no local POST. Its key
-    // still orders the next request until admission is confirmed.
-    body.after = chat.messages.findLast((m) => m.client_id && m.client_id !== id &&
-      m.to.id === to.id && isMine(m.from) && m.receipt === "sending" && !outgoing.has(m.client_id))?.client_id;
+    delete body.after;
     for (const earlier of outgoing.values()) {
       if (earlier === row) break;
       if (earlier.to.id === to.id && !earlier.accepted && (!earlier.error || earlier.handoff)) body.after = earlier.client_id;

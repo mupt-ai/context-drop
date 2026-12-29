@@ -152,6 +152,13 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		}
 		recipient := s.fullID(a.org, typed)
 		key := func(id string) string { return "web\x00" + a.ID + "\x00" + id }
+		if m.after == "" && isAgent(recipient) {
+			previous, err := s.store.pendingWebSend(a.org, a.ID, recipient, m.ClientID)
+			if err != nil {
+				return sent, pool.Errorf("unavailable", "could not check pending messages")
+			}
+			m.after = previous
+		}
 		if m.after != "" {
 			if err := s.store.awaitWebSend(ctx, hash(a.org+"\x00"+key(m.after)+"\x00"+recipient)); err != nil {
 				return sent, err

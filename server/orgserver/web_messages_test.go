@@ -206,3 +206,25 @@ func TestWebTimeoutReleasesOnlyTheNextSend(t *testing.T) {
 	mine, _, err = l.server.claimOnce(key, "lab", "first")
 	requiretest.That(t, !mine && err != nil && err.Code == "unconfirmed", "timeout allowed duplicate or implied delivery")
 }
+
+func TestWebHandoffOutsideLoadedPage(t *testing.T) {
+	l := newLab(t)
+	ada, bob := l.ada.me().User.ID, l.bob.me().User.ID
+	describe := l.server.members("lab")
+	ops := "agent-ops/pi-00000001"
+	m := Message{ClientID: strings.Repeat("c", 32), web: true, Kind: kindSend, Human: true, From: describe(ada), To: describe(ops), Text: "already stored", Receipt: receiptSending}
+	var err error
+	m.ID, err = l.server.keepMessage("lab", m)
+	requiretest.NoError(t, err)
+	pending := func(sender, to, current string) string {
+		k, err := l.server.store.pendingWebSend("lab", sender, to, current)
+		requiretest.NoError(t, err)
+		return k
+	}
+	requiretest.Equal(t, pending(ada, ops, "next"), m.ClientID)
+	requiretest.Equal(t, pending(ada, ops, m.ClientID), "")
+	requiretest.Equal(t, pending(bob, ops, "next"), "")
+	requiretest.Equal(t, pending(ada, "agent-ops/pi-00000002", "next"), "")
+	l.server.keepSent("lab", m, m.Text, pool.SendResult{Delivered: true, Via: "agents", At: time.Now().UnixMilli()}, "", sdk.Watch{})
+	requiretest.Equal(t, pending(ada, ops, "next"), "")
+}

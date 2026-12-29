@@ -47,6 +47,21 @@ func (s *Store) finishWebSend(once string, timedOut bool) {
 	}
 }
 
+// A reload, another tab or an old linked page can hide a pending handoff
+// from the browser. Look only in the signed-in sender's own web conversation.
+func (s *Store) pendingWebSend(org, sender, recipient, current string) (string, error) {
+	cond, args := readable(org, webPrefix+sender)
+	var key string
+	err := s.db.QueryRow(`SELECT client_id FROM web_send_keys WHERE client_id <> ? AND message_id IN
+        (SELECT id FROM messages WHERE `+cond+` AND conv = ? AND sender = ? AND recipient = ? AND receipt = ? AND at > ?)
+        ORDER BY message_id DESC LIMIT 1`,
+		append(append([]any{current}, args...), conversationID(sender, recipient), sender, recipient, receiptSending, time.Now().Add(-handoffShown).UnixMilli())...).Scan(&key)
+	if db.NoRows(err) {
+		return "", nil
+	}
+	return key, err
+}
+
 // Concurrent POSTs can reach different replicas in reverse order. Only overlapping
 // sends carry a predecessor. Wait for queue admission, never for a turn or reply.
 func (s *Store) awaitWebSend(ctx context.Context, key string) *pool.Error {
