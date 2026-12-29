@@ -29,7 +29,7 @@ input committed → server wakes the lease owner → WebSocket → pi-durable �
                                                         └─ other scope: hand off
 ```
 
-Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in process. Reconnect catches up from durable state. There is no inbox polling, tool-boundary fetch or compatibility fallback. After a tool round or a final answer, the worker waits for all compatible inputs it has received to enter the durable inbox. The next model request sees them together in arrival order. A parallel tool batch is one round; an already-sent model request cannot change.
+Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in process. Reconnect catches up from durable state. There is no inbox polling, tool-boundary fetch or compatibility fallback. Before an outbound `send` executes, the worker drains received steering inputs and defers the send if a same-conversation follow-up is waiting locally or committed on the server, waiting briefly for delayed WebSocket delivery before continuing. After a tool round or a final answer, the worker waits for all compatible inputs it has received to enter the durable inbox. The next model request sees them together in arrival order. A parallel tool batch is one round; an already-sent model request cannot change.
 
 Each input is independently authorized. A change in requester, conversation, policy or payer requires a clean context: no shared model history, tools, credentials or sandbox. Slack reads, sends and deliberate reactions are extension tools, not part of this loop. `react_slack` needs the tool grant, the bot's `reactions:write` scope and access to the target; no automatic acknowledgment is sent.
 
