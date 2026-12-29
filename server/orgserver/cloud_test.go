@@ -17,6 +17,7 @@ import (
 )
 
 type mockCloud struct {
+	duringRead           func()
 	starts, sends, stops atomic.Int32
 }
 
@@ -33,7 +34,10 @@ func (m *mockCloud) Start(_ context.Context, a cloudAccount, in cloudStart) (clo
 	}
 	return cloudSession{ID: "remote", Status: "working"}, nil
 }
-func (*mockCloud) Read(_ context.Context, _ cloudAccount, id string) (cloudSession, error) {
+func (m *mockCloud) Read(_ context.Context, _ cloudAccount, id string) (cloudSession, error) {
+	if m.duringRead != nil {
+		m.duringRead()
+	}
 	return cloudSession{ID: id, Status: "idle", Transcript: "synthetic reply"}, nil
 }
 func (m *mockCloud) Send(_ context.Context, _ cloudAccount, id, text string) error {
@@ -48,7 +52,9 @@ func (m *mockCloud) Stop(_ context.Context, _ cloudAccount, id string) error {
 const cloudInput = `{"cloud":"devin","repo":"org/repo","name":"Test Cloud","prompt":"review"}`
 
 func TestCloudUnion(t *testing.T) {
-	for _, bad := range []string{`"machine":""`, `"harness":null`, `"worktree":{}`, `"args":[]`, `"Cloud":"codex"`, `"cloud":"devin"`, `"cwd":"/"`, `"token":"bad"`, `"session":""`, `"ref":42`} {
+	_, err := startFields([]byte(`{"machine":"desk","harness":"claude","name":"Task","prompt":"go","cwd":null,"session":null,"launcher":null,"worktree":null,"args":null,"launcher_args":null}`))
+	requiretest.NoError(t, err)
+	for _, bad := range []string{`"machine":""`, `"harness":null`, `"worktree":{}`, `"args":[]`, `"Cloud":"codex"`, `"cloud":"devin"`, `"cwd":"/"`, `"token":"bad"`, `"session":""`, `"ref":42`, `"environment":null`} {
 		if _, err := startFields([]byte(cloudInput[:len(cloudInput)-1] + "," + bad + "}")); err == nil {
 			t.Error(bad)
 		}
@@ -141,4 +147,16 @@ func TestCloudDedupe(t *testing.T) {
 		requiretest.Contains(t, got, "cloud/cs-")
 	}
 	requiretest.Equal(t, m.starts.Load(), int32(1))
+
+	var id string
+	requiretest.NoError(t, l.server.store.db.QueryRow("SELECT id FROM cloud_sessions").Scan(&id))
+	access := l.server.hireCloud(c, "read_agent")
+	m.duringRead = func() {
+		_, err := l.server.cloudAction(t.Context(), access, id, "stop", "")
+		requiretest.NoError(t, err)
+	}
+	read, err := l.server.cloudAction(t.Context(), access, id, "read", "")
+	requiretest.NoError(t, err)
+	requiretest.Equal(t, read.Agent.Status, "stopped")
+	requiretest.Equal(t, read.Entries[0].Text, "synthetic reply")
 }

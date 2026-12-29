@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,7 +35,7 @@ func startFields(raw json.RawMessage) (map[string]string, error) {
 			return nil, bad
 		}
 		var v json.RawMessage
-		if d.Decode(&v) != nil || string(v) == "null" {
+		if d.Decode(&v) != nil {
 			return nil, bad
 		}
 		fields[key] = v
@@ -50,8 +51,9 @@ func startFields(raw json.RawMessage) (map[string]string, error) {
 	} else if fields["machine"] == nil || fields["harness"] == nil {
 		return nil, bad
 	}
-	for k := range fields {
-		if !slices.Contains(allowed, k) {
+	for k, v := range fields {
+		// The local decoder treats null optional fields as omitted.
+		if !slices.Contains(allowed, k) || cloud != nil && string(v) == "null" {
 			return nil, bad
 		}
 	}
@@ -218,12 +220,17 @@ func (s *Server) cloudAction(ctx context.Context, a cloudAccess, id, action, tex
 	if err != nil {
 		return out, errors.New("cloud operation unconfirmed. Check the provider")
 	}
-	res, err := s.store.db.Exec(`UPDATE cloud_sessions SET status=? WHERE id=? AND generation=? AND (status<>'stopped' OR ?='stopped')`, x.Status, id, x.generation, x.Status)
+	// A stop can finish while a read or send is in flight. Keep its
+	// terminal status and return the successful operation. A disconnected
+	// account, in contrast, no longer owns a row for this generation.
+	err = s.store.db.QueryRow(`UPDATE cloud_sessions
+ SET status=CASE WHEN status='stopped' THEN status ELSE ? END
+ WHERE id=? AND generation=? RETURNING status`, x.Status, id, x.generation).Scan(&x.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, errCloudDenied
+	}
 	if err != nil {
 		return out, errors.New("could not record cloud status")
-	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return out, errCloudDenied
 	}
 	out.Agent = x.Agent
 	return out, nil
