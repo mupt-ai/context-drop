@@ -215,3 +215,125 @@ for (const phase of ["tools", "model"] as const) {
 		assert.deepEqual([replay.status, replay.body, model.seen.length], [200, res?.result, 2]);
 	});
 }
+
+test("same-conversation follow-up before send steers into one consolidated send without duplicating side effects", { timeout: 10000 }, async (t) => {
+	const sendTool = { name: "send", description: "Send a message.", schema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" } } } };
+	const startTool = { name: "start_agent", description: "Start an agent.", schema: { type: "object", properties: { name: { type: "string" } } } };
+	const stopTool = { name: "stop_agent", description: "Stop an agent.", schema: { type: "object", properties: { id: { type: "string" } } } };
+	const c = await w.connect(t);
+	const org = await orgServer(t, {
+		start_agent: () => "started agy-1",
+		stop_agent: () => "stopped old-1",
+		send: () => "sent",
+	});
+	const model = await scriptedModel(t, [
+		async () => {
+			await offer(c, "job-2", "and kill the old agent", "job-1", "dm");
+			const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
+			c.socket.ping();
+			await pong;
+			return { calls: [["start_agent", { name: "agy" }], ["send", { to: "slack:D0CQBDL9QB1", text: "switched agents to agy" }]] };
+		},
+		(body) => {
+			assert.ok(userTexts(body).some((u) => u.includes("and kill the old agent")), "follow-up should surface before consolidated send");
+			return { calls: [["stop_agent", { id: "old-1" }], ["send", { to: "slack:D0CQBDL9QB1", text: "switched to agy and killed old-1" }]] };
+		},
+		{ say: "done" },
+	]);
+	t.after(() => w.forget("steer-before-send", "kobe"));
+	const req = w.req(org, model, { org: "steer-before-send", agent: "kobe", scope: "dm", text: "switch agents to agy", tools: [startTool, stopTool, sendTool] });
+	await c.run(req);
+	const res = await c.next();
+	assert.deepEqual(res?.result, { failed: "", accepted: ["job-2"] });
+	const byTool = (name: string) => org.calls.filter((call) => call.tool === name);
+	assert.equal(byTool("start_agent").length, 1);
+	assert.equal(byTool("stop_agent").length, 1);
+	assert.deepEqual(byTool("send").map((call) => call.args.text), ["switched to agy and killed old-1"]);
+	assert.deepEqual(byTool("send")[0].seen, ["job-2"]);
+});
+
+test("deferred send waits for delayed WS offer, bounds lost offer wait, and never replays on reconnect", { timeout: 15000 }, async (t) => {
+	const sendTool = { name: "send", description: "Send a message.", schema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" } } } };
+
+	// 1. Server defers stale send while WS offer is still in flight; delayed WS delivery lands before next model round.
+	const c1 = await w.connect(t);
+	const delivered1: string[] = [];
+	let pushed = false;
+	const org1 = await orgServer(t, {
+		send: (args, body) => {
+			if (!Array.isArray(body.seen) || !body.seen.includes("job-2")) {
+				if (!pushed) {
+					pushed = true;
+					setTimeout(() => void offer(c1, "job-2", "and kill the old agent", "job-1", "dm"), 30);
+				}
+				return { deferred: true, pending: ["job-2"], text: "deferred: newer message arrived" };
+			}
+			delivered1.push(args.text);
+			return "sent";
+		},
+	});
+	const model1 = await scriptedModel(t, [
+		{ call: ["send", { to: "slack:D0CQBDL9QB1", text: "stale first reply" }] },
+		(body) => {
+			assert.ok(userTexts(body).some((u) => u.includes("and kill the old agent")));
+			return { call: ["send", { to: "slack:D0CQBDL9QB1", text: "consolidated after delay" }] };
+		},
+		{ say: "done" },
+	]);
+	t.after(() => w.forget("steer-delayed-ws", "kobe"));
+	await c1.run(w.req(org1, model1, { org: "steer-delayed-ws", agent: "kobe", scope: "dm", text: "switch agents to agy", tools: [sendTool] }));
+	const r1 = await c1.next();
+	assert.deepEqual(r1?.result, { failed: "", accepted: ["job-2"] });
+	assert.deepEqual(delivered1, ["consolidated after delay"]);
+
+	// 2. Lost WS offer (socket stays open) bounds its wait and never hangs or sends.
+	const c2 = await w.connect(t);
+	const org2 = await orgServer(t, {
+		send: () => ({ deferred: true, pending: ["lost-job"], text: "deferred: newer message arrived" }),
+	});
+	const model2 = await scriptedModel(t, [
+		{ call: ["send", { to: "slack:D0CQBDL9QB1", text: "should defer" }] },
+		{ say: "waited cleanly" },
+	]);
+	t.after(() => w.forget("steer-lost-ws", "kobe"));
+	await c2.run(w.req(org2, model2, { org: "steer-lost-ws", agent: "kobe", scope: "dm", text: "switch agents to agy", tools: [sendTool] }));
+	const r2 = await c2.next(8000);
+	assert.deepEqual(r2?.result, { failed: "", accepted: [] });
+	assert.equal(org2.calls.length, 1);
+
+	// 3. Disconnect mid-wait on deferred send; reconnect never replays stale send and delivers one consolidated reply.
+	const c3a = await w.connect(t);
+	const delivered3: string[] = [];
+	const deferredHit = Promise.withResolvers<void>();
+	const org3 = await orgServer(t, {
+		send: (args, body) => {
+			if (!Array.isArray(body.seen) || !body.seen.includes("job-2")) {
+				deferredHit.resolve();
+				return { deferred: true, pending: ["job-2"], text: "deferred: newer message arrived" };
+			}
+			delivered3.push(args.text);
+			return "sent";
+		},
+	});
+	const model3 = await scriptedModel(t, [
+		{ call: ["send", { to: "slack:D0CQBDL9QB1", text: "stale before disconnect" }] },
+		(body) => {
+			assert.ok(userTexts(body).some((u) => u.includes("and kill the old agent")));
+			return { call: ["send", { to: "slack:D0CQBDL9QB1", text: "consolidated after reconnect" }] };
+		},
+		{ say: "done" },
+	]);
+	t.after(() => w.forget("steer-reconnect", "kobe"));
+	const req3 = w.req(org3, model3, { org: "steer-reconnect", agent: "kobe", scope: "dm", text: "switch agents to agy", tools: [sendTool] });
+	await c3a.run(req3);
+	await deferredHit.promise;
+	c3a.socket.terminate();
+
+	const c3b = await w.connect(t);
+	await c3b.run({ ...req3, replay: ["job-2"] });
+	await offer(c3b, "job-2", "and kill the old agent", "job-1", "dm");
+	const r3 = await c3b.next();
+	assert.deepEqual(r3?.result, { failed: "", accepted: ["job-2"] });
+	assert.deepEqual(delivered3, ["consolidated after reconnect"]);
+	assert.equal(org3.calls.filter((call) => call.args.text === "stale before disconnect").length, 1);
+});

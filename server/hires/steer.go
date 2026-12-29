@@ -44,6 +44,34 @@ func (c *hire) opensSteering(turn string) bool {
 		c.ModelFrom != senderPlan && t.Grant == nil && t.App == nil
 }
 
+// unseenSteers returns the IDs of steerable messages waiting ahead of any
+// non-steerable message for the active turn that the model has not yet seen.
+// When seen is nil (a worker that does not report placed offers), only messages
+// not yet offered to the worker count as unseen.
+func (c hire) unseenSteers(seen []string) []string {
+	if !c.opensSteering(c.Turn) {
+		return nil
+	}
+	t, ready := c.turnJob(), c.runnable()
+	var out []string
+	for _, j := range ready {
+		if j.ID == t.ID {
+			continue
+		}
+		if !steerable(*t, j) || c.inputScope(j) != t.Scope || (j.Scope != "" && j.Scope != t.Scope) {
+			break
+		}
+		if seen == nil {
+			if j.Steer == "" {
+				out = append(out, j.ID)
+			}
+		} else if !slices.Contains(seen, j.ID) {
+			out = append(out, j.ID)
+		}
+	}
+	return out
+}
+
 // steer offers the turn the messages that may join it, marking them, and returns up to limit of those the worker
 // does not have yet. changed is set when it marked any.
 func (c *hire) steer(turn string, have []string, limit int) (out []job, changed bool) {
