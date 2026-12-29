@@ -58,8 +58,8 @@ type OrgApp struct {
 	CreatedAt           time.Time `json:"created_at"`
 }
 
-// Typing records an in-flight Slack native thread status indicator so any server replica can clear it
-// on reply or receipt end, and so fast replies race-safely supersede a pending startTyping call.
+// Typing records an in-flight Slack native thread status lease in shared org state so any server
+// replica can clear it on reply, receipt end, or TTL expiry.
 type Typing struct {
 	ID        string    `json:"id"`
 	App       string    `json:"app,omitempty"`
@@ -68,8 +68,8 @@ type Typing struct {
 	MessageTS string    `json:"message_ts,omitempty"`
 	Agents    []string  `json:"agents,omitempty"`
 	TopLevel  bool      `json:"top_level,omitempty"`
-	Active    bool      `json:"active,omitempty"`
-	At        time.Time `json:"at"`
+	Started   bool      `json:"started,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // state is what the extension saves for an org.

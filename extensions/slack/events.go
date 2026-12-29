@@ -310,7 +310,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	if len(deliveredAgents) > 0 {
 		e.startTyping(ctx, org, "", cl, ev.Channel, typingThread, typingID, "is typing…", deliveredAgents)
 	} else {
-		e.cancelTyping(ctx, org, typingID, cl)
+		e.cancelTyping(org, typingID)
 	}
 }
 

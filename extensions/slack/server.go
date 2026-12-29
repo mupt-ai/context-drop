@@ -54,9 +54,8 @@ type Ext struct {
 	// TypingTTL bounds how long a native thread status stays set before automatic cleanup; zero is defaultTypingTTL.
 	TypingTTL time.Duration
 
-	host   sdk.Host
-	heard  tally
-	typing typingTracker
+	host  sdk.Host
+	heard tally
 
 	cacheMu sync.Mutex
 	names   map[string]string // org|kind|key → value: channel names → IDs, user IDs → names
