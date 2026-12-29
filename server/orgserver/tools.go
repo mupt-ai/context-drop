@@ -795,8 +795,7 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 		if !c.Starts || c.onlyMessages() || p.Start == nil || !p.Start.StopOwn || in.Force || in.RemoveWorktree {
 			return "", pool.Errorf("forbidden", "scoped stop requires owner approval for your own idle launches, without force or worktree removal")
 		}
-		var from string
-		if err := s.store.db.QueryRow("SELECT from_id FROM agent_starters WHERE org=? AND agent=?", c.Org, in.ID).Scan(&from); err != nil || from != c.ReplyTo || !pool.IsHireID(from) {
+		if !s.launchedByHire(c.Org, machine, in.ID, c.ReplyTo) {
 			return "", pool.Errorf("forbidden", "this hire did not directly launch that session")
 		}
 		method, req.HireScope = pool.CallHireStop, p.Start

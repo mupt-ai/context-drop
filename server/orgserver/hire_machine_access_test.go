@@ -541,3 +541,19 @@ func TestHireMachineAccessStopOwn(t *testing.T) {
 	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/"+req.Machine+"?org=lab", true, nil, nil), 204)
 	denied(own)
 }
+
+func TestHireMachineAccessPiStarter(t *testing.T) {
+	f := newAccessFixture(t)
+	m := f.machine
+	pi := agent(m.name, pool.MakeID(pool.Pi, "file"), f.folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano))
+	pi.Kind, pi.Process = pool.Pi, "10-123"
+	m.mu.Lock()
+	m.agents = append(m.agents, pi)
+	m.mu.Unlock()
+	provisional := m.name + "/" + pool.MakeID(pool.Pi, "pid-"+pi.Process)
+	requiretest.NoError(t, f.server.store.RecordStarter("lab", provisional, Started{From: f.hire.Agent}))
+	own := func() bool { return f.server.launchedByHire("lab", m.name, pi.ID, f.hire.Agent) }
+	waitFor(t, "Pi process attribution", own)
+	requiretest.NoError(t, f.server.store.RecordStarter("lab", pi.ID, Started{From: "agent-other/pi-12345678"}))
+	requiretest.That(t, !own(), "provisional ID overrode a different direct starter")
+}

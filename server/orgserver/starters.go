@@ -66,6 +66,33 @@ func (s *Store) RecordStarter(org, agent string, by Started) error {
 	return err
 }
 
+// launchedByHire checks direct attribution only. Pi may have registered
+// under a provisional process ID before its session file appeared. A record
+// for the current ID always wins, even if it names a different starter.
+func (s *Server) launchedByHire(org, machine, id, hire string) bool {
+	if !pool.IsHireID(hire) {
+		return false
+	}
+	var from string
+	lookup := func(key string) error {
+		return s.store.db.QueryRow("SELECT from_id FROM agent_starters WHERE org=? AND agent=?", org, key).Scan(&from)
+	}
+	if err := lookup(id); !db.NoRows(err) {
+		return err == nil && from == hire
+	}
+	_, session, _ := pool.SplitID(id)
+	if pool.KindOf(session) != pool.Pi {
+		return false
+	}
+	for _, a := range s.agents(org) {
+		if a.ID == id && a.Machine == machine && a.Kind == pool.Pi && a.Role == pool.RoleMain && a.Process != "" {
+			provisional := machine + "/" + pool.MakeID(pool.Pi, "pid-"+a.Process)
+			return lookup(provisional) == nil && from == hire
+		}
+	}
+	return false
+}
+
 // Starter is the person who started the agent from another machine, or empty.
 func (s *Store) Starter(org, agent string) string {
 	id, _ := s.starter(org, agent)

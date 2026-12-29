@@ -105,6 +105,15 @@ func (r launchRecord) matchesProcess(s Session, proc Process) bool {
 		r.PID == s.PID && !r.Started.IsZero() && r.Started.Equal(proc.Start)
 }
 
+// Pi can acquire a session file after launch. Only accept a change from
+// the provisional ID derived from this exact live process, never another file.
+func (r launchRecord) matchesOwnLaunch(s Session, proc Process) bool {
+	if r.Session != s.ID && s.Agent == pool.Pi {
+		s.ID = pool.MakeID(pool.Pi, fmt.Sprintf("pid-%d-%d", s.PID, proc.Start.Unix()))
+	}
+	return r.matchesProcess(s, proc)
+}
+
 // takeLaunch atomically claims the pane but keeps worktree ownership on disk.
 // A failed journal read/write must never be mistaken for a missing record.
 func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc Process, alive bool) (claim launchClaim, ok bool, err error) {
@@ -120,7 +129,7 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 	}
 	err = updateJSON(e.launchesPath(), &records, func() (bool, error) {
 		for i, r := range records {
-			if opts.StartedBy != "" && (!alive || r.StartedBy != opts.StartedBy || !r.matchesProcess(s, proc) || r.Pane == "" || !inPane(r)) {
+			if opts.StartedBy != "" && (!alive || r.StartedBy != opts.StartedBy || !r.matchesOwnLaunch(s, proc) || r.Pane == "" || !inPane(r)) {
 				continue
 			}
 			if !alive && r.Worktree != "" {

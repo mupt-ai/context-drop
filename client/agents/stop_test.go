@@ -178,4 +178,19 @@ func TestStopOwnRequiresLiveLaunch(t *testing.T) {
 	if _, err := Stop(t.Context(), env, s, opts); err == nil || closed != 1 {
 		t.Fatal("launch reused")
 	}
+	closed = 0
+	s.Agent, r.Agent = pool.Pi, pool.Pi
+	s.ID = pool.MakeID(pool.Pi, "file")
+	r.Session = pool.MakeID(pool.Pi, "another-file")
+	if err := env.saveLaunch(r); err != nil {
+		t.Fatal(err)
+	}
+	deny(s, opts)
+	r.Session = pool.MakeID(pool.Pi, fmt.Sprintf("pid-10-%d", now.Unix()))
+	if err := env.saveLaunch(r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Stop(t.Context(), env, s, opts); err != nil || closed != 1 {
+		t.Fatalf("renamed Pi: %v %d", err, closed)
+	}
 }
