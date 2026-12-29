@@ -71,6 +71,14 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 		out = append(out, own...)
 	}
 	if origin.Human && origin.APIKey == "" {
+		direct := job{Direct: true, Requester: reader.Requester, MemberSince: reader.MemberSince}
+		if scope := st.inputScope(direct); reader.Requester != "" && origin.Machine == "" && slices.Contains(st.Scopes, scope) {
+			own, err := r.transcriptOf(ctx, st, token, direct, scope)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, own...)
+		}
 		for _, scope := range st.paidScopes(reader.Requester, reader.MemberSince) {
 			paid, err := r.readLog(ctx, st, token, reader, scope)
 			if err != nil {
@@ -145,6 +153,9 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 		cache = &r.heardScoped
 	}
 	key := name + "/" + hostOf(token)
+	if reader.Direct {
+		key += "/direct"
+	}
 	// The place is taken before the worker reads: it reads at least that far, so a transcript is never kept as
 	// newer than it is. A place that could not be taken keeps nothing, and the worker is asked.
 	head, headErr := r.e.host.Head(name, r.org)
@@ -185,7 +196,9 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 	if paidScope != "" {
 		req["scope"], req["limit"] = paidScope, paidEntries
 	}
-	if reader.OrgKey != "" {
+	if reader.Direct {
+		req["reader"], req["reader_since"], req["reader_source"] = reader.Requester, reader.MemberSince, "direct"
+	} else if reader.OrgKey != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.KeyOwner, reader.MemberSince, orgKeySource+reader.OrgKey
 	} else if reader.Requester != "" || reader.Sender != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.Requester, reader.MemberSince, reader.Sender
@@ -196,12 +209,13 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}
-	// The provider envelope belongs to model input, never the activity log or live events.
+	if reader.Direct {
+		res.Entries = consoleOnly(res.Entries)
+	}
+	// The provider or callback envelope belongs to model input, never the activity log or live events.
 	for i, m := range res.Entries {
-		if m.Role == "user" && strings.HasPrefix(m.Text, "<message ") {
-			if _, body, ok := strings.Cut(m.Text, "</message>\n"); ok {
-				res.Entries[i].Text = body
-			}
+		if m.Role == "user" {
+			res.Entries[i].Text = stripEnvelope(m.Text)
 		}
 	}
 	// A compaction comes with no time. It takes that of what came before it, to keep its place among other conversations.

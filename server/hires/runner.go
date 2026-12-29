@@ -226,6 +226,13 @@ func (r *runner) claim() (hire, error) {
 		j := c.turnJob()
 		// One started before, or offered to another turn, keeps its scope: that conversation may have it already.
 		if j.Tries == 0 && j.Steer == "" {
+			if j.Callback == "" && j.ReplyAgent != "" {
+				c.resume(j, j.ReplyAgent)
+			}
+			if j.Callback != "" && c.inputScope(*j) != j.CallbackScope {
+				// Policy or archive generation changed after this callback was bound: run it in the machine's scope.
+				j.Direct, j.Address, j.Callback, j.CallbackScope, j.Prefix = false, "", "", "", ""
+			}
 			j.Scope = c.inputScope(*j)
 			if !slices.Contains(c.Scopes, j.Scope) {
 				c.Scopes = append(c.Scopes, j.Scope)
@@ -269,7 +276,7 @@ func (r *runner) finish(ctx context.Context, j job, res turnResult) {
 		return
 	}
 	// People and agents on machines read what came of their messages: their conversation is read ahead.
-	if j.App == nil && j.Grant == nil && j.Scope != "" && (j.Sender == "" && j.MemberSince != "" || strings.HasPrefix(j.Sender, "machine/")) {
+	if j.Callback == "" && j.App == nil && j.Grant == nil && j.Scope != "" && (j.Sender == "" && j.MemberSince != "" || strings.HasPrefix(j.Sender, "machine/")) {
 		if st, err := r.get(); err == nil && st.inputScope(j) == j.Scope {
 			go r.warm(context.WithoutCancel(ctx), st, j)
 		}
@@ -284,6 +291,14 @@ func (c *hire) finish(j job, res turnResult) error {
 	}
 	if res.confirmedSender && res.failed == "" {
 		c.recordPaidHistory(*input)
+	}
+	if res.failed == "" {
+		for _, scope := range c.previous(*input) {
+			if c.Imported == nil {
+				c.Imported = map[string]bool{}
+			}
+			c.Imported[scope] = true
+		}
 	}
 	before := len(c.Pending)
 	c.settle(j.ID, res.steered)
@@ -409,6 +424,13 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 	if err := r.bindSender(&j, in.Origin); err != nil {
 		return pool.SendResult{}, err
 	}
+	if o := in.Origin; o != nil && o.Direct && o.Human && o.Machine == "" && o.APIKey == "" && o.Message != nil && j.Requester != "" && j.MemberSince != "" {
+		j.Address = o.Message.ReplyTo
+		if j.Sender == "website" {
+			j.Address = in.ReplyTo
+		}
+		j.Direct = j.Address != "" && (j.Sender != "" || j.Address == "console")
+	}
 	if p := in.WebPlan; p != nil {
 		if p.Agent != r.id() || j.Sender != "website" || in.Origin == nil || !in.Origin.Human || j.OrgKey != "" {
 			return pool.SendResult{}, pool.Errorf("forbidden", needConsent)
@@ -425,6 +447,7 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 		if !p.At.Equal(grant.At) {
 			return pool.SendResult{}, pool.Errorf("forbidden", "the subscription changed; confirm again")
 		}
+		j.Direct = false
 		j.Grant = &grant
 	}
 	if !r.up() {
@@ -439,6 +462,10 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 		}
 		if len(c.Pending) >= maxPending {
 			return errQueueFull
+		}
+		if o := in.Origin; o != nil && !o.Human && o.Machine != "" && o.StarterRecorded && j.OrgKey == "" && j.Grant == nil {
+			j.ReplyAgent = in.ReplyTo
+			c.resume(&j, in.ReplyTo)
 		}
 		c.Pending = append(c.Pending, j)
 		return nil

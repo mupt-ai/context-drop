@@ -676,6 +676,21 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 		}
 		return text, nil
 	}
+	if bind, ok := ctx.Value(corehost.StartedAgentKey{}).(corehost.StartedAgent); ok {
+		if machine, _, valid := pool.SplitID(out.ID); valid && machine == req.Machine {
+			var joined string
+			if err := s.store.db.QueryRow("SELECT joined_at FROM machines WHERE org = ? AND name = ?", c.Org, machine).Scan(&joined); err != nil {
+				return "", fmt.Errorf("started %s but could not identify its machine: %w", out.ID, err)
+			}
+			at, err := time.Parse(time.RFC3339Nano, joined)
+			if err != nil {
+				return "", err
+			}
+			if err := bind(out.ID, (caller{machine: machine, joinedAt: at}).machineSource()); err != nil {
+				return "", fmt.Errorf("started %s but could not bind its replies: %w", out.ID, err)
+			}
+		}
+	}
 	text := "Started " + out.ID + inPlace(out) + launchedBy(req.Kind, req.Launcher, req.LauncherArgs) + out.Description() + "."
 	if out.Sent {
 		text += " It has the prompt, and what it sends back comes to you as a message."

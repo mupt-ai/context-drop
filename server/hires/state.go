@@ -78,6 +78,7 @@ type hire struct {
 	UnsettledScope string `json:"unsettled_scope,omitempty"`
 	// Scopes are the scopes it has a conversation in (see scope.go), and ScopeGeneration, by scope, the parked message
 	// that scope was left behind with. Archived are the messages archived with one (see parked.go).
+	Imported        map[string]bool   `json:"imported,omitempty"`
 	Scopes          []string          `json:"scopes,omitempty"`
 	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
 	Archived        []job             `json:"archived_parked,omitempty"`
@@ -115,6 +116,8 @@ type hire struct {
 	Recent []activitySummary `json:"recent,omitempty"`
 	// Failed is why its model could not answer the last message it had, if it could not.
 	Failed string `json:"failed,omitempty"`
+	// Delegates bind confirmed child sessions to the private turn that started them.
+	Delegates []delegation `json:"delegates,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
 	// middle of one leaves it for the next to pick up.
 	Pending []job `json:"pending,omitempty"`
@@ -134,11 +137,16 @@ const maxConvos = 200
 
 // job is one message for a hire.
 type job struct {
-	Prefix string       `json:"prefix,omitempty"`
-	Grant  *senderGrant `json:"sender_grant,omitempty"`
-	ID     string       `json:"id"`
-	Text   string       `json:"text"`
-	At     time.Time    `json:"at"`
+	Callback      string       `json:"callback,omitempty"`
+	CallbackScope string       `json:"callback_scope,omitempty"`
+	ReplyAgent    string       `json:"reply_agent,omitempty"`
+	Direct        bool         `json:"direct,omitempty"`
+	Address       string       `json:"address,omitempty"`
+	Prefix        string       `json:"prefix,omitempty"`
+	Grant         *senderGrant `json:"sender_grant,omitempty"`
+	ID            string       `json:"id"`
+	Text          string       `json:"text"`
+	At            time.Time    `json:"at"`
 	// Steer names the turn this message was offered to, until it settles.
 	Steer string `json:"steer,omitempty"`
 	// Scope is the conversation it is worked on in, once it is started or offered to a turn.

@@ -191,7 +191,7 @@ func TestSteeringRechecksMembership(t *testing.T) {
 		pending := a["pending"].([]any)
 		late := map[string]any{}
 		for k, v := range pending[0].(map[string]any) {
-			if k == "requester" || k == "member_since" || k == "at" {
+			if k == "direct" || k == "requester" || k == "member_since" || k == "at" {
 				late[k] = v
 			}
 		}

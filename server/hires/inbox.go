@@ -246,14 +246,16 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 	}
 }
 
-// handoffNeeded reports whether the next message waiting is for another scope: the turn is then to end after its
-// current tools, rather than keep that one waiting.
+// handoffNeeded reports whether the next message waiting cannot join the active turn (another scope, or another
+// source/callback in the same shared scope): the turn is then to end after its current tools, rather than keep that
+// one waiting.
 func handoffNeeded(st hire, active job, offered []string) bool {
 	for _, next := range st.runnable() {
 		if next.ID == active.ID || slices.Contains(offered, next.ID) {
 			continue
 		}
-		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope)
+		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope) ||
+			(active.Direct && next.Direct && (active.Sender != next.Sender || active.Callback != next.Callback))
 	}
 	return false
 }

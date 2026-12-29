@@ -16,6 +16,7 @@ import (
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // A hire's tools run here, and the server checks every call against what the hire was given before it
@@ -103,6 +104,17 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	case requestMachineAccess:
 		return e.toolMachineAccess(ctx, org, ch, in)
 	case "members", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
+		if j := ch.turnJob(); in.Tool == "start_agent" && j != nil && j.Direct && j.Address != "" {
+			ctx = context.WithValue(ctx, corehost.StartedAgentKey{}, corehost.StartedAgent(func(agent, source string) error {
+				return e.updateInbox(context.Background(), org, ch.Name, func(c *hire) error {
+					if c.Turn != j.ID || c.inputScope(*j) != j.Scope || !c.hosts(auth) {
+						return errNoAgent
+					}
+					c.delegate(*j, agent, source)
+					return nil
+				})
+			}))
+		}
 		caller := e.toolCaller(org, ch)
 		switch in.Tool {
 		case "start_agent", "stop_agent", "send_keys":
@@ -114,10 +126,8 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case sendTool:
-		if strings.HasPrefix(a.To, "web:") {
-			if j := ch.turnJob(); j == nil || j.Sender != "website" {
-				return "", errors.New("only a website turn can reply to a web address")
-			}
+		if strings.HasPrefix(a.To, "web:") && !ch.allowsWebAddress(a.To) {
+			return "", errors.New("only a website turn can reply to its web address")
 		}
 		caller := e.toolCaller(org, ch)
 		caller.Sends = e.sendsTo(ctx, org, ch)
@@ -149,6 +159,20 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	caller.ReplyTo = ch.id(org)
 	caller.Requester = e.toolCaller(org, ch).Requester
 	return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
+}
+
+// allowsWebAddress reports whether the active turn may reply to a web: message address:
+// website turns may reply to web: messages verified by webReply for the requester and hire,
+// and delegated callbacks may reply only to their exact originating web: address.
+func (c hire) allowsWebAddress(to string) bool {
+	j := c.turnJob()
+	if j == nil {
+		return false
+	}
+	if j.Callback != "" {
+		return j.Address != "" && to == j.Address
+	}
+	return j.Sender == "website"
 }
 
 // toolCaller is a hire as the org's tools know it: the machines it was given, and whoever sent the message it is on, as the

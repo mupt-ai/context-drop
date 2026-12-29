@@ -133,6 +133,7 @@ func (s *Server) webAttachment(org, agent string, a pool.Attachment) (sdk.File, 
 
 func (m Message) deliverWeb(in *pool.LocalSend) {
 	in.Origin.Sender = "website"
+	in.Origin.Direct = true
 	in.WebPlan = m.plan
 	in.ReplyTo = webPrefix + m.ID
 	for _, f := range m.uploads {

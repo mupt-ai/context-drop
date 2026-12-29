@@ -94,6 +94,9 @@ func (e *Ext) asWriter(ctx context.Context, org, app, as, agent string, w writer
 	key := parentKey{Team: team, App: app, Agent: agent, Channel: ev.Channel, TS: d.Thread}
 	if ev.ChannelType == "im" {
 		key.Peer = w.ID
+		if w.Person != "" && w.ID != "" {
+			d.DirectAccount = "@" + w.ID
+		}
 		if !d.Reply {
 			route = ""
 		}

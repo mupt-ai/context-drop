@@ -62,7 +62,7 @@ func (s *Server) author(r *http.Request, c caller, label, agent string) author {
 		o := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
 		if pool.IsAgentMachine(machine) {
 			// A hire binds the person behind the sending agent to the turn the message starts.
-			o.Requester, _ = s.starterOf(c.org, c.machine, a.replyTo)
+			o.Requester, o.StarterRecorded = s.starterOf(c.org, c.machine, a.replyTo)
 			o.Sender = c.machineSource()
 		}
 		return o

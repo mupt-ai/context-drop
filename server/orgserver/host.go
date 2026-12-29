@@ -143,8 +143,10 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 	if pool.IsAgentMachine(machine) {
 		if d, ok := sdk.MessageDetailsOf(ctx); ok {
 			d.Source = h.ext
+			origin.Direct = human && who != "" && d.DirectAccount != "" && h.LinkedPerson(org, d.DirectAccount) == who
 			origin.Message = &d
-		} else if since != "" {
+		} else if human && since != "" && who != "" {
+			origin.Direct = true
 			origin.Message = &sdk.MessageDetails{Source: "web", Channel: agent, Sender: who, ReplyTo: "console"}
 		} else if human {
 			origin.Message = &sdk.MessageDetails{Source: h.ext, Sender: who, ID: sdk.MessageOf(ctx)}
