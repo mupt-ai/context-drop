@@ -6,6 +6,7 @@ export const PAGES = {
   agents: "Agents",
   hires: "Hires",
   messages: "Messages",
+  "agent-history": "Agent History",
   activity: "Activity",
   people: "People",
   machines: "Machines",
@@ -22,7 +23,7 @@ export const PAGES = {
 export function hasPage(id) {
   if (!Object.hasOwn(PAGES, id)) return false;
   if (!state) return true;
-  if (["people", "api-keys", "mods", "settings"].includes(id)) return !!me.user;
+  if (["agent-history", "people", "api-keys", "mods", "settings"].includes(id)) return !!me.user;
   if (id === "hires") return !!state.keeps_agents;
   if (id === "credentials") return !!state.keeps_agents && !!me.user; // a person's own, and an owner's org's
   if (id === "billing") return !!state.billing;

@@ -38,6 +38,17 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Even the former owner's private hire traffic stays out of history.
+	for _, b := range []*browser{l.ada, l.bob} {
+		var page messagesPage
+		path := "messages?org=lab&scope=agents&conv=" + conversationID(bob, toOps.From.ID)
+		if code := b.call("GET", path, true, nil, &page); code != http.StatusOK || len(page.Messages) != 1 || page.Messages[0].Text != "secret-public" {
+			t.Fatalf("agent history: %d %+v", code, page)
+		}
+	}
+	if code := l.bob.call("GET", "messages?org=outside&scope=agents", true, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("outside org: %d", code)
+	}
 	tool := func(args string) string {
 		out, err := l.server.CallTool(ctx, Caller{"lab", sdk.ToolCaller{Name: "ops", ReplyTo: "agent-ops/pi-00000001", Requester: bob}}, "agent_messages", json.RawMessage(args))
 		if err != nil {
@@ -116,6 +127,18 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 	var machine pool.ConversationsResult
 	if err := c.Post(ctx, "conversations", pool.ConversationsRequest{}, &machine); err != nil || len(others.Conversations) != 1 || len(machine.Conversations) != 1 || len(mine.Conversations) != 1 {
 		t.Errorf("conversations: Bob's key %+v, Ada's %+v, a machine %+v, %v", mine, others, machine, err)
+	}
+
+	for range messagePage {
+		send("desk/cx-00000002", "later")
+	}
+	var recent, earlier messagesPage
+	path := "messages?org=lab&scope=agents"
+	if code := l.ada.call("GET", path, true, nil, &recent); code != http.StatusOK || !recent.Older || len(recent.Messages) != messagePage {
+		t.Fatalf("recent: %d, %d messages, older=%t", code, len(recent.Messages), recent.Older)
+	}
+	if code := l.ada.call("GET", path+"&before="+recent.Messages[0].ID, true, nil, &earlier); code != http.StatusOK || earlier.Older || len(earlier.Messages) != 1 || earlier.Messages[0].Text != "secret-public" {
+		t.Fatalf("earlier: %d %+v", code, earlier)
 	}
 }
 

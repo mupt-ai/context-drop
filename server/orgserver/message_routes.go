@@ -150,6 +150,21 @@ func (s *Server) handleWebMessages(w http.ResponseWriter, r *http.Request, c web
 		return
 	}
 	q := r.URL.Query()
+	// History uses the org's public reader, never a person's inbox. Ignore
+	// conversation parameters here so this read cannot mark any thread read.
+	if q.Get("scope") == "agents" {
+		if c.key != nil {
+			writeError(w, http.StatusForbidden, "forbidden", "agent history requires a console session")
+			return
+		}
+		msgs, older, _, err := s.store.Messages(org, "", "", messageWindow{before: q.Get("before"), limit: messagePage, whole: true})
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "older": older})
+		return
+	}
 	conv := q.Get("conv")
 	msgs, older, newer, err := s.store.Messages(org, c.reader(), conv, messageWindow{before: q.Get("before"), after: q.Get("after"), around: q.Get("around"), limit: messagePage})
 	if err != nil {

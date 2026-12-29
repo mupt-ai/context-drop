@@ -362,3 +362,9 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .msg.right { padding-left: 44px; }
   .chat-side { width: 100%; box-shadow: none; }
 }
+
+#history-rows { display: grid; gap: 12px; margin: 16px 0; }
+.history-entry { min-width: 0; padding: 16px; overflow-wrap: anywhere; }
+.history-entry header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.history-entry header .muted { margin-left: auto; font-size: 12px; }
+.history-entry p { margin-top: 8px; white-space: pre-wrap; }

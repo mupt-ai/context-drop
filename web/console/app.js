@@ -15,6 +15,7 @@ import { drawHires, loadingHires, preloadHires, watchHires } from "./hires/hires
 import { maybeIntro } from "./intro.js";
 import { drawMachines } from "./machines.js";
 import { loadReader } from "./messages/chat.js";
+import { drawHistory, leaveHistory } from "./messages/history.js";
 import { drawBadge } from "./messages/list.js";
 import { drawMessages, leaveMessages, loadingMessages, watchMessages } from "./messages/messages.js";
 import { drawMods, loadMods } from "./mods/mods.js";
@@ -43,6 +44,7 @@ const VIEWS = {
   agents: { draw: drawAgents, loading: loadingAgents },
   hires: { draw: drawHires, loading: loadingHires, leave: leaveKeys },
   messages: { draw: drawMessages, loading: loadingMessages, leave: leaveMessages },
+  "agent-history": { draw: drawHistory, leave: leaveHistory },
   machines: { draw: drawMachines, loading: () => tableBones($("machines-rows")) },
   people: { draw: drawPeople, loading: () => tableBones($("people-rows")) },
   connections: { draw: drawConnections, loading: loadingConnections },
