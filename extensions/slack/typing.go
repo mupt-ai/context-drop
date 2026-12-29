@@ -419,11 +419,32 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 		e.scheduleTypingTimer(org, p.id, app, channel, p.thread, cl)
 	}
 	if reassertThread {
-		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+		if _, err := cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
 			"channel_id": channel,
 			"thread_ts":  threadTS,
 			"status":     "is typing…",
-		})
+		}); err == nil {
+			var covered bool
+			var promotedID string
+			_ = e.update(org, func(s *state) error {
+				covered, promotedID = false, ""
+				promotedID, covered = handOffActive(s.Typing, app, channel, threadTS)
+				if promotedID != "" {
+					return nil
+				}
+				return errNoChange
+			})
+			if promotedID != "" {
+				e.scheduleTypingTimer(org, promotedID, app, channel, threadTS, cl)
+			} else if !covered {
+				// The remaining turn finished while reassert was in flight: undo immediately.
+				_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+					"channel_id": channel,
+					"thread_ts":  threadTS,
+					"status":     "",
+				})
+			}
+		}
 	}
 	for _, th := range toClear {
 		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
