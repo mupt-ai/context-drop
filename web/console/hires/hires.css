@@ -296,3 +296,23 @@
 .hire-card:not(:has(> :not(.hire-card-head, [hidden]))) > .hire-card-head { min-height: 56px; }
 
 #hire-saved > .page-sub { margin-bottom: 16px; }
+
+/* Activity */
+.entries.hire-log { max-height: max(320px, calc(100vh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
+/* Until the log's first read: bars where its entries' lines will be, a line's height each, on the same rail. */
+.hire-sk::before, .hire-sk.user::before { background: hsl(var(--border)); }
+.hire-sk-bar {
+  display: block; max-width: 100%; height: 8px; margin: 6px 0; border-radius: 4px;
+  background: hsl(var(--foreground) / 0.08); animation: hire-sk-pulse 1.6s ease-in-out infinite;
+}
+.hire-sk .entry-meta .hire-sk-bar { margin: 5px 0; }
+.hire-sk .tool-text + .tool-text .hire-sk-bar { background: hsl(var(--foreground) / 0.05); }
+.hire-sk-meta { width: 128px; }
+.hire-sk-meta-wide { width: 168px; }
+.hire-sk-ask { width: 260px; }
+.hire-sk-time { width: 40px; }
+.hire-sk-full { width: 100%; }
+.hire-sk-most { width: 84%; }
+.hire-sk-half { width: 52%; }
+@keyframes hire-sk-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .hire-sk-bar { animation: none; } }
