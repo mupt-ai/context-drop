@@ -16,7 +16,7 @@ const sentTime = (t) => el("time", { datetime: isoTime(t), title: exactTime(t) }
 const otherMembers = (m) => plural(m.batch_size - 1, "other member");
 
 // messageRow draws one message: under its sender's name when it starts a run, with what became of it.
-export function messageRow({ m, side, first, wait, all, others }, query, newest) {
+export function messageRow({ m, side, first, all, others }, query, newest) {
   const ask = m.kind === "ask", sent = [m, ...others], failed = !ask && sent.every((x) => x.error);
   const bubble = el("div", { class: "bubble" },
     ask && el("div", { class: "bubble-tag" }, icon("help"), "Asked of a copy of " + plainName(m.to)),
@@ -27,8 +27,7 @@ export function messageRow({ m, side, first, wait, all, others }, query, newest)
       ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open this conversation" }, speaker(m.from), icon("to", "icon between"),
         others.length ? el("span", { class: "clip" }, sent.length + " members") : agentLabel(m.to))
       : el("span", { class: "msg-who", title: kindAndID(m.from) }, speaker(m.from)),
-    sentTime(m.at),
-    wait > 1500 && el("span", { class: "msg-took", title: "How long after the message before it" }, "after " + duration(wait)));
+    sentTime(m.at));
   // A message under another from the same member has no heading; its time shows beside it on hover.
   const beside = !first && el("time", { class: "msg-at", datetime: isoTime(m.at), title: exactTime(m.at) }, minute(m.at));
   const foot = [
