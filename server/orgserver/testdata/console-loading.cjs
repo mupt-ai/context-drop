@@ -172,7 +172,7 @@ async function check(browser, width) {
   assert.ok(await saved.getByLabel("Actions for ChatGPT").isVisible());
   failure = "conversations";
   await page.goto("about:blank");
-  await cold("messages");
+  await cold("inbox");
   await page.locator("#chat-empty [role=alert]").waitFor();
   failure = null;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
