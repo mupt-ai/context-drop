@@ -152,7 +152,7 @@ async function runSuite(browser, name) {
   // 4. Revoke Future machines and unjoined offline-box via the single Revoke flow.
   await page.setViewportSize({ width: 760, height: 900 });
   await card.getByRole("button", { name: "Revoke access on Future machines" }).click();
-  await dialog.getByText("Revoke Future Machine Access?").waitFor();
+  await dialog.getByText("Revoke future machine access?").waitFor();
   await dialog.getByText(/Access already granted to joined machines stays unchanged/).waitFor();
   await dialog.getByRole("button", { name: "Revoke access", exact: true }).click();
   await card.getByText("3 of 5 granted").waitFor();

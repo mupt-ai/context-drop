@@ -12,7 +12,9 @@ import { hireHref, hirePath, hiresChanged, loadHires } from "./store.js";
 const PAGE = 6; // how many machines show at once
 
 export function machinesCard(hire) {
-  if (stale(access.get(hire.agent))) readAccess(hire);
+  const cached = access.get(hire.agent);
+  const pending = cached?.answer?.machines.some(m => m.pending?.length);
+  if (stale(cached) || (pending && !cached.loading && Date.now() - cached.at > 3000)) readAccess(hire);
   const { answer, error, loading } = access.get(hire.agent);
   if (answer?.machines.some((machine) => machine.legacy_given && !machine.grant && !machine.revoked && !machine.legacy_target) && stale(legacy.get(hire.agent))) readInto(legacy, hire, hirePath(hire, "/machines"));
   const node = cardOnce(hire, "machines", hire.agent, machineEditor);
@@ -134,7 +136,7 @@ function confirmAccess(hire, title, text, yes, call) {
 }
 
 const revokeMachine = (hire, machine) => {
-  const title = machine.legacy_target === "future" ? "Revoke Future Machine Access?" : "Revoke Machine Access?";
+  const title = machine.legacy_target === "future" ? "Revoke future machine access?" : "Revoke machine access?";
   const text = machine.legacy_target === "future"
     ? "Stop granting legacy access to future machines for " + hire.name + ". Access already granted to joined machines stays unchanged."
     : machine.legacy_target === "unjoined"

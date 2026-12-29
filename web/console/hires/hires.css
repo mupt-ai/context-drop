@@ -205,16 +205,21 @@
 .hire-folders { display: inline-flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0; }
 .hire-folders code, .hire-card .hire-value .id { font-size: 12px; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 /* Machine access dialog. Launch options stay together under the Start Agents row. */
-.hire-access-form { gap: 14px; }
-.hire-access-context { display: flex; align-items: flex-start; gap: 10px; overflow-wrap: anywhere; }
-.hire-access-context > .icon { flex: none; margin-top: 2px; color: hsl(var(--muted-foreground)); }
-.hire-access-form strong, .hire-access-location legend, .hire-access-location label { font-weight: 550; }
+#dialog:has(.hire-access-form, .hire-access-sent) .dialog-head { margin-bottom: 4px; }
+#dialog:has(.hire-access-form, .hire-access-sent) h2 { font-size: 18px; line-height: 24px; }
+.hire-access-form.form, .hire-access-sent { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.hire-access-context { font-size: 13px; color: hsl(var(--muted-foreground)); }
+.hire-access-context strong { color: hsl(var(--foreground)); }
+.hire-access-form strong, .hire-access-location label { font-weight: 550; }
 .hire-access-hint, .hire-access-error { display: block; font-size: 12px; line-height: 1.45; color: hsl(var(--muted-foreground)); }
-.hire-access-permissions { border: 1px solid hsl(var(--border)); }
-.hire-access-row { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; font-size: 13px; cursor: pointer; }
-.hire-access-row + .hire-access-row, .hire-access-start, .hire-access-start > .hire-access-row { border-top: 1px solid hsl(var(--border)); }
+.hire-access-permissions { border-top: 1px solid hsl(var(--border)); padding-top: 6px; }
+.hire-access-row { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; font-size: 13px; line-height: 20px; cursor: pointer; }
 .hire-access-row .hire-box { margin-top: 2px; }
-.hire-access-row strong { display: block; margin-bottom: 2px; }
+.hire-access-start { margin-left: 7px; padding-left: 18px; border-left: 1px solid hsl(var(--border)); }
+.hire-access-start .hire-access-row:last-child { padding-bottom: 0; }
+.hire-access-sent .btn { padding-inline: 9px; }
+.hire-access-sent a { margin-right: auto; white-space: nowrap; }
+.hire-access-url { overflow-wrap: anywhere; min-width: 0; }
 .hire-access-summary { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .hire-access-target { font-size: 16px; overflow-wrap: anywhere; }
 #machine-access-body .hire-access-summary { padding: 12px 16px; background: hsl(var(--muted)); border-top: 1px solid hsl(var(--border)); }
@@ -228,10 +233,9 @@
   #machine-access-body .actions button { flex: 1; }
   #machine-access-body .actions:has(button) > a { order: 1; width: 100%; }
 }
-.hire-access-row:hover { background: hsl(var(--accent)); }
-.hire-access-start { background: hsl(var(--muted)); }
-.hire-access-location { min-width: 0; margin: 12px 14px; padding: 0; border: 0; font-size: 13px; }
-.hire-access-location legend { padding: 0; }
+#machine-access-review h1 { font-size: 21px; }
+#machine-access-body .hire-card { border-radius: 8px; overflow: hidden; }
+.hire-access-location { min-width: 0; margin: 0 0 4px; padding: 0; border: 0; font-size: 13px; }
 .hire-access-modes { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 4px 0; }
 .hire-access-modes label { display: flex; align-items: center; gap: 7px; padding: 6px 0; cursor: pointer; }
 .hire-access-modes input { flex: none; margin: 0; accent-color: hsl(var(--foreground)); }
@@ -240,7 +244,8 @@
 .hire-access-paths[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
 .hire-access-error { color: hsl(var(--destructive)); }
 .hire-access-risk { color: hsl(var(--warning)); }
-.hire-access-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.hire-access-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid hsl(var(--border)); padding-top: 14px; }
+.hire-access-footer > p { flex: 1 1 140px; }
 .hire-access-footer .hire-acts { margin-left: auto; }
 .hire-access-error:empty, .hire-access-footer > p:empty { position: absolute; }
 .hire-tools-break { flex-basis: 100%; }

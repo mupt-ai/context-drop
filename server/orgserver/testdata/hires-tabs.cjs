@@ -51,10 +51,23 @@ function machineServer() {
   });
   return { writes: [], answer(method, file, body) {
     if (file.endsWith("/machines")) return [{ name: "desk-001", given: true, lets: true, folders: ["/legacy"] }];
+    if (file.startsWith("/agent-machine-access/fake-request")) {
+      const target = machines[519];
+      const request = target.pending[0];
+      if (method === "POST") {
+        assert.deepEqual(body, { approve: true, stop_own: true });
+        target.grant = request.scope;
+        request.status = "approved";
+        target.pending = [];
+        this.decided = request;
+      }
+      return request || this.decided;
+    }
     if (file.includes("/machine-access")) {
       if (method === "POST") {
         const target = machines.find(m => m.id === body.machine);
-        target.pending = [{ id: "fake-request", status: "pending" }];
+        target.pending = [{ id: "fake-request", status: "pending", hire: "atlas", machine_name: target.name,
+          can_confirm: true, scope: body.scope }];
         return target.pending[0];
       }
       if (method === "DELETE") {
@@ -207,20 +220,24 @@ async function checkMachines(page, server, mobile) {
   const change = card.getByRole("button", { name: "Change access on desk-002" });
   await change.focus();
   await page.keyboard.press("Enter");
-  await dialog.getByText("Change Machine Access").waitFor();
-  const folders = dialog.getByLabel("Allowed Folders", { exact: true });
-  const selected = dialog.getByRole("radio", { name: "Selected Folders" });
-  const anywhere = dialog.getByRole("radio", { name: "Any Folder" });
-  const read = dialog.getByRole("checkbox", { name: "Read and Message" });
-  const start = dialog.getByRole("checkbox", { name: "Start Agents" });
-  const stop = dialog.getByRole("checkbox", { name: "Stop Own Agents" });
-  const args = dialog.getByRole("checkbox", { name: "Allow Custom Launch Arguments" });
+  await dialog.getByText("Change machine access").waitFor();
+  const folders = dialog.getByLabel("Allowed folders", { exact: true });
+  const selected = dialog.getByRole("radio", { name: "Selected folders" });
+  const anywhere = dialog.getByRole("radio", { name: "Any folder" });
+  const read = dialog.getByRole("checkbox", { name: "Read and message" });
+  const start = dialog.getByRole("checkbox", { name: "Start agents" });
+  const stop = dialog.getByRole("checkbox", { name: "Stop own agents" });
+  const args = dialog.getByRole("checkbox", { name: "Custom launch arguments" });
   assert.equal(await folders.inputValue(), "/work/demo");
   assert.ok(await read.isChecked());
   assert.ok(await start.isChecked());
   assert.ok(await selected.isChecked());
   assert.ok(!(await args.isChecked()));
   assert.ok(!(await stop.isChecked()));
+  assert.ok(await dialog.getByRole("button", { name: "Request access", exact: true }).isDisabled());
+  await start.uncheck();
+  assert.ok(await stop.isHidden() && await args.isHidden() && await folders.isHidden());
+  await start.check();
   await stop.check();
   await dialog.getByText("Add stop own agents", { exact: true }).waitFor();
   if (process.env.ACCESS_SHOTS) {
@@ -256,7 +273,7 @@ async function checkMachines(page, server, mobile) {
   assert.equal(await card.getByRole("button", { name: /access on desk-519/ }).count(), 0);
   await search.fill("lovelace");
   await card.getByRole("button", { name: "Request access on desk-520" }).click();
-  const submit = dialog.getByRole("button", { name: "Request Access", exact: true });
+  const submit = dialog.getByRole("button", { name: "Request access", exact: true });
   assert.ok(await submit.isDisabled());
   assert.ok(!(await read.isChecked()));
   assert.ok(!(await start.isChecked()));
@@ -268,7 +285,7 @@ async function checkMachines(page, server, mobile) {
   await dialog.getByText("Enter at least one folder path.").waitFor();
   for (const [value, error] of [
     ["/work/demo\nrelative", "Line 2: Enter an absolute path starting with /."],
-    ["/", "Choose Any Folder"],
+    ["/", "Choose “Any folder”"],
     ["/work/../other", "Remove extra slashes"],
     ["/" + "é".repeat(512), "1,024 bytes"],
     [Array.from({ length: 33 }, (_, i) => `/work/${i}`).join("\n"), "32 folders"],
@@ -286,17 +303,30 @@ async function checkMachines(page, server, mobile) {
   assert.ok(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth));
   await stop.check();
   await submit.click();
-  await dialog.getByText("Machine Access Requested").waitFor();
-  await dialog.getByRole("button", { name: "Done" }).click();
-  const link = card.getByRole("link", { name: "Review request" });
+  await dialog.getByText("Request sent").waitFor();
+  if (process.env.ACCESS_SHOTS) await page.screenshot({ path: path.join(process.env.ACCESS_SHOTS, mobile ? "sent-mobile.png" : "sent.png"), scale: "css" });
+  const link = dialog.getByRole("link", { name: "Review request" });
+  assert.ok(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth));
+  assert.ok(await link.evaluate(n => getComputedStyle(n).whiteSpace === "nowrap"));
   assert.equal(await link.getAttribute("href"), "/?org=studio&machine_access_request=fake-request");
-  await card.getByText("No access", { exact: true }).waitFor();
+  await card.getByText("Awaiting owner approval").waitFor();
+  const review = await open(page.context().browser(), {}, server);
+  await review.goto(await link.evaluate(n => n.href));
+  await review.getByRole("button", { name: "Approve access" }).click();
+  await review.getByRole("heading", { name: "Machine access approved" }).waitFor();
+  await review.close();
+  await page.bringToFront();
+  await dialog.getByRole("heading", { name: "Machine access approved" }).waitFor();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await card.getByText("Stop own idle agents").waitFor();
+  assert.equal(await card.getByText("Awaiting owner approval").count(), 0);
   await card.getByRole("button", { name: "Revoke access on desk-520" }).click();
   await dialog.getByRole("button", { name: "Revoke access", exact: true }).click();
   await card.getByText("Revoked", { exact: true }).waitFor();
   assert.deepEqual(writes(), [
     { method: "POST", path: "/agents/atlas/machine-access", org: "studio", hire: "agent-atlas/pi-test",
       body: { machine: "joined-520", scope: { read: false, start: true, folders: ["/work/demo", long], stop_own: true, all_folders: false, args: false } } },
+    { method: "POST", path: "/agent-machine-access/fake-request/confirm", org: "studio", hire: null, body: { approve: true, stop_own: true } },
     { method: "DELETE", path: "/agents/atlas/machine-access/joined-520", org: "studio", hire: "agent-atlas/pi-test", body: undefined },
   ]);
   assert.equal(await card.getByRole("button", { name: "Remove legacy access" }).count(), 0);
@@ -438,6 +468,7 @@ async function checkReview(browser, mobile) {
   assert.ok(await page.locator("#machine-access-body").evaluate(n => n.scrollWidth <= n.clientWidth));
   await approve.click();
   await page.getByText("Access approved.", { exact: true }).waitFor();
+  if (process.env.ACCESS_SHOTS) await page.screenshot({ path: path.join(process.env.ACCESS_SHOTS, mobile ? "approved-mobile.png" : "approved.png"), scale: "css" });
   assert.equal(await approve.count(), 0);
   assert.ok(!(await page.locator("#machine-access-body").innerText()).includes("null"));
   await page.reload();

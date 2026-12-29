@@ -2,7 +2,7 @@
 
 import { el } from "../../shared/dom.js";
 import { api } from "../api.js";
-import { org, orgURL } from "../session.js";
+import { inOrg, org, orgURL } from "../session.js";
 import { hiresChanged, sameHire } from "./store.js";
 
 export const accessPath = (hire, id) => sameHire(hire, "/machine-access" + (id ? "/" + encodeURIComponent(id) : ""));
@@ -32,7 +32,23 @@ export const given = (m) => !!m.grant || (m.legacy_given && !m.revoked);
 
 // ———— A request, which its machine's owner answers from a link ————
 
-export const requestURL = (request) => orgURL(org) + "&machine_access_request=" + encodeURIComponent(request.id);
+// The owner may decide in another browser. Only a server response can confirm the result.
+export const reviewPath = (id, rest = "") => inOrg("agent-machine-access/" + encodeURIComponent(id) + rest);
+export function watchDecision(id, active, decided) {
+  async function check() {
+    if (!active()) return;
+    if (!document.hidden) {
+      const request = await api("GET", reviewPath(id)).catch(e =>
+        [403, 404].includes(e.status) ? { status: "unavailable" } : null);
+      if (!active()) return;
+      if (request && request.status !== "pending") return decided(request);
+    }
+    setTimeout(check, 3000);
+  }
+  setTimeout(check, 3000);
+}
+
+const requestURL = (request) => orgURL(org) + "&machine_access_request=" + encodeURIComponent(request.id);
 export const reviewLink = (request, mine) => el("a", { class: "btn outline sm", href: requestURL(request) }, mine ? "Review request" : "Open approval link");
 
 export const argumentRisk = "Custom flags can bypass folder restrictions and change approval prompts.";
