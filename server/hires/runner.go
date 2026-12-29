@@ -38,9 +38,10 @@ type runner struct {
 	active  time.Time // when it last started or finished a message, or was read
 
 	// reading is held by the one read of a conversation being made, and heard is what the last one found in the log
-	// from before scopes, and heardScoped in a scope's (see transcriptOf): only the holder of reading uses them.
-	reading            chan struct{}
-	heard, heardScoped *heard
+	// from before scopes, and heardScopes in each scope's (see transcriptOf): only the holder of reading uses them.
+	reading     chan struct{}
+	heard       *heard
+	heardScopes map[string]*heard
 }
 
 func (e *Ext) newRunner(ctx context.Context, org, name, session string) *runner {
@@ -227,6 +228,7 @@ func (r *runner) claim() (hire, error) {
 		// One started before, or offered to another turn, keeps its scope: that conversation may have it already.
 		if j.Tries == 0 && j.Steer == "" {
 			j.Scope = c.inputScope(*j)
+			c.recordActivity(*j)
 			if !slices.Contains(c.Scopes, j.Scope) {
 				c.Scopes = append(c.Scopes, j.Scope)
 			}
@@ -387,11 +389,12 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 	if !hosting {
 		return pool.ReadResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
 	}
-	msgs, err := r.transcriptFor(ctx, token, in.Origin)
+	activity := in.Activity && in.Origin != nil && in.Origin.Human && in.Origin.APIKey == "" && in.Origin.Machine == ""
+	msgs, err := r.transcriptFor(ctx, token, in.Origin, activity)
 	if err != nil {
 		return pool.ReadResult{}, err
 	}
-	return pool.Narrow(r.agent(), entriesOf(msgs), in.ReadOptions), nil
+	return pool.Narrow(r.agent(), entriesOf(msgs, activity), in.ReadOptions), nil
 }
 
 // Send implements pool.Local: a message for the hire joins its queue, and is kept until the hire has
@@ -466,6 +469,7 @@ func (r *runner) bindSender(j *job, o *pool.Origin) error {
 	if o == nil {
 		return nil
 	}
+	j.Human = o.Human && o.APIKey == "" && o.Machine == "" && o.App == nil
 	j.Requester, j.MemberSince, j.Sender = o.Requester, o.MemberSince, o.Sender
 	if o.APIKey != "" {
 		j.OrgKey, j.KeyOwner, j.App = o.APIKey, o.Owner, o.App

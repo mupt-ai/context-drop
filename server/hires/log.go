@@ -125,7 +125,9 @@ func (c hire) readerLog(a logAccess, member func(user, since, key string) error)
 		}
 	}
 	if a.Scope != "" {
-		if a.ReaderSource != "" || !slices.Contains(c.paidScopes(a.Reader, a.ReaderSince), a.Scope) {
+		if a.Reader == "" || a.ReaderSince == "" || a.ReaderSource != "" ||
+			!(slices.Contains(c.paidScopes(a.Reader, a.ReaderSince), a.Scope) ||
+				slices.Contains(c.activityScopes(job{Requester: a.Reader, MemberSince: a.ReaderSince}), a.Scope)) {
 			return "", errLogAuthority
 		}
 		return c.scopedLog(a.Scope), nil

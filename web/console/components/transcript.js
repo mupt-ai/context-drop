@@ -6,10 +6,10 @@ import { clock, dayTime, plural } from "../format.js";
 import { inOrg } from "../session.js";
 
 // readTranscript reads an agent's last entries. key changes only when what draw returns would.
-export async function readTranscript(id, last, none) {
+export async function readTranscript(id, last, none, extra) {
   let entries = [], why = none;
   try {
-    entries = (await api("POST", inOrg("read"), { id, last })).entries || [];
+    entries = (await api("POST", inOrg("read"), { id, last, ...extra })).entries || [];
   } catch (e) {
     why = "Can't read it right now: " + e.message;
   }
@@ -32,8 +32,10 @@ function transcript(entries) {
     run = [];
   };
   for (const entry of entries) {
-    if (entry.type === "tool") run.push(entry);
-    else {
+    if (entry.type === "tool") {
+      if (run.length && (run[0].from || "") !== (entry.from || "")) endRun();
+      run.push(entry);
+    } else {
       endRun();
       nodes.push(message(entry));
     }
@@ -65,6 +67,6 @@ function toolRun(tools) {
       el("span", { class: "tool-text" }, toolText(tool)),
       result && el("span", { class: "tool-text tool-result" + (tool.failed ? " failed" : "") }, result));
   });
-  return el("div", { class: "entry tool" }, heading(plural(tools.length + earlier, "tool call"), stamp(tools[0].since || tools[0].time)),
+  return el("div", { class: "entry tool" }, heading(plural(tools.length + earlier, "tool call"), tools[0].from, stamp(tools[0].since || tools[0].time)),
     el("div", { class: "entry-body" }, earlier > 0 && el("div", { class: "tool-more" }, "… " + earlier + " earlier"), lines));
 }
