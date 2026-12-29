@@ -411,12 +411,14 @@ func TestHireSendAppSlackVsConsole(t *testing.T) {
 	opens := fs.called("conversations.open")
 	requiretest.That(t, len(opens) > 0 && opens[len(opens)-1]["users"] == "U0000BOB", "single-member group opened wrong user: %+v", opens)
 
-	// 7. Bare name colliding with both an org handle and a Slack channel asks for explicit disambiguation,
-	// while #deploys posts to the channel directly.
+	// 7. Bare name colliding with both an org handle and a Slack channel (including mixed case) asks for explicit
+	// disambiguation, while #deploys posts to the channel directly.
 	requiretest.Equal(t, l.Bob.Call("PUT", "handle?org=lab", true, map[string]string{"name": "deploys"}, nil), http.StatusNoContent)
-	_, err = callSend(map[string]any{"to": "deploys", "app": "slack", "text": "ambiguous"})
-	requiretest.That(t, err != nil && strings.Contains(err.Error(), "matches both an org member and a slack channel") && strings.Contains(err.Error(), "#deploys"),
-		"ambiguous bare handle/channel: %v", err)
+	for _, ambiguous := range []string{"deploys", "Deploys"} {
+		_, err = callSend(map[string]any{"to": ambiguous, "app": "slack", "text": "ambiguous"})
+		requiretest.That(t, err != nil && strings.Contains(err.Error(), "matches both an org member and a slack channel") && strings.Contains(err.Error(), "#deploys"),
+			"ambiguous bare handle/channel %q: %v", ambiguous, err)
+	}
 	_, err = callSend(map[string]any{"to": "#deploys", "app": "slack", "text": "explicit channel"})
 	requiretest.NoError(t, err)
 	posts = fs.called("chat.postMessage")

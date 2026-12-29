@@ -389,7 +389,7 @@ func (e *Ext) AppTarget(target string, isPerson bool) string {
 	if ch, _, _ := strings.Cut(target, "/"); channelID.MatchString(ch) {
 		return "slack:" + target
 	}
-	return "#" + strings.TrimPrefix(target, "#")
+	return "#" + strings.ToLower(strings.TrimPrefix(target, "#"))
 }
 
 // Send posts a message for people. When an agent sends, replies in the thread it starts (or

@@ -436,16 +436,26 @@ func (s *Server) personAppTarget(org, userID, app string, ext sdk.Binding) (stri
 	return "", fmt.Errorf("%s has no verified %s link", s.store.nameOf(userID), app)
 }
 
-func appChannelExists(ctx context.Context, ext sdk.Binding, org, cand string) bool {
+// appChannelExists reports whether cand is an existing channel on ext.
+// Only an explicit "not_found" error proves the channel does not exist; any other
+// lookup error is returned so transient failures never bypass disambiguation.
+func appChannelExists(ctx context.Context, ext sdk.Binding, org, cand string) (bool, error) {
 	if cand == "" || !ext.Owns(cand) {
-		return false
+		return false, nil
 	}
 	src, ok := ext.InProcess().(sdk.Source)
 	if !ok {
-		return false
+		return false, nil
 	}
 	places, err := src.Places(ctx, org, []string{cand})
-	return err == nil && len(places) == 1
+	if err == nil {
+		return len(places) == 1, nil
+	}
+	var perr *pool.Error
+	if errors.As(err, &perr) && perr.Code == "not_found" {
+		return false, nil
+	}
+	return false, err
 }
 
 func resolveAppTarget(ext sdk.Binding, app, target string) string {
@@ -575,7 +585,12 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			if matched {
 				bareName := !strings.EqualFold(in.To, "me") && !pool.IsPersonID(in.To) && !strings.HasPrefix(in.To, groupPrefix)
 				if bareName {
-					if channelCand := resolveAppTarget(ext, app, in.To); appChannelExists(ctx, ext, c.Org, channelCand) {
+					channelCand := resolveAppTarget(ext, app, strings.ToLower(in.To))
+					exists, err := appChannelExists(ctx, ext, c.Org, channelCand)
+					if err != nil {
+						return "", err
+					}
+					if exists {
 						return "", fmt.Errorf("%q matches both an org member and a %s channel; pass %s for the channel or an explicit person target", in.To, app, channelCand)
 					}
 				}
@@ -604,7 +619,12 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 				if hire, perr := s.hireNamed(c.Org, strings.ToLower(in.To)); perr != nil {
 					return "", perr
 				} else if hire != "" {
-					if channelCand := resolveAppTarget(ext, app, in.To); appChannelExists(ctx, ext, c.Org, channelCand) {
+					channelCand := resolveAppTarget(ext, app, strings.ToLower(in.To))
+					exists, err := appChannelExists(ctx, ext, c.Org, channelCand)
+					if err != nil {
+						return "", err
+					}
+					if exists {
 						return "", fmt.Errorf("%q matches both hire %s and a %s channel; omit app for the hire or pass %s for the channel", in.To, in.To, app, channelCand)
 					}
 					return "", fmt.Errorf("%s is an agent; omit app to message an agent", in.To)
