@@ -199,7 +199,7 @@ func (l *Log) load() error {
 func (l *Log) add(en Entry) (int, error) {
 	en.At = time.Now()
 	data, _ := json.Marshal(en)
-	code, err := l.Call("log/commit", map[string]any{"turn": l.Turn, "scope": l.Scope, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data)}, nil)
+	code, err := l.Call("log/commit", map[string]any{"turn": l.Turn, "scope": l.Scope, "seq": l.last + 1, "id": fmt.Sprintf("e%d", l.last+1), "data": string(data), "placed": []string{en.Job}}, nil)
 	if err == nil {
 		l.last++
 		l.entries = append(l.entries, en)

@@ -5,6 +5,7 @@ import { bone, pending } from "../components/loading.js";
 import { plural } from "../format.js";
 import { answerRow, dots, messageRow } from "./bubbles.js";
 import { ALL, chat, conversation, doingNow, isMine, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
+import { withOutbox } from "./outbox.js";
 import { dayName, sameDay } from "./time.js";
 
 // Messages one agent sends another within a few minutes are drawn under one name.
@@ -25,7 +26,7 @@ function threadItems() {
   const all = chat.openID === ALL;
   const batches = new Map(); // a message sent to several agents → its item
   let before = null;
-  for (const m of chat.messages) {
+  for (const m of withOutbox(chat.messages, conversation())) {
     // One message to several agents is one row in the feed of every conversation.
     if (all && batches.has(m.batch)) {
       batches.get(m.batch).others.push(m);

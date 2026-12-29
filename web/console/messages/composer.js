@@ -9,7 +9,7 @@ const encode = async (file) => {
   return { name: file.name, data: btoa(raw) };
 };
 
-export function composer(label, send, { reply, recipient } = {}) {
+export function composer(label, send, { reply, recipient, enqueue } = {}) {
   let files = [], busy = false;
   const error = errorBox(), tray = el("div", { class: "draft-files" });
   const status = el("span", { role: "status", class: "send-status" });
@@ -41,6 +41,15 @@ export function composer(label, send, { reply, recipient } = {}) {
     e.preventDefault();
     if (go.disabled) return;
     error.hidden = true;
+    // Snapshot files before clearing. Reading them must not lock the next draft.
+    const filesToSend = files;
+    if (enqueue && enqueue(box.value, files, recipient?.value, () => Promise.all(filesToSend.map(encode)))) {
+      box.value = "";
+      files = [];
+      fit();
+      box.focus();
+      return;
+    }
     busy = true;
     status.textContent = "Sending…";
     fit();

@@ -136,12 +136,13 @@ const maxConvos = 200
 
 // job is one message for a hire.
 type job struct {
-	Human  bool         `json:"human,omitempty"` // verified delivery, never a forwarded requester
-	Prefix string       `json:"prefix,omitempty"`
-	Grant  *senderGrant `json:"sender_grant,omitempty"`
-	ID     string       `json:"id"`
-	Text   string       `json:"text"`
-	At     time.Time    `json:"at"`
+	Human      bool         `json:"human,omitempty"` // verified delivery, never a forwarded requester
+	WebMessage string       `json:"web_message,omitempty"`
+	Prefix     string       `json:"prefix,omitempty"`
+	Grant      *senderGrant `json:"sender_grant,omitempty"`
+	ID         string       `json:"id"`
+	Text       string       `json:"text"`
+	At         time.Time    `json:"at"`
 	// Steer names the turn this message was offered to, until it settles.
 	Steer string `json:"steer,omitempty"`
 	// Scope is the conversation it is worked on in, once it is started or offered to a turn.

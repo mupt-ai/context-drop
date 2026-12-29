@@ -20,7 +20,7 @@ export function messageRow({ m, side, first, all, others }, query, newest) {
   const ask = m.kind === "ask", sent = [m, ...others], failed = !ask && sent.every((x) => x.error);
   const bubble = el("div", { class: "bubble" },
     ask && el("div", { class: "bubble-tag" }, icon("help"), "Asked of a copy of " + plainName(m.to)),
-    messageBody(m, textOf(m), query), (m.files || []).map((file, i) => fileCard(m.id, file, i)));
+    messageBody(m, textOf(m), query), (m.files || []).map((file, i) => m.local ? el("span", { class: "file-card" }, icon("file"), file.name) : fileCard(m.id, file, i)));
   const head = first && el("div", { class: "msg-head" },
     !all && !isMine(m.from) && memberPicture(m.from),
     all
@@ -33,12 +33,12 @@ export function messageRow({ m, side, first, all, others }, query, newest) {
   const foot = [
     others.length ? recipients(sent)
       : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also sent to " + otherMembers(m)),
-    // Like the newest message in any chat: the last one says it arrived.
-    failed ? failure(m.error) : newest && !ask && !all && arrival(m),
+    failed ? failure(m.error, ["timeout", "unconfirmed"].includes(m.error.code) ? "Delivery unconfirmed" : "") : !ask && !all && (isMine(m.from) ? receipt(m) : newest && arrival(m)),
+    m.retry && el("button", { type: "button", class: "msg-chip", onclick: m.retry }, "Retry"),
   ].filter(Boolean);
   const slidesIn = chat.arrived.delete(m.id);
   return el("div", { class: "msg " + side + (first ? " first" : "") + (failed ? " failed" : "") + (slidesIn ? " in" : ""), tabindex: "-1" },
-    head, el("div", { class: "bubble-wrap" }, bubble, messageTools(m, textOf), beside), foot.length > 0 && el("div", { class: "msg-foot" }, foot));
+    head, el("div", { class: "bubble-wrap" }, bubble, !m.local && messageTools(m, textOf), beside), foot.length > 0 && el("div", { class: "msg-foot" }, foot));
 }
 
 // answerRow draws what a question came back with. A copy of the other agent answers, so the answer
@@ -61,6 +61,20 @@ export function answerRow({ m, side }, query) {
 }
 
 export const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, el("i"), el("i"), el("i"));
+
+function receipt(m) {
+  if (m.local && !m.accepted) return el("span", { class: "msg-state", role: "status" }, "Sending…");
+  const read = m.receipt === "read" && m.read_at > 0;
+  const accepted = m.receipt === "sending" || m.receipt === "unconfirmed";
+  let label = "Delivered";
+  if (read) label = "Read at " + exactTime(m.read_at);
+  else if (accepted) label = "Accepted by server";
+  else if (m.to.kind === "person") label = "Delivered to inbox";
+  else if (m.receipt === "waiting") label = "Delivered to recipient queue";
+  const warning = m.receipt === "unconfirmed" || m.receipt === "ended" || (m.to.kind === "person" && !m.via && !read && !m.local);
+  return [el("span", { class: "msg-state checks" + (read ? " read" : ""), role: "status", title: label },
+    icon(accepted ? "check" : "delivered"), el("span", { class: "sr-only" }, label)), warning && arrival(m)];
+}
 
 // arrival says what became of a delivered message. Delivered is only handed to the other agent, which
 // reads it at its next tool call or when its turn ends; read is when it was in its context. A person has it to

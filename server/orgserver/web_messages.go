@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -17,11 +19,94 @@ import (
 // Keep bytes out of list, search, and live refresh queries.
 const webMessageSchema = `CREATE TABLE IF NOT EXISTS web_messages (
  message_id TEXT PRIMARY KEY, org TEXT NOT NULL, metadata TEXT NOT NULL, payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_send_keys (
+ message_id TEXT PRIMARY KEY, org TEXT NOT NULL, client_id TEXT NOT NULL
 )`
 const webPrefix = "web:"
 
 // Until handoff finishes the worker needs an address, but delivery is unconfirmed.
 const receiptSending = "sending"
+
+// On an unconfirmed claim this marker distinguishes timeout from an in-flight
+// POST. claimOnce returns a message ID only for a confirmed delivery.
+const webTimedOut = "timeout"
+
+var webKey = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+func (s *Store) finishWebSend(once string, timedOut bool) {
+	if timedOut {
+		// Release successors while keeping this claim unconfirmed. A timeout
+		// is terminal for ordering but must never allow another delivery.
+		_, _ = s.db.Exec("UPDATE sent_once SET message = ? WHERE id = ?", webTimedOut, once)
+	}
+	topic := "web/" + once
+	s.signals.wake(topic)
+	if s.db.PG {
+		_, _ = s.db.Exec("SELECT pg_notify(?, ?)", relayChannel, "signal|"+topic)
+	}
+}
+
+func webOnce(sender, id string) string { return "web\x00" + sender + "\x00" + id }
+
+func (s *Store) orderWebSend(ctx context.Context, org, sender, recipient string, m Message) *pool.Error {
+	previous := m.after
+	if previous == "" && isAgent(recipient) {
+		var err error
+		previous, err = s.pendingWebSend(org, sender, recipient, m.ClientID)
+		if err != nil {
+			return pool.Errorf("unavailable", "could not check pending messages")
+		}
+	}
+	if previous == "" {
+		return nil
+	}
+	return s.awaitWebSend(ctx, hash(org+"\x00"+webOnce(sender, previous)+"\x00"+recipient))
+}
+
+// A reload, another tab or an old linked page can hide a pending handoff
+// from the browser. Look only in the signed-in sender's own web conversation.
+func (s *Store) pendingWebSend(org, sender, recipient, current string) (string, error) {
+	cond, args := readable(org, webPrefix+sender)
+	var key string
+	// An existing attempt fixes the upper bound for a retry. A draft that
+	// never reached the server joins the tail on its first admission.
+	err := s.db.QueryRow(`WITH attempts AS (
+        SELECT id, (SELECT client_id FROM web_send_keys WHERE message_id = id) AS client_id, receipt, at FROM messages
+        WHERE `+cond+` AND conv = ? AND sender = ? AND recipient = ?
+    )
+    SELECT client_id FROM attempts WHERE client_id IS NOT NULL AND receipt = ? AND at > ?
+        AND NOT EXISTS (SELECT 1 FROM attempts prior WHERE prior.client_id = ? AND prior.id <= attempts.id)
+    ORDER BY id DESC LIMIT 1`, append(args, conversationID(sender, recipient), sender, recipient, receiptSending, time.Now().Add(-handoffShown).UnixMilli(), current)...).Scan(&key)
+	if db.NoRows(err) {
+		return "", nil
+	}
+	return key, err
+}
+
+// Concurrent POSTs can reach different replicas in reverse order. Only overlapping
+// sends carry a predecessor. Wait for queue admission, never for a turn or reply.
+func (s *Store) awaitWebSend(ctx context.Context, key string) *pool.Error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	wake, stop := s.signals.watch("web/" + key)
+	defer stop()
+	for {
+		var done bool
+		err := s.db.QueryRow("SELECT delivered OR message = ? FROM sent_once WHERE id = ?", webTimedOut, key).Scan(&done)
+		if err == nil && done {
+			return nil
+		}
+		if err != nil && !db.NoRows(err) {
+			return pool.Errorf("unavailable", "could not check the earlier message")
+		}
+		select {
+		case <-ctx.Done():
+			return pool.Errorf("busy", "Earlier message not confirmed. Retry in order.")
+		case <-wake:
+		}
+	}
+}
 
 type webFile struct {
 	Name string `json:"name"`
@@ -69,6 +154,10 @@ func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id 
 			return e
 		}
 		_, e = tx.Exec("INSERT INTO web_messages (message_id, org, metadata, payload) VALUES (?, ?, ?, ?)", id, org, string(meta), string(data))
+		if e == nil && m.ClientID != "" {
+			// Keep web_messages readable by older servers during rolling upgrades.
+			_, e = tx.Exec("INSERT INTO web_send_keys (message_id,org,client_id) VALUES (?,?,?)", id, org, m.ClientID)
+		}
 		return e
 	})
 	return
