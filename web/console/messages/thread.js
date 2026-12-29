@@ -4,7 +4,7 @@ import { $, calm, el, icon, show, sync } from "../../shared/dom.js";
 import { bone, pending } from "../components/loading.js";
 import { plural } from "../format.js";
 import { answerRow, dots, messageRow } from "./bubbles.js";
-import { ALL, chat, conversation, doingNow, isMine, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
+import { ALL, chat, conversation, doingNow, isMine, kept, lastMessage, nameOf, otherThanMe, plainName, threadChanged } from "./chat.js";
 import { dayName, sameDay } from "./time.js";
 
 // Messages one agent sends another within a few minutes are drawn under one name.
@@ -77,7 +77,10 @@ function itemRow(item, query) {
 // startNote is what the thread says above its first message.
 function startNote() {
   if (chat.hasOlder) return "Loading earlier messages…";
-  if (!chat.messages.length) return "No messages here.";
+  if (!chat.messages.length) {
+    const other = conversation() && otherThanMe(conversation());
+    return other ? "Start a conversation with " + plainName(other) + "." : "No messages here.";
+  }
   return (chat.openID === ALL ? "The first message" : "The start of this conversation")
     + (kept() && ". Messages are " + kept()) + ".";
 }

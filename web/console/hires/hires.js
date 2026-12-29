@@ -9,6 +9,7 @@ import { state } from "../session.js";
 import { chip, forgetCards, keyOf } from "./cards.js";
 import { answersAs, modelName, standing } from "./catalog.js";
 import { drawCredentials, loadingCredentials } from "./credentials.js";
+import { hireDMHref } from "../messages/chat.js";
 import { newMessage } from "../messages/compose.js";
 import { drawHire, loadingHire } from "./hire.js";
 import { newHire } from "./new-hire.js";
@@ -18,7 +19,7 @@ import { creds, hireHref, hireNamed, hiresChanged, hiresLoaded, loadCredentials,
 // drawHires draws the page, or Credentials, and reads the list again.
 export function drawHires() {
   // A hire's heading may need a subscription's model names; the page doesn't wait for them.
-  if (needsCredentials() || routeParts()[0]) loadCredentials();
+  if (needsCredentials() || routeParts()[1]) loadCredentials();
   loadRoster();
   draw();
 }
@@ -52,7 +53,12 @@ function draw() {
   if (name && !hire) {
     // A hire renamed keeps its old name as an address; one that is gone leaves its page for the list.
     const now = roster.agents.find((x) => x.names?.includes(name));
-    return now ? location.replace(hireHref(now.name, tab)) : void (location.hash = "#hires");
+    if (!now) return void (location.hash = "#hires");
+    return location.replace(tab ? hireHref(now.name, tab) : (hireDMHref(now) || hireHref(now.name)));
+  }
+  if (hire && !tab) {
+    const dm = hireDMHref(hire);
+    if (dm) return location.replace(dm);
   }
   show("hire-list", !hire);
   show("hire-detail", !!hire);
@@ -95,12 +101,12 @@ function drawList() {
       roster.can_make && button("primary sm", [icon("plus"), "New Hire"], newHire)]));
   const body = $("hire-panel");
   const focused = body.contains(document.activeElement) && document.activeElement.getAttribute("href");
-  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.can_message, hire.running, hire.failed, hire.by, modelName(hire), hire.sources, hire.photo])), () => roster.agents.map(hireTile));
+  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.dm, hire.can_message, hire.running, hire.failed, hire.by, modelName(hire), hire.sources, hire.photo, hireDMHref(hire)])), () => roster.agents.map(hireTile));
   if (focused && !body.contains(document.activeElement)) [...body.querySelectorAll(".hire-name")].find((link) => link.getAttribute("href") === focused)?.focus({ preventScroll: true });
 }
 
 function hireTile(hire) {
-  const href = hireHref(hire.name);
+  const href = hireDMHref(hire) || hireHref(hire.name, "activity");
   const field = (label, value) => [el("dt", {}, label), el("dd", {}, value)];
   const sources = hire.sources.map((source) => el("span", { class: "hire-source" },
     icon(source.kind, "conn-logo"), answersAs(source), source.apps[0] && !source.apps[0].installed && chip("Not Installed")));

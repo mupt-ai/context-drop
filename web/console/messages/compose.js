@@ -31,9 +31,11 @@ async function send(message) {
 
 // newMessage asks what to write to one of the members, to when it is known.
 export function newMessage(to = "") {
+  const hire = to && roster?.agents.find((h) => h.agent === to);
   const existing = to && chat.conversations?.find((c) => otherThanMe(c)?.id === to);
-  if (existing) {
-    location.hash = chatHref(existing.id);
+  const conv = existing?.id || (hire?.can_message && hire.dm);
+  if (conv) {
+    location.hash = chatHref(conv);
     requestAnimationFrame(() => $("chat-reply-text")?.focus());
     return;
   }
@@ -72,15 +74,21 @@ export function drawReply() {
   const open = !!other && canAnswer(other);
   show("chat-reply", open);
   if (!open) { $("chat-reply").replaceChildren(); return; }
-  const id = opened.id;
-  if (!drafts.has(id)) {
-    const form = composer("Message " + plainName(other), async (body) => {
-      await send({ to: other.id, ...body });
+  const id = opened.id, key = id + "\n" + other.id, placeholder = "Message " + plainName(other);
+  if (!drafts.has(key)) {
+    const form = composer(placeholder, async (body) => {
+      const current = conversation(), recipient = current?.id === id ? otherThanMe(current) : null;
+      await send({ to: recipient?.id || other.id, ...body });
       if (chat.openID === id && chat.onScreen) jump();
     }, { reply: true });
-    drafts.set(id, form);
+    drafts.set(key, form);
   }
-  const form = drafts.get(id);
+  const form = drafts.get(key);
+  const box = form.querySelector("textarea");
+  if (box && box.placeholder !== placeholder) {
+    box.placeholder = placeholder;
+    box.setAttribute("aria-label", placeholder);
+  }
   if (!form.isConnected) $("chat-reply").replaceChildren(form);
 }
 

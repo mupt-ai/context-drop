@@ -25,6 +25,8 @@ type webAgent struct {
 	// CanEdit is whether whoever is looking may change it and remove it, and CanMessage whether they may message it.
 	CanEdit    bool `json:"can_edit"`
 	CanMessage bool `json:"can_message"`
+	// DM is the signed-in viewer's direct-message conversation ID with this hire.
+	DM string `json:"dm,omitempty"`
 	// Subscription is what the plan it thinks with is called, for one on a plan.
 	Subscription string `json:"subscription,omitempty"`
 	// Sources are where it hears people and answers them, with the apps of its own it has at each, such
@@ -128,7 +130,11 @@ func mayEdit(c sdk.WebCaller) bool { return c.UserID != "" && c.Owner }
 func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, tools toolCatalog) webAgent {
 	sources := e.host.Sources(r.Context(), c.Org, a.id(c.Org))
 	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, func() []sdk.AgentSource { return sources }))
-	return webAgent{Status: status, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "",
+	var dm string
+	if c.UserID != "" {
+		dm = pool.ConversationID(c.UserID, status.Agent)
+	}
+	return webAgent{Status: status, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "", DM: dm,
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 

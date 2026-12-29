@@ -20,7 +20,7 @@ import { modelTab } from "./model.js";
 import { permissionsTab } from "./permissions.js";
 import { drawPictureNote, hirePicture, pictureButton } from "./picture.js";
 import { computerTab, promptTab } from "./settings-tabs.js";
-import { hireHref, hirePath, loadHires } from "./store.js";
+import { creds, hireHref, hirePath, loadCredentials, loadHires } from "./store.js";
 import { toolsTab } from "./tools.js";
 
 const DOCS_PAGE = "https://docs.cdrop.dev/hires";
@@ -45,13 +45,14 @@ const HAS = {
 const tabsOf = (hire) => Object.keys(TABS).filter((tab) => !HAS[tab] || HAS[tab](hire));
 
 export function drawHire(hire, wanted) {
+  if (!creds) loadCredentials();
   const tabs = tabsOf(hire), tab = tabs.includes(wanted) ? wanted : "activity";
   const { head, body } = drawFrame(hire.name, tabs, tab);
   body.inert = false;
   body.dataset.tab = hire.name + "/" + tab;
   drawPictureNote(hire.name);
   const activity = tab === "activity";
-  fillOnce(head, keyOf([hire, activity]), () => heading(hire, activity));
+  fillOnce(head, keyOf([hire]), () => heading(hire));
   // The viewer's plans name a subscription's models, and may come after the rest.
   const model = head.querySelector(".hire-model-label");
   if (model) model.textContent = modelLabel(hire);
@@ -132,7 +133,7 @@ function revealTab(nav) {
   else if (tab.right > row.right) nav.scrollLeft += Math.ceil(tab.right - row.right);
 }
 
-function heading(hire, activity) {
+function heading(hire) {
   const made = hire.at && "Made " + day(hire.at) + (hire.by ? " by " + hire.by : "");
   const items = [{ icon: "copy", label: "Copy Agent ID", run: (from) => copyText("agent-" + hire.name, from, () => {}) },
     ...(hire.can_edit ? [{ icon: "pencil", label: "Rename…", run: () => renameHire(hire) }] : []),
@@ -146,7 +147,7 @@ function heading(hire, activity) {
       hire.sender_plan ? chip("Sender’s choice") : hire.sources.map((source) => chip(icon(source.kind, "conn-logo"), answersAs(source))),
       hire.waiting > 0 && chip(hire.waiting + " Waiting"))),
   el("div", { class: "page-actions" },
-    activity && hire.can_message && hire.running && button("outline sm", "Chat", () => newMessage(hire.agent)),
+    hire.can_message && hire.running && button("outline sm", "Chat", () => newMessage(hire.agent)),
     menuButton("more", "More for " + hire.name, () => items, {}, made))];
 }
 

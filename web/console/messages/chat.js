@@ -42,6 +42,7 @@ export const chat = {
 
 export const threadChanged = signal(); // the open conversation has to be drawn again
 export const listChanged = signal(); // and the list of them
+export const openChanged = signal(); // the open conversation changed (including an empty hire DM)
 export const sent = signal(); // a message was sent from here: the server has it now
 
 export const ALL = "all";
@@ -63,6 +64,13 @@ export const lastMessage = () => chat.messages.at(-1);
 // The person's own conversations are the ones they are at one end of. Only these have unread messages.
 export const isMine = (member) => !!me.user && member.id === me.user.id;
 export const otherThanMe = (c) => (isMine(c.a) ? c.b : isMine(c.b) ? c.a : null);
+
+// hireDMHref is the direct-message address for a hire the signed-in viewer can message right now.
+export function hireDMHref(hire) {
+  if (!me.user || !hire?.can_message || !hire.running) return "";
+  const conv = hire.dm || chat.conversations?.find((c) => otherThanMe(c)?.id === hire.agent)?.id;
+  return conv ? chatHref(conv) : "";
+}
 
 // What this browser keeps for the reader: whether the details are open beside the conversation, where there is room.
 const reader = { side: true };

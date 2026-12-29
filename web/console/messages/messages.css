@@ -96,6 +96,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
    details button over the details. What is in it sits on one centre line. */
 .chat-head { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 56px; padding: 0 56px; border-bottom: 1px solid hsl(var(--border)); }
 .chat-back { display: none; }
+.chat-hire-settings { position: absolute; right: 48px; }
+#v-inbox .chat-head:has(> .chat-hire-settings:not([hidden])) { padding: 0 88px; }
 .chat-details-toggle { position: absolute; z-index: var(--z-pane-toggle); top: 11.5px; right: 12px; background: hsl(var(--background)); }
 .who-text { display: grid; min-width: 0; line-height: 18px; }
 .who-name { display: flex; min-width: 0; font-size: 14px; font-weight: 550; }
@@ -331,6 +333,8 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 /* With room, the details sit beside the conversation; without, they lie over it. */
 @media (min-width: 1320px) {
   .chat.with-side { grid-template-columns: 304px minmax(0, 1fr) 296px; }
+  #v-inbox.with-side .chat-hire-settings { right: 12px; }
+  #v-inbox.with-side .chat-head:has(> .chat-hire-settings:not([hidden])) { padding: 0 56px; }
 }
 @media (max-width: 1319px) {
   .chat-side { position: absolute; z-index: var(--z-pane); top: 0; right: 0; bottom: 0; width: min(320px, 100%); box-shadow: -16px 0 32px -12px rgb(0 0 0 / 0.5); }
