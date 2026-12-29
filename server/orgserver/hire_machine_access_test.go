@@ -40,7 +40,7 @@ func newAccessFixture(t *testing.T) accessFixture {
 	requiretest.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = append(l.cancel, cancel)
-	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: m, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
+	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: accessMachine{m}, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
 	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, pool.AcceptOrg)
 	var st hireapi.Status
 	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, &st), 201)
@@ -478,4 +478,66 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 		a := consoleAgents(t, l.ada)["scout"]
 		return a.Waiting == 0 && a.Parked == nil && a.Failed == ""
 	})
+}
+
+type accessMachine struct{ *startingMachine }
+
+func (m accessMachine) Stop(_ context.Context, in pool.LocalStop) (pool.StopResult, error) {
+	if in.HireScope == nil || !in.HireScope.StopOwn || in.Force || in.RemoveWorktree || in.ID != "cc-0000000a" {
+		return pool.StopResult{}, fmt.Errorf("unexpected stop: %+v", in)
+	}
+	return pool.StopResult{Stopped: true}, nil
+}
+
+func TestHireMachineAccessStopOwn(t *testing.T) {
+	f := newAccessFixture(t)
+	f.stage(f.ada, 400, map[string]bool{"read": true, "stop_own": true})
+	scope := map[string]bool{"start": true, "all_folders": true}
+	original := f.stage(f.ada, 201, scope)
+	requiretest.Equal(t, f.bob.call("POST", "agent-machine-access/"+original.ID+"/confirm?org=lab", true, map[string]bool{"approve": true}, nil), 200)
+	start := `call start_agent {"machine":"fixture-desk","harness":"claude","name":"Fixture Review","prompt":"Read the synthetic fixture"}`
+	requiretest.Contains(t, f.chat(f.bob, start, "start_agent", 1), "Started fixture-desk/cc-0000000a")
+	c := Caller{Org: "lab"}
+	c.Name, c.ReplyTo, c.Starts = "scout", f.hire.Agent, true
+	const own = `{"id":"fixture-desk/cc-0000000a"}`
+	denied := func(args string) {
+		t.Helper()
+		if _, err := f.server.toolStopAgent(t.Context(), c, json.RawMessage(args)); err == nil {
+			t.Fatal("stop allowed", args)
+		}
+	}
+	denied(own)
+	pending := f.stage(f.ada, 201, scope)
+	scope["stop_own"] = true
+	req := f.stage(f.ada, 201, scope)
+	if pending.ID == req.ID {
+		t.Fatal("reused different scope")
+	}
+	status, _ := f.decide(f.bob, req.ID, true)
+	requiretest.Equal(t, status, 400)
+	denied(own)
+	path := "agent-machine-access/" + req.ID + "/confirm?org=lab"
+	approval := map[string]bool{"approve": true, "stop_own": true}
+	requiretest.Equal(t, f.ada.call("POST", path, true, approval, nil), 403)
+	requiretest.Equal(t, f.bob.call("POST", path, true, approval, nil), 200)
+	denied(`{"id":"fixture-desk/cc-00000001"}`)
+	denied(`{"id":"fixture-desk/cc-0000000a","force":true}`)
+	denied(`{"id":"fixture-desk/cc-0000000a","remove_worktree":true}`)
+	c.Keyed = true
+	denied(own)
+	c.Keyed = false
+	c.Starts = false
+	denied(own)
+	c.Starts = true
+	if err := f.server.mayHandle(c, "fixture-desk"); err == nil {
+		t.Fatal("general control allowed")
+	}
+	got, err := f.server.toolStopAgent(t.Context(), c, json.RawMessage(own))
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, got, "Stopped fixture-desk")
+	requiretest.NoError(t, f.server.store.RecordStarter("lab", "fixture-desk/cc-0000000a", Started{From: "agent-scout/pi-87654321"}))
+	denied(own)
+	requiretest.NoError(t, f.server.store.RecordStarter("lab", "fixture-desk/cc-0000000a", Started{From: c.ReplyTo}))
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/"+req.Machine+"?org=lab", true, nil, nil), 204)
+	denied(own)
 }

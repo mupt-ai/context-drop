@@ -191,7 +191,7 @@ func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call pool.Fram
 
 func (d Daemon) dispatch(ctx context.Context, call pool.Frame) (any, error) {
 	switch call.Name {
-	case pool.CallHireStart, pool.CallHireStartsIn, pool.CallHireSessions:
+	case pool.CallHireStop, pool.CallHireStart, pool.CallHireStartsIn, pool.CallHireSessions:
 		var arg struct {
 			HireScope *pool.AuthorizedHireStart `json:"hire_scope"`
 		}

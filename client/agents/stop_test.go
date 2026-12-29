@@ -7,6 +7,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
 )
@@ -124,5 +125,57 @@ func TestStopFindsTheRecordOfARenamedPiSession(t *testing.T) {
 	how, err := Stop(context.Background(), h.env(), Session{ID: "pi-file-id", Agent: pool.Pi, PID: 10, TTY: "/dev/ttys010"}, StopOptions{})
 	if err != nil || how.How != "closed tmux pane %3" {
 		t.Fatalf("stop = %q, %v", how.How, err)
+	}
+}
+
+func TestStopOwnRequiresLiveLaunch(t *testing.T) {
+	h := muxHost(t)
+	now := time.Now()
+	h.procs[10] = Process{PID: 10, Start: now, TTY: "/dev/ttys010", Command: "claude"}
+	closed := 0
+	inner := h.respond
+	h.respond = func(args []string) ([]byte, error) {
+		if strings.Join(args, " ") == "tmux kill-pane -t %3" {
+			closed++
+			return nil, nil
+		}
+		return inner(args)
+	}
+	env := h.env()
+	env.Signal = func(int, syscall.Signal) error { t.Fatal("scoped stop signalled a process"); return nil }
+	s := Session{ID: "cc-launched", Agent: "claude", Status: pool.StatusIdle, PID: 10, TTY: "/dev/ttys010"}
+	opts := StopOptions{StartedBy: "agent-scout/pi-12345678"}
+	deny := func(target Session, o StopOptions) {
+		t.Helper()
+		if _, err := Stop(t.Context(), env, target, o); err == nil || closed != 0 {
+			t.Fatalf("unexpected stop: %v %d", err, closed)
+		}
+	}
+	deny(s, opts)
+	r := env.launchIdentity(s, Location{Mux: pool.MuxTmux, Pane: "%3"})
+	r.StartedBy = opts.StartedBy
+	stale := r
+	stale.Started = now.Add(-time.Second)
+	moved := r
+	moved.Pane = "%9"
+	for _, rec := range []launchRecord{stale, moved, r} {
+		if err := env.saveLaunch(rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec != r {
+			deny(s, opts)
+		}
+	}
+	deny(s, StopOptions{StartedBy: "agent-scout/pi-87654321"})
+	for _, status := range []string{"", pool.StatusBlocked, pool.StatusWorking} {
+		busy := s
+		busy.Status = status
+		deny(busy, opts)
+	}
+	if _, err := Stop(t.Context(), env, s, opts); err != nil || closed != 1 {
+		t.Fatalf("stop: %v %d", err, closed)
+	}
+	if _, err := Stop(t.Context(), env, s, opts); err == nil || closed != 1 {
+		t.Fatal("launch reused")
 	}
 }

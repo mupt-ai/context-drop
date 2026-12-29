@@ -789,14 +789,29 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 	if err != nil {
 		return "", err
 	}
-	if err := s.mayHandle(c, machine); err != nil {
+	method := pool.CallStop
+	req := pool.LocalStop{RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: startOrigin(c)}
+	if p := s.hirePolicy(c, machine); p.ID != "" {
+		if !c.Starts || c.onlyMessages() || p.Start == nil || !p.Start.StopOwn || in.Force || in.RemoveWorktree {
+			return "", pool.Errorf("forbidden", "scoped stop requires owner approval for your own idle launches, without force or worktree removal")
+		}
+		var from string
+		if err := s.store.db.QueryRow("SELECT from_id FROM agent_starters WHERE org=? AND agent=?", c.Org, in.ID).Scan(&from); err != nil || from != c.ReplyTo || !pool.IsHireID(from) {
+			return "", pool.Errorf("forbidden", "this hire did not directly launch that session")
+		}
+		method, req.HireScope = pool.CallHireStop, p.Start
+	} else if err := s.mayHandle(c, machine); err != nil {
 		return "", err
 	}
 	id, machine, session, err := s.resolveAgent(c.Org, in.ID)
 	if err != nil {
 		return "", err
 	}
-	raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, pool.CallStop, pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: startOrigin(c)})
+	if req.HireScope != nil && id != in.ID {
+		return "", pool.Errorf("forbidden", "use the exact launch ID")
+	}
+	req.ID = session
+	raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, method, req)
 	s.logMessage(c, id, "stop", perr)
 	if perr != nil {
 		return "", startRefused(perr, machine)
@@ -875,8 +890,9 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 	var out pool.StartResult
 	_ = json.Unmarshal(res, &out)
 	stop := " Stop it with stop_agent when its work is done, which closes its window."
-	if p.Start != nil {
-		// Scoped launch consent does not include stopping terminals, even new ones.
+	if p.Start != nil && p.Start.StopOwn {
+		stop = " Use stop_agent with its exact ID only when idle, without force or worktree removal."
+	} else if p.Start != nil {
 		stop = " Ask the machine owner to stop it when done; scoped launch access cannot close terminals."
 	}
 	if out.ID == "" {

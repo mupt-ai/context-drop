@@ -4,6 +4,7 @@ import { $, el } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { button, errorBox, showError } from "../components/controls.js";
 import { dayTime } from "../format.js";
+import { accessChanges, argumentRisk, stopLimit } from "../hires/machine-access.js";
 import { card, row } from "../hires/cards.js";
 import { inOrg, me, org, orgURL } from "../session.js";
 import { solo } from "./solo.js";
@@ -17,24 +18,30 @@ export async function accessReviewScreen(id) {
   function draw(request, problem) {
     const { status, hire, machine_name: machine, expires_at: expires, scope } = request;
     const pending = status === "pending", mine = pending && request.can_confirm;
-    const words = { pending: mine ? "Review the exact scope before approving." : "Only the authenticated machine owner can decide this request.",
+    const words = { pending: mine ? "Approval replaces current access on this machine." : "Only the authenticated machine owner can decide this request.",
       approved: "Access approved.", denied: "Request denied. No access changed.", expired: "This request expired. No access changed." };
     const error = errorBox();
     if (problem) showError(error, problem);
-    const choices = el("div", { class: "actions" }, back, mine && [button("outline", "Deny request", () => decide(false)), button("primary", "Approve access", () => decide(true))]);
+    const choices = el("div", { class: "actions" }, back, mine && [button("outline", "Deny request", () => decide(false)), button("primary", "Approve access", () => decide(true, scope.stop_own))]);
     body.replaceChildren(el("p", { class: "note", role: "status" }, words[status] || "This request is no longer available."),
-      card("Requested Scope", {}, row("Organization", me.orgs.find((o) => o.id === org)?.name || org), row("Hire", hire), row("Machine", machine),
+      el("div", { class: "hire-access-target" },
+        el("strong", {}, hire), " on ", el("strong", {}, machine),
+        el("p", { class: "hire-access-hint" }, me.orgs.find((o) => o.id === org)?.name || org, pending && expires ? " · Expires " + dayTime(expires) : "")),
+      card("Requested Scope", {},
+        pending && el("p", { class: "hire-access-summary" }, accessChanges(request.current, scope, request.legacy_given) || "No changes to current access"),
         row("Read and message", scope.read ? "Shared agents and sessions" : "No"),
-        row("Start agents", !scope.start ? "No" : scope.all_folders ? "Any folder" : el("span", { class: "hire-folders" }, (scope.folders || []).map((folder) => el("code", {}, folder)))),
+        row(scope.start && !scope.all_folders ? "Start in folders and subfolders" : "Start agents", !scope.start ? "No" : scope.all_folders ? "Any folder" : el("span", { class: "hire-folders" }, (scope.folders || []).map((folder) => el("code", {}, folder)))),
+        row("Stop own agents", scope.start && scope.stop_own ? stopLimit : "No"),
         row("Custom launch arguments", scope.start && scope.args ? "Allowed" : "Not allowed"),
-        pending && expires && row("Expires", dayTime(expires))),
+        scope.start && scope.args && el("p", { class: "hire-access-summary hire-access-risk" }, argumentRisk),
+        pending && request.current?.start && !request.current.all_folders && row("Current folders", el("span", { class: "hire-folders" }, request.current.folders.map((folder) => el("code", {}, folder))))),
       ...(mine ? [error] : []), choices);
   }
 
-  async function decide(approve) {
+  async function decide(approve, stopOwn) {
     for (const choice of body.querySelectorAll(".actions button")) choice.disabled = true;
     try {
-      draw(await api("POST", path("/confirm"), { approve }));
+      draw(await api("POST", path("/confirm"), stopOwn ? { approve, stop_own: true } : { approve }));
       return $("machine-access-review").querySelector("h1").focus();
     } catch (failed) {
       // Read back before trying again: a lost answer can be a decision that was made.

@@ -24,6 +24,21 @@ func (s Shared) Stop(ctx context.Context, in pool.LocalStop) (pool.StopResult, e
 	if err := s.authorizeStart(in.Origin, "stop"); err != nil {
 		return pool.StopResult{}, err
 	}
+	in.HireScope = nil
+	return s.stop(ctx, in)
+}
+
+func (s Shared) StopHire(ctx context.Context, in pool.LocalStop) (pool.StopResult, error) {
+	if err := validateHireStart(in.Origin, in.HireScope); err != nil {
+		return pool.StopResult{}, err
+	}
+	if !in.HireScope.StopOwn || in.Force || in.RemoveWorktree {
+		return pool.StopResult{}, pool.Errorf("forbidden", "invalid scoped stop")
+	}
+	return s.stop(ctx, in)
+}
+
+func (s Shared) stop(ctx context.Context, in pool.LocalStop) (pool.StopResult, error) {
 	if err := s.admit(ctx, in.ID); err != nil {
 		return pool.StopResult{}, err
 	}
@@ -49,10 +64,20 @@ func (m Machine) Stop(ctx context.Context, in pool.LocalStop) (pool.StopResult, 
 		return pool.StopResult{}, err
 	}
 	out := pool.StopResult{ID: m.Name + "/" + s.ID}
+	if in.HireScope != nil && s.Status != pool.StatusIdle {
+		return out, pool.Errorf("busy", "only idle launches can be stopped with scoped access")
+	}
 	if !in.Force && (s.Status == pool.StatusWorking || s.Status == pool.StatusBlocked) {
 		return out, pool.Errorf("busy", "is %s; pass --force to stop it anyway", s.Status)
 	}
-	action, err := agents.Stop(ctx, env, s, agents.StopOptions{RemoveWorktree: in.RemoveWorktree, Force: in.Force})
+	opts := agents.StopOptions{RemoveWorktree: in.RemoveWorktree, Force: in.Force}
+	if in.HireScope != nil {
+		if s.ID != in.ID || in.Origin == nil || !pool.IsHireID(in.Origin.Agent) {
+			return out, pool.Errorf("forbidden", "expected an exact hire launch")
+		}
+		opts.StartedBy = in.Origin.Agent
+	}
+	action, err := agents.Stop(ctx, env, s, opts)
 	out.How = action.How
 	if errors.Is(err, agents.ErrUncommitted) {
 		return out, pool.Errorf(pool.CodeUncommitted, "%v", err)

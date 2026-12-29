@@ -107,9 +107,10 @@ function machineRow(hire, machine) {
       machine.can_revoke && (has || pending.length > 0) && act("Revoke", "Revoke access on", revokeMachine)));
 }
 
-const scopeChips = ({ read, start, all_folders: anywhere, folders = [], args }) => [
+const scopeChips = ({ read, start, all_folders: anywhere, folders = [], stop_own, args }) => [
   read && chip("Read and message"),
   start && chip(anywhere ? "Start: any folder" : "Start: selected folders"),
+  start && stop_own && chip("Stop own idle agents"),
   start && args && chip("Custom launch arguments"),
   start && !anywhere && el("span", { class: "hire-folders" }, folders.map((folder) => el("code", {}, folder)))];
 

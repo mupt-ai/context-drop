@@ -6,7 +6,7 @@ import { actions, button, errorBox, note, showError, submitButton } from "../com
 import { copyRow } from "../components/copy-row.js";
 import { cancelButton, closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
 import { tick } from "./cards.js";
-import { accessPath, readAccess, requestURL, reviewLink } from "./machine-access.js";
+import { accessChanges, argumentRisk, stopLimit, accessPath, readAccess, requestURL, reviewLink } from "./machine-access.js";
 
 // folderProblem says why a folder can't be asked for, by the server's rules, without silently rewriting it.
 function folderProblem(path) {
@@ -32,11 +32,13 @@ export function requestMachine(hire, machine) {
   const permission = (id, label, words, on, cls = "") => {
     const box = tick(label, !!on);
     box.setAttribute("aria-describedby", "hire-access-" + id);
-    return [box, el("label", { class: "hire-access-row" }, el("span", {}, el("strong", {}, label), el("span", { class: "hire-access-hint" + cls, id: "hire-access-" + id }, words)), box)];
+    return [box, el("label", { class: "hire-access-row" }, box, el("span", {}, el("strong", {}, label), el("span", { class: "hire-access-hint" + cls, id: "hire-access-" + id }, words)))];
   };
   const [read, readRow] = permission("read", "Read and Message", "Read and message shared agents and sessions.", now.read);
   const [start, startRow] = permission("start", "Start Agents", "Launch agents on this machine.", now.start);
-  const [args, argsRow] = permission("args", "Allow Custom Launch Arguments", "Advanced: custom flags can change agent behavior, including approval prompts.", now.args, " hire-access-risk");
+  const [stop, stopRow] = permission("stop", "Stop Own Agents", stopLimit, now.stop_own);
+  const changes = hint("", { role: "status", class: "hire-access-summary" });
+  const [args, argsRow] = permission("args", "Allow Custom Launch Arguments", argumentRisk, now.args, " hire-access-risk");
   const where = (on) => {
     const radio = el("input", { type: "radio", name: "hire-start-folders" });
     radio.checked = on;
@@ -48,11 +50,11 @@ export function requestMachine(hire, machine) {
     placeholder: "/path/to/project" }, (now.folders || []).join("\n"));
   const folderError = el("p", { id: "hire-access-folders-error", class: "hire-access-error", role: "status" });
   const listed = el("div", { class: "field" }, el("label", { for: folders.id }, "Allowed Folders"),
-    hint("One absolute path on the machine per line.", { id: "hire-access-folders-hint" }), folders, folderError);
+    hint("One absolute path per line. Includes subfolders.", { id: "hire-access-folders-hint" }), folders, folderError);
   const anyHint = hint("Start in any folder the machine permits.");
   const starting = el("div", { class: "hire-access-start" },
     el("fieldset", { class: "hire-access-location" }, el("legend", {}, "Start Location"),
-      el("div", { class: "hire-access-modes" }, el("label", {}, selected, "Selected Folders"), el("label", {}, anywhere, "Any Folder")), listed, anyHint), argsRow);
+      el("div", { class: "hire-access-modes" }, el("label", {}, selected, "Selected Folders"), el("label", {}, anywhere, "Any Folder")), listed, anyHint), stopRow, argsRow);
   const error = errorBox();
   const reason = hint("", { id: "hire-access-reason", role: "status" });
   const save = submitButton("primary", "Request Access");
@@ -72,7 +74,12 @@ export function requestMachine(hire, machine) {
     if (reason.textContent !== why) reason.textContent = why;
     folders.setAttribute("aria-invalid", String(!!problem));
     save.disabled = !!why;
-    return { read: read.checked, start: start.checked, all_folders: start.checked && anywhere.checked, folders: paths, args: start.checked && args.checked };
+    const scope = { read: read.checked, stop_own: start.checked && stop.checked, start: start.checked, all_folders: start.checked && anywhere.checked, folders: paths, args: start.checked && args.checked };
+    const summary = accessChanges(now, scope, machine.legacy_given);
+    changes.textContent = summary || "No changes to current access";
+    changes.hidden = !!why;
+    save.disabled ||= !!machine.grant && !summary;
+    return scope;
   }
   async function send(form) {
     const scope = update();
@@ -98,6 +105,6 @@ export function requestMachine(hire, machine) {
         el("p", {}, el("strong", {}, hire.name), " on ", el("strong", {}, machine.name)),
         hint((machine.owner_name || "The machine owner") + " must approve. Access stays unchanged until then."))),
       el("div", { class: "hire-access-permissions" }, readRow, startRow, starting),
-      error, el("div", { class: "hire-access-footer" }, reason, el("div", { class: "hire-acts" }, cancelButton(), save))));
+      changes, error, el("div", { class: "hire-access-footer" }, reason, el("div", { class: "hire-acts" }, cancelButton(), save))));
   update();
 }

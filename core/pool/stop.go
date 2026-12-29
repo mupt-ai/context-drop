@@ -12,6 +12,13 @@ const CodeUncommitted = "uncommitted"
 // CallStop stops an agent on a daemon.
 const CallStop = "stop"
 
+// CallHireStop keeps scoped stops off the general stop path, including on older daemons.
+const CallHireStop = "hire_stop"
+
+type HireStopper interface {
+	StopHire(context.Context, LocalStop) (StopResult, error)
+}
+
 // StopWait is how long a machine waits for an agent it stopped to end when the caller names no time, and
 // MaxStopTimeout the longest a caller may name.
 const (
@@ -88,7 +95,8 @@ type LocalStop struct {
 	Force          bool           `json:"force,omitempty"`
 	Timeout        *time.Duration `json:"timeout,omitempty"`
 	// Origin is who asked for it, which the daemon accepts or refuses as it does a start.
-	Origin *Origin `json:"origin,omitempty"`
+	HireScope *AuthorizedHireStart `json:"hire_scope,omitempty"`
+	Origin    *Origin              `json:"origin,omitempty"`
 }
 
 // Stopper is the optional part of a Local that stops agents.

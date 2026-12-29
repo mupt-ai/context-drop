@@ -46,6 +46,8 @@ func Dispatch(ctx context.Context, local Local, name string, input json.RawMessa
 		return call(ctx, local, name, input, Starter.Start)
 	case CallStartsIn:
 		return call(ctx, local, name, input, StartPlacer.StartsIn)
+	case CallHireStop:
+		return call(ctx, local, name, input, HireStopper.StopHire)
 	case CallStop:
 		return call(ctx, local, name, input, Stopper.Stop)
 	case CallSessions:
