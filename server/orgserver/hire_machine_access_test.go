@@ -16,6 +16,8 @@ import (
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/server/corehost"
+	"contextdrop.dev/context-drop/server/orgserver/workertest"
 )
 
 type accessFixture struct {
@@ -314,4 +316,166 @@ func TestHireSingleMachineAccessPathCoversUnjoinedAndFutureLegacyGrants(t *testi
 	})
 	rejoined, _ := rowByName(allRows(f.ada), "offline-workstation")
 	requiretest.That(t, !rejoined.LegacyGiven && rejoined.Revoked && string(rejoined.Grant) == "null", "rejoined machine got legacy access: %+v", rejoined)
+}
+
+func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	requiretest.NoError(t, err)
+
+	desk := &startingMachine{fakeMachine: &fakeMachine{name: "fixture-desk", agents: []pool.Agent{
+		agent("fixture-desk", "cc-00000001", folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
+	}}}
+	deskMember, err := pool.Join(t.Context(), nil, l.srv.URL, l.invite(l.bob), desk.name)
+	requiretest.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	l.cancel = append(l.cancel, cancel)
+	go (local.Daemon{Membership: deskMember, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: desk, Machine: desk.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
+
+	laptop := &fakeMachine{name: "fixture-laptop", agents: []pool.Agent{
+		agent("fixture-laptop", "cc-00000002", folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
+	}}
+	l.add(l.invite(l.ada), laptop, pool.AcceptOrg)
+
+	var st hireapi.Status
+	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, &st), http.StatusCreated)
+	// Give scout pre-existing legacy access to fixture-laptop (mirroring the production hire state).
+	changeAgentsState(t, l, func(state map[string]any) {
+		state["agents"].(map[string]any)["scout"].(map[string]any)["machines"] = []string{"fixture-laptop"}
+	})
+	waitFor(t, "hire and machines online", func() bool {
+		a := l.server.agents("lab")
+		return slices.ContainsFunc(a, func(a pool.Agent) bool { return a.ID == st.Agent }) &&
+			slices.ContainsFunc(a, func(a pool.Agent) bool { return a.Machine == desk.name }) &&
+			slices.ContainsFunc(a, func(a pool.Agent) bool { return a.Machine == laptop.name })
+	})
+
+	f := accessFixture{lab: l, hire: st, machine: desk, folder: folder}
+	callTool := func(turn workertest.WorkerTurn, toolName string, args map[string]any) (int, string) {
+		t.Helper()
+		log := &workertest.Log{API: l.srv.URL, Org: "lab", Token: turn.Token}
+		var out struct {
+			Text string `json:"text"`
+		}
+		code, err := log.Call("tool", map[string]any{
+			"tool": toolName, "args": args, "turn": turn.ID, "scope": turn.Scope,
+		}, &out)
+		if err != nil {
+			return code, err.Error()
+		}
+		return code, out.Text
+	}
+
+	// Stage a machine access request for fixture-desk before starting a turn.
+	req := f.stage(f.ada, http.StatusCreated, map[string]any{"read": true, "start": true, "folders": []string{folder}})
+
+	// 1. Mid-turn additive grant: confirm fixture-desk while turn 1 is held in-flight.
+	release1 := w.HoldTurns()
+	defer release1()
+	consoleSend(t, l.ada, "scout", "check status")
+	waitFor(t, "turn 1 in-flight", func() bool { return len(w.Given()) == 1 })
+	turn1 := w.Given()[0]
+
+	status, confirmed := f.decide(f.bob, req.ID, true)
+	requiretest.That(t, status == http.StatusOK && confirmed.Status == "approved", "confirm=%d %+v", status, confirmed)
+
+	// In-flight journal open on the original scope succeeds (not 409 Conflict).
+	log1 := &workertest.Log{API: l.srv.URL, Org: "lab", Token: turn1.Token}
+	openCode, openErr := log1.Call("log/open", map[string]any{"seq": 0, "turn": turn1.ID, "scope": turn1.Scope}, nil)
+	requiretest.That(t, openCode == http.StatusOK && openErr == nil, "in-flight log/open failed: %d %v", openCode, openErr)
+
+	// In-flight tool calls keep pre-grant access to fixture-laptop, but do NOT gain newly granted fixture-desk.
+	code, text := callTool(turn1, "members", map[string]any{"machine": "fixture-laptop"})
+	requiretest.That(t, code == http.StatusOK && strings.Contains(text, "fixture-laptop/cc-00000002"), "pre-grant laptop tool failed: %d %s", code, text)
+	code, text = callTool(turn1, "members", map[string]any{"machine": "fixture-desk"})
+	requiretest.That(t, code == http.StatusOK && !strings.Contains(text, "fixture-desk/cc-00000001"), "in-flight turn leaked newly granted desk: %d %s", code, text)
+	code, text = callTool(turn1, "start_agent", map[string]any{"machine": "fixture-desk", "harness": "claude", "name": "Too Early", "prompt": "hi"})
+	requiretest.That(t, code == http.StatusUnprocessableEntity && strings.Contains(text, "does not have approved start access") && desk.starts() == 0,
+		"in-flight turn started agent on newly granted desk: %d %s (starts=%d)", code, text, desk.starts())
+
+	// Console live machines view still reflects the newly confirmed grant immediately.
+	var liveMachines []corehost.AgentMachine
+	requiretest.Equal(t, l.ada.call("GET", "agents/scout/machines?org=lab", true, nil, &liveMachines), http.StatusOK)
+	requiretest.That(t, slices.ContainsFunc(liveMachines, func(m corehost.AgentMachine) bool { return m.Name == "fixture-desk" && m.Given }),
+		"console machines missing live grant: %+v", liveMachines)
+
+	// A follow-up message from the same user must NOT steer into the pre-grant turn; instead it runs in a new scope with desk access.
+	consoleSend(t, l.ada, "scout", `call members {"machine":"fixture-desk"}`)
+	tookNoSteer(t, w)
+	// Releasing turn 1 has FakeWorker commit its journal entries on turn1.Scope; it must finish cleanly without parking.
+	release1()
+
+	waitFor(t, "both turns finish cleanly with zero parked inputs", func() bool {
+		a := consoleAgents(t, l.ada)["scout"]
+		return len(w.Given()) == 2 && a.Waiting == 0 && a.Parked == nil && a.Failed == ""
+	})
+	turn2 := w.Given()[1]
+	requiretest.That(t, turn2.Scope != turn1.Scope, "post-grant turn reused pre-grant scope %q", turn1.Scope)
+	requiretest.Contains(t, turn2.Text, "fixture-desk")
+	// Verify the second turn ran with the expanded desk permission (tool result recorded in journal).
+	var readOut struct {
+		Entries []struct {
+			Type, Name, Result string
+		} `json:"entries"`
+	}
+	requiretest.Equal(t, l.ada.call("POST", "read?org=lab", true, map[string]any{"id": st.Agent, "last": 20, "activity": true}, &readOut), http.StatusOK)
+	requiretest.That(t, slices.ContainsFunc(readOut.Entries, func(e struct{ Type, Name, Result string }) bool {
+		return e.Type == "tool" && e.Name == "members" && strings.Contains(e.Result, "fixture-desk/cc-00000001")
+	}), "post-grant turn did not gain desk access: %+v", readOut.Entries)
+
+	// 2. Mid-turn revocation: revoking fixture-desk fences the active turn immediately (403 tool, 409 log commit),
+	// parks the uncertain turn on retry, reports a superseded-scope notice, and keeps unaffected conversations running.
+	release3 := w.HoldTurns()
+	defer release3()
+	consoleSend(t, l.ada, "scout", "check before revoke")
+	waitFor(t, "turn 3 in-flight", func() bool { return len(w.Given()) == 3 })
+	turn3 := w.Given()[2]
+
+	row := f.machineRow(f.bob)
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/"+row.ID+"?org=lab", true, nil, nil), http.StatusNoContent)
+
+	code, _ = callTool(turn3, "members", map[string]any{"machine": "fixture-desk"})
+	requiretest.Equal(t, code, http.StatusForbidden)
+	log3 := &workertest.Log{API: l.srv.URL, Org: "lab", Token: turn3.Token}
+	commitCode, _ := log3.Call("log/commit", map[string]any{
+		"turn": turn3.ID, "scope": turn3.Scope, "seq": 1, "id": "c-revoked", "data": `{"role":"assistant","text":"must not commit"}`,
+	}, nil)
+	requiretest.Equal(t, commitCode, http.StatusConflict)
+
+	// Releasing turn 3 lets FakeWorker hit the real 409 conflict on its journal, retry, and park the uncertain turn.
+	release3()
+	waitFor(t, "revoked turn parked with superseded-scope status", func() bool {
+		a := consoleAgents(t, l.ada)["scout"]
+		return a.Parked != nil && a.Parked.Inputs == 1
+	})
+
+	scout := consoleAgents(t, l.ada)["scout"]
+	requiretest.That(t, scout.Parked != nil && scout.Parked.Inputs == 1 && !scout.Parked.ActiveScope, "expected superseded-scope parked summary: %+v", scout.Parked)
+	requiretest.Equal(t, scout.ModelError, "")
+	requiretest.Contains(t, scout.Failed, "current conversations continue normally")
+	requiretest.That(t, !strings.Contains(scout.Failed, "A conversation is paused"), "superseded parked input should not claim a conversation is paused: %q", scout.Failed)
+
+	// Current conversations continue normally even while the earlier parked input stays visible.
+	consoleSend(t, l.bob, "scout", "unaffected conversation check")
+	waitFor(t, "unaffected conversation runs while earlier parked input stays visible", func() bool {
+		return len(w.Given()) == 4 && consoleAgents(t, l.ada)["scout"].Waiting == 1
+	})
+	scout = consoleAgents(t, l.ada)["scout"]
+	requiretest.That(t, scout.Parked != nil && scout.Parked.Inputs == 1 && !scout.Parked.ActiveScope, "parked input should remain visible until archived: %+v", scout.Parked)
+
+	// Owner archives the parked input via the parked endpoint -> clears the notice cleanly.
+	var parkedList struct {
+		Agent  string `json:"agent"`
+		Parked []struct {
+			ID string `json:"id"`
+		} `json:"parked"`
+	}
+	requiretest.Equal(t, l.ada.call("GET", "agents/scout/parked?org=lab", true, nil, &parkedList), http.StatusOK)
+	requiretest.Equal(t, len(parkedList.Parked), 1)
+	requiretest.Equal(t, archiveParked(l.ada, "agents/scout/parked?org=lab", parkedList.Agent, parkedList.Parked[0].ID, true), http.StatusNoContent)
+	waitFor(t, "parked notice cleared after archive", func() bool {
+		a := consoleAgents(t, l.ada)["scout"]
+		return a.Waiting == 0 && a.Parked == nil && a.Failed == ""
+	})
 }

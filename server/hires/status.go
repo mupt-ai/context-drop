@@ -3,7 +3,6 @@ package hires
 import (
 	"context"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 
@@ -11,9 +10,13 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-// parkedNotice is shown on a hire with a parked message (see parked.go).
-const parkedNotice = "A conversation is paused because delivery or authorization could not be confirmed. Check provider activity. " +
-	"An owner of the org can archive the unresolved input without retrying it."
+// Parked notices shown in Status.Failed for compatibility alongside Status.Parked (see parked.go).
+const (
+	parkedActiveNotice = "A conversation is paused because delivery or authorization for an earlier input could not be confirmed. " +
+		"Other conversations continue normally. Check provider activity; an owner of the org can archive the unresolved input without retrying it."
+	parkedSupersededNotice = "An earlier unresolved input is parked from before a settings or permission change; current conversations continue normally. " +
+		"Check provider activity; an owner of the org can archive it without retrying it."
+)
 
 // status is a hire as it is shown.
 func (e *Ext) status(ctx context.Context, org string, c hire) (hireapi.Status, error) {
@@ -38,6 +41,7 @@ func (e *Ext) statusIn(ctx context.Context, st orgState, org string, c hire, too
 }
 
 func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, allowed []string) hireapi.Status {
+	e.bindPolicy(st, &c)
 	out := hireapi.Status{
 		SenderPlan: c.ModelFrom == senderPlan,
 		Name:       c.preferred(), Names: c.Names,
@@ -50,8 +54,13 @@ func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, all
 		Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), Failed: c.Failed, By: c.By, At: c.At,
 	}
-	if slices.ContainsFunc(c.Pending, func(j job) bool { return j.Parked }) {
-		out.Failed = strings.TrimSpace(out.Failed + " " + parkedNotice)
+	if parked := c.parkedSummary(); parked != nil {
+		out.Parked = parked
+		notice := parkedSupersededNotice
+		if parked.ActiveScope {
+			notice = parkedActiveNotice
+		}
+		out.Failed = strings.TrimSpace(out.Failed + " " + notice)
 	}
 	if out.SenderPlan {
 		out.KeyFrom = ""

@@ -22,7 +22,7 @@ const (
 // last, once all else stands.
 func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string) (a inputAttempt, refused string, err error) {
 	a.job, a.with = j, st.thinking()
-	if j.Scope == "" || st.inputScope(j) != j.Scope || (j.Callback != "" && j.CallbackScope != j.Scope) {
+	if j.Scope == "" || !st.turnScopeValid(j) || (j.Callback != "" && j.CallbackScope != j.Scope) {
 		return a, "the input’s authorization context changed", nil
 	}
 	if ok, err := r.e.currentMember(r.org, j); err != nil {

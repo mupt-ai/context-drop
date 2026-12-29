@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -37,6 +38,45 @@ func (c hire) runnable() []job {
 	return slices.DeleteFunc(slices.Clone(c.Pending), func(j job) bool {
 		return blocked[j.Scope] || blocked[c.inputScope(j)]
 	})
+}
+
+// parkedSummary summarizes unresolved parked inputs and whether any parked input still blocks
+// its current conversation scope (ActiveScope) vs. belongs only to an earlier superseded scope.
+// Callers must have bound scopePolicy via bindPolicy before calling parkedSummary.
+func (c hire) parkedSummary() *hireapi.ParkedSummary {
+	blocked := map[string]bool{}
+	var summary hireapi.ParkedSummary
+	var unscoped bool
+	for _, j := range c.Pending {
+		if !j.Parked {
+			continue
+		}
+		summary.Inputs++
+		if summary.OldestAt.IsZero() || (!j.At.IsZero() && j.At.Before(summary.OldestAt)) {
+			summary.OldestAt = j.At
+		}
+		if j.Scope == "" {
+			unscoped = true
+			summary.ActiveScope = true
+			continue
+		}
+		blocked[j.Scope] = true
+		if c.inputScope(j) == j.Scope {
+			summary.ActiveScope = true
+		}
+	}
+	if summary.Inputs == 0 {
+		return nil
+	}
+	for _, j := range c.Pending {
+		if j.Parked {
+			continue
+		}
+		if unscoped || blocked[j.Scope] || blocked[c.inputScope(j)] {
+			summary.Held++
+		}
+	}
+	return &summary
 }
 
 func (r *runner) park(j job) error {

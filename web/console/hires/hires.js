@@ -103,7 +103,7 @@ function drawList() {
       roster.can_make && button("primary sm", [icon("plus"), "New Hire"], newHire)]));
   const body = $("hire-panel");
   const focused = body.contains(document.activeElement) && document.activeElement.getAttribute("href");
-  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.dm, hire.can_message, hire.running, hire.failed, hire.by, modelName(hire), hire.sources, hire.photo, hireDMHref(hire)])), () => roster.agents.map(hireTile));
+  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.dm, hire.can_message, hire.running, hire.failed, hire.model_error, hire.parked, hire.by, modelName(hire), hire.sources, hire.photo, hireDMHref(hire)])), () => roster.agents.map(hireTile));
   if (focused && !body.contains(document.activeElement)) [...body.querySelectorAll(".hire-name")].find((link) => link.getAttribute("href") === focused)?.focus({ preventScroll: true });
 }
 

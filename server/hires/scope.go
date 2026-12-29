@@ -23,14 +23,41 @@ func hashJSON(v any) string {
 
 // inputScope is the scope of a message, past any that was left behind with a parked message (see archiveParked).
 func (c hire) inputScope(j job) string {
-	scope := c.baseInputScope(j)
+	return c.advanceArchiveScope(c.baseInputScope(j))
+}
+
+func (c hire) advanceArchiveScope(scope string) string {
 	for gen := c.ScopeGeneration[scope]; gen != ""; gen = c.ScopeGeneration[scope] {
 		scope = hashBytes([]byte(scope + "/after-archive/" + gen))
 	}
 	return scope
 }
 
+func (c hire) scopeWithAccess(j job, access *turnMachineAccess) string {
+	return c.advanceArchiveScope(c.baseInputScopeWith(j, access.Machines, access.MachineAccess))
+}
+
+// turnScopeValid reports whether an in-flight turn j may continue in j.Scope.
+// Exact scope match is always valid. If only machine access expanded since j was claimed
+// (every machine permission active when j started is still authorized, and no non-machine
+// policy or archive generation changed), j may finish in j.Scope while its tool calls
+// remain capped to j.TurnAccess. Any revocation, narrowing, legacy-to-scoped replacement,
+// or non-machine change fences immediately.
+func (c hire) turnScopeValid(j job) bool {
+	if j.Scope == "" {
+		return false
+	}
+	if c.inputScope(j) == j.Scope {
+		return true
+	}
+	return j.TurnAccess != nil && c.scopeWithAccess(j, j.TurnAccess) == j.Scope && c.stillAllowsMachineAccess(j.TurnAccess)
+}
+
 func (c hire) baseInputScope(j job) string {
+	return c.baseInputScopeWith(j, c.Machines, c.MachineAccess)
+}
+
+func (c hire) baseInputScopeWith(j job, machines []string, machineAccess map[string]machineAccessPolicy) string {
 	var auth []any
 	switch {
 	case j.Grant != nil:
@@ -50,7 +77,7 @@ func (c hire) baseInputScope(j job) string {
 	}
 	// Only what machine access was granted counts, not a request for it.
 	var access map[string]machineAccessPolicy
-	for name, entry := range c.MachineAccess {
+	for name, entry := range machineAccess {
 		if entry.Generation != "" || entry.Grant != nil {
 			if access == nil {
 				access = map[string]machineAccessPolicy{}
@@ -59,7 +86,7 @@ func (c hire) baseInputScope(j job) string {
 			access[name] = entry
 		}
 	}
-	return hashJSON([]any{"hire-input/2", auth, c.scopePolicy, c.Model, c.ModelFrom, c.KeySealed, c.PlanAt, c.Sandbox, c.E2BFrom, c.E2BSealed, c.Denied, c.EnabledWrites, c.Channels, c.Repos, c.Machines, access})
+	return hashJSON([]any{"hire-input/2", auth, c.scopePolicy, c.Model, c.ModelFrom, c.KeySealed, c.PlanAt, c.Sandbox, c.E2BFrom, c.E2BSealed, c.Denied, c.EnabledWrites, c.Channels, c.Repos, machines, access})
 }
 
 // scopedLog is the log of one scope, or, with none, the one the hire had before there were scopes, which is only read.

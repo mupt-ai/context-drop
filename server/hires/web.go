@@ -22,6 +22,8 @@ import (
 type webAgent struct {
 	Recent []activitySummary `json:"recent,omitempty"`
 	hireapi.Status
+	// ModelError is the pure model failure without parked-input notices, so the console separates them.
+	ModelError string `json:"model_error,omitempty"`
 	// CanEdit is whether whoever is looking may change it and remove it, and CanMessage whether they may message it.
 	CanEdit    bool `json:"can_edit"`
 	CanMessage bool `json:"can_message"`
@@ -134,7 +136,7 @@ func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, to
 	if c.UserID != "" {
 		dm = pool.ConversationID(c.UserID, status.Agent)
 	}
-	return webAgent{Status: status, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "", DM: dm,
+	return webAgent{Status: status, ModelError: a.Failed, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "", DM: dm,
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
@@ -351,7 +353,7 @@ func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c sdk.We
 	if !ok {
 		return
 	}
-	sdk.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.toolCaller(c.Org, cur)))
+	sdk.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.liveToolCaller(c.Org, cur)))
 }
 
 // handleWebMessage gives a hire a message from the person in the console. Its answer is in

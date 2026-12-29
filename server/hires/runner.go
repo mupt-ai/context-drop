@@ -235,6 +235,7 @@ func (r *runner) claim() (hire, error) {
 				j.Direct, j.Address, j.Callback, j.CallbackScope, j.Prefix = false, "", "", "", ""
 			}
 			j.Scope = c.inputScope(*j)
+			j.TurnAccess = c.snapshotMachineAccess()
 			c.recordActivity(*j)
 			if !slices.Contains(c.Scopes, j.Scope) {
 				c.Scopes = append(c.Scopes, j.Scope)
