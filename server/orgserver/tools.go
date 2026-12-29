@@ -490,6 +490,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 
 	m := Message{Text: in.Text}
 	var may, refused []string
+	recipients := make(map[string]string)
 	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
 
 	switch {
@@ -612,6 +613,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 						continue
 					}
 					if !slices.Contains(may, target) {
+						recipients[target] = id
 						may = append(may, target)
 					}
 				}
@@ -645,7 +647,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	from.Name = c.from()
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
-	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, via: viaTools,
+	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, recipients: recipients, via: viaTools,
 		origin: func(machine string) *pool.Origin { return originOf(c, machine) }}
 	var said []string
 	for _, r := range s.sendEach(ctx, a, may, m) {

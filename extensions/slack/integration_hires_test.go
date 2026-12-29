@@ -477,3 +477,65 @@ func TestHireSendAppSlackVsConsole(t *testing.T) {
 	requiretest.Equal(t, len(posts), 7)
 	requiretest.Equal(t, posts[6]["channel"], "C0000DEP")
 }
+
+func TestHireBotFirstContactWithLinkedTeammate(t *testing.T) {
+	o := staffedOrg(t)
+	o.people(t)
+	db := o.Server.Store().DB()
+	_, err := db.Exec("INSERT INTO names VALUES ('acme', 'ada', 'u_ada'), ('acme', 'bob', 'u_bob')")
+	requiretest.NoError(t, err)
+	ops := o.ops(t)
+	o.ownBot(t, "ops")
+	o.slack.mu.Lock()
+	o.slack.isolatedDMs = true
+	o.slack.mu.Unlock()
+	send := func(to string) error {
+		raw, err := json.Marshal(map[string]string{"app": "slack", "to": to, "text": "hello"})
+		requiretest.NoError(t, err)
+		_, err = o.Server.CallTool(t.Context(), orgserver.Caller{Org: "acme", ToolCaller: sdk.ToolCaller{
+			Name: "ops", ReplyTo: ops, Sends: []string{hireapi.SendPeople, "slack"}, Requester: "u_bob",
+		}}, "send", raw)
+		return err
+	}
+	requiretest.NoError(t, send("ada"))
+	requiretest.Equal(t, len(o.posts()), 1)
+	requiretest.Equal(t, o.posts()[0]["channel"], "D1000ALX")
+	requiretest.Equal(t, o.slack.auths("chat.postMessage")[0], "Bearer xoxb-own")
+	for _, target := range []string{"slack:D1000ALX", "@U0000BOB", "@U0000STR", "#deploys"} {
+		err := send(target)
+		requiretest.That(t, err != nil && strings.Contains(err.Error(), "was not given channel"), "%s: %v", target, err)
+	}
+	// Simulate a link changing between name resolution and delivery, including a cached DM.
+	caller := sdk.NewCaller("acme", "agent-ops", "", nil)
+	deny := func(person, target string) {
+		t.Helper()
+		caller.Recipient = person
+		_, perr := o.ext.Send(t.Context(), caller, target, "hello", "ops", ops)
+		requiretest.That(t, perr != nil && perr.Code == "forbidden", "%s to %s: %v", person, target, perr)
+	}
+	deny("u_bob", "@U0000ALX")
+	// The non-isolated fixture returns Alex's DM even when asked for a different user.
+	o.slack.mu.Lock()
+	o.slack.isolatedDMs = false
+	o.slack.mu.Unlock()
+	link(t, o.org, "U0000EVE", "u_eve", "Eve")
+	deny("u_eve", "@U0000EVE")
+	o.slack.mu.Lock()
+	o.slack.isolatedDMs = true
+	o.slack.mu.Unlock()
+
+	_, err = db.Exec("UPDATE links SET verified = 0 WHERE id = 'link_u_bob'")
+	requiretest.NoError(t, err)
+	deny("u_bob", "@U0000BOB")
+	requiretest.That(t, send("bob") != nil, "unverified handle fallback allowed")
+	_, err = db.Exec("UPDATE links SET org = 'other', verified = 1 WHERE id = 'link_u_bob'")
+	requiretest.NoError(t, err)
+	_, err = db.Exec("INSERT INTO org_members (org, user_id, role, added_at) VALUES ('other', 'u_bob', 'member', '2026-01-01T00:00:00Z')")
+	requiretest.NoError(t, err)
+	deny("u_bob", "@U0000BOB")
+
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_slack"}}, nil)
+	err = send("ada")
+	requiretest.That(t, err != nil && strings.Contains(err.Error(), "was not given send_to_slack"), "missing send grant: %v", err)
+	requiretest.Equal(t, len(o.posts()), 1)
+}
