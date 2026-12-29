@@ -6,7 +6,7 @@ export const PAGES = {
   agents: "Agents",
   hires: "Hires",
   messages: "Messages",
-  "agent-history": "Agent History",
+  inbox: "Direct Messages",
   activity: "Activity",
   people: "People",
   machines: "Machines",
@@ -23,7 +23,7 @@ export const PAGES = {
 export function hasPage(id) {
   if (!Object.hasOwn(PAGES, id)) return false;
   if (!state) return true;
-  if (["agent-history", "people", "api-keys", "mods", "settings"].includes(id)) return !!me.user;
+  if (["inbox", "people", "api-keys", "mods", "settings"].includes(id)) return !!me.user;
   if (id === "hires") return !!state.keeps_agents;
   if (id === "credentials") return !!state.keeps_agents && !!me.user; // a person's own, and an owner's org's
   if (id === "billing") return !!state.billing;
@@ -33,6 +33,7 @@ export function hasPage(id) {
 export function page() {
   const [name] = location.hash.slice(1).split("/");
   const id = name === "links" ? "settings" : name; // where the server sends a person to change how they are reached
+  if (id === "agent-history") return "messages";
   return hasPage(id) ? id : "agents";
 }
 

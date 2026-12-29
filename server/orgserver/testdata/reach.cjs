@@ -69,6 +69,7 @@ async function unreadIsTheirOwn(browser) {
   ];
   const opened = [];
   const page = await open(browser, (path, query) => {
+    if (query.has("scope")) return { conversations: [] };
     const unread = opened.includes("ben") ? 0 : 2;
     conversations[1].unread = unread;
     if (path === "conversations") return { seen: String(unread), unread, conversations };
@@ -77,13 +78,13 @@ async function unreadIsTheirOwn(browser) {
     const conversation = conversations.find((c) => c.id === query.get("conv"));
     return { conversation, messages: [conversation.last] };
   });
-  await page.goto("https://console.invalid/?org=demo#messages/between");
-  const badge = page.locator("#n-messages");
+  await page.goto("https://console.invalid/?org=demo#inbox/between");
+  const badge = page.locator("#n-inbox");
   await badge.getByText("2", { exact: true }).waitFor();
   assert.equal(await page.locator(".unread-count").count(), 1);
   assert.equal(await page.locator("#chat-reply").isVisible(), false);
   assert.ok(!opened.includes("ben"));
-  await page.locator('.chat-row[href="#messages/ben"]').click();
+  await page.locator('.chat-row[href="#inbox/ben"]').click();
   await page.locator("#chat-thread").getByText("Ship it?").waitFor();
   assert.ok(opened.includes("ben") && await page.locator("#chat-reply").isVisible());
   assert.equal(await badge.textContent(), "");
@@ -103,6 +104,20 @@ async function webChat(browser) {
   const sends = [], reads = [];
   const page = await open(browser, (path, query, body) => {
     const conversation = { id: "ops", a: ada, b: hire, count: messages.length, last: messages.at(-1), started: 1 };
+    if (query.get("scope") === "agents") {
+      const pair = [said("8", "pair", coding, hire, "Older handoff"), said("9", "pair", hire, coding, "Latest handoff")];
+      const thread = { id: "pair", a: coding, b: hire, count: 2, last: pair[1], started: 1 };
+      if (path === "conversations") return { conversations: [thread], seen: "9", latest: pair[1].id };
+      if (path === "messages" && query.get("conv") === "archived") return { messages: [] };
+      if (path === "messages/search") return { messages: [pair[0]] };
+      assert.equal(path, "messages");
+      return { conversation: thread, messages: pair };
+    }
+    if (path === "conversations" && query.has("conv")) return { found: query.get("conv") === "archived" };
+    if (path === "messages" && query.get("conv") === "archived") {
+      const last = said("3", "archived", hire, ada, "Outside the inbox list");
+      return { messages: [last], conversation: { ...conversation, id: "archived", last } };
+    }
     if (path === "conversations") return { conversations: [conversation], seen: String(messages.length) };
     if (path === "read") {
       reads.push(body.id);
@@ -114,13 +129,6 @@ async function webChat(browser) {
       return { results: [{ id: body.to }] };
     }
     if (path.startsWith("messages/files/")) return [{ data: btoa("ready") }];
-    if (path === "messages" && query.get("scope") === "agents") {
-      if (query.has("before")) {
-        assert.equal(query.get("before"), "9".padStart(40, "0"));
-        return { messages: [said("8", "pair", coding, hire, "Older handoff")] };
-      }
-      return { messages: [said("9", "pair", hire, coding, "Latest handoff")], older: true };
-    }
     if (path === "messages") return { messages, conversation };
     return { ...base, state, agents: roster, links: { links: [{ id: "a", verified: 1 }], channels: [] } }[path];
   });
@@ -150,18 +158,27 @@ async function webChat(browser) {
   }
   await page.getByRole("button", { name: "Message ops" }).click();
   await page.locator("#chat-thread").getByText("Hello").waitFor();
-  await page.locator('a.nav-item[href="#agent-history"]').click();
-  const history = page.locator("#v-agent-history");
-  await history.getByText("Latest handoff").waitFor();
-  await history.getByText("Load older messages").click();
-  await history.getByText("Older handoff").waitFor();
-  assert.equal(await history.locator("textarea").count(), 0);
-  assert.equal(await history.getByText("Hello").count(), 0);
+  await page.locator('a.nav-item[href="#messages"]').click();
+  const chat = page.locator("#v-messages");
+  await chat.locator(".chat-thread").getByText("Latest handoff").waitFor();
+  assert.equal(await chat.locator("textarea").count(), 0);
+  assert.equal(await chat.getByText("Hello").count(), 0);
+  await page.keyboard.press("/");
+  await page.keyboard.type("Older");
+  await chat.locator(".hit").click();
+  await page.waitForURL("**#messages/pair/" + "8".padStart(40, "0"));
+  await page.keyboard.press("i");
+  await chat.locator(".chat-side").waitFor();
+  await page.keyboard.press("a");
+  await page.waitForURL("**#messages/all");
+  await page.goto("https://console.invalid/?org=demo#messages/archived");
+  await page.waitForURL("**#inbox/archived");
+  await page.locator("#chat-thread").getByText("Outside the inbox list").waitFor();
   await page.goto("https://console.invalid/?org=demo#hires/ops");
   await page.locator("#hire-detail").getByText("2 messages").waitFor();
   await page.locator("#hire-detail").getByText("Handled 3 messages").waitFor();
   assert.equal(await page.locator("#hire-detail textarea").count(), 0);
-  await page.locator('a.nav-item[href="#messages"]').click();
+  await page.locator('a.nav-item[href="#inbox"]').click();
   await page.locator("#chat-thread").getByText("reply.txt").click();
   await page.locator("#dialog-body").getByText("ready").waitFor();
   await page.keyboard.press("Escape");

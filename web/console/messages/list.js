@@ -2,6 +2,7 @@
 
 import { $, el, icon, sync } from "../../shared/dom.js";
 import { KINDS } from "../components/agent-mark.js";
+import { updateBadge } from "./badge.js";
 import { agentLabel, ALL, chat, chatHref, doingNow, faces, isMine, kindAndID, listChanged, listed, memberPicture, nameOf, otherThanMe, plainName, readChat, threadChanged } from "./chat.js";
 import { snippet, unmarked } from "./markdown.js";
 import { isoTime, listTime } from "./time.js";
@@ -88,12 +89,7 @@ const hitRow = (m, query) => row("hit:" + m.id, chatHref(m.conv, m.id), chat.tar
 export function drawBadge() {
   const reading = chat.onScreen && !document.hidden && listed(chat.openID);
   const n = chat.inbox - (reading ? reading.unread : 0);
-  const badge = $("n-messages");
-  badge.textContent = n || "";
-  badge.classList.toggle("unread", n > 0);
-  if (n) badge.setAttribute("aria-label", n + " unread");
-  else badge.removeAttribute("aria-label");
-  document.title = (n ? "(" + n + ") " : "") + document.title.replace(/^\(\d+\) /, "");
+  updateBadge($("n-inbox"), n);
 }
 
 // ———— Searching ————

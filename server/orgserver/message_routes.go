@@ -94,15 +94,43 @@ func (s *Server) handleRecordMessages(w http.ResponseWriter, r *http.Request, c 
 	writeJSON(w, http.StatusOK, map[string]int{"kept": kept})
 }
 
+// messageReader selects one scope for the list, windows, search, batches and full texts.
+// The empty reader sees only public agent messages and never marks an inbox read.
+func (s *Server) messageReader(w http.ResponseWriter, r *http.Request, c webCaller) (string, string, bool) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return "", "", false
+	}
+	if r.URL.Query().Get("scope") != "agents" {
+		return org, c.reader(), true
+	}
+	if c.key != nil {
+		writeError(w, http.StatusForbidden, "forbidden", "agent messages require a console session")
+		return "", "", false
+	}
+	return org, "", true
+}
+
 // handleWebConversations lists the conversations the viewer may read, and says what every agent is doing now. The console asks
 // again every couple of seconds with what it has seen (since), and gets the conversations only when
 // they changed.
 func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, _, ok := s.webOrg(w, r, c)
+	org, reader, ok := s.messageReader(w, r, c)
 	if !ok {
 		return
 	}
-	latest, total, seen, err := s.store.LatestMessage(org, c.reader())
+	// Resolve old links even when a thread is outside the newest conversations.
+	// Unlike opening messages, this lookup never advances a read receipt.
+	if conv := r.URL.Query().Get("conv"); conv != "" {
+		found, err := s.store.Conversation(org, reader, conv)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"found": found != nil})
+		return
+	}
+	latest, total, seen, err := s.store.LatestMessage(org, reader)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -113,7 +141,7 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 	}
 	status := make(map[string]string, len(agents))
 	for _, a := range agents {
-		if c.user != nil {
+		if c.user != nil && (reader != "" || pool.IsAgentMachine(a.Machine)) {
 			// Working and blocked describe the entire hire, including other people's turns.
 			if pool.IsAgentMachine(a.Machine) && a.Status != pool.StatusOffline {
 				status[a.ID] = "online"
@@ -122,7 +150,7 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 		}
 		status[a.ID] = a.Status
 	}
-	unread, err := s.store.Unread(org, c.reader())
+	unread, err := s.store.Unread(org, reader)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -133,7 +161,7 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	if out["conversations"], err = s.store.Conversations(org, c.reader()); err != nil {
+	if out["conversations"], err = s.store.Conversations(org, reader); err != nil {
 		storeError(w, err)
 		return
 	}
@@ -145,41 +173,26 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 // returns the conversation itself: the console's list holds only the newest ones, and a link or a search
 // can lead to an older one. What it shows of the viewer's own inbox is read from then on.
 func (s *Server) handleWebMessages(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, _, ok := s.webOrg(w, r, c)
+	org, reader, ok := s.messageReader(w, r, c)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	// History uses the org's public reader, never a person's inbox. Ignore
-	// conversation parameters here so this read cannot mark any thread read.
-	if q.Get("scope") == "agents" {
-		if c.key != nil {
-			writeError(w, http.StatusForbidden, "forbidden", "agent history requires a console session")
-			return
-		}
-		msgs, older, _, err := s.store.Messages(org, "", "", messageWindow{before: q.Get("before"), limit: messagePage, whole: true})
-		if err != nil {
-			storeError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "older": older})
-		return
-	}
 	conv := q.Get("conv")
-	msgs, older, newer, err := s.store.Messages(org, c.reader(), conv, messageWindow{before: q.Get("before"), after: q.Get("after"), around: q.Get("around"), limit: messagePage})
+	msgs, older, newer, err := s.store.Messages(org, reader, conv, messageWindow{before: q.Get("before"), after: q.Get("after"), around: q.Get("around"), limit: messagePage})
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	if conv != "" && c.user != nil && len(msgs) > 0 {
-		if err := s.store.MarkRead(org, c.reader(), conv, msgs[0].ID, msgs[len(msgs)-1].ID); err != nil {
+	if conv != "" && reader != "" && len(msgs) > 0 {
+		if err := s.store.MarkRead(org, reader, conv, msgs[0].ID, msgs[len(msgs)-1].ID); err != nil {
 			storeError(w, err)
 			return
 		}
 	}
 	out := map[string]any{"messages": msgs, "older": older, "newer": newer}
 	if q.Get("before") == "" && q.Get("after") == "" {
-		opened, err := s.store.Conversation(org, c.reader(), conv)
+		opened, err := s.store.Conversation(org, reader, conv)
 		if err != nil {
 			storeError(w, err)
 			return
@@ -193,11 +206,11 @@ func (s *Server) handleWebMessages(w http.ResponseWriter, r *http.Request, c web
 
 // handleWebMessage returns one message whole, however long.
 func (s *Server) handleWebMessage(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, _, ok := s.webOrg(w, r, c)
+	org, reader, ok := s.messageReader(w, r, c)
 	if !ok {
 		return
 	}
-	m, err := s.store.Message(org, c.reader(), r.PathValue("id"))
+	m, err := s.store.Message(org, reader, r.PathValue("id"))
 	if err != nil {
 		storeError(w, err)
 		return
@@ -207,11 +220,11 @@ func (s *Server) handleWebMessage(w http.ResponseWriter, r *http.Request, c webC
 
 // handleWebBatch returns who a group send went to.
 func (s *Server) handleWebBatch(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, _, ok := s.webOrg(w, r, c)
+	org, reader, ok := s.messageReader(w, r, c)
 	if !ok {
 		return
 	}
-	msgs, err := s.store.Batch(org, c.reader(), r.PathValue("id"))
+	msgs, err := s.store.Batch(org, reader, r.PathValue("id"))
 	if err != nil {
 		storeError(w, err)
 		return
@@ -221,12 +234,12 @@ func (s *Server) handleWebBatch(w http.ResponseWriter, r *http.Request, c webCal
 
 // handleWebSearch finds messages by what they say or who sent them.
 func (s *Server) handleWebSearch(w http.ResponseWriter, r *http.Request, c webCaller) {
-	org, _, ok := s.webOrg(w, r, c)
+	org, reader, ok := s.messageReader(w, r, c)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	msgs, err := s.store.Search(org, c.reader(), q.Get("q"), q.Get("conv"))
+	msgs, err := s.store.Search(org, reader, q.Get("q"), q.Get("conv"))
 	if err != nil {
 		storeError(w, err)
 		return

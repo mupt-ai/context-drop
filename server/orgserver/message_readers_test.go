@@ -41,9 +41,21 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 	// Even the former owner's private hire traffic stays out of history.
 	for _, b := range []*browser{l.ada, l.bob} {
 		var page messagesPage
-		path := "messages?org=lab&scope=agents&conv=" + conversationID(bob, toOps.From.ID)
+		path := "messages?org=lab&scope=agents&conv=" + conversationID(toOps.From.ID, "desk/cx-00000002")
 		if code := b.call("GET", path, true, nil, &page); code != http.StatusOK || len(page.Messages) != 1 || page.Messages[0].Text != "secret-public" {
 			t.Fatalf("agent history: %d %+v", code, page)
+		}
+		for _, route := range []string{"conversations?", "messages/search?q=secret&", "messages/" + page.Messages[0].ID + "?"} {
+			var raw json.RawMessage
+			if code := b.call("GET", route+"org=lab&scope=agents", true, nil, &raw); code != 200 || !strings.Contains(string(raw), "secret-public") || strings.Contains(string(raw), "secret-to-") || strings.Contains(string(raw), "secret-from-") {
+				t.Fatalf("%s: %d %s", route, code, raw)
+			}
+		}
+		for _, route := range []string{"messages/batches/b1?", "messages?conv=" + conversationID(bob, toOps.From.ID) + "&"} {
+			var hidden messagesPage
+			if code := b.call("GET", route+"org=lab&scope=agents", true, nil, &hidden); code != 200 || len(hidden.Messages) != 0 {
+				t.Fatalf("%s: %d %+v", route, code, hidden)
+			}
 		}
 	}
 	if code := l.bob.call("GET", "messages?org=outside&scope=agents", true, nil, nil); code != http.StatusForbidden {

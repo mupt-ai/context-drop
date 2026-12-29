@@ -53,7 +53,7 @@ export function readChat(path, params = {}) {
   return api("GET", inOrg(path + (query && "?" + query)));
 }
 
-export const chatHref = (at, id) => "#messages" + (at ? "/" + at : "") + (id ? "/" + id : "");
+export const chatHref = (at, id) => "#inbox" + (at ? "/" + at : "") + (id ? "/" + id : "");
 
 export const listed = (id) => (chat.conversations || []).find((c) => c.id === id);
 // conversation is the open one: one of the list's, or an older one a link or a search led to.
@@ -67,8 +67,8 @@ export const otherThanMe = (c) => (isMine(c.a) ? c.b : isMine(c.b) ? c.a : null)
 // What this browser keeps for the reader: whether the details are open beside the conversation, where there is room.
 const reader = { side: true };
 
-export const loadReader = () => Object.assign(reader, readStored("cd-chat:" + org));
-const saveReader = () => writeStored("cd-chat:" + org, reader);
+export const loadReader = () => Object.assign(reader, readStored("cd-inbox:" + org));
+const saveReader = () => writeStored("cd-inbox:" + org, reader);
 
 export const sideOn = () => (roomy.matches ? reader.side : chat.detailsOver);
 

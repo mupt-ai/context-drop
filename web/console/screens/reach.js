@@ -45,7 +45,7 @@ export async function openPushed(id) {
     } catch (e) {
       if (e.status !== 404) return unreachable(e);
     }
-    if (found) return location.replace(orgURL(org) + "#messages/" + found.conv + "/" + id);
+    if (found) return location.replace(orgURL(org) + "#inbox/" + found.conv + "/" + id);
   }
   message("Message Not Found", "It is gone, or was sent to someone else.", "Open the Console", "/");
 }
