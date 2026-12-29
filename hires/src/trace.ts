@@ -85,7 +85,7 @@ export async function authorize(req: TurnRequest, harness: durable.Harness, stor
 	const { submissions } = await harness.inspect(ctx);
 	if (req.sender_plan) {
 		if (submissions.some((s) => s.requestId !== req.id)) throw new Error("unresolved subscription input");
-		return { requestId: req.id, joined: new Set<string>() };
+		return { requestId: req.id, joined: new Set<string>(), admitted: new Map<durable.SubmissionId, string>() };
 	}
 	const { requestId } = await admission(storage, req.id);
 	const joined = new Map<durable.SubmissionId, string>();
@@ -94,5 +94,5 @@ export async function authorize(req: TurnRequest, harness: durable.Harness, stor
 		if (record) joined.set(record.id, id);
 	}
 	if (submissions.some((s) => s.requestId !== requestId && !joined.has(s.id))) throw new Error("unexpected pending input");
-	return { requestId, joined: new Set(joined.values()) };
+	return { requestId, joined: new Set(joined.values()), admitted: joined };
 }

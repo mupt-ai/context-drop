@@ -901,28 +901,57 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	var in struct {
-		ID   string `json:"id"`
-		Last int    `json:"last"`
+		ID       string `json:"id"`
+		Last     int    `json:"last"`
+		Activity bool   `json:"activity"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	_, machine, session, err := s.resolveAgent(org, in.ID)
+	full, machine, session, err := s.resolveAgent(org, in.ID)
 	if err != nil {
 		writeAgentError(w, err)
 		return
 	}
-	if in.Last <= 0 || in.Last > 100 {
-		in.Last = 30
+	hireActivity := in.Activity && pool.IsAgentMachine(machine) && c.key == nil
+	var (
+		viewer    string
+		sinceTime time.Time
+		opts      pool.ReadOptions
+		localAct  bool
+	)
+	if hireActivity {
+		if in.Last <= 0 || in.Last > hireActivityMaxLast {
+			in.Last = hireActivityDefaultLast
+		}
+		// Keep pre-compaction history and all tool calls until merged and bounded below.
+		opts = pool.ReadOptions{All: true}
+		if c.user != nil {
+			_, memberSince, isMember, err := (host{s: s}).Member(org, c.user.ID)
+			if err != nil {
+				storeError(w, err)
+				return
+			}
+			parsed, validSince := parseMemberSince(memberSince)
+			if !isMember || !validSince {
+				writeError(w, http.StatusForbidden, "forbidden", "you are not in org "+org)
+				return
+			}
+			viewer, sinceTime, localAct = c.user.ID, parsed, true
+		}
+	} else {
+		if in.Last <= 0 || in.Last > 100 {
+			in.Last = 30
+		}
+		// A busy agent makes hundreds of tool calls between two messages; the console shows the last few of
+		// each run, like `read`, and so does the machine that answers.
+		opts = pool.ReadOptions{Last: in.Last, Tools: pool.ToolsShown}
 	}
-	// A busy agent makes hundreds of tool calls between two messages; the console shows the last few of
-	// each run, like `read`, and so does the machine that answers.
-	opts := pool.ReadOptions{Last: in.Last, Tools: pool.ToolsShown}
 	origin := &pool.Origin{Machine: c.machine}
 	if c.user != nil {
 		origin = &pool.Origin{Person: c.user.Name, Owner: c.user.ID, Human: true}
 	}
-	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: origin})
+	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, Activity: localAct, ReadOptions: opts, Origin: origin})
 	if perr != nil {
 		fail(w, perr)
 		return
@@ -932,10 +961,22 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
 		return
 	}
+	if hireActivity {
+		merged, err := s.mergeHireActivity(org, viewer, full, sinceTime, res.Entries, in.Last)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		res.Entries = merged
+		if len(res.Entries) > 0 {
+			res.Cursor = res.Entries[len(res.Entries)-1].Time
+		}
+	}
 	// The console shows a compaction as a marker, so its summary, often tens of kilobytes, is left out, and
 	// a tool call as a line cut at the edge, so a file an agent wrote whole is not sent with it.
 	for i := range res.Entries {
 		e := &res.Entries[i]
+		e.MessageID = ""
 		e.Summary = ""
 		e.Input, e.Result = toolLine(e.Input), toolLine(e.Result)
 	}

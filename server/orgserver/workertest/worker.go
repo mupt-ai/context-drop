@@ -279,10 +279,19 @@ func (f *FakeWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		var out []Entry
+		type readEntry struct {
+			Time   time.Time `json:"time,omitzero"`
+			Role   string    `json:"role"`
+			Text   string    `json:"text,omitempty"`
+			Name   string    `json:"name,omitempty"`
+			Input  string    `json:"input,omitempty"`
+			Result string    `json:"result,omitempty"`
+			Failed bool      `json:"failed,omitempty"`
+		}
+		var out []readEntry
 		for _, e := range log.entries {
-			if e.Role == "user" || e.Role == "assistant" || e.Role == "tool" {
-				out = append(out, e)
+			if e.Role == "user" || e.Role == "assistant" || e.Role == "tool" || e.Role == "compacted" || e.Role == "error" {
+				out = append(out, readEntry{Time: e.At, Role: e.Role, Text: e.Text, Name: e.Name, Input: e.Input, Result: e.Result, Failed: e.Failed})
 			}
 		}
 		send(http.StatusOK, map[string]any{"entries": out})

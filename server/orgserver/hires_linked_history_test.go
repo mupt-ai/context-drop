@@ -111,7 +111,9 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 	requiretest.Equal(t, tWeb1.Scope, tDM1.Scope)
 	requiretest.Contains(t, tWeb1.Text, `reply_to="web:`+id1+`"`)
 
-	// 2. Destination-only UI: console read (checked before console recall) shows only console turns; web Messages shows only web turns.
+	// 2. Destination-only UI: console read (checked before console recall) shows only console turns;
+	// unified Activity read (activity: true) shows all three surfaces without polluting the console-only cache;
+	// web Messages shows only web turns.
 	adaConsole := consoleReadHire(t, l.ada, ops)
 	requiretest.Equal(t, len(adaConsole.Entries), 2)
 	requiretest.Contains(t, adaConsole.Entries[0].Text, "hello from console")
@@ -121,6 +123,16 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 		requiretest.That(t, !strings.Contains(e.Text, "hello from web"), "Web message leaked into console read: %s", e.Text)
 		requiretest.That(t, !strings.Contains(e.Text, "<message "), "XML envelope leaked into console read: %s", e.Text)
 	}
+	var adaActivity pool.ReadResult
+	labCall(t, l.ada, "POST", "read", map[string]any{"id": ops, "last": 200, "activity": true}, &adaActivity, http.StatusOK)
+	activityRaw, _ := json.Marshal(adaActivity.Entries)
+	for _, want := range []string{"hello from slack", "hello from console", "hello from web"} {
+		requiretest.Contains(t, string(activityRaw), want)
+	}
+	// Re-reading ordinary console after Activity must still stay console-only (no cache pollution).
+	adaConsoleAgain := consoleReadHire(t, l.ada, ops)
+	requiretest.Equal(t, len(adaConsoleAgain.Entries), 2)
+	requiretest.Contains(t, adaConsoleAgain.Entries[0].Text, "hello from console")
 
 	consoleSend(t, l.ada, "ops", "recall")
 	tConsoleRecall := waitTurnCount(t, w, 5)

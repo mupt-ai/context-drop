@@ -88,7 +88,7 @@ export async function workerFixture(token = "shared") {
 
 export async function orgServer(
 	t: TestContext,
-	tools: Record<string, (args: Body) => string | Promise<string>> = {},
+	tools: Record<string, (args: Body, body: Body) => string | Body | Promise<string | Body>> = {},
 	opts: { pageSize?: number; scoped?: { authorized: Map<string, string>; onCommit?: (data: string) => Promise<void> } } = {},
 ) {
 	const log: { seq: number; id: string; data: string }[] = [], logs = new Map<string, typeof log>();
@@ -124,7 +124,9 @@ export async function orgServer(
 		if (path.endsWith("/agents/tool")) {
 			calls.push(body);
 			const run = tools[body.tool];
-			return run ? send(200, { text: await run(body.args) }) : send(403, { error: { message: `you were not given ${body.tool}` } });
+			if (!run) return send(403, { error: { message: `you were not given ${body.tool}` } });
+			const out = await run(body.args, body);
+			return send(200, typeof out === "string" ? { text: out } : out);
 		}
 		send(404, {});
 	}, t);

@@ -72,16 +72,17 @@ type Named struct {
 
 // Entry is one item of an agent's transcript.
 type Entry struct {
-	Type    string `json:"type"` // user, assistant, tool, compacted, recap, error
-	Text    string `json:"text,omitempty"`
-	Time    string `json:"time,omitempty"`
-	From    string `json:"from,omitempty"`
-	Name    string `json:"name,omitempty"`   // a tool entry's tool
-	Input   string `json:"input,omitempty"`  // what the tool ran on, in one line
-	Result  string `json:"result,omitempty"` // the start of the tool's output
-	Failed  bool   `json:"failed,omitempty"` // the tool call failed
-	Trigger string `json:"trigger,omitempty"`
-	Summary string `json:"summary,omitempty"`
+	MessageID string `json:"message_id,omitempty"` // website delivery also present in the message store
+	Type      string `json:"type"`                 // user, assistant, tool, compacted, recap, error
+	Text      string `json:"text,omitempty"`
+	Time      string `json:"time,omitempty"`
+	From      string `json:"from,omitempty"`
+	Name      string `json:"name,omitempty"`   // a tool entry's tool
+	Input     string `json:"input,omitempty"`  // what the tool ran on, in one line
+	Result    string `json:"result,omitempty"` // the start of the tool's output
+	Failed    bool   `json:"failed,omitempty"` // the tool call failed
+	Trigger   string `json:"trigger,omitempty"`
+	Summary   string `json:"summary,omitempty"`
 	// Earlier counts the tool calls just before this one that a read left out (ReadOptions.Tools), and
 	// Since is when the first of them was made: when the run of calls began.
 	Earlier int    `json:"earlier,omitempty"`
@@ -228,7 +229,8 @@ type Frame struct {
 
 // LocalRead is the input of a "read" call to a daemon.
 type LocalRead struct {
-	ID string `json:"id"` // the session part of the agent ID
+	Activity bool   `json:"activity,omitempty"` // include the signed-in viewer's other hire conversations
+	ID       string `json:"id"`                 // the session part of the agent ID
 	ReadOptions
 	// Origin is who reads, which a hire that is one person's lets read it only if it is them;
 	// daemons ignore it.

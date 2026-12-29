@@ -2,11 +2,14 @@ package hires
 
 import (
 	"context"
+	"encoding/xml"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // transcriptEntries is how many of its latest entries a hire's conversation is read back as, and paidEntries how many
@@ -14,25 +17,31 @@ import (
 const (
 	transcriptEntries = 400
 	paidEntries       = 30
+	maxCachedScopes   = 64
 )
 
 // transcriptEntry is one entry of a hire's conversation as the worker reads it from the log: something said, or
 // (role "tool") one tool call, or (role "compacted") the point where the conversation was compacted.
 type transcriptEntry struct {
-	Role   string    `json:"role"`
-	Text   string    `json:"text"`
-	Time   time.Time `json:"time"`
-	Name   string    `json:"name"`
-	Input  string    `json:"input"`
-	Result string    `json:"result"`
-	Failed bool      `json:"failed"`
+	source, messageID string
+	Role              string    `json:"role"`
+	Text              string    `json:"text"`
+	Time              time.Time `json:"time"`
+	Name              string    `json:"name"`
+	Input             string    `json:"input"`
+	Result            string    `json:"result"`
+	Failed            bool      `json:"failed"`
 }
 
-// entriesOf is a hire's conversation as a read returns it.
-func entriesOf(log []transcriptEntry) []pool.Entry {
+// entriesOf is a hire's conversation as a read returns it. Source and message ID metadata are included only for
+// hire Activity reads so ordinary reads never change shape.
+func entriesOf(log []transcriptEntry, activity bool) []pool.Entry {
 	entries := make([]pool.Entry, len(log))
 	for i, m := range log {
 		e := pool.Entry{Type: m.Role, Text: m.Text}
+		if activity {
+			e.From, e.MessageID = m.source, m.messageID
+		}
 		if !m.Time.IsZero() {
 			e.Time = m.Time.UTC().Format(time.RFC3339Nano)
 		}
@@ -48,13 +57,14 @@ func entriesOf(log []transcriptEntry) []pool.Entry {
 }
 
 // transcriptFor is what origin may read of the hire's conversations: the one from before scopes, which everyone who
-// may read the hire reads, their own, and, for a person in the console, the messages their subscription paid for.
-func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.Origin) ([]transcriptEntry, error) {
+// may read the hire reads, their own, and, for a person in the console, the messages their subscription paid for
+// (and, in activity mode, their other verified human conversations in this membership).
+func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.Origin, activity bool) ([]transcriptEntry, error) {
 	st, err := r.get()
 	if err != nil {
 		return nil, err
 	}
-	shared, err := r.transcriptOf(ctx, st, token, job{}, "")
+	shared, err := r.transcriptOf(ctx, st, token, job{}, "", false, transcriptEntries)
 	if err != nil {
 		return nil, err
 	}
@@ -63,24 +73,46 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 		return shared, err
 	}
 	out := slices.Clone(shared)
+	seen := map[string]bool{}
 	if scope := st.inputScope(reader); slices.Contains(st.Scopes, scope) {
-		own, err := r.transcriptOf(ctx, st, token, reader, scope)
+		seen[scope] = true
+		own, err := r.transcriptOf(ctx, st, token, reader, scope, false, transcriptEntries)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, own...)
 	}
-	if origin.Human && origin.APIKey == "" {
-		direct := job{Direct: true, Requester: reader.Requester, MemberSince: reader.MemberSince}
-		if scope := st.inputScope(direct); reader.Requester != "" && origin.Machine == "" && slices.Contains(st.Scopes, scope) {
-			own, err := r.transcriptOf(ctx, st, token, direct, scope)
-			if err != nil {
-				return nil, err
+	consoleHuman := origin.Human && origin.APIKey == "" && origin.Machine == ""
+	if consoleHuman {
+		if activity {
+			for _, scope := range st.activityScopes(reader) {
+				if seen[scope] {
+					continue
+				}
+				seen[scope] = true
+				more, err := r.transcriptOf(ctx, st, token, reader, scope, true, transcriptEntries)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, more...)
 			}
-			out = append(out, own...)
+		} else {
+			direct := job{Direct: true, Requester: reader.Requester, MemberSince: reader.MemberSince}
+			if scope := st.inputScope(direct); reader.Requester != "" && !seen[scope] && slices.Contains(st.Scopes, scope) {
+				seen[scope] = true
+				own, err := r.transcriptOf(ctx, st, token, direct, scope, false, transcriptEntries)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, own...)
+			}
 		}
 		for _, scope := range st.paidScopes(reader.Requester, reader.MemberSince) {
-			paid, err := r.readLog(ctx, st, token, reader, scope)
+			if seen[scope] {
+				continue
+			}
+			seen[scope] = true
+			paid, err := r.transcriptOf(ctx, st, token, reader, scope, true, paidEntries)
 			if err != nil {
 				return nil, err
 			}
@@ -136,9 +168,9 @@ type heard struct {
 // transcriptOf is one of the hire's conversations: scope's, as reader, or with no scope the one from before scopes, which
 // is empty for a hire that was one person's (see wasPersonal).
 // A worker with no copy of the log, as after it scaled to nothing, is sent the whole log and runs it, which takes
-// seconds for a long conversation. So the runner keeps the last transcript of each kind with the log's place it was
+// seconds for a long conversation. So the runner keeps the last transcript of each scope with the log's place it was
 // read at, and asks the worker again only once the log has moved on; reads that come at once wait for one and share it.
-func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader job, scope string) ([]transcriptEntry, error) {
+func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader job, scope string, explicitScope bool, limit int) ([]transcriptEntry, error) {
 	if scope == "" && st.Was.PrivateHistory {
 		return nil, nil
 	}
@@ -148,23 +180,40 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 		return nil, ctx.Err()
 	}
 	defer func() { <-r.reading }()
-	name, cache := st.scopedLog(scope), &r.heard
-	if scope != "" {
-		cache = &r.heardScoped
-	}
-	key := name + "/" + hostOf(token)
+	name := st.scopedLog(scope)
+	key := fmt.Sprintf("%s/%s/%d", name, hostOf(token), limit)
+	cacheKey := scope
 	if reader.Direct {
 		key += "/direct"
+		cacheKey += "/direct"
 	}
 	// The place is taken before the worker reads: it reads at least that far, so a transcript is never kept as
 	// newer than it is. A place that could not be taken keeps nothing, and the worker is asked.
 	head, headErr := r.e.host.Head(name, r.org)
-	if h := *cache; headErr == nil && h != nil && h.key == key && h.seq == head {
-		return h.msgs, nil
+	var cached *heard
+	if scope == "" {
+		cached = r.heard
+	} else if r.heardScopes != nil {
+		cached = r.heardScopes[cacheKey]
 	}
-	msgs, err := r.readLog(ctx, st, token, reader, "")
+	if headErr == nil && cached != nil && cached.key == key && cached.seq == head {
+		return cached.msgs, nil
+	}
+	reqScope := ""
+	if explicitScope {
+		reqScope = scope
+	}
+	msgs, err := r.readLog(ctx, st, token, reader, reqScope, limit)
 	if err == nil && headErr == nil {
-		*cache = &heard{key: key, seq: head, msgs: msgs}
+		h := &heard{key: key, seq: head, msgs: msgs}
+		if scope == "" {
+			r.heard = h
+		} else {
+			if r.heardScopes == nil || len(r.heardScopes) >= maxCachedScopes {
+				r.heardScopes = map[string]*heard{}
+			}
+			r.heardScopes[cacheKey] = h
+		}
 	}
 	return msgs, err
 }
@@ -177,24 +226,24 @@ func (r *runner) warm(ctx context.Context, st hire, reader job) {
 		st, err = r.get()
 	}
 	if err == nil {
-		_, err = r.transcriptOf(ctx, st, r.curToken(), reader, reader.Scope)
+		_, err = r.transcriptOf(ctx, st, r.curToken(), reader, reader.Scope, false, transcriptEntries)
 	}
 	if err != nil && ctx.Err() == nil {
 		r.log().Debug("hire: its conversation was not read ahead", "err", err)
 	}
 }
 
-// readLog is what the worker reads of a conversation, from its log: reader's own, or that of a message they paid for.
-func (r *runner) readLog(ctx context.Context, st hire, token string, reader job, paidScope string) ([]transcriptEntry, error) {
+// readLog is what the worker reads of a conversation, from its log: reader's own, or an explicitly authorized scope.
+func (r *runner) readLog(ctx context.Context, st hire, token string, reader job, explicitScope string, limit int) ([]transcriptEntry, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, pool.Errorf("failed", "%v", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": transcriptEntries}
-	if paidScope != "" {
-		req["scope"], req["limit"] = paidScope, paidEntries
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": limit}
+	if explicitScope != "" {
+		req["scope"] = explicitScope
 	}
 	if reader.Direct {
 		req["reader"], req["reader_since"], req["reader_source"], req["console_only"] = reader.Requester, reader.MemberSince, "direct", true
@@ -213,10 +262,24 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 		res.Entries = consoleOnly(res.Entries)
 	}
 	// The provider or callback envelope belongs to model input, never the activity log or live events.
+	source := ""
 	for i, m := range res.Entries {
 		if m.Role == "user" {
-			res.Entries[i].Text = stripEnvelope(m.Text)
+			source = ""
+			if head, body, ok := strings.Cut(m.Text, "</message>\n"); ok && strings.HasPrefix(m.Text, "<message ") {
+				var d sdk.MessageDetails
+				if xml.Unmarshal([]byte(head+"</message>"), &d) == nil {
+					source = d.Source
+					if d.Source == "web" && d.ReplyTo == "web:"+d.ID && d.ID != "" {
+						res.Entries[i].messageID = d.ID
+					}
+				}
+				res.Entries[i].Text = body
+			} else {
+				res.Entries[i].Text = stripEnvelope(m.Text)
+			}
 		}
+		res.Entries[i].source = source
 	}
 	// A compaction comes with no time. It takes that of what came before it, to keep its place among other conversations.
 	for i := 1; i < len(res.Entries); i++ {

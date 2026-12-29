@@ -82,6 +82,8 @@ type hire struct {
 	Scopes          []string          `json:"scopes,omitempty"`
 	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
 	Archived        []job             `json:"archived_parked,omitempty"`
+	// Activity holds the recent conversations started by verified human deliveries, by membership.
+	Activity map[string]activityHistory `json:"activity,omitempty"`
 	// PaidHistory is, by person, the scopes of the messages their subscription paid for lately.
 	PaidHistory map[string]paidHistory `json:"paid_history,omitempty"`
 	By          string                 `json:"by,omitempty"`
@@ -137,6 +139,7 @@ const maxConvos = 200
 
 // job is one message for a hire.
 type job struct {
+	Human         bool         `json:"human,omitempty"` // verified delivery, never a forwarded requester
 	WebMessage    string       `json:"web_message,omitempty"`
 	Callback      string       `json:"callback,omitempty"`
 	CallbackScope string       `json:"callback_scope,omitempty"`

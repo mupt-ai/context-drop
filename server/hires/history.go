@@ -67,7 +67,7 @@ func (r *runner) withHistory(ctx context.Context, c hire, token string, j job, t
 	var emptyScopes []string
 	for _, scope := range c.previous(j) {
 		reader := job{Requester: j.Requester, MemberSince: j.MemberSince, Sender: "previous/" + j.ID}
-		entries, err := r.readLog(ctx, c, token, reader, scope)
+		entries, err := r.readLog(ctx, c, token, reader, scope, paidEntries)
 		if err != nil {
 			return "", nil, err
 		}
