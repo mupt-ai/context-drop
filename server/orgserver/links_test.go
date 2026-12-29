@@ -210,8 +210,7 @@ func TestOnlyASignedInPersonChangesHowTheyAreNotified(t *testing.T) {
 	}
 }
 
-// A message to someone goes over the link they prefer, or else the first of the others that takes it, and says
-// which; a link nobody opened is no way to reach them, and a mod uses only the extensions it was given.
+// Only a verified, permitted link on the preferred channel can notify someone.
 func TestAPersonIsNotifiedWhereTheySaid(t *testing.T) {
 	chat, mail := &accountExt{fakeExt: newFakeExt("chat", "TeamChat")}, &accountExt{fakeExt: newFakeExt("mail", "Mail")}
 	l := newLab(t, chat, mail)
@@ -246,8 +245,9 @@ func TestAPersonIsNotifiedWhereTheySaid(t *testing.T) {
 		t.Fatalf("over the one she prefers: %+v", got)
 	}
 	mail.closed = "mail:ada"
-	if got := send(); got.Via != "chat" {
-		t.Fatalf("over the other, once that one fails: %+v", got)
+	before := len(chat.sent)
+	if got := send(); got.Delivered || got.Message == "" || got.Reason == "" || len(chat.sent) != before {
+		t.Fatalf("failed preferred delivery crossed apps or lost the saved message: %+v", got)
 	}
 
 	mod := func(can ...string) (pool.SendResponse, *pool.Error) {
@@ -265,6 +265,13 @@ func TestAPersonIsNotifiedWhereTheySaid(t *testing.T) {
 	}
 	if sent, perr := mod("send"); perr != nil || sent.Results[0].Delivered || strings.Contains(chat.last(), "page") {
 		t.Errorf("a mod that was not given TeamChat: %+v, %v", sent, perr)
+	}
+	if sent, perr := mod("send", "chat"); perr != nil || sent.Results[0].Delivered {
+		t.Errorf("a mod bypassed the preferred channel: %+v, %v", sent, perr)
+	}
+	i = slices.IndexFunc(links, func(k Link) bool { return k.Channel == "chat" })
+	if code := l.ada.call("PUT", "links/"+links[i].ID+"/prefer?org=lab", true, nil, nil); code != http.StatusNoContent {
+		t.Fatal(code)
 	}
 	if sent, perr := mod("send", "chat"); perr != nil || sent.Results[0].Via != "chat" {
 		t.Errorf("a mod that was: %+v, %v", sent, perr)

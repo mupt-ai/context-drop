@@ -112,7 +112,7 @@ var sendAbout = map[string]string{
 		"naming you as the sender, and what the agent sends back arrives as a message to you later. The agent sees nothing of your " +
 		"conversations, so say what you need, why, and what done looks like.",
 	hireapi.SendPeople: "To a person or a group, by the name members lists: pass app: \"console\" to deliver in Context Drop Console without notifying external apps, " +
-		"pass a connected messaging app name in app to reach them there, or omit app to wait in Context Drop and notify where they said.",
+		"pass a connected messaging app name in app to reach them there, or omit app to use the originating app. Only messages without an originating app use the recipient’s notification preference.",
 }
 
 // safeToRepeat are the core tools that change nothing, so a call cut off by a restart is made again.

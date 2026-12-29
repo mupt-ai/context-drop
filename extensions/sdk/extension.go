@@ -421,6 +421,8 @@ type ToolCaller struct {
 	// Turn is the active hire turn ID when calling tools on behalf of an in-flight turn;
 	// empty for console queries and deferred approvals that read live policy.
 	Turn string
+	// OriginApp is the server-bound source of this turn for sends to people without an explicit app.
+	OriginApp string
 }
 
 // Summary is one extension's connection, as the dashboard shows it.

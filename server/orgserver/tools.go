@@ -414,26 +414,34 @@ func (s *Server) personHandle(org, userID string) string {
 	return handle
 }
 
-// personAppTarget resolves an org person to a send target owned by ext (app):
-// first using their verified link for app, then falling back to ext's optional AppTargeter
-// with that person's own handle or name (never a group name or ID).
-func (s *Server) personAppTarget(org, userID, app string, ext sdk.Binding) (string, error) {
+// An inferred destination requires a verified link. Only an explicit app
+// choice can ask the extension to resolve a person's handle.
+func (s *Server) personAppTarget(org, userID, app string, ext sdk.Binding, explicit bool) (string, error) {
 	links, err := s.store.Links(org, userID)
 	if err != nil {
 		return "", err
 	}
+	var target string
 	for _, l := range links {
 		if l.Verified > 0 && l.Channel == app && ext.Owns(l.address) {
-			return l.address, nil
+			target = l.address
+			break
 		}
 	}
-	if targeter, ok := ext.InProcess().(sdk.AppTargeter); ok {
-		who := cmp.Or(s.personHandle(org, userID), s.store.nameOf(userID))
-		if cand := targeter.AppTarget(who, true); cand != "" && ext.Owns(cand) {
-			return cand, nil
+	if target == "" && explicit {
+		if targeter, ok := ext.InProcess().(sdk.AppTargeter); ok {
+			who := cmp.Or(s.personHandle(org, userID), s.store.nameOf(userID))
+			target = targeter.AppTarget(who, true)
 		}
 	}
-	return "", fmt.Errorf("%s has no verified %s link", s.store.nameOf(userID), app)
+	if target == "" || !ext.Owns(target) {
+		return "", fmt.Errorf("%s has no verified %s link", s.store.nameOf(userID), app)
+	}
+	// sendOne dispatches by address. Reject overlapping extension targets.
+	if owner, ok := s.registry().Owns(org, target); !ok || owner.Manifest().Name != app {
+		return "", fmt.Errorf("the address is unavailable on %s", app)
+	}
+	return target, nil
 }
 
 // appChannelExists reports whether cand is an existing channel on ext.
@@ -490,6 +498,10 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 
 	m := Message{Text: in.Text}
 	var may, refused []string
+	var origin string
+	if app == "" && !strings.HasPrefix(in.To, webPrefix) {
+		origin = c.OriginApp
+	}
 	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
 
 	switch {
@@ -542,9 +554,31 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			}
 			if err := s.maySendTo(c, id, len(in.Text)); err != nil {
 				refused = append(refused, err.Error())
-			} else {
-				may = append(may, id)
+				continue
 			}
+			// Resolve the member first. An inferred app must never reinterpret
+			// an agent or a person as a channel with the same name.
+			if pool.IsPersonID(id) && origin != "" && origin != sendAppConsole {
+				if !slices.Contains(c.Sends, origin) {
+					refused = append(refused, fmt.Sprintf("%s was not given leave to message %s", c.Name, origin))
+					continue
+				}
+				s.syncOrgExtensions(c.Org)
+				ext, ok := s.registry().Get(c.Org, origin)
+				if !ok {
+					return "", fmt.Errorf("unknown or unavailable app %q", origin)
+				}
+				target, err := s.personAppTarget(c.Org, id, origin, ext, false)
+				if err != nil {
+					refused = append(refused, err.Error())
+					continue
+				}
+				if slices.Contains(may, target) {
+					continue
+				}
+				id = target
+			}
+			may = append(may, id)
 		}
 
 	default:
@@ -606,7 +640,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 						refused = append(refused, err.Error())
 						continue
 					}
-					target, err := s.personAppTarget(c.Org, id, app, ext)
+					target, err := s.personAppTarget(c.Org, id, app, ext, true)
 					if err != nil {
 						refused = append(refused, err.Error())
 						continue
@@ -646,7 +680,8 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
 	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, via: viaTools,
-		origin: func(machine string) *pool.Origin { return originOf(c, machine) }}
+		consolePeople: origin == sendAppConsole,
+		origin:        func(machine string) *pool.Origin { return originOf(c, machine) }}
 	var said []string
 	for _, r := range s.sendEach(ctx, a, may, m) {
 		machine, _, _ := pool.SplitID(r.ID)
@@ -665,7 +700,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			said = append(said, "Saved for "+r.ID+": "+r.Reason+".")
 		case r.TS != "" && strings.HasSuffix(r.ID, "/"+r.TS):
 			said = append(said, "Posted at the top of "+strings.TrimSuffix(r.ID, "/"+r.TS)+". A thread under it is "+r.ID+".")
-		case app == sendAppConsole && r.Via == "website":
+		case r.Via == "website" && (app == sendAppConsole || a.consolePeople):
 			said = append(said, "Delivered to "+r.ID+" in console. What it sends back comes to you as a message.")
 		default:
 			said = append(said, "Delivered to "+r.ID+". What it sends back comes to you as a message.")

@@ -213,12 +213,37 @@ func (c hire) allowsWebAddress(to string) bool {
 	return j.Sender == "website"
 }
 
+// Only server-bound sources and delegated return addresses determine the
+// default app. A message body cannot supply a destination.
+func (j job) originApp() string {
+	if j.SourceApp == "web" || j.Sender == "website" {
+		return "console"
+	}
+	if j.SourceApp != "" {
+		return j.SourceApp
+	}
+	if rest, ok := strings.CutPrefix(j.Sender, "extension/"); ok {
+		app, _, _ := strings.Cut(rest, "/")
+		return app
+	}
+	if j.Address == "console" || strings.HasPrefix(j.Address, "web:") {
+		return "console"
+	}
+	if j.Callback != "" {
+		if app, _, ok := strings.Cut(j.Address, ":"); ok {
+			return app
+		}
+	}
+	return ""
+}
+
 // toolCaller is a hire as the org's tools know it: the machines it was given, and whoever sent the message it is on, as the
 // server bound them to the turn. On a message from nobody the server knows, it acts for nobody.
 func (e *Ext) toolCaller(org string, ch hire) sdk.ToolCaller {
 	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), ByName: ch.Session == ""}
 	machines := ch.Machines
 	if j := ch.turnJob(); j != nil {
+		tc.OriginApp = j.originApp()
 		tc.Requester, tc.Keyed, tc.Turn = j.Requester, j.OrgKey != "", j.ID
 		if j.TurnAccess != nil {
 			machines = j.TurnAccess.Machines

@@ -172,3 +172,92 @@ func TestHireSendAppConsoleAndExtensionRouting(t *testing.T) {
 	requiretest.Contains(t, said, "Delivered to Bob")
 	requiretest.Equal(t, len(chatSends()), beforeChat+1)
 }
+
+type teammateChat struct{ *accountExt }
+
+func (e *teammateChat) Manifest() sdk.Manifest {
+	m := e.fakeExt.Manifest()
+	m.APIVersion = sdk.ManifestAPIVersion
+	m.Features = []sdk.Feature{sdk.FeatureTools, sdk.FeatureSend}
+	m.Tools = []sdk.ToolSpec{{Name: "send_to_chat", Description: "Post", HireDefault: true, Audience: []sdk.ToolAudience{sdk.AudienceHires}}}
+	return m
+}
+
+func TestTeammateDeliveryStaysInApp(t *testing.T) {
+	chat := &teammateChat{&accountExt{fakeExt: newFakeExt("chat", "TeamChat")}}
+	chat.connected["lab"] = true
+	mail := &accountExt{fakeExt: newFakeExt("mail", "Mail")}
+	agents := newAgents(t, "")
+	w := fakeWorkerOf(t, agents)
+	l := newLab(t, chat, mail, agents)
+	ada, bob := l.ada.me().User.ID, l.bob.me().User.ID
+	verifyLink(t, l, ada, "chat", "chat:ada")
+	verifyLink(t, l, bob, "chat", "chat:bob")
+	verifyLink(t, l, bob, "mail", "mail:bob")
+	_, err := l.server.store.db.Exec("UPDATE links SET preferred = (channel = 'mail') WHERE user_id = ?", bob)
+	requiretest.NoError(t, err)
+	var sent pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "bob", "text": "private console"}, &sent, http.StatusOK)
+	requiretest.Equal(t, sent.Results[0].Via, "website")
+	id := sent.Results[0].Message
+	key := l.makeKeyTo(l.bob, "app", canMessage).Key
+	status, _, _ := l.do(key, "POST", "/v1/messages/"+id+"/reply", map[string]string{"text": "console reply"})
+	requiretest.Equal(t, status, http.StatusOK)
+	var page messagesPage
+	labCall(t, l.ada, "GET", "messages?conv="+conversationID(ada, bob), nil, &page, http.StatusOK)
+	requiretest.Equal(t, len(page.Messages), 2)
+	requiretest.Equal(t, page.Messages[0].Via, "website")
+	requiretest.Equal(t, page.Messages[1].ReplyTo, id)
+	requiretest.Equal(t, chat.last(), "")
+	requiretest.Equal(t, mail.last(), "")
+
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+	inbox := func() []Message {
+		t.Helper()
+		var p messagesPage
+		labCall(t, l.bob, "GET", "messages?conv="+conversationID(ops, bob), nil, &p, http.StatusOK)
+		return p.Messages
+	}
+	consoleSend(t, l.ada, "ops", `call send {"to":"bob","text":"from console"}`)
+	requiretest.Contains(t, waitTurnCount(t, w, 1).Said, "Delivered to Bob in console")
+	requiretest.Equal(t, len(inbox()), 1)
+	requiretest.Equal(t, mail.last(), "")
+	requiretest.Equal(t, chat.last(), "")
+	ctx := sdk.WithRequester(t.Context(), ada)
+	ctx = sdk.WithSender(ctx, "T/U/D/")
+	ctx = sdk.WithMessageDetails(ctx, sdk.MessageDetails{DirectAccount: "chat:ada", Channel: "D", ReplyTo: "chat:D"})
+	receive := func(n int, args string) string {
+		t.Helper()
+		if err := (host{s: l.server, ext: "chat"}).Deliver(ctx, "lab", ops, "call send "+args, "TeamChat"); err != nil {
+			t.Fatal(err)
+		}
+		return waitTurnCount(t, w, n).Said
+	}
+	requiretest.Contains(t, receive(2, `{"to":"bob","text":"from chat"}`), "Delivered to chat:bob")
+	requiretest.Equal(t, chat.last(), "chat:bob from chat")
+	requiretest.Equal(t, len(inbox()), 1)
+	requiretest.Equal(t, mail.last(), "")
+	var incoming messagesPage
+	labCall(t, l.ada, "GET", "messages?conv="+conversationID(ops, ada), nil, &incoming, http.StatusOK)
+	requiretest.Equal(t, len(incoming.Messages), 0)
+	chat.closed = "chat:bob"
+	requiretest.Contains(t, receive(3, `{"to":"bob","text":"failed"}`), "closed")
+	requiretest.Contains(t, receive(4, `{"to":"bob","app":"chat","text":"explicit failure"}`), "closed")
+	requiretest.Equal(t, len(inbox()), 1)
+	requiretest.Equal(t, mail.last(), "")
+	requiretest.Contains(t, receive(5, `{"to":"bob","app":"console","text":"explicit"}`), "Delivered to Bob in console")
+	requiretest.Equal(t, len(inbox()), 2)
+	consoleSend(t, l.ada, "ops", `call send {"to":"chat:room/ts","text":"explicit thread"}`)
+	requiretest.Contains(t, waitTurnCount(t, w, 6).Said, "Delivered to chat:room/ts")
+	requiretest.Equal(t, chat.last(), "chat:room/ts explicit thread")
+	_, err = l.server.store.db.Exec("DELETE FROM links WHERE org = ? AND user_id = ? AND channel = ?", "lab", bob, "chat")
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, receive(7, `{"to":"bob","text":"unlinked"}`), "no verified chat link")
+	requiretest.Equal(t, len(inbox()), 2)
+	for _, sends := range [][]string{{hireapi.SendPeople}, {"chat"}} {
+		_, err = l.server.CallTool(t.Context(), Caller{"lab", sdk.ToolCaller{Name: "ops", ReplyTo: ops, Requester: ada, Sends: sends, OriginApp: "chat"}}, "send", json.RawMessage(`{"to":"bob","text":"denied"}`))
+		requiretest.That(t, err != nil && strings.Contains(err.Error(), "not given leave"), "missing permission: %v", err)
+	}
+	requiretest.Equal(t, chat.last(), "chat:room/ts explicit thread")
+	requiretest.Equal(t, mail.last(), "")
+}

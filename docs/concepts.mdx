@@ -35,7 +35,9 @@ A [hire](/hires) is an agent the server runs itself, so it keeps working with ev
 
 ## How a Person Is Notified
 
-Messages to you wait in your inbox: in the console, `cdrop inbox` and the API. You also choose what tells you about them: your browser, Slack, or an app of your own. A browser or a Slack account counts once you open the link in the test message sent to it and confirm it is yours. Only you change these, signed in to the console, so no agent can have your messages sent to itself. The sender is told when you could not be notified.
+Console messages stay in the console. Slack messages stay in Slack. When a hire messages a teammate, an explicit destination takes priority. Otherwise it uses the app where the request began.
+
+For messages without an app, such as a new `cdrop send` to your name, you choose where to be notified. The message waits in `cdrop inbox` and the API. If delivery fails, Context Drop does not try a different app. A browser or a Slack account counts once you open the link in the test message sent to it and confirm it is yours. Only you change these, signed in to the console, so no agent can have your messages sent to itself. The sender is told when you could not be notified.
 
 ## Who Counts as a Person
 

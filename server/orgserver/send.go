@@ -31,6 +31,8 @@ type author struct {
 	human bool
 	// replyTo is what an answer is sent to: an agent's ID or a person's handle. Empty for a machine or a mod.
 	replyTo string
+	// consolePeople applies only to people in a mixed group, never to its agents.
+	consolePeople bool
 	// only is the one hire an app's key reaches, by its full ID; empty for any other author.
 	only string
 	// caller is the author as an extension that carries the message, or limits who may send one, sees them.
@@ -127,9 +129,15 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		if typed+m.Thread != "" {
 			return sent, pool.Errorf("bad_request", "an answer goes to whoever sent the message, where they sent it: leave out who it is for")
 		}
-		if s.store.db.QueryRow(`SELECT sender, thread FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed, &m.Thread) != nil ||
+		var web bool
+		if s.store.db.QueryRow(`SELECT sender, thread, EXISTS(SELECT 1 FROM web_messages WHERE message_id = messages.id)
+			FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed, &m.Thread, &web) != nil ||
 			!pool.IsPersonID(typed) && !isAgent(typed) {
 			return sent, pool.Errorf("not_found", "nobody to answer: no member sent you a message %s", m.ReplyTo)
+		}
+		// A personal API key can reply to a teammate's web message too.
+		if web && pool.IsPersonID(typed) {
+			m.web = true
 		}
 	}
 	ids, perr := s.resolve(a.org, s.personOf(a), cmp.Or(typed, a.only))
@@ -277,6 +285,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			return pool.SendResult{ID: id, Error: pool.Errorf("not_found", "they are no longer in %s", a.org)}
 		}
 		m.To = describe(id)
+		m.web = m.web || a.consolePeople
 		res = s.sendToPerson(ctx, a, m)
 	case isAgent(id):
 		full, machine, session, err := s.resolveAgent(a.org, id)

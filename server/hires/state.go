@@ -152,6 +152,7 @@ type turnMachineAccess struct {
 // job is one message for a hire.
 type job struct {
 	Human         bool         `json:"human,omitempty"` // verified delivery, never a forwarded requester
+	SourceApp     string       `json:"source_app,omitempty"`
 	WebMessage    string       `json:"web_message,omitempty"`
 	Callback      string       `json:"callback,omitempty"`
 	CallbackScope string       `json:"callback_scope,omitempty"`

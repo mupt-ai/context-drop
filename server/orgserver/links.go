@@ -225,10 +225,13 @@ func (s *Server) notify(ctx context.Context, l Link, c sdk.Caller, n notice) err
 	return nil
 }
 
-// sendToPerson keeps a message for a person, and notifies them over the first of their links that takes it,
-// the one they prefer first. Reaching none is no error: the message waits for them, and the result says why.
+// A web message is delivered by saving it. Only unscoped messages use the
+// recipient's preferred verified channel. A failure stays on that channel.
 func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.SendResult {
 	res := pool.SendResult{ID: m.To.ID}
+	if m.web {
+		m.Via = "website"
+	}
 	id, err := s.keepMessage(a.org, m)
 	if err != nil {
 		s.log.Warn("keeping a message", "org", a.org, "err", err)
@@ -236,8 +239,10 @@ func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.Sen
 		return res
 	}
 	res.Message = id
-	if m.web && !m.Human {
-		s.store.ClearWebTyping(a.org, m.From.ID, conversationID(m.From.ID, m.To.ID))
+	if m.web {
+		if !m.Human {
+			s.store.ClearWebTyping(a.org, m.From.ID, conversationID(m.From.ID, m.To.ID))
+		}
 		res.Delivered, res.Via = true, "website"
 		return res
 	}
@@ -252,6 +257,9 @@ func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.Sen
 	}
 	n := notice{From: s.shownAs(a), Text: m.Text, ID: id, agent: a.agent()}
 	for _, l := range links {
+		if l.Channel != links[0].Channel {
+			continue
+		}
 		// A mod reaches people only through the extensions it was given.
 		if l.Channel != channelApp && l.Channel != channelBrowser && !a.caller.May(l.Channel) {
 			continue

@@ -436,6 +436,9 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 		}
 	}
 	j.Prefix = messagePrefix(in, j.ID)
+	if o := in.Origin; o != nil && o.Machine == "" && o.APIKey == "" && o.Message != nil {
+		j.SourceApp = o.Message.Source
+	}
 	if err := r.bindSender(&j, in.Origin); err != nil {
 		return pool.SendResult{}, err
 	}
