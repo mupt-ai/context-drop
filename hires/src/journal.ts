@@ -142,7 +142,12 @@ export class JournalStorage implements Storage {
 
 	async #append(log: Log, batches: Batch[], invocation?: Invocation | null) {
 		const data = JSON.stringify({ format: FORMAT, batches, invocation } satisfies Data);
-		const entry = { seq: this.#copy.at.seq + 1, id: randomUUID(), data };
+		// Only a placed input is part of the running conversation. A queued
+		// submission may still be withdrawn before the agent ever sees it.
+		const placed = batches.flatMap(({ writes }) => writes.flatMap((write) =>
+			write.type === "submission" && write.value.type === "input" && write.value.entry && write.value.requestId
+				? [write.value.requestId.split("~")[0]!] : []));
+		const entry = { seq: this.#copy.at.seq + 1, id: randomUUID(), data, placed: placed.length ? placed : undefined };
 		await send(log, entry);
 		this.#copy.at = { seq: entry.seq, id: entry.id };
 		this.#copy.bytes += data.length;

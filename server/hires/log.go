@@ -52,7 +52,7 @@ var errLogAuthority = errors.New("the input no longer owns this journal")
 
 // withLog runs op on the log a names. The hosting lease, the active message, and the membership a goes by are checked
 // in op's own transaction, so nothing is read or written for what ended meanwhile.
-func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, op func(corehost.LockedLog) error) error {
+func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, placed []string, op func(corehost.LockedLog) error) error {
 	if !pool.IsAgentMachine(c.Machine) {
 		return errLogAuthority
 	}
@@ -87,7 +87,22 @@ func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, op
 			}
 			return h.logName(), nil
 		}
-		return h.turnLog(st, a, write, member)
+		log, err := h.turnLog(st, a, write, member)
+		if err != nil {
+			return "", err
+		}
+		// Resolve job IDs on the fenced inbox. The worker cannot choose a
+		// message outside this turn. An append conflict rolls back the read.
+		if write && len(placed) > 0 {
+			for _, j := range h.Pending {
+				if j.WebMessage != "" && (j.ID == a.Turn || j.Steer == a.Turn) && j.Scope == a.Scope && slices.Contains(placed, j.ID) {
+					if err := held.ReadWeb(h.id(c.Org), j.WebMessage); err != nil {
+						return "", err
+					}
+				}
+			}
+		}
+		return log, nil
 	}, op)
 }
 
@@ -181,7 +196,7 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c sdk.Caller
 		More    bool       `json:"more,omitempty"`
 	}
 	out.Entries = []logEntry{}
-	err := e.withLog(r, c, in.logAccess, false, func(l corehost.LockedLog) error {
+	err := e.withLog(r, c, in.logAccess, false, nil, func(l corehost.LockedLog) error {
 		// The entry the copy ends at comes first, to check the copy against, on top of the page's entries.
 		limit := logPageEntries
 		if in.Seq > 0 {
@@ -224,6 +239,7 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c sdk.Call
 	var in struct {
 		logEntry
 		logAccess
+		Placed []string `json:"placed"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLogEntry)).Decode(&in); err != nil {
 		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid or too large an entry: "+err.Error())
@@ -233,7 +249,7 @@ func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c sdk.Call
 		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "a commit has a place and an ID")
 		return
 	}
-	err := e.withLog(r, c, in.logAccess, true, func(l corehost.LockedLog) error {
+	err := e.withLog(r, c, in.logAccess, true, in.Placed, func(l corehost.LockedLog) error {
 		return l.Append(sdk.Entry{Seq: in.Seq, ID: in.ID, Data: in.Data})
 	})
 	if err != nil {

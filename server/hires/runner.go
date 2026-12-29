@@ -405,6 +405,11 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 	}
 	now := time.Now()
 	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
+	if in.Origin != nil && in.Origin.Human && in.Origin.Sender == "website" {
+		if id, ok := strings.CutPrefix(in.ReplyTo, "web:"); ok {
+			j.WebMessage = id
+		}
+	}
 	j.Prefix = messagePrefix(in, j.ID)
 	if err := r.bindSender(&j, in.Origin); err != nil {
 		return pool.SendResult{}, err

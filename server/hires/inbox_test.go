@@ -64,6 +64,7 @@ func (h *inboxHost) KeySince(string, string, string) (string, error) {
 // inboxHeld is the host while it holds the hire, whose apps hear nothing here.
 type inboxHeld struct{ *inboxHost }
 
+func (h inboxHeld) ReadWeb(string, string) error                 { return nil }
 func (h inboxHeld) Current(string, string, string) (bool, error) { return !h.revoked, nil }
 func (h inboxHeld) Answer(string, string, string, pool.App, corehost.Answer) error {
 	return corehost.ErrKeyRevoked

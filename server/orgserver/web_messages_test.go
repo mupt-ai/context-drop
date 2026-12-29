@@ -158,3 +158,98 @@ func TestWebHandoffAdvancesCursor(t *testing.T) {
 		requiretest.That(t, got.ID == m.ID && got.Receipt == "" && got.Via == result.Via && (got.Error == nil) == (result.Error == nil), "wrong delivery state: %+v", got)
 	}
 }
+
+func TestWebSendWhileBusy(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+	first, second := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	body := map[string]string{"to": ops, "text": "stall once", "client_id": first}
+	var a, b, replay pool.SendResponse
+	// Send the second request first to exercise ordering across concurrent POSTs.
+	done := make(chan int, 1)
+	go func() {
+		done <- l.ada.call("POST", "messages?org=lab", true, map[string]string{"to": ops, "text": "follow up", "client_id": second, "after": first}, &b)
+	}()
+	stalledOn(t, w, func() { labCall(t, l.ada, "POST", "messages", body, &a, 200) })
+	requiretest.Equal(t, <-done, 200)
+	tookSteer(t, w, "follow up")
+	labCall(t, l.ada, "POST", "messages", body, &replay, 200)
+	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == a.Results[0].Message, "lost response resent the message")
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": ops, "text": "stall once", "client_id": first, "files": []webFile{{Name: "a.txt", Text: "changed"}}}, nil, 409)
+	// A replay must return its original ID before trying to order itself
+	// behind an unrelated, later handoff on the same thread.
+	describe := l.server.members("lab")
+	later, err := l.server.keepMessage("lab", Message{ClientID: strings.Repeat("d", 32), web: true, Kind: kindSend, Human: true, From: describe(l.ada.me().User.ID), To: describe(ops), Text: "later", Receipt: receiptSending})
+	requiretest.NoError(t, err)
+	labCall(t, l.ada, "POST", "messages", body, &replay, 200)
+	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == a.Results[0].Message, "replay waited for later handoff")
+	body["text"] = "different"
+	labCall(t, l.ada, "POST", "messages", body, nil, 409)
+	var page messagesPage
+	labCall(t, l.ada, "GET", "messages", nil, &page, 200)
+	requiretest.Equal(t, len(page.Messages), 3)
+	requiretest.Equal(t, page.Messages[2].ID, later)
+	requiretest.Equal(t, page.Messages[0].ClientID, first)
+	requiretest.Equal(t, page.Messages[0].Receipt, receiptRead)
+	requiretest.Equal(t, page.Messages[1].ClientID, second)
+	requiretest.Equal(t, page.Messages[1].Receipt, receiptWaiting)
+	requiretest.Equal(t, page.Messages[1].ReadAt, int64(0))
+	labCall(t, l.bob, "GET", "messages/"+b.Results[0].Message, nil, nil, 404)
+	close(w.Resume)
+	waitFor(t, "the offered input to enter the transcript", func() bool {
+		var m Message
+		labCall(t, l.ada, "GET", "messages/"+b.Results[0].Message, nil, &m, 200)
+		return m.Receipt == receiptRead && m.ReadAt > 0
+	})
+	requiretest.NoError(t, l.server.store.sweepMessages(time.Nanosecond))
+	var keys int
+	requiretest.NoError(t, l.server.store.db.QueryRow("SELECT count(*) FROM web_send_keys WHERE org = ?", "lab").Scan(&keys))
+	requiretest.Equal(t, keys, 0)
+}
+
+func TestWebTimeoutReleasesOnlyTheNextSend(t *testing.T) {
+	l := newLab(t)
+	key := hash("unconfirmed web send")
+	mine, _, err := l.server.claimOnce(key, "lab", "first")
+	requiretest.That(t, mine && err == nil, "claim failed")
+	l.server.settleOnce(key, nil, pool.Errorf("timeout", "lost response"))
+	l.server.store.finishWebSend(key, true)
+	requiretest.That(t, l.server.store.awaitWebSend(t.Context(), key) == nil, "successor blocked")
+	mine, _, err = l.server.claimOnce(key, "lab", "first")
+	requiretest.That(t, !mine && err != nil && err.Code == "unconfirmed", "timeout allowed duplicate or implied delivery")
+}
+
+func TestWebHandoffOutsideLoadedPage(t *testing.T) {
+	l := newLab(t)
+	ada, bob := l.ada.me().User.ID, l.bob.me().User.ID
+	describe := l.server.members("lab")
+	ops := "agent-ops/pi-00000001"
+	m := Message{ClientID: strings.Repeat("c", 32), web: true, Kind: kindSend, Human: true, From: describe(ada), To: describe(ops), Text: "already stored", Receipt: receiptSending}
+	var err error
+	m.ID, err = l.server.keepMessage("lab", m)
+	requiretest.NoError(t, err)
+	pending := func(sender, to, current string) string {
+		k, err := l.server.store.pendingWebSend("lab", sender, to, current)
+		requiretest.NoError(t, err)
+		return k
+	}
+	requiretest.Equal(t, pending(ada, ops, "next"), m.ClientID)
+	// A failed send between two handoffs must wait for the first and
+	// never on the later one, whether or not the browser still has them.
+	failed := m
+	failed.ID, failed.ClientID, failed.Receipt, failed.Error = "", strings.Repeat("d", 32), "", pool.Errorf("busy", "queue full")
+	_, err = l.server.keepMessage("lab", failed)
+	requiretest.NoError(t, err)
+	later := m
+	later.ID, later.ClientID = "", strings.Repeat("e", 32)
+	_, err = l.server.keepMessage("lab", later)
+	requiretest.NoError(t, err)
+	requiretest.Equal(t, pending(ada, ops, failed.ClientID), m.ClientID)
+	requiretest.Equal(t, pending(ada, ops, "new"), later.ClientID)
+	requiretest.Equal(t, pending(ada, ops, m.ClientID), "")
+	requiretest.Equal(t, pending(bob, ops, "next"), "")
+	requiretest.Equal(t, pending(ada, "agent-ops/pi-00000002", "next"), "")
+	l.server.keepSent("lab", m, m.Text, pool.SendResult{Delivered: true, Via: "agents", At: time.Now().UnixMilli()}, "", sdk.Watch{})
+	requiretest.Equal(t, pending(ada, ops, failed.ClientID), "")
+}
