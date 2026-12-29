@@ -126,6 +126,15 @@ async function webChat(browser) {
   assert.equal((await download).suggestedFilename(), "reply.txt");
   await page.setViewportSize({ width: 390, height: 810 });
   const input = page.locator("#chat-reply-text");
+  for (const event of ["drop", "paste"]) {
+    await input.evaluate((node, event) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["hello"], event + ".txt"));
+      node.dispatchEvent(event === "drop" ? new DragEvent(event, { bubbles: true, dataTransfer: data })
+        : new ClipboardEvent(event, { bubbles: true, clipboardData: data }));
+    }, event);
+    await page.getByRole("button", { name: "Remove " + event + ".txt" }).click();
+  }
   await input.fill("line one");
   await input.press("Shift+Enter");
   await input.pressSequentially("line two");

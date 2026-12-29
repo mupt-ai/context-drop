@@ -274,7 +274,6 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			origin.App = &pool.App{Thread: m.Thread, Message: m.ID}
 		}
 		in := pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
-		// Persist before delivery so even a synchronous reply can be addressed.
 		trace := m.web && !pool.IsAgentMachine(machine)
 		if trace {
 			if !slices.ContainsFunc(s.agents(a.org), func(agent pool.Agent) bool {
@@ -297,6 +296,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			if !s.keepsMessages() {
 				return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "web chat requires message retention")}
 			}
+			// Persist before delivery so even a synchronous reply can be addressed.
 			m.ID, err = s.keepMessage(a.org, m)
 			if err != nil {
 				return pool.SendResult{ID: id, Error: pool.Errorf("failed", "could not save your message")}

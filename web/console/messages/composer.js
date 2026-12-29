@@ -9,7 +9,7 @@ const encode = async (file) => {
   return { name: file.name, data: btoa(raw) };
 };
 
-export function composer(label, send, reply = false) {
+export function composer(label, send, { reply, recipient } = {}) {
   let files = [], busy = false;
   const error = errorBox(), tray = el("div", { class: "draft-files" });
   const status = el("span", { role: "status", class: "send-status" });
@@ -22,6 +22,7 @@ export function composer(label, send, reply = false) {
     box.style.height = "auto";
     box.style.height = Math.min(box.scrollHeight + 2, 180) + "px";
     box.readOnly = plus.disabled = busy;
+    if (recipient) recipient.disabled = busy;
     go.disabled = busy || (!box.value.trim() && !files.length);
     tray.replaceChildren(...files.map((file, i) => el("button", { type: "button", class: "msg-chip", disabled: busy ? "" : undefined,
       "aria-label": "Remove " + file.name, onclick: () => { files.splice(i, 1); fit(); } }, icon("file"), el("span", { class: "clip" }, file.name), icon("x"))));
@@ -44,7 +45,11 @@ export function composer(label, send, reply = false) {
     status.textContent = "Sending…";
     fit();
     try {
-      await send({ text: box.value, files: await Promise.all(files.map(encode)) });
+      const to = recipient?.value;
+      if (recipient && !to) throw new Error("Choose who it is for");
+      const body = { text: box.value, files: await Promise.all(files.map(encode)) };
+      if (recipient && !form.isConnected) return;
+      await send(body, to);
       box.value = "";
       files = [];
       status.textContent = "Sent";

@@ -29,13 +29,19 @@ func TestWebHireThread(t *testing.T) {
 		return false
 	})
 	var list conversationsPage
+	waitFor(t, "the read receipt before taking the cursor", func() bool {
+		labCall(t, l.ada, "GET", "conversations", nil, &list, 200)
+		return len(list.Conversations) == 1 && list.Conversations[0].Last.Receipt == receiptRead
+	})
+	// The cursor is sampled before the list. A receipt can arrive between the two reads.
 	labCall(t, l.ada, "GET", "conversations", nil, &list, 200)
 	requiretest.Equal(t, list.Total, 1)
+	requiretest.Equal(t, list.Status[ops], "online")
 	conv := list.Conversations[0].ID
 	var files []webFile
 	labCall(t, l.ada, "GET", "messages/files/"+id, nil, &files, 200)
 	requiretest.Equal(t, string(files[0].Data), "from Ada")
-	// Same pair, same words, different source. It must not advance the web cursor.
+	// Same pair, different source. It must not advance the web cursor.
 	describe := l.server.members("lab")
 	hidden, err := l.server.keepMessage("lab", Message{From: describe(ada), To: describe(ops), Human: true, Kind: kindSend, Text: "private elsewhere"})
 	requiretest.NoError(t, err)
@@ -52,10 +58,15 @@ func TestWebHireThread(t *testing.T) {
 	for _, err := range []error{call(ada, ops, id, nil), call(ada, ops, hidden, people), call(l.bob.me().User.ID, ops, id, people), call(ada, hireOf(t, l.ada, "robbie").Agent, id, people)} {
 		requiretest.That(t, err != nil, "unauthorized web reply")
 	}
-	requiretest.NoError(t, call(ada, ops, id, people))
+	// Drive a second turn through the worker's authenticated tool endpoint.
+	args, _ := json.Marshal(map[string]any{"to": webPrefix + id, "text": "ready", "files": []webFile{{Name: "answer.txt", Text: "from ops"}}})
+	var second pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "call send " + string(args)}, &second, 200)
 	var page messagesPage
-	labCall(t, l.ada, "GET", "messages?conv="+conv+"&after="+id, nil, &page, 200)
-	requiretest.Equal(t, len(page.Messages), 1)
+	waitFor(t, "the worker's reply", func() bool {
+		labCall(t, l.ada, "GET", "messages?conv="+conv+"&after="+second.Results[0].Message, nil, &page, 200)
+		return len(page.Messages) == 1
+	})
 	reply := page.Messages[0]
 	requiretest.Equal(t, reply.ReplyTo, id)
 	requiretest.Equal(t, reply.Text, "ready")
@@ -72,7 +83,7 @@ func TestWebHireThread(t *testing.T) {
 		requiretest.Equal(t, len(other.Messages), 0)
 	}
 	requiretest.NoError(t, l.server.store.sweepMessages(time.Nanosecond))
-	_, err = l.server.store.webFiles(id)
+	_, err = l.server.store.webFiles("lab", id)
 	requiretest.That(t, err != nil, "attachment outlived message")
 }
 

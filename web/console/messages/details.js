@@ -119,7 +119,7 @@ const personDetails = (person) => el("div", { class: "side-agent side-agent-summ
 // agentDetails are one agent's facts, folded under its name.
 function agentDetails(agent, open) {
   const now = known(agent.id), doing = doingNow(agent.id);
-  const active = now?.last_active ? age(millis(now.last_active)) : "";
+  const active = doing !== "online" && now?.last_active ? age(millis(now.last_active)) : "";
   const { svg, mark } = copyIcon();
   const id = el("span", { class: "id" }, agent.id);
   const copy = el("button", { type: "button", class: "side-id", title: "Copy the ID", "aria-label": "Copy the ID " + agent.id, onclick: () => copyText(agent.id, id, (done) => {

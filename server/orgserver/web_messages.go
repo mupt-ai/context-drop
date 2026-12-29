@@ -16,7 +16,7 @@ import (
 // Only the console and replies to its server-issued addresses create these rows.
 // Keep bytes out of list, search, and live refresh queries.
 const webMessageSchema = `CREATE TABLE IF NOT EXISTS web_messages (
- message_id TEXT PRIMARY KEY, metadata TEXT NOT NULL, payload TEXT NOT NULL
+ message_id TEXT PRIMARY KEY, org TEXT NOT NULL, metadata TEXT NOT NULL, payload TEXT NOT NULL
 )`
 const webPrefix = "web:"
 
@@ -65,7 +65,7 @@ func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id 
 		if e != nil {
 			return e
 		}
-		_, e = tx.Exec("INSERT INTO web_messages VALUES (?, ?, ?)", id, string(meta), string(data))
+		_, e = tx.Exec("INSERT INTO web_messages (message_id, org, metadata, payload) VALUES (?, ?, ?, ?)", id, org, string(meta), string(data))
 		return e
 	})
 	return
@@ -82,9 +82,9 @@ func (s *Server) webReply(org, agent, user, id string) *pool.Error {
 	return pool.Errorf("not_found", "no web message to answer here")
 }
 
-func (s *Store) webFiles(id string) ([]webFile, error) {
+func (s *Store) webFiles(org, id string) ([]webFile, error) {
 	var raw string
-	if err := s.db.QueryRow("SELECT payload FROM web_messages WHERE message_id = ?", id).Scan(&raw); err != nil {
+	if err := s.db.QueryRow("SELECT payload FROM web_messages WHERE org = ? AND message_id = ?", org, id).Scan(&raw); err != nil {
 		return nil, err
 	}
 	var files []webFile
@@ -102,7 +102,7 @@ func (s *Server) handleWebFiles(w http.ResponseWriter, r *http.Request, c webCal
 		storeError(w, err)
 		return
 	}
-	files, err := s.store.webFiles(m.ID)
+	files, err := s.store.webFiles(org, m.ID)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -116,7 +116,7 @@ func (s *Server) webAttachment(org, agent string, a pool.Attachment) (sdk.File, 
 	if err := s.webReply(org, agent, user, id); err != nil {
 		return sdk.File{}, err
 	}
-	files, err := s.store.webFiles(id)
+	files, err := s.store.webFiles(org, id)
 	if err != nil {
 		return sdk.File{}, err
 	}

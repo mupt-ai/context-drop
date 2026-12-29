@@ -113,6 +113,13 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 	}
 	status := make(map[string]string, len(agents))
 	for _, a := range agents {
+		if c.user != nil {
+			// Working and blocked describe the entire hire, including other people's turns.
+			if pool.IsAgentMachine(a.Machine) && a.Status != pool.StatusOffline {
+				status[a.ID] = "online"
+			}
+			continue
+		}
 		status[a.ID] = a.Status
 	}
 	unread, err := s.store.Unread(org, c.reader())

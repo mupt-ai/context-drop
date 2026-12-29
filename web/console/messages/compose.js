@@ -40,12 +40,10 @@ export function newMessage(to = "") {
   const everyone = members().filter(({ id, offline }) => id !== me.user.id && (!offline || id === to));
   const pick = el("select", { "aria-label": "To" }, el("option", { value: "", hidden: "" }, "Name"), everyone.map(({ id, name }) => el("option", { value: id }, name)));
   pick.value = to;
-  const form = composer("Write a message", async (body) => {
-    if (!pick.value) throw new Error("Choose who it is for");
-    const to = pick.value;
+  const form = composer("Write a message", async (body, to) => {
     const results = await send({ to, ...body });
     if (dialogOpen() && form.isConnected) await showSent(results, everyone);
-  });
+  }, { recipient: pick });
   openDialog("New Message", "", el("div", { class: "form" },
     el("div", { class: "field left" }, el("span", {}, "To"),
       dropdown(pick, "", { search: true, lead: (option) => everyone.find(({ id }) => id === option.value)?.picture() })), form));
@@ -73,15 +71,16 @@ export function drawReply() {
   const opened = conversation(), other = opened && otherThanMe(opened);
   const open = !!other && canAnswer(other);
   show("chat-reply", open);
-  if (!open) return;
-  if (!drafts.has(opened.id)) {
+  if (!open) { $("chat-reply").replaceChildren(); return; }
+  const id = opened.id;
+  if (!drafts.has(id)) {
     const form = composer("Message " + plainName(other), async (body) => {
       await send({ to: other.id, ...body });
-      if (chat.openID === opened.id && chat.onScreen) jump();
-    }, true);
-    drafts.set(opened.id, form);
+      if (chat.openID === id && chat.onScreen) jump();
+    }, { reply: true });
+    drafts.set(id, form);
   }
-  const form = drafts.get(opened.id);
+  const form = drafts.get(id);
   if (!form.isConnected) $("chat-reply").replaceChildren(form);
 }
 
