@@ -216,7 +216,8 @@ func (c hire) allowsWebAddress(to string) bool {
 // Only server-bound sources and delegated return addresses determine the
 // default app. A message body cannot supply a destination.
 func (j job) originApp() string {
-	if j.SourceApp == "web" || j.Sender == "website" {
+	// Sender-paid jobs queued before SourceApp could only come from the console.
+	if j.SourceApp == "web" || j.Sender == "website" || (j.SourceApp == "" && j.Grant != nil) {
 		return "console"
 	}
 	if j.SourceApp != "" {

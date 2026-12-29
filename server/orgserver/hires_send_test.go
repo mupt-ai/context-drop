@@ -165,6 +165,14 @@ func TestHireSendAppConsoleAndExtensionRouting(t *testing.T) {
 		})
 	}
 
+	// An unavailable app only prevents delivery to the people in a mixed group.
+	mixed, err := l.server.CallTool(t.Context(), Caller{"lab", sdk.ToolCaller{
+		Name: "ops", ReplyTo: "agent-ops/pi-00000001", Requester: adaID, OriginApp: "missing", Sends: []string{people, agents, "missing"},
+	}}, "send", json.RawMessage(`{"to":"devs","text":"mixed"}`))
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, mixed, "Delivered to desk/cc-00000001")
+	requiretest.Contains(t, mixed, "unavailable app")
+
 	// 5. Compatible caller omitting app still notifies Bob's verified chat link as before.
 	beforeChat := len(chatSends())
 	said, err = sendAs([]string{people, "chat"}, adaID, map[string]any{"to": "bob", "text": "compat default"})
@@ -218,9 +226,12 @@ func TestTeammateDeliveryStaysInApp(t *testing.T) {
 		labCall(t, l.bob, "GET", "messages?conv="+conversationID(ops, bob), nil, &p, http.StatusOK)
 		return p.Messages
 	}
-	consoleSend(t, l.ada, "ops", `call send {"to":"bob","text":"from console"}`)
+	consoleSend(t, l.ada, "ops", `call send {"to":"bob","text":"from console","files":[{"name":"answer.txt","text":"ready"}]}`)
 	requiretest.Contains(t, waitTurnCount(t, w, 1).Said, "Delivered to Bob in console")
-	requiretest.Equal(t, len(inbox()), 1)
+	delivered := inbox()
+	requiretest.Equal(t, len(delivered), 1)
+	requiretest.Equal(t, len(delivered[0].Files), 1)
+	requiretest.Equal(t, delivered[0].Files[0].Name, "answer.txt")
 	requiretest.Equal(t, mail.last(), "")
 	requiretest.Equal(t, chat.last(), "")
 	ctx := sdk.WithRequester(t.Context(), ada)

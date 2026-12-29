@@ -501,6 +501,11 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	var origin string
 	if app == "" && !strings.HasPrefix(in.To, webPrefix) {
 		origin = c.OriginApp
+		// Files require the same validation and person-only delivery as an
+		// explicit console send, including in a mixed group.
+		if origin == sendAppConsole && len(in.Files) > 0 {
+			app = sendAppConsole
+		}
 	}
 	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
 
@@ -566,7 +571,8 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 				s.syncOrgExtensions(c.Org)
 				ext, ok := s.registry().Get(c.Org, origin)
 				if !ok {
-					return "", fmt.Errorf("unknown or unavailable app %q", origin)
+					refused = append(refused, fmt.Sprintf("unknown or unavailable app %q", origin))
+					continue
 				}
 				target, err := s.personAppTarget(c.Org, id, origin, ext, false)
 				if err != nil {

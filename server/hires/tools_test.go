@@ -8,6 +8,7 @@ func TestPersonSendOriginApp(t *testing.T) {
 		input job
 		want  string
 	}{
+		{"queued sender plan", job{Grant: &senderGrant{}}, "console"},
 		{"web", job{Sender: "website"}, "console"},
 		{"console", job{SourceApp: "web", Address: "console"}, "console"},
 		{"app without sender", job{SourceApp: "chat"}, "chat"},
