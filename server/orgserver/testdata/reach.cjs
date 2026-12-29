@@ -108,10 +108,15 @@ async function webChat(browser) {
       const pair = [said("8", "pair", coding, hire, "Older handoff"), said("9", "pair", hire, coding, "Latest handoff")];
       const thread = { id: "pair", a: coding, b: hire, count: 2, last: pair[1], started: 1 };
       if (path === "conversations") return { conversations: [thread], seen: "9", latest: pair[1].id };
-      if (path === "messages" && query.get("conv") === "ops") return { messages: [] };
+      if (path === "messages" && query.get("conv") === "archived") return { messages: [] };
       if (path === "messages/search") return { messages: [pair[0]] };
       assert.equal(path, "messages");
       return { conversation: thread, messages: pair };
+    }
+    if (path === "conversations" && query.has("conv")) return { found: query.get("conv") === "archived" };
+    if (path === "messages" && query.get("conv") === "archived") {
+      const last = said("3", "archived", hire, ada, "Outside the inbox list");
+      return { messages: [last], conversation: { ...conversation, id: "archived", last } };
     }
     if (path === "conversations") return { conversations: [conversation], seen: String(messages.length) };
     if (path === "read") {
@@ -159,9 +164,9 @@ async function webChat(browser) {
   await chat.locator(".chat-side").waitFor();
   await page.keyboard.press("a");
   await page.waitForURL("**#messages/all");
-  await page.goto("https://console.invalid/?org=demo#messages/ops");
-  await page.waitForURL("**#inbox/ops");
-  await page.locator("#chat-thread").getByText("Hello").waitFor();
+  await page.goto("https://console.invalid/?org=demo#messages/archived");
+  await page.waitForURL("**#inbox/archived");
+  await page.locator("#chat-thread").getByText("Outside the inbox list").waitFor();
   await page.goto("https://console.invalid/?org=demo#hires/ops");
   await page.locator("#hire-detail").getByText("2 messages").waitFor();
   await page.locator("#hire-detail").getByText("Handled 3 messages").waitFor();

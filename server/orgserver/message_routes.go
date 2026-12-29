@@ -119,6 +119,17 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
+	// Resolve old links even when a thread is outside the newest conversations.
+	// Unlike opening messages, this lookup never advances a read receipt.
+	if conv := r.URL.Query().Get("conv"); conv != "" {
+		found, err := s.store.Conversation(org, reader, conv)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"found": found != nil})
+		return
+	}
 	latest, total, seen, err := s.store.LatestMessage(org, reader)
 	if err != nil {
 		storeError(w, err)

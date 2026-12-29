@@ -63,9 +63,7 @@ export async function openAt() {
       // Links copied while private conversations used #messages still open
       // in the inbox. A lookup must not mark a private thread read.
       if (me.user) {
-        const found = target
-          ? await readInbox("messages/" + encodeURIComponent(target)).then((m) => m.conv === at).catch(() => false)
-          : await readInbox("conversations").then((r) => r.conversations?.some((c) => c.id === at)).catch(() => false);
+        const { found } = await readInbox("conversations", { conv: at }).catch(() => ({}));
         if (gen !== chat.visit || page() !== "messages") return;
         if (found) return location.replace(inboxHref(at, target));
       }
