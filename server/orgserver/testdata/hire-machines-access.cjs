@@ -99,7 +99,7 @@ async function runSuite(browser, name) {
 
   // 1. Legacy footer/button is completely gone; all grants live in the single Machines list.
   assert.equal(await card.getByRole("button", { name: /Remove legacy access/i }).count(), 0);
-  assert.equal(await card.getByText(/Legacy access can include/i).count(), 0);
+  assert.equal(await card.getByText(/Legacy Access can include/i).count(), 0);
   await card.getByText("4 of 6 granted").waitFor();
 
   // Order puts Future machines first, unjoined next, then joined alphabetical.
@@ -151,17 +151,17 @@ async function runSuite(browser, name) {
 
   // 4. Revoke Future machines and unjoined offline-box via the single Revoke flow.
   await page.setViewportSize({ width: 760, height: 900 });
-  await card.getByRole("button", { name: "Revoke access on Future machines" }).click();
-  await dialog.getByText("Revoke future machine access?").waitFor();
+  await card.getByRole("button", { name: "Revoke Access on Future machines" }).click();
+  await dialog.getByText("Revoke Future Machine Access?").waitFor();
   await dialog.getByText(/Access already granted to joined machines stays unchanged/).waitFor();
-  await dialog.getByRole("button", { name: "Revoke access", exact: true }).click();
+  await dialog.getByRole("button", { name: "Revoke Access", exact: true }).click();
   await card.getByText("3 of 5 granted").waitFor();
   // Joined legacy row laptop-old was NOT silently dropped.
-  await card.locator('[data-machine="m-legacy"]').getByText("Legacy access").waitFor();
+  await card.locator('[data-machine="m-legacy"]').getByText("Legacy Access").waitFor();
 
-  await card.getByRole("button", { name: "Revoke access on offline-box" }).click();
+  await card.getByRole("button", { name: "Revoke Access on offline-box" }).click();
   await dialog.getByText(/If a machine joins with this name later, it will have no access/).waitFor();
-  await dialog.getByRole("button", { name: "Revoke access", exact: true }).click();
+  await dialog.getByRole("button", { name: "Revoke Access", exact: true }).click();
   await card.getByText("2 of 4 granted").waitFor();
   assert.deepEqual(server.writes, [
     { method: "DELETE", path: "/agents/atlas/machine-access/legacy%3Aall", body: undefined },

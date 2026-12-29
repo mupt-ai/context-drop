@@ -49,7 +49,7 @@ export function watchDecision(id, active, decided) {
 }
 
 const requestURL = (request) => orgURL(org) + "&machine_access_request=" + encodeURIComponent(request.id);
-export const reviewLink = (request, mine) => el("a", { class: "btn outline sm", href: requestURL(request) }, mine ? "Review request" : "Open approval link");
+export const reviewLink = (request, mine) => el("a", { class: "btn outline sm", href: requestURL(request) }, mine ? "Review Request" : "Open Approval Link");
 
 export const argumentRisk = "Custom flags can bypass folder restrictions and change approval prompts.";
 export const stopLimit = "Only idle agents this hire launched. No force, keystrokes or worktree removal.";

@@ -10,7 +10,7 @@ import { accessChanges, argumentRisk, stopLimit, accessPath, readAccess, reviewL
 
 // folderProblem says why a folder can't be asked for, by the server's rules, without silently rewriting it.
 function folderProblem(path) {
-  if (path === "/") return "Choose “Any folder” to allow starts from the root folder.";
+  if (path === "/") return "Choose “Any Folder” to allow starts from the root folder.";
   if (!path.startsWith("/")) return "Enter an absolute path starting with /.";
   if (/[\0\r]/.test(path)) return "Remove hidden line breaks or null characters.";
   if (path.slice(1).split("/").some((part) => !part || part === "." || part === "..")) return "Remove extra slashes and . or .. segments.";
@@ -34,10 +34,10 @@ export function requestMachine(hire, machine) {
     if (words) box.setAttribute("aria-describedby", "hire-access-" + id);
     return [box, el("label", { class: "hire-access-row" }, box, el("span", {}, el("strong", {}, label), words && el("span", { class: "hire-access-hint" + cls, id: "hire-access-" + id }, words)))];
   };
-  const [read, readRow] = permission("read", "Read and message shared agents and sessions", "", now.read);
-  const [start, startRow] = permission("start", "Start agents", "", now.start);
-  const [stop, stopRow] = permission("stop", "Stop own agents", stopLimit, now.stop_own);
-  const [args, argsRow] = permission("args", "Custom launch arguments", argumentRisk, now.args, " hire-access-risk");
+  const [read, readRow] = permission("read", "Read and Message Shared Agents and Sessions", "", now.read);
+  const [start, startRow] = permission("start", "Start Agents", "", now.start);
+  const [stop, stopRow] = permission("stop", "Stop Own Agents", stopLimit, now.stop_own);
+  const [args, argsRow] = permission("args", "Custom Launch Arguments", argumentRisk, now.args, " hire-access-risk");
   const where = (on) => {
     const radio = el("input", { type: "radio", name: "hire-start-folders" });
     radio.checked = on;
@@ -48,15 +48,15 @@ export function requestMachine(hire, machine) {
     "aria-describedby": "hire-access-folders-hint hire-access-folders-error", spellcheck: "false", autocapitalize: "off",
     placeholder: "/path/to/project" }, (now.folders || []).join("\n"));
   const folderError = el("p", { id: "hire-access-folders-error", class: "hire-access-error", role: "status" });
-  const listed = el("div", { class: "field" }, el("label", { class: "sr-only", for: folders.id }, "Allowed folders"),
+  const listed = el("div", { class: "field" }, el("label", { class: "sr-only", for: folders.id }, "Allowed Folders"),
     hint("One absolute path per line. Subfolders included.", { id: "hire-access-folders-hint" }), folders, folderError);
   const anyHint = hint("Start in any folder the machine permits.");
   const starting = el("div", { class: "hire-access-start" },
-    el("fieldset", { class: "hire-access-location" }, el("legend", { class: "sr-only" }, "Start location"),
-      el("div", { class: "hire-access-modes" }, el("label", {}, selected, "Selected folders"), el("label", {}, anywhere, "Any folder")), listed, anyHint), stopRow, argsRow);
+    el("fieldset", { class: "hire-access-location" }, el("legend", { class: "sr-only" }, "Start Location"),
+      el("div", { class: "hire-access-modes" }, el("label", {}, selected, "Selected Folders"), el("label", {}, anywhere, "Any Folder")), listed, anyHint), stopRow, argsRow);
   const error = errorBox();
   const reason = hint("", { id: "hire-access-reason", role: "status" });
-  const save = submitButton("primary", "Request access");
+  const save = submitButton("primary", "Request Access");
   save.setAttribute("aria-describedby", reason.id);
 
   // update shows what the choices so far ask for, and returns it.
@@ -75,7 +75,7 @@ export function requestMachine(hire, machine) {
     save.disabled = !!why;
     const scope = { read: read.checked, stop_own: start.checked && stop.checked, start: start.checked, all_folders: start.checked && anywhere.checked, folders: paths, args: start.checked && args.checked };
     const summary = accessChanges(now, scope, machine.legacy_given);
-    const status = why || summary || "No changes";
+    const status = why || summary || "No Changes";
     if (reason.textContent !== status) reason.textContent = status;
     save.disabled ||= !!machine.grant && !summary;
     return scope;
@@ -91,17 +91,17 @@ export function requestMachine(hire, machine) {
       if (!form.isConnected || !dialogOpen()) return;
       const link = reviewLink(request, machine.can_manage);
       const url = el("code", { class: "hire-access-url", hidden: "" }, link.href);
-      const copy = button("outline sm", "Copy link", () => copyText(link.href, url,
-        (on) => { copy.textContent = on ? "Copied" : "Copy link"; }, () => { url.hidden = false; }));
+      const copy = button("outline sm", "Copy Link", () => copyText(link.href, url,
+        (on) => { copy.textContent = on ? "Copied" : "Copy Link"; }, () => { url.hidden = false; }));
       const done = button("primary sm", "Done", closeDialog);
-      openDialog("Request sent", "",
+      openDialog("Request Sent", "",
         el("div", { class: "hire-access-sent" },
           note(machine.can_manage ? "Approve the request to apply these permissions." : "Share this link with " + (machine.owner_name || "the machine owner") + " for approval."),
           el("div", { class: "hire-access-footer" }, link, copy, done), url));
       watchDecision(request.id, () => link.isConnected && dialogOpen(), ({ status }) => {
         readAccess(hire);
-        const title = { approved: "Machine access approved", denied: "Request denied", expired: "Request expired" };
-        openDialog(title[status] || "Request closed", "",
+        const title = { approved: "Machine Access Approved", denied: "Request Denied", expired: "Request Expired" };
+        openDialog(title[status] || "Request Closed", "",
           el("div", { class: "hire-access-sent" }, note(hire.name + " on " + machine.name), actions(done)));
         done.focus();
       });
@@ -111,7 +111,7 @@ export function requestMachine(hire, machine) {
       save.focus();
     }
   }
-  openDialog(machine.grant || machine.legacy_given ? "Change machine access" : "Request machine access", "",
+  openDialog(machine.grant || machine.legacy_given ? "Change Machine Access" : "Request Machine Access", "",
     el("form", { class: "form hire-access-form", oninput: update, onsubmit: (e) => { e.preventDefault(); send(e.currentTarget); } },
       el("p", { class: "hire-access-context" }, el("strong", {}, hire.name), " on ", el("strong", {}, machine.name),
         " · Requires approval from ", machine.owner_name || "the machine owner"),

@@ -12,7 +12,7 @@ import { solo } from "./solo.js";
 export async function accessReviewScreen(id) {
   const path = (rest = "") => reviewPath(id, rest);
   const body = $("machine-access-body");
-  const back = el("a", { class: "btn outline", href: orgURL(org) + "#hires" }, "Back to hires");
+  const back = el("a", { class: "btn outline", href: orgURL(org) + "#hires" }, "Back to Hires");
   const say = (words) => body.replaceChildren(el("p", { class: "note", role: "status" }, words), back);
 
   function draw(request, problem) {
@@ -23,20 +23,20 @@ export async function accessReviewScreen(id) {
       approved: "Access approved.", denied: "Request denied. No access changed.", expired: "This request expired. No access changed." };
     const error = errorBox();
     if (problem) showError(error, problem);
-    const choices = el("div", { class: "actions" }, back, mine && [button("outline", "Deny request", () => decide(false)), button("primary", "Approve access", () => decide(true, scope.stop_own))]);
-    $("machine-access-review").querySelector("h1").textContent = status === "approved" ? "Machine access approved" : "Review machine access";
+    const choices = el("div", { class: "actions" }, back, mine && [button("outline", "Deny Request", () => decide(false)), button("primary", "Approve Access", () => decide(true, scope.stop_own))]);
+    $("machine-access-review").querySelector("h1").textContent = status === "approved" ? "Machine Access Approved" : "Review Machine Access";
     body.replaceChildren(el("div", { class: "hire-access-target" },
         el("strong", {}, hire), " on ", el("strong", {}, machine),
         el("p", { class: "hire-access-hint" }, me.orgs.find((o) => o.id === org)?.name || org, pending && expires ? " · Expires " + dayTime(expires) : "")),
       el("p", { class: status === "approved" ? "sr-only" : "note", role: "status" }, words[status] || "This request is no longer available."),
-      card(status === "approved" ? "Approved permissions" : "Requested permissions", {},
+      card(status === "approved" ? "Approved Permissions" : "Requested Permissions", {},
         pending && el("p", { class: "hire-access-summary" }, accessChanges(request.current, scope, request.legacy_given) || "No changes to current access"),
-        row("Read and message", scope.read ? "Shared agents and sessions" : "No"),
-        row(scope.start && !scope.all_folders ? "Start in folders and subfolders" : "Start agents", !scope.start ? "No" : scope.all_folders ? "Any folder" : el("span", { class: "hire-folders" }, (scope.folders || []).map((folder) => el("code", {}, folder)))),
-        row("Stop own agents", scope.start && scope.stop_own ? stopLimit : "No"),
-        row("Custom launch arguments", scope.start && scope.args ? "Allowed" : "Not allowed"),
+        row("Read and Message", scope.read ? "Shared Agents and Sessions" : "No"),
+        row(scope.start && !scope.all_folders ? "Start in Folders and Subfolders" : "Start Agents", !scope.start ? "No" : scope.all_folders ? "Any Folder" : el("span", { class: "hire-folders" }, (scope.folders || []).map((folder) => el("code", {}, folder)))),
+        row("Stop Own Agents", scope.start && scope.stop_own ? stopLimit : "No"),
+        row("Custom Launch Arguments", scope.start && scope.args ? "Allowed" : "Not Allowed"),
         scope.start && scope.args && el("p", { class: "hire-access-summary hire-access-risk" }, argumentRisk),
-        pending && request.current?.start && !request.current.all_folders && row("Current folders", el("span", { class: "hire-folders" }, request.current.folders.map((folder) => el("code", {}, folder))))),
+        pending && request.current?.start && !request.current.all_folders && row("Current Folders", el("span", { class: "hire-folders" }, request.current.folders.map((folder) => el("code", {}, folder))))),
       ...(mine ? [error] : []), choices);
     if (pending) watchDecision(id, () => choices.isConnected && !choices.querySelector("button:disabled"), draw);
   }
@@ -54,7 +54,7 @@ export async function accessReviewScreen(id) {
     }
   }
 
-  solo("machine-access-review", "Review machine access");
+  solo("machine-access-review", "Review Machine Access");
   if (!me.user) return say("Sign in as the machine owner to review this request.");
   body.replaceChildren(el("p", { class: "note", role: "status" }, "Loading request…"));
   try {
