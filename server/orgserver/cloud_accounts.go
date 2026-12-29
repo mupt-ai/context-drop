@@ -55,8 +55,8 @@ type cloudConnection struct {
 
 func cloudOptions() []cloudConnection {
 	return []cloudConnection{
-		{Cloud: "claude", Billing: "unavailable", Detail: "Claude Code subscription sign-in is limited to native clients."},
-		{Cloud: "codex", Billing: "unavailable", Detail: "Codex Cloud has no supported subscription connection for server-side tasks."},
+		{Cloud: "claude", Billing: "unavailable", Detail: "Context Drop hosting on E2B is unavailable. Claude subscriptions are not connected."},
+		{Cloud: "codex", Billing: "unavailable", Detail: "Context Drop hosting on E2B is unavailable. ChatGPT subscriptions are not connected."},
 		{Cloud: "devin", Billing: "subscription", Detail: "Uses your Devin account. Plan limits and overage charges may apply."},
 	}
 }

@@ -197,7 +197,13 @@ Ask a hire with `start_agent` and access to the repository to start a cloud task
 {"cloud":"devin","repo":"team/app","name":"Review Login","prompt":"Review the login tests and summarize gaps."}
 ```
 
-Cloud starts take only `cloud`, `repo`, `name`, `prompt` and optionally `ref` and `environment`. Devin accepts a platform or outpost pool as the environment and rejects pinned refs. Claude and Codex are reserved provider names. Subscription linking is unavailable for both. Context Drop collects no credentials for them.
+Cloud starts take only `cloud`, `repo`, `name`, `prompt` and optionally `ref` and `environment`. Devin accepts a platform or outpost pool as the environment and rejects pinned refs.
+
+The `claude` and `codex` names are reserved for Context Drop hosting on E2B. Both are unavailable. Context Drop accepts no credentials for either and starts no paid work. Neither name connects to a vendor cloud session or uses a personal subscription.
+
+The offline tests model one disposable sandbox per session with 2 CPUs, 2 GiB of memory and a 15-minute lifetime. They check out the default branch of one approved public GitHub repository, then close outbound access. Follow-ups reuse that checkout. Each turn has a five-minute timeout and reads return the last 32 KiB of CLI output. Stopping the sandbox discards the checkout and transcript.
+
+Before enabling hosted compute, operators need an approved authentication and billing arrangement. [Anthropic’s hosting conditions](https://code.claude.com/docs/en/legal-and-compliance) cover the unmodified CLI, authentication choices and direct user billing. [Codex automation](https://developers.openai.com/codex/noninteractive/) supports API authentication under the [OpenAI Services Agreement](https://openai.com/policies/services-agreement/). CLI licensing alone does not authorize transferring API keys.
 
 The hire can list its sessions with `members`, refresh status and replies with `read_agent`, send text with `send` and terminate with `stop_agent` using the returned ID, for example `cloud/cs-1234abcd`. Each operation requires the corresponding tool permission and current repository access. The account owner can read sessions and send text from the console when message retention is enabled. Check the transcript for replies.
 

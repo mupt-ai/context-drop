@@ -3,7 +3,7 @@
 import { el, icon } from "../../shared/dom.js";
 
 export const KINDS = { claude: "Claude Code", codex: "Codex", pi: "Pi", opencode: "OpenCode", agy: "Antigravity" };
-export const cloudNames = { claude: "Claude Code Cloud", codex: "Codex Cloud", devin: "Devin" };
+export const cloudNames = { claude: "Claude Code · hosted by Context Drop", codex: "Codex · hosted by Context Drop", devin: "Devin" };
 export const isCloud = (agent) => agent.id.startsWith("cloud/cs-");
 export const STATUSES = { completed: "Completed", failed: "Failed", stopped: "Stopped", working: "Working", idle: "Idle", blocked: "Blocked", unknown: "Unknown", offline: "Offline", online: "Online" };
 
