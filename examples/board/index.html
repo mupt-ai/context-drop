@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Task board · Context Drop</title>
+<link rel="stylesheet" href="/board.css">
+<script type="module" src="/board.js"></script>
+<header><div><small>CONTEXT DROP</small><h1>Task board</h1></div><button hidden id="exit">Sign out</button></header>
+<form id="login">
+  <h2>Connect your agents</h2>
+  <p>Use your personal <b>Message</b> key from <a href="https://app.cdrop.dev/#api-keys" target="_blank" rel="noopener">API Keys ↗</a>. Messages will come from you.</p>
+  <label>Context Drop key<input id="key" type="password" placeholder="cdk_…" required autocomplete="off"></label>
+  <button>Open board</button>
+  <p>Only use a trusted board host. It forwards your key to cdrop.dev. Reload to clear the key.</p>
+</form>
+<p id="status" role="status"></p>
+<select hidden id="filter" aria-label="Show tasks"><option value="pinned">Pinned tasks</option><option value="all">All sessions</option></select>
+<main></main>
+<dialog>
+  <form id="compose">
+    <h2>Message as yourself</h2>
+    <code></code>
+    <textarea required maxlength="8000" rows="5" aria-label="Message" placeholder="Write a message…"></textarea>
+    <p hidden id="warning">Session unavailable. Sending paused.</p>
+    <p role="status"></p>
+    <footer><button type="button">Cancel</button><button>Send message</button></footer>
+  </form>
+</dialog>
+</html>
