@@ -93,6 +93,9 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	hosting, err := l.Server.HostMachine(ctx, "lab", "agent-ops", &orgtest.FakeMachine{Name: "agent-ops"})
 	requiretest.NoError(t, err)
 	agent := pool.Client{Membership: pool.Membership{Org: "lab", Server: l.Srv.URL, Machine: "agent-ops", Credential: hosting.Credential}}
+	if _, err := orgtest.Deploy(t, agent, writer); err == nil || !strings.Contains(err.Error(), "hires cannot deploy mods") {
+		t.Fatalf("a hire deployed a mod: %v", err)
+	}
 	config := func(repo string, enabled []string) {
 		row := map[string]any{"name": "ops", "host": orgtest.Hash(hosting.Credential), "repos": []string{repo}, "enabled_writes": enabled}
 		requiretest.NoError(t, l.Server.Store().SaveExtension(hires.Name, "lab", map[string]any{"agents": map[string]any{"ops": row}}))

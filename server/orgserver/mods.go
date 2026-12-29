@@ -196,6 +196,11 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if !s.modsOn(w) || !machinesOnly(w, c) {
 		return
 	}
+	// A hire has no deploy tool, and its write grants hold only while it cannot deploy a mod that gets around them.
+	if pool.IsAgentMachine(c.machine) {
+		writeError(w, http.StatusForbidden, "forbidden", "hires cannot deploy mods")
+		return
+	}
 	var in struct {
 		Source string `json:"source"`
 		Agent  string `json:"agent"`
