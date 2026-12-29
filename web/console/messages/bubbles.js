@@ -33,7 +33,7 @@ export function messageRow({ m, side, first, all, others }, query, newest) {
   const foot = [
     others.length ? recipients(sent)
       : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also sent to " + otherMembers(m)),
-    failed ? failure(m.error) : !ask && !all && (isMine(m.from) ? receipt(m) : newest && arrival(m)),
+    failed ? failure(m.error, ["timeout", "unconfirmed"].includes(m.error.code) ? "Delivery unconfirmed" : "") : !ask && !all && (isMine(m.from) ? receipt(m) : newest && arrival(m)),
     m.retry && el("button", { type: "button", class: "msg-chip", onclick: m.retry }, "Retry"),
   ].filter(Boolean);
   const slidesIn = chat.arrived.delete(m.id);

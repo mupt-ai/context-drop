@@ -49,7 +49,8 @@ func messageColumns(t string) string {
 	}
 	return strings.ReplaceAll(`T.id, T.conv, T.at, T.kind, T.sender, T.sender_name, T.sender_kind, T.recipient, T.recipient_name, T.recipient_kind,
 	substr(T.body, 1, ?), CASE WHEN length(T.body) > ? THEN 1 ELSE 0 END, substr(T.answer, 1, ?), CASE WHEN length(T.answer) > ? THEN 1 ELSE 0 END,
-	T.human, T.reply_to, T.thread, T.answer_at, T.batch, T.batch_size, T.via, T.error_code, T.error, T.receipt, T.read_at, COALESCE((SELECT metadata FROM web_messages WHERE message_id = T.id), 'null')`, "T.", t)
+	T.human, T.reply_to, T.thread, T.answer_at, T.batch, T.batch_size, T.via, T.error_code, T.error, T.receipt, T.read_at, COALESCE((SELECT metadata FROM web_messages WHERE message_id = T.id), 'null'),
+    COALESCE((SELECT client_id FROM web_send_keys WHERE message_id = T.id), '')`, "T.", t)
 }
 
 // cutTo is messageColumns' arguments for showing at most n characters.
@@ -77,17 +78,11 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 	var cutText, cutAnswer int
 	var code, msg, files string
 	dest := append(before, &m.ID, &m.Conv, &m.At, &m.Kind, &m.From.ID, &m.From.Name, &m.From.Kind, &m.To.ID, &m.To.Name, &m.To.Kind,
-		&m.Text, &cutText, &m.Answer, &cutAnswer, &m.Human, &m.ReplyTo, &m.Thread, &m.AnswerAt, &m.Batch, &m.BatchSize, &m.Via, &code, &msg, &m.Receipt, &m.ReadAt, &files)
+		&m.Text, &cutText, &m.Answer, &cutAnswer, &m.Human, &m.ReplyTo, &m.Thread, &m.AnswerAt, &m.Batch, &m.BatchSize, &m.Via, &code, &msg, &m.Receipt, &m.ReadAt, &files, &m.ClientID)
 	if err := row.Scan(dest...); err != nil {
 		return m, err
 	}
-	if strings.HasPrefix(files, "{") {
-		var meta webMetadata
-		if err := json.Unmarshal([]byte(files), &meta); err != nil {
-			return m, err
-		}
-		m.ClientID, m.Files = meta.ClientID, meta.Files
-	} else if err := json.Unmarshal([]byte(files), &m.Files); err != nil {
+	if err := json.Unmarshal([]byte(files), &m.Files); err != nil {
 		return m, err
 	}
 	m.Cut = cutText+cutAnswer > 0

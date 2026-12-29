@@ -2,35 +2,16 @@
 
 import { $, el, show } from "../../shared/dom.js";
 import { showAgent } from "../agents/agents.js";
-import { api } from "../api.js";
-import { explicitSlot, plans, savedPlan, signedIn } from "../hires/catalog.js";
-import { freshCredentials, roster } from "../hires/store.js";
 import { messageRow } from "./bubbles.js";
 import { composer } from "./composer.js";
 import { closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
 import { dropdown } from "../components/select.js";
 import { members } from "../members.js";
-import { inOrg, me } from "../session.js";
-import { canAnswer, chat, chatHref, conversation, otherThanMe, plainName, readChat, sent } from "./chat.js";
+import { me } from "../session.js";
+import { canAnswer, chat, chatHref, conversation, otherThanMe, plainName, readChat } from "./chat.js";
 import { jump } from "./conversation.js";
 import { toBottom } from "./thread.js";
-import { enqueue } from "./outbox.js";
-
-async function send(message) {
-  const hire = roster?.agents.find((h) => h.agent === message.to);
-  if (hire?.sender_plan && !message.plan) {
-    await freshCredentials();
-    const plan = plans().find(signedIn);
-    if (!plan) throw new Error("Connect a personal subscription under Credentials first.");
-    const saved = savedPlan(plan.id), model = plan.models[0];
-    if (!confirm("Use your " + plan.name + " subscription with " + model.name + " for this message to " + hire.name + " and its retries?"))
-      throw new Error("Message not sent. Subscription use was cancelled.");
-    message.plan = { agent: hire.agent, provider: plan.kind || plan.id, credential: explicitSlot(saved), at: saved?.at, model: model.id };
-  }
-  const { results } = await api("POST", inOrg("messages"), message);
-  sent.send();
-  return results;
-}
+import { enqueue, send } from "./outbox.js";
 
 // newMessage asks what to write to one of the members, to when it is known.
 export function newMessage(to = "") {
@@ -54,12 +35,13 @@ export function newMessage(to = "") {
     if (m.accepted && [...rows.values()].every((row) => row.accepted)) openSent(m);
   }
   async function openSent(m) {
-    const kept = await readChat("messages/" + m.accepted).catch(() => null);
+    const kept = m.serverID && await readChat("messages/" + m.serverID).catch(() => null);
     // A second draft may already be underway when the first POST returns.
-    if (!kept || !dialogOpen() || !form.isConnected || form.querySelector("textarea").value ||
+    if ((m.serverID && !kept) || !dialogOpen() || !form.isConnected || form.querySelector("textarea").value ||
         form.querySelector(".draft-files button") || [...rows.values()].some((row) => !row.accepted)) return;
     closeDialog();
-    location.hash = chatHref(kept.conv);
+    if (kept) location.hash = chatHref(kept.conv);
+    else showAgent(m.to.id);
   }
   const form = composer("Write a message", async (body, to) => {
     const results = await send({ to, ...body });
@@ -68,10 +50,10 @@ export function newMessage(to = "") {
     recipient: pick,
     enqueue(text, files, id, encode) {
       const member = everyone.find((one) => one.id === id);
-      // Groups have per-member results. Coding sessions open their own trace.
-      if (!member || member.group || (id.includes("/") && !member.hire)) return false;
+      // Groups have per-member results.
+      if (!member || member.group) return false;
       pick.parentNode.inert = true;
-      enqueue(send, { id, name: member.name, kind: member.hire ? "pi" : "person" }, text, files, encode, update);
+      enqueue({ id, name: member.name, kind: id.includes("/") ? "agent" : "person" }, text, files, encode, update);
       return true;
     },
   });
@@ -108,7 +90,7 @@ export function drawReply() {
     const form = composer("Message " + plainName(other), null, {
       reply: true,
       enqueue(text, files, _, encode) {
-        enqueue(send, other, text, files, encode);
+        enqueue(other, text, files, encode);
         if (chat.hasNewer) jump();
         else toBottom(false);
         return true;

@@ -423,7 +423,9 @@ type held struct {
 }
 
 func (h held) ReadWeb(agent, message string) error {
-	_, err := h.tx.Exec(`UPDATE messages SET receipt = ?, read_at = ? WHERE org = ? AND id = ? AND recipient = ? AND read_at = 0 AND id IN (SELECT message_id FROM web_messages WHERE org = ?)`, receiptRead, time.Now().UnixMilli(), h.org, message, agent, h.org)
+	_, err := h.tx.Exec(`UPDATE messages SET receipt = ?, read_at = ?
+        WHERE org = ? AND id = ? AND recipient = ? AND read_at = 0
+        AND id IN (SELECT message_id FROM web_messages WHERE org = ?)`, receiptRead, time.Now().UnixMilli(), h.org, message, agent, h.org)
 	return err
 }
 

@@ -19,6 +19,9 @@ import (
 // Keep bytes out of list, search, and live refresh queries.
 const webMessageSchema = `CREATE TABLE IF NOT EXISTS web_messages (
  message_id TEXT PRIMARY KEY, org TEXT NOT NULL, metadata TEXT NOT NULL, payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_send_keys (
+ message_id TEXT PRIMARY KEY, org TEXT NOT NULL, client_id TEXT NOT NULL
 )`
 const webPrefix = "web:"
 
@@ -26,11 +29,6 @@ const webPrefix = "web:"
 const receiptSending = "sending"
 
 var webKey = regexp.MustCompile(`^[a-f0-9]{32}$`)
-
-type webMetadata struct {
-	ClientID string    `json:"client_id"`
-	Files    []webFile `json:"files"`
-}
 
 // Concurrent POSTs can reach different replicas in reverse order. Only overlapping
 // sends carry a predecessor. Wait for queue admission, never for a turn or reply.
@@ -94,9 +92,6 @@ func webMessage(text string, files []webFile) (Message, *pool.Error) {
 
 func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id string, err error) {
 	meta, _ := json.Marshal(m.Files)
-	if m.ClientID != "" {
-		meta, _ = json.Marshal(webMetadata{m.ClientID, m.Files})
-	}
 	data, _ := json.Marshal(m.uploads)
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		var e error
@@ -105,6 +100,10 @@ func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id 
 			return e
 		}
 		_, e = tx.Exec("INSERT INTO web_messages (message_id, org, metadata, payload) VALUES (?, ?, ?, ?)", id, org, string(meta), string(data))
+		if e == nil && m.ClientID != "" {
+			// Keep web_messages readable by older servers during rolling upgrades.
+			_, e = tx.Exec("INSERT INTO web_send_keys (message_id,org,client_id) VALUES (?,?,?)", id, org, m.ClientID)
+		}
 		return e
 	})
 	return

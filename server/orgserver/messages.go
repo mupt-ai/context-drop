@@ -310,6 +310,9 @@ func (s *Store) sweepMessages(kept time.Duration) error {
 	if err := s.deleteExpired(kept); err != nil {
 		return err
 	}
+	if err := s.exec("DELETE FROM web_send_keys WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = message_id)"); err != nil {
+		return err
+	}
 	return s.exec("DELETE FROM web_messages WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = message_id)")
 }
 

@@ -171,6 +171,7 @@ func TestWebSendWhileBusy(t *testing.T) {
 	tookSteer(t, w, "follow up")
 	labCall(t, l.ada, "POST", "messages", body, &replay, 200)
 	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == a.Results[0].Message, "lost response resent the message")
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": ops, "text": "stall once", "client_id": first, "files": []webFile{{Name: "a.txt", Text: "changed"}}}, nil, 409)
 	body["text"] = "different"
 	labCall(t, l.ada, "POST", "messages", body, nil, 409)
 	var page messagesPage
@@ -188,4 +189,8 @@ func TestWebSendWhileBusy(t *testing.T) {
 		labCall(t, l.ada, "GET", "messages/"+b.Results[0].Message, nil, &m, 200)
 		return m.Receipt == receiptRead && m.ReadAt > 0
 	})
+	requiretest.NoError(t, l.server.store.sweepMessages(time.Nanosecond))
+	var keys int
+	requiretest.NoError(t, l.server.store.db.QueryRow("SELECT count(*) FROM web_send_keys WHERE org = ?", "lab").Scan(&keys))
+	requiretest.Equal(t, keys, 0)
 }
