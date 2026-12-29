@@ -20,7 +20,7 @@ import { modelTab } from "./model.js";
 import { permissionsTab } from "./permissions.js";
 import { drawPictureNote, hirePicture, pictureButton } from "./picture.js";
 import { computerTab, promptTab } from "./settings-tabs.js";
-import { creds, hireHref, hirePath, loadCredentials, loadHires } from "./store.js";
+import { creds, credsError, hireHref, hirePath, loadCredentials, loadHires } from "./store.js";
 import { toolsTab } from "./tools.js";
 
 const DOCS_PAGE = "https://docs.cdrop.dev/hires";
@@ -45,7 +45,7 @@ const HAS = {
 const tabsOf = (hire) => Object.keys(TABS).filter((tab) => !HAS[tab] || HAS[tab](hire));
 
 export function drawHire(hire, wanted) {
-  if (!creds) loadCredentials();
+  if (!creds && !credsError) loadCredentials();
   const tabs = tabsOf(hire), tab = tabs.includes(wanted) ? wanted : "activity";
   const { head, body } = drawFrame(hire.name, tabs, tab);
   body.inert = false;

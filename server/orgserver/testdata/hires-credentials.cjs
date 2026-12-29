@@ -177,7 +177,7 @@ async function check(browser, mobile) {
     await button("Make Hire · Use ChatGPT · Lab Plan Subscription", dialog).click();
     assert.deepEqual(writes.find(x => x.pathname === "agents").body,
       { name: "lab", model: "sol", provider: "openai_codex", credential: "plan-lab", plan_at: "2026-12-18T18:00:00Z", e2b_saved: true });
-    await page.waitForURL("**/*#hires/lab");
+    await page.waitForURL("**/*#hires/lab/activity");
     await go("credentials");
     inventory.org.push({ kind: "custom", id: "saved-endpoint", label: "Team Route", base_url: "https://router.example.invalid/v1" },
       { kind: "anthropic", id: "anthropic", label: "Default Key" });
@@ -203,7 +203,7 @@ async function check(browser, mobile) {
     await make.click();
     assert.deepEqual(writes.at(-1).body,
       { name: "router", provider: "custom", credential: "saved-endpoint", key_saved: true, base_url: "https://router.example.invalid/v1", model: "demo-model", e2b_saved: true });
-    await page.waitForURL("**/*#hires/router");
+    await page.waitForURL("**/*#hires/router/activity");
     await go("credentials");
     await button("Disconnect Codex · Lab Plan").click();
     await button("Disconnect", dialog).click();

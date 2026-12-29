@@ -4,7 +4,7 @@
 import { $, el, icon, show } from "../../shared/dom.js";
 import { button, fail, fillOnce, messageButton } from "../components/controls.js";
 import { bone, loadingWords } from "../components/loading.js";
-import { routeParts } from "../router.js";
+import { replaceAddress, routeParts } from "../router.js";
 import { state } from "../session.js";
 import { chip, forgetCards, keyOf } from "./cards.js";
 import { answersAs, modelName, standing } from "./catalog.js";
@@ -54,11 +54,13 @@ function draw() {
     // A hire renamed keeps its old name as an address; one that is gone leaves its page for the list.
     const now = roster.agents.find((x) => x.names?.includes(name));
     if (!now) return void (location.hash = "#hires");
-    return location.replace(tab ? hireHref(now.name, tab) : (hireDMHref(now) || hireHref(now.name)));
+    return location.replace(tab ? hireHref(now.name, tab) : (hireDMHref(now) || hireHref(now.name, "activity")));
   }
   if (hire && !tab) {
     const dm = hireDMHref(hire);
     if (dm) return location.replace(dm);
+    // Keep Settings anchored on an explicit tab so a later refresh never kicks the viewer out to DM.
+    replaceAddress(hireHref(hire.name, "activity"));
   }
   show("hire-list", !hire);
   show("hire-detail", !!hire);

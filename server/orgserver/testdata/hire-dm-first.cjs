@@ -245,12 +245,12 @@ async function runFlow(browser, mobile) {
   await page.locator('.hire-tabs a[data-title="Permissions"]').waitFor();
   assert.equal(await page.locator('.hire-tabs a[data-title="API"]').count(), 0);
 
-  // 11. Unsigned/machine session falls back to Settings on bare #hires/chief.
+  // 11. Unsigned/machine session falls back to Settings on bare #hires/chief and anchors to /activity.
   viewer = null;
   await page.goto("about:blank");
   await page.goto("https://console.invalid/?org=demo#hires/chief");
   await page.locator("#hire-detail").getByText("Activity log entry").waitFor();
-  assert.match(page.url(), /#hires\/chief$/);
+  assert.match(page.url(), /#hires\/chief\/activity$/);
 
   assert.deepEqual(errors, []);
   await page.close();
