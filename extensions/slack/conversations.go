@@ -166,8 +166,11 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 
 // dmWith reports whether a DM is with person, by the account they linked.
 func (e *Ext) dmWith(ctx context.Context, cl Client, org, channel, person string) bool {
+	if person == "" {
+		return false
+	}
 	peer := dmPeer(ctx, cl, channel)
-	return person != "" && peer != "" && e.host.LinkedPerson(org, "@"+peer) == person
+	return peer != "" && e.host.LinkedPerson(org, "@"+peer) == person
 }
 
 func dmPeer(ctx context.Context, cl Client, channel string) string {
@@ -507,24 +510,61 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	sdk.WriteJSON(w, http.StatusOK, out)
 }
 
-// read reads a conversation with cl, or, for a channel the caller's agent's own bot is in, with bot: the
-// bot finds the private channels it was invited to, reads where the org's app is not, and its being there
-// lets the agent read the channel.
-func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller, in ReadRequest, bot *Client) (ReadResult, error) {
+// read reads a conversation with cl, or, for a channel or hire DM owned by the caller's agent's
+// own bot, with bot: the bot finds private channels it was invited to, reads its own DMs with the
+// requesting org person, and reads where the org's app is not.
+func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller, in ReadRequest, bot *botClient) (ReadResult, error) {
 	org := c.Org
-	conv, err := e.resolve(ctx, cl, org, in.Target)
-	member := false
-	// Only a channel: a person's DM is the org's app's, and resolving one with the bot would open the bot's.
-	if bot != nil && (err != nil || !conv.dm) && !strings.HasPrefix(strings.TrimSpace(in.Target), "@") {
-		if bc, berr := e.resolve(ctx, *bot, org, in.Target); berr == nil && !bc.dm && memberOf(ctx, *bot, bc.channel) {
-			conv, err, cl, member = bc, nil, *bot, true
+	target := strings.TrimSpace(in.Target)
+	isHire := pool.IsAgentMachine(c.Machine)
+	var (
+		conv   conversation
+		err    error
+		member bool
+	)
+	if isHire && strings.HasPrefix(target, "@") {
+		if c.Requester == "" {
+			return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
 		}
-	}
-	if err != nil {
-		return ReadResult{}, err
-	}
-	if conv.dm && pool.IsAgentMachine(c.Machine) && !e.dmWith(ctx, cl, org, conv.channel, c.Requester) {
-		return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+		dmCl, dmApp, dmBotUser := cl, "", inst.BotUserID
+		if bot != nil {
+			dmCl, dmApp, dmBotUser = bot.cl, bot.appID, bot.botUserID
+		}
+		uid, _, uerr := e.findUser(ctx, dmCl, org, target)
+		if uerr != nil {
+			return ReadResult{}, uerr
+		}
+		if e.host.LinkedPerson(org, "@"+uid) != c.Requester {
+			return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+		}
+		conv, err = e.resolveFor(ctx, dmCl, org, "@"+uid, dmApp)
+		if err != nil {
+			return ReadResult{}, err
+		}
+		if !e.dmWith(ctx, dmCl, org, conv.channel, c.Requester) {
+			return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+		}
+		cl, inst.BotUserID = dmCl, dmBotUser
+	} else {
+		conv, err = e.resolve(ctx, cl, org, target)
+		// Only a channel: a non-hire caller's DM stays on the org's app.
+		if bot != nil && (err != nil || !conv.dm) && !strings.HasPrefix(target, "@") {
+			if bc, berr := e.resolve(ctx, bot.cl, org, target); berr == nil && !bc.dm && memberOf(ctx, bot.cl, bc.channel) {
+				conv, err, cl, inst.BotUserID, member = bc, nil, bot.cl, bot.botUserID, true
+			}
+		}
+		if err != nil {
+			return ReadResult{}, err
+		}
+		if conv.dm && isHire {
+			switch {
+			case bot != nil && e.dmWith(ctx, bot.cl, org, conv.channel, c.Requester):
+				cl, inst.BotUserID = bot.cl, bot.botUserID
+			case (bot == nil || cl.Token != bot.cl.Token) && e.dmWith(ctx, cl, org, conv.channel, c.Requester):
+			default:
+				return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+			}
+		}
 	}
 	reach := reachOf(conv, true)
 	reach.Member = member

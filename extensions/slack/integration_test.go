@@ -53,6 +53,9 @@ type fakeSlack struct {
 	// noCustomize refuses a post with its own name or picture, as for an install without chat:write.customize.
 	noCustomize bool
 	noReplies   bool
+	// isolatedDMs mirrors Slack's app-scoped DM channels: the org app (xoxb-secret) owns D0... DMs
+	// and a hire's own bot (xoxb-own) owns D1... DMs; the other app gets channel_not_found.
+	isolatedDMs bool
 	// granted is the scope an install grants, as oauth.v2.access lists it: by default with files:read, as bots
 	// now ask for it; set, the grant of a bot made before they did.
 	granted string
@@ -201,7 +204,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if method == "apps.manifest.create" {
 		f.apps++
 	}
-	appID, stuck, avatarGate := fmt.Sprintf("A%07d", f.apps), f.stuck, f.avatarGate
+	appID, stuck, avatarGate, isolatedDMs := fmt.Sprintf("A%07d", f.apps), f.stuck, f.avatarGate, f.isolatedDMs
 	f.mu.Unlock()
 	user := map[string]any{"id": "U0000ALX", "name": "alex", "profile": map[string]any{"display_name": "Alex"}}
 	var out map[string]any
@@ -294,15 +297,50 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out = map[string]any{"channels": channels}
 	case "conversations.open":
-		out = map[string]any{"channel": map[string]any{"id": "D0000ALX"}}
+		ch := "D0000ALX"
+		if isolatedDMs {
+			u := fmt.Sprint(args["users"])
+			prefix := "D0"
+			if auth == "Bearer xoxb-own" {
+				prefix = "D1"
+			}
+			if strings.HasPrefix(u, "U0") {
+				ch = prefix + u[2:]
+			} else {
+				ch = prefix + "000ALX"
+			}
+		}
+		out = map[string]any{"channel": map[string]any{"id": ch}}
 	case "conversations.info":
-		member := r.Header.Get("Authorization") != "Bearer xoxb-secret" && slices.Contains(invited, fmt.Sprint(args["channel"]))
-		out = map[string]any{"channel": map[string]any{"id": args["channel"], "is_member": member, "user": strings.Replace(fmt.Sprint(args["channel"]), "D", "U", 1)}}
+		ch := fmt.Sprint(args["channel"])
+		if isolatedDMs && ((strings.HasPrefix(ch, "D1") && auth != "Bearer xoxb-own") || (strings.HasPrefix(ch, "D0") && auth != "Bearer xoxb-secret")) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "channel_not_found"})
+			return
+		}
+		peer := strings.Replace(ch, "D", "U", 1)
+		if isolatedDMs && strings.HasPrefix(ch, "D1") {
+			peer = "U0" + ch[2:]
+		}
+		member := auth != "Bearer xoxb-secret" && slices.Contains(invited, ch)
+		out = map[string]any{"channel": map[string]any{"id": ch, "is_member": member, "user": peer}}
 	case "chat.postMessage":
 		out = map[string]any{"channel": args["channel"], "ts": ts}
 	case "conversations.replies", "conversations.history":
+		ch := fmt.Sprint(args["channel"])
+		if isolatedDMs && ((strings.HasPrefix(ch, "D1") && auth != "Bearer xoxb-own") || (strings.HasPrefix(ch, "D0") && auth != "Bearer xoxb-secret")) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "channel_not_found"})
+			return
+		}
+		msg := "ship it"
+		if isolatedDMs {
+			if strings.HasPrefix(ch, "D1") {
+				msg = "bot ship it"
+			} else if strings.HasPrefix(ch, "D0") {
+				msg = "org ship it"
+			}
+		}
 		out = map[string]any{"messages": []any{
-			map[string]any{"ts": "1700000002.000000", "user": "U0000ALX", "text": "ship it"},
+			map[string]any{"ts": "1700000002.000000", "user": "U0000ALX", "text": msg},
 			map[string]any{"ts": "1700000001.000000", "bot_id": "B1", "text": "may I ship?"},
 		}}
 	default:

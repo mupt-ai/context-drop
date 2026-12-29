@@ -20,14 +20,30 @@ var (
 
 var slackRefPattern = regexp.MustCompile(`^slack:([^/]+)(?:/(.+))?$`)
 
+// botClient holds a hire's own installed Slack bot client and identity.
+type botClient struct {
+	cl        Client
+	appID     string
+	botUserID string
+}
+
+// readBot returns the installed, active bot for c: exact agent ID when ReplyTo is set,
+// otherwise the machine's bot.
+func (e *Ext) readBot(c sdk.Caller) (Bot, string, bool) {
+	if c.ReplyTo != "" {
+		return e.botFor(c.Org, c.ReplyTo)
+	}
+	return e.botOfMachine(c.Org, c.Machine)
+}
+
 // readForCaller executes a Slack read on behalf of c, including hire bot fallback.
 func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (ReadResult, *pool.Error) {
 	cl, inst, perr := e.client(c.Org)
-	var bot *Client
-	if b, tok, ok := e.botOfMachine(c.Org, c.Machine); ok {
-		bot = &Client{Token: tok, Base: e.API}
+	var bot *botClient
+	if b, tok, ok := e.readBot(c); ok {
+		bot = &botClient{cl: Client{Token: tok, Base: e.API}, appID: b.AppID, botUserID: b.BotUserID}
 		if perr != nil {
-			cl, inst, perr = *bot, Workspace{BotUserID: b.BotUserID}, nil
+			cl, inst, perr = bot.cl, Workspace{BotUserID: b.BotUserID}, nil
 		}
 	}
 	if perr != nil {
