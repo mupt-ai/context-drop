@@ -55,7 +55,7 @@ async function check(browser, mobile) {
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   const newHire = () => page.locator("#hire-new").click();
   const make = button(dialog, "Make Agent");
-  const reload = () => page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
+  const reload = () => page.evaluate(async () => (await import("/console/hires/store.js")).loadHires());
   const go = hash => page.evaluate(hash => { location.hash = hash; }, hash);
   const choose = async (scope, name, option) => {
     await scope.getByRole("combobox", { name, exact: true }).click();
