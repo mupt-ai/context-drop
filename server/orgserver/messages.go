@@ -131,7 +131,7 @@ type Message struct {
 	// Via is how it was delivered; Error is why it was not.
 	Via   string      `json:"via,omitempty"`
 	Error *pool.Error `json:"error,omitempty"`
-	// Receipt is "sending" during web handoff, then whether the recipient took a delivered message in: "waiting" while the server watches an
+	// Receipt is "sending" during web handoff or "unconfirmed" if it timed out, then whether the recipient took a delivered message in: "waiting" while the server watches an
 	// agent for it (see receipts.go), "read" once it did, at ReadAt, and "ended" for an agent that ended
 	// first. It is empty when nobody can tell, and for a person who has not read it.
 	Receipt string `json:"receipt,omitempty"`

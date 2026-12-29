@@ -68,6 +68,7 @@ export const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, e
 // read here even when nothing told them of it.
 function arrival(m) {
   const by = m.via ? " by " + m.via : "", person = m.to.kind === "person";
+  if (m.receipt === "unconfirmed") return el("span", { class: "msg-state warn", role: "status" }, "Delivery unconfirmed");
   if (m.receipt === "sending") return el("span", { class: "msg-state", role: "status" }, "Sending…");
   if (person && isMine(m.to)) return null;
   if (m.receipt === "read") {

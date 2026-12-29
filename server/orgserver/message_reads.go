@@ -90,8 +90,7 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 	}
 	// A crash can interrupt delivery after saving but before recording the result.
 	if m.Receipt == receiptSending && time.Since(time.UnixMilli(m.At)) >= handoffShown {
-		m.Receipt = ""
-		m.Error = pool.Errorf("unknown", "Delivery could not be confirmed")
+		m.Receipt = "unconfirmed"
 	}
 	m.Pending = m.Kind == kindAsk && m.AnswerAt == 0 && m.Error == nil && time.Since(time.UnixMilli(m.At)) < askShown
 	return m, nil
