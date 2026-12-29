@@ -25,7 +25,7 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 
 ## Permissions
 
-- A new hire has **no machine access**. In the console, open the hire’s **Settings → Permissions → Machines** to request access, or ask the hire in chat. The machine owner approves the exact scope.
+- A new hire has **no machine access**. Run `cdrop hire permissions` on a joined machine, open **Machines → Hire Permissions** in the console, or ask the hire in chat. The machine owner approves the exact scope.
 - A hire belongs to the org. Its owners make, change and remove hires, in the console or by approving the request of a machine that runs `cdrop hire`. Everyone in the org, and every agent, may message any hire.
 - A hire acts as itself, for whoever sent the message it is on. On a message from a mod, a Slack account nobody linked, or an agent nobody started, it acts for nobody. Messaging access never grants machine access.
 - You read your own conversation with a hire, not other people's. It reads a Slack DM only for the person the DM is with.
@@ -147,7 +147,7 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 | `members` | The org's people and groups, and the agents on its machines |
 | `read_agent`, `ask_agent`, `agent_messages` | Transcripts of agents on its machines, and what agents say to each other |
 | `list_machines()` | Its machines: owners, online, agent counts, where it can start agents |
-| `request_machine_access(machine, scope)` | Stage a request for access to one joined machine, for a signed-in owner |
+| `request_machine_access(machine, scope)` | Stage a request for a member’s own machine or for an org owner. The machine owner confirms in the console |
 | `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | [Start and stop agents](#starting-agents) |
 | `peek_pane(id, lines?)` | Reads a shared agent's live terminal |
 | `send_keys(id, key)` | Presses a control key in an agent's terminal (needs start access) |
@@ -172,6 +172,23 @@ Each destination is granted on its own, with `--allow` or `--deny`. Without any,
 | `send_to_linear` | [Linear](/linear) issues. Needs `--allow` |
 
 **Hire to hire.** `send` reaches other hires regardless of `--machines`; `--deny send_to_agents` stops it. Recipients cannot read the sender's transcript, and answer only if they choose.
+
+## Manage Hire Access on This Machine
+
+Any current org member can manage hire access on a machine they own. You can start from your computer without asking a hire or an org owner first.
+
+```sh
+cdrop hire permissions                 # choose a hire in the console
+cdrop hire permissions ops             # open this machine for ops
+cdrop hire permissions ops --print     # print the link without opening it
+```
+
+1. Sign in as the machine owner. You can also open **Machines → Hire Permissions** beside your computer and choose a hire.
+2. Select **Request** or **Change**. Choose only the permissions and folders the hire needs. Submit the request and open **Review Request**.
+3. Check the hire, machine and exact scope. Choose **Approve Access** to apply it. The old scope stays in effect until approval.
+4. To remove access, open the same view and confirm **Revoke**. This also cancels any pending request.
+
+The link selects an org, machine and optional hire. It carries no machine credential and grants nothing. The command leaves daemon settings unchanged. Use the local `start-here` controls below for older setups without signed-in owners.
 
 ## Set Up a Hire on Your Machine without a Terminal
 
@@ -257,6 +274,7 @@ cdrop hire edit NAME [flags]
 cdrop hire rename NAME NEW-NAME
 cdrop hire list
 cdrop hire app NAME [--remove] [--on slack] [--no-open]  # its Slack bot
+cdrop hire permissions [NAME] [--print]
 cdrop hire start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]
 cdrop hire remove NAME
 ```
@@ -285,7 +303,7 @@ For a coding agent, choose **Message** in **Agents**. Your message goes into its
 | Computer | E2B account; switching discards the computer and files | `--e2b-key` |
 | Messaging | Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
 | API | [Keys](/agent-api) for apps that message it | |
-| Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `--machines`, `hire start-here`, `--allow`, `--deny` |
+| Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `hire permissions`, `--machines`, `hire start-here`, `--allow`, `--deny` |
 
 Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**.
 

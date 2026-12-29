@@ -23,7 +23,7 @@ import { drawMessages, leaveMessages, loadingMessages, watchMessages } from "./m
 import { drawMods, loadMods } from "./mods/mods.js";
 import { drawPeople } from "./people.js";
 import { reachable, readLinks } from "./reach/links.js";
-import { page, PAGES } from "./router.js";
+import { machinePermissionsHref, page, PAGES } from "./router.js";
 import { accessReviewScreen } from "./screens/access-review.js";
 import { approveScreen } from "./screens/approve.js";
 import { deviceScreen } from "./screens/device.js";
@@ -131,6 +131,14 @@ function oneOff(params) {
       accessReviewScreen(params.get("machine_access_request"));
     };
     return () => message("Machine Access Request", "This request is unavailable, or you don’t have access to it.", "Open the Console", "/");
+  }
+  // Keep the CLI target in the query through sign-in. Never fall back to a different org.
+  if (path === "/" && params.has("hire_access")) {
+    const id = params.get("org"), machine = params.get("hire_access");
+    if (!user || !machine || !orgs.some((o) => o.id === id)) return () =>
+      message("Hire Permissions", "Sign in with the account that owns this machine in the requested organization.", "Open the Console", "/");
+    history.replaceState(null, "", orgURL(id) + machinePermissionsHref(id, machine, params.get("hire")));
+    return null;
   }
   if (!user) return null;
   if (invite) return grantsOnly() ? () => message("Join Through Your Tailnet", policy, "Open the Console", orgs.length && "/") : () => joinScreen(invite);

@@ -366,3 +366,10 @@
 .hire-sk-half { width: 52%; }
 @keyframes hire-sk-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .hire-sk-bar { animation: none; } }
+
+/* A machine owner's hire picker, above the Machines list. */
+#machine-hires { margin-bottom: 24px; }
+#machine-hires > .hire-row { gap: 12px; padding-block: 12px; border: 0; }
+#machine-hires .note { padding: 12px 16px; }
+#machine-hires strong { overflow-wrap: anywhere; }
+#machine-hires .select { flex: 1 1 180px; min-width: 0; }

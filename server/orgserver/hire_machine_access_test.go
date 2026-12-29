@@ -130,14 +130,16 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if got := f.chat(f.ada, `call request_machine_access {}`, "request_machine_access", 1); !strings.Contains(got, "which joined machine") || machineRequestLink.MatchString(got) {
 		t.Fatal(got)
 	}
-	requiretest.Contains(t, f.chat(f.bob, command, "request_machine_access", 2), "only an owner of the org can request access")
-	got := f.chat(f.ada, command, "request_machine_access", 3)
+	requiretest.Contains(t, f.chat(f.bob, strings.Replace(command, "fixture-desk", "fixture-laptop", 1), "request_machine_access", 2), "only the machine owner or an org owner can request access")
+	own := f.chat(f.bob, command, "request_machine_access", 3)
+	requiretest.That(t, machineRequestLink.MatchString(own) && string(f.machineRow(f.bob).Grant) == "null", "expected pending self-request: %s", own)
+	got := f.chat(f.ada, command, "request_machine_access", 4)
 	match := machineRequestLink.FindStringSubmatch(got)
 	if len(match) != 2 || !strings.Contains(got, "Nothing has changed yet") {
 		t.Fatal(got)
 	}
 	row := f.machineRow(f.bob)
-	if row.CanRequest || !row.CanManage || !row.CanRevoke || row.LegacyGiven || string(row.Grant) != "null" || len(row.Pending) != 1 || row.Pending[0].ID != match[1] || !row.Pending[0].CanConfirm {
+	if !row.CanRequest || !row.CanManage || !row.CanRevoke || row.LegacyGiven || string(row.Grant) != "null" || len(row.Pending) != 1 || row.Pending[0].ID != match[1] || !row.Pending[0].CanConfirm {
 		t.Fatalf("owner's row: %+v", row)
 	}
 	if got := f.chat(f.bob, start, "start_agent", 1); !strings.Contains(got, "was not given machine") || f.machine.starts() != 0 {
@@ -174,9 +176,13 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 func TestHireMachineAccessRequestsAreBoundToCurrentPeopleAndInstances(t *testing.T) {
 	f := newAccessFixture(t)
 	read := map[string]bool{"read": true}
-	_ = f.stage(f.bob, 403, read)
+	// Bob can request only his own desk. An org owner can still request it on his behalf.
+	own := f.stage(f.bob, 201, read)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
 	requiretest.Equal(t, f.ada.call("POST", accessCollection+"?org=lab&agent=old", true, nil, nil), 409)
 	first := f.stage(f.ada, 201, read)
+	status, _ := f.decide(f.bob, own.ID, true)
+	requiretest.Equal(t, status, 404)
 	same := f.stage(f.ada, 201, read)
 	requiretest.Equal(t, same.ID, first.ID)
 	newer := f.stage(f.ada, 201, map[string]bool{"start": true, "all_folders": true})
@@ -556,4 +562,72 @@ func TestHireMachineAccessPiStarter(t *testing.T) {
 	waitFor(t, "Pi process attribution", own)
 	requiretest.NoError(t, f.server.store.RecordStarter("lab", pi.ID, Started{From: "agent-other/pi-12345678"}))
 	requiretest.That(t, !own(), "provisional ID overrode a different direct starter")
+}
+
+func TestMemberManagesHireAccessOnlyOnOwnMachine(t *testing.T) {
+	f := newAccessFixture(t)
+	read := map[string]bool{"read": true}
+	var all struct {
+		Machines []accessRowSnapshot `json:"machines"`
+	}
+	requiretest.Equal(t, f.ada.call("GET", accessCollection+"?org=lab", true, nil, &all), 200)
+	other := slices.IndexFunc(all.Machines, func(row accessRowSnapshot) bool { return row.Name == "fixture-laptop" })
+	requiretest.That(t, other >= 0, "missing org owner's laptop")
+	key := all.Machines[other].ID
+	requiretest.Equal(t, f.bob.call("POST", accessCollection+"?org=lab", true, map[string]any{"machine": key, "scope": read}, nil), 403)
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/"+key+"?org=lab", true, nil, nil), 403)
+
+	pending := f.stage(f.bob, 201, read)
+	requiretest.That(t, pending.CanConfirm && pending.Status == "pending", "request not pending: %+v", pending)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
+	status, _ := f.decide(f.ada, pending.ID, true)
+	requiretest.Equal(t, status, 403)
+	// Even the same signed-in person owning another org cannot use the link there.
+	requiretest.Equal(t, f.bob.call("POST", "orgs", true, map[string]string{"name": "elsewhere"}, nil), 201)
+	requiretest.Equal(t, f.bob.call("POST", "agent-machine-access/"+pending.ID+"/confirm?org=elsewhere", true, map[string]bool{"approve": true}, nil), 404)
+	status, _ = f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 200)
+	var grant struct{ Read, Start bool }
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, grant.Read && !grant.Start, "unexpected read grant: %+v", grant)
+	edit := f.stage(f.bob, 201, map[string]any{"start": true, "folders": []string{f.folder}})
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, grant.Read && !grant.Start, "pending edit changed access")
+	status, _ = f.decide(f.bob, edit.ID, true)
+	requiretest.Equal(t, status, 200)
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, !grant.Read && grant.Start, "unexpected replacement: %+v", grant)
+	pending = f.stage(f.bob, 201, read)
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/"+pending.Machine+"?org=lab", true, nil, nil), 204)
+	status, _ = f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
+}
+
+func TestHireMachineAccessRechecksOrgOwnerForSomeoneElsesMachine(t *testing.T) {
+	f := newAccessFixture(t)
+	pending := f.stage(f.ada, 201, map[string]bool{"read": true})
+	_, err := f.server.store.db.Exec("UPDATE org_members SET role='member' WHERE org='lab' AND user_id=?", f.ada.me().User.ID)
+	requiretest.NoError(t, err)
+	status, _ := f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 410)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
+}
+
+func TestMemberMachineRequestExpiresWithOwnershipOrMembership(t *testing.T) {
+	f := newAccessFixture(t)
+	read := map[string]bool{"read": true}
+	pending := f.stage(f.bob, 201, read)
+	_, err := f.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id=(SELECT user_id FROM machine_owners WHERE org='lab' AND machine=?)`, now(), f.machine.name)
+	requiretest.NoError(t, err)
+	status, _ := f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	pending = f.stage(f.bob, 201, read)
+	_, err = f.server.store.db.Exec(`UPDATE machine_owners SET user_id=(SELECT user_id FROM org_members WHERE org='lab' AND role=?) WHERE org='lab' AND machine=?`, roleOwner, f.machine.name)
+	requiretest.NoError(t, err)
+	status, _ = f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 403)
+	status, _ = f.decide(f.ada, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	requiretest.Equal(t, string(f.machineRow(f.ada).Grant), "null")
 }
