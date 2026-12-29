@@ -319,10 +319,11 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 	requiretest.That(t, s.count("refresh") == 1 && len(got.Models) == 2 && got.Model == subAstra, "unlisted renewal: refreshes=%d %+v", s.count("refresh"), got)
 	assertNotStored(t, l, "at-2", "rt-2")
 
-	// Transient provider outage keeps using the still-valid token.
+	// Transient provider outage keeps using the still-valid token. Signing in again while a message is
+	// being worked on would refuse that message, so it finishes first.
+	waitFor(t, "the last message to be finished with", func() bool { return hireOf(t, l.ada, "ops").Waiting == 0 })
 	s.set(func(s *fakeSubs) { s.unlisted, s.lasts, s.down = false, 10*time.Minute, 1 })
 	signIn(t, l.ada, s)
-	waitFor(t, "the last message to be finished with", func() bool { return hireOf(t, l.ada, "ops").Waiting == 0 })
 	labCall(t, l.ada, "PUT", "agents/ops", opsPlan(t, l, subSol), nil, 200)
 	say(t, l, "three")
 	wantSubToken(t, w, 2, "at-3")
