@@ -118,8 +118,12 @@ func TestAnAccountIsLinkedByOpeningItsTestMessage(t *testing.T) {
 		t.Fatal(perr)
 	}
 	var page messagesPage
-	if l.bob.call("GET", "messages?org=lab", true, nil, &page); len(page.Messages) != 1 || page.Messages[0].Text != "ship it" || !page.Messages[0].Human || page.Messages[0].From.ID != bob {
-		t.Errorf("kept = %+v", page.Messages)
+	if l.bob.call("GET", "messages?org=lab", true, nil, &page); len(page.Messages) != 0 {
+		t.Errorf("linked-account message appeared in web chat: %+v", page.Messages)
+	}
+	kept, _, _, err := l.server.store.Messages("lab", bob, "", messageWindow{limit: 10})
+	if err != nil || len(kept) != 1 || kept[0].Text != "ship it" || !kept[0].Human || kept[0].From.ID != bob {
+		t.Errorf("kept = %+v, %v", kept, err)
 	}
 	if got := desk.sent[0]; !got.Origin.Human || got.Text != "TeamChat message from Bob: ship it" {
 		t.Errorf("the agent got %+v", got)

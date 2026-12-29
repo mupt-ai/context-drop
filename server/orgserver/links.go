@@ -236,6 +236,10 @@ func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.Sen
 		return res
 	}
 	res.Message = id
+	if m.web && !m.Human {
+		res.Delivered, res.Via = true, "website"
+		return res
+	}
 	links, err := s.store.Links(a.org, m.To.ID)
 	if err != nil {
 		s.log.Warn("links", "org", a.org, "err", err)

@@ -4,7 +4,7 @@ import { $, el, flash } from "../../shared/dom.js";
 import { page, replaceAddress, routeParts } from "../router.js";
 import { openWhole } from "./bubbles.js";
 import { ALL, chat, chatHref, isMine, lastMessage, listChanged, listed, phone, readChat } from "./chat.js";
-import { drawHead, drawSide, peekSoon, resetSideSearch } from "./details.js";
+import { drawHead, drawSide, resetSideSearch } from "./details.js";
 import { drawList } from "./list.js";
 import { atBottom, drawDay, drawJump, drawThread, fromBottom, loadingThread, searchedFor, toBottom } from "./thread.js";
 
@@ -86,7 +86,6 @@ export async function openAt() {
   if (searched) openWhole(target).then(showTarget);
   readToEnd();
   drawJump();
-  peekSoon();
 }
 
 // showTarget scrolls to the message the address names and marks it for a moment.

@@ -80,23 +80,29 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 		}
 		return out.String()
 	}
+	private, _, _, err := l.server.store.Messages("lab", bob, "", messageWindow{limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(private)
 	for who, got := range map[string]struct {
 		read string
 		mine bool
 	}{
-		"Bob":                    {everything(l.bob), true},
-		"Ada, who owns the org":  {everything(l.ada), false},
-		"a hire Bob asks":        {tool(`{}`) + tool(`{"query":"secret"}`), false},
-		"Ada's key (ask as API)": {inbox(t, l, l.makeKeyTo(l.ada, "app", canStart).Key), false},
+		"Bob's original inbox and history": {string(raw), true},
+		"Bob's web chat":                   {everything(l.bob), false},
+		"Ada, who owns the org":            {everything(l.ada), false},
+		"a hire Bob asks":                  {tool(`{}`) + tool(`{"query":"secret"}`), false},
+		"Ada's key (ask as API)":           {inbox(t, l, l.makeKeyTo(l.ada, "app", canStart).Key), false},
 	} {
-		for _, text := range []string{"secret-to-bob", "secret-from-bob", "secret-to-ops"} {
+		for _, text := range []string{"secret-to-bob", "secret-to-ops"} {
 			if strings.Contains(got.read, text) != got.mine {
 				t.Errorf("%s reads %s: %t, want %t", who, text, !got.mine, got.mine)
 			}
 		}
 	}
-	if got := everything(l.ada); !strings.Contains(got, "secret-public") {
-		t.Error("Ada does not see what agents said to each other")
+	if strings.Contains(everything(l.ada), "secret-public") || strings.Contains(string(raw), "secret-from-bob") {
+		t.Error("agent chatter entered web chat or trace input was saved as a DM")
 	}
 
 	// Who writes to whom is told the same way.

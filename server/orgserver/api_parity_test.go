@@ -183,7 +183,8 @@ var noAPICall = map[string][]string{
 	"it makes, joins, leaves, pays for or deletes a whole org, which a key belongs to": {
 		"POST /api/orgs", "GET /api/join/{code}", "POST /api/join/{code}", "POST /api/leave", "DELETE /api/org", "POST /api/billing/assertion",
 	},
-	"it ends in the browser that began it": {"POST /api/connections/{name}/connect", "POST /api/connections/{name}/items/{item}/connect"},
+	"it ends in the browser that began it":                         {"POST /api/connections/{name}/connect", "POST /api/connections/{name}/items/{item}/connect"},
+	"web thread attachments are private to signed-in participants": {"GET /api/messages/files/{id}"},
 	"it is the console's own": {
 		"GET /api/me", "POST /api/session", "DELETE /api/session", "POST /api/telemetry",
 		"GET /api/photos/people/{id}", "GET /api/photos/machines/{name}", "GET /api/photos/orgs/{org}", "GET /api/photos/agents/{name}",

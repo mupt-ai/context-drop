@@ -273,12 +273,46 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			m.ID = messageID(time.Now())
 			origin.App = &pool.App{Thread: m.Thread, Message: m.ID}
 		}
-		res = s.handOver(ctx, a.org, machine, pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo,
-			Origin: origin, AsPerson: a.human, ReportDelivery: a.human})
+		in := pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
+		// Persist before delivery so even a synchronous reply can be addressed.
+		trace := m.web && !pool.IsAgentMachine(machine)
+		if trace {
+			if !slices.ContainsFunc(s.agents(a.org), func(agent pool.Agent) bool {
+				return agent.ID == full && agent.Role == pool.RoleMain && agent.Status != pool.StatusOffline
+			}) {
+				return pool.SendResult{ID: id, Error: pool.Errorf("offline", "this agent is no longer available")}
+			}
+			// The session itself is the conversation. Its reply belongs in the trace.
+			in.ReplyTo = ""
+			for _, f := range m.uploads {
+				if f.Type != "text/plain" {
+					return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "coding sessions accept text attachments only")}
+				}
+				in.Text += "\n\n[Attachment " + f.Name + "]\n" + string(f.Data)
+			}
+			if perr := checkText(in.Text); perr != nil {
+				return pool.SendResult{ID: id, Error: perr}
+			}
+		} else if m.web {
+			if !s.keepsMessages() {
+				return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "web chat requires message retention")}
+			}
+			m.ID, err = s.keepMessage(a.org, m)
+			if err != nil {
+				return pool.SendResult{ID: id, Error: pool.Errorf("failed", "could not save your message")}
+			}
+			m.deliverWeb(&in)
+		}
+		res = s.handOver(ctx, a.org, machine, in)
 		res.ID = full
 		res.DeliveryMethod, res.FallbackReason = knownDelivery(res, origin.SameOwner)
-		res.Message = cmp.Or(s.keepSent(a.org, m, m.Text, res, "", sdk.Watch{}), m.ID)
+		if !trace {
+			res.Message = cmp.Or(s.keepSent(a.org, m, in.Text, res, "", sdk.Watch{}), m.ID)
+		}
 	default:
+		if len(m.uploads) > 0 {
+			return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "files require a web conversation")}
+		}
 		ext, ok := s.registry().Owns(a.org, id)
 		if !ok {
 			return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "no extension on this server sends to %q", id)}

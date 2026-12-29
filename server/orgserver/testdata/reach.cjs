@@ -91,10 +91,71 @@ async function unreadIsTheirOwn(browser) {
   await page.close();
 }
 
+async function webChat(browser) {
+  const hire = { id: "agent-ops/pi-00000001", name: "ops", kind: "pi", role: "main", status: "idle" };
+  const coding = { ...agents[0], machine: "desk", status: "idle", role: "main", name: "Lead" };
+  const state = { ...base.state, keeps_agents: true, agents: [hire, coding, { ...coding, id: agents[1].id, status: "offline" }] };
+  const roster = { agents: [{ name: "ops", agent: hire.id, sources: [], can_message: true, running: true, tools: [], machines: [], waiting: 2 }], providers: [], tools: [] };
+  const messages = [said("1", "ops", ada, hire, "Hello"), { ...said("2", "ops", hire, ada, "Here you go"), files: [{ name: "reply.txt", type: "text/plain", size: 5 }] }];
+  const sends = [], reads = [];
+  const page = await open(browser, (path, query, body) => {
+    const conversation = { id: "ops", a: ada, b: hire, count: messages.length, last: messages.at(-1), started: 1 };
+    if (path === "conversations") return { conversations: [conversation], seen: String(messages.length) };
+    if (path === "read") {
+      reads.push(body.id);
+      return { entries: [{ type: "assistant", text: sends.some(m => m.to === coding.id) ? "Trace answer" : "Existing trace" }] };
+    }
+    if (path === "messages" && body) {
+      sends.push(body);
+      if (body.to === hire.id) messages.push(said(String(messages.length + 1), "ops", ada, hire, body.text));
+      return { results: [{ id: body.to }] };
+    }
+    if (path.startsWith("messages/files/")) return [{ data: btoa("ready") }];
+    if (path === "messages") return { messages, conversation };
+    return { ...base, state, agents: roster, links: { links: [{ id: "a", verified: 1 }], channels: [] } }[path];
+  });
+  await page.goto("https://console.invalid/?org=demo#hires/ops");
+  await page.locator("#hire-detail").getByText("2 messages").waitFor();
+  assert.equal(await page.locator("#hire-detail textarea").count(), 0);
+  await page.locator('a.nav-item[href="#messages"]').click();
+  await page.locator("#chat-thread").getByText("reply.txt").click();
+  await page.locator("#dialog-body").getByText("ready").waitFor();
+  await page.keyboard.press("Escape");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download reply.txt" }).click();
+  assert.equal((await download).suggestedFilename(), "reply.txt");
+  await page.setViewportSize({ width: 390, height: 810 });
+  const input = page.locator("#chat-reply-text");
+  await input.fill("line one");
+  await input.press("Shift+Enter");
+  await input.pressSequentially("line two");
+  await page.locator('#chat-reply input[type=file]').setInputFiles({ name: "question.txt", mimeType: "text/plain", buffer: Buffer.from("bytes") });
+  await input.press("Enter");
+  await page.locator("#chat-thread").getByText(/line one/).waitFor();
+  assert.equal(sends[0].text, "line one\nline two");
+  assert.equal(sends[0].files[0].data, btoa("bytes"));
+  messages.push(said("4", "ops", hire, ada, "Live reply"));
+  await page.locator("#chat-thread").getByText("Live reply").waitFor();
+  assert.deepEqual(reads, []);
+  await page.evaluate(() => { location.hash = "agents"; });
+  const action = page.locator("#agents-panel").getByRole("button", { name: "Message", exact: true });
+  await action.click();
+  const box = page.locator(".agent-details textarea");
+  assert.ok(await box.evaluate(node => node === document.activeElement));
+  await page.getByText("Existing trace").waitFor();
+  await box.fill("continue");
+  await box.press("Enter");
+  await page.getByText("Trace answer").waitFor();
+  assert.equal(sends[1].to, coding.id);
+  assert.ok(reads.every(id => id === coding.id));
+  await page.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
   try {
     await cannotBeSkipped(browser);
     await unreadIsTheirOwn(browser);
+    await webChat(browser);
   } finally { await browser.close(); }
 })();

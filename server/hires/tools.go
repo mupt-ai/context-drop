@@ -88,6 +88,7 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 // server as the hire.
 func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (string, error) {
 	var a struct {
+		To    string          `json:"to"`
 		Text  string          `json:"text"`
 		Name  string          `json:"name"`
 		Input json.RawMessage `json:"input"`
@@ -113,6 +114,11 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case sendTool:
+		if strings.HasPrefix(a.To, "web:") {
+			if j := ch.turnJob(); j == nil || j.Sender != "website" {
+				return "", errors.New("only a website turn can reply to a web address")
+			}
+		}
 		caller := e.toolCaller(org, ch)
 		caller.Sends = e.sendsTo(ctx, org, ch)
 		return e.host.CallTool(ctx, org, caller, sendTool, in.Args)

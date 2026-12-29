@@ -378,10 +378,32 @@ func (s *Server) maySendTo(c Caller, id string, size int) error {
 // learns nothing of a hire that does not take its messages, not even that it is there.
 func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
 	var in struct {
-		To   string `json:"to"`
-		Text string `json:"text"`
+		Files []webFile `json:"files"`
+		To    string    `json:"to"`
+		Text  string    `json:"text"`
 	}
-	_ = json.Unmarshal(args, &in)
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", err
+	}
+	m := Message{Text: in.Text}
+	if strings.HasPrefix(in.To, webPrefix) {
+		id := strings.TrimPrefix(in.To, webPrefix)
+		if c.Keyed {
+			return "", errors.New("this turn cannot answer a web message")
+		}
+		if err := s.webReply(c.Org, c.ReplyTo, c.Requester, id); err != nil {
+			return "", err
+		}
+		var perr *pool.Error
+		m, perr = webMessage(in.Text, in.Files)
+		if perr != nil {
+			return "", perr
+		}
+		m.ReplyTo = id
+		in.To, in.Text = c.Requester, m.Text
+	} else if len(in.Files) > 0 {
+		return "", errors.New("files require a web reply address")
+	}
 	if perr := checkText(in.Text); perr != nil {
 		return "", perr
 	}
@@ -410,7 +432,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			may = append(may, id)
 		}
 	}
-	for _, r := range s.sendEach(ctx, a, may, Message{Text: in.Text}) {
+	for _, r := range s.sendEach(ctx, a, may, m) {
 		machine, _, _ := pool.SplitID(r.ID)
 		if pool.IsAgentAddress(r.ID) {
 			machine = r.ID

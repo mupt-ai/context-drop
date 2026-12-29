@@ -2,13 +2,10 @@
 
 import { copyText } from "../../shared/copy.js";
 import { $, el, icon, show } from "../../shared/dom.js";
-import { showAgent } from "../agents/agents.js";
-import { api } from "../api.js";
-import { button, fillOnce } from "../components/controls.js";
+import { fillOnce } from "../components/controls.js";
 import { copyIcon } from "../components/copy-row.js";
-import { toolText } from "../components/transcript.js";
 import { age, dayTime, millis, shortPath } from "../format.js";
-import { inOrg, state } from "../session.js";
+import { state } from "../session.js";
 import { chat, chatHref, conversation, doingNow, doingWord, faces, flipSide, isAgent, isMine, known, machineOf, memberPicture, plainName, readChat, sideOn, threadChanged } from "./chat.js";
 import { snippet, unmarked } from "./markdown.js";
 
@@ -25,7 +22,6 @@ export function toggleSide() {
   flipSide();
   drawHead();
   drawSide();
-  peekSoon();
 }
 
 $("chat-details-toggle").addEventListener("click", toggleSide);
@@ -106,7 +102,7 @@ export function drawSide() {
   const unfolded = side.dataset.conv === opened.id ? [...side.querySelectorAll("details[open]")].map((d) => d.dataset.agent) : [];
   const focused = document.activeElement?.closest("summary")?.parentElement.dataset.agent;
   side.dataset.conv = opened.id;
-  fillOnce(side, JSON.stringify([opened, members.map(({ id }) => [doingNow(id), known(id), chat.peeks.get(id)]), faces()]), () => [
+  fillOnce(side, JSON.stringify([opened, members.map(({ id }) => [doingNow(id), known(id)]), faces()]), () => [
     el("section", { class: "side-part" },
       el("dl", { class: "facts" },
         fact("Messages", opened.count.toLocaleString()),
@@ -122,7 +118,7 @@ const personDetails = (person) => el("div", { class: "side-agent side-agent-summ
 
 // agentDetails are one agent's facts, folded under its name.
 function agentDetails(agent, open) {
-  const now = known(agent.id), doing = doingNow(agent.id), did = chat.peeks.get(agent.id);
+  const now = known(agent.id), doing = doingNow(agent.id);
   const active = now?.last_active ? age(millis(now.last_active)) : "";
   const { svg, mark } = copyIcon();
   const id = el("span", { class: "id" }, agent.id);
@@ -142,38 +138,5 @@ function agentDetails(agent, open) {
         fact("Machine", machineOf(agent.id)),
         now && fact("Folder", el("span", { class: "path", title: now.cwd }, shortPath(now.cwd))),
         now && fact("Runs In", now.location_label),
-        active && fact("Active", active === "now" ? "Now" : active + " ago")),
-      did && el("div", { class: "side-now" },
-        el("div", { class: "side-label" }, doing === "working" ? "Doing Now" : "Last Did"),
-        el("div", { class: "side-peek" + (did.failed ? " bad" : "") }, did.text)),
-      now && button("outline sm block", "Open Transcript", () => showAgent(agent.id))));
-}
-
-// peek reads what each agent in the open conversation last did, for the details pane: both when the
-// pane or the conversation opens, and after that only the ones at work, whose last step keeps changing.
-let peekTimer = 0;
-
-export function peekSoon() {
-  clearTimeout(peekTimer);
-  peekTimer = setTimeout(() => peek(true), 50);
-}
-
-export async function peek(all) {
-  const conv = conversation();
-  if (!chat.onScreen || !sideOn() || !conv || document.hidden) return;
-  await Promise.all([conv.a, conv.b].map(async (agent) => {
-    const s = doingNow(agent.id);
-    if (!known(agent.id) || s === "offline" || s === "ended") return chat.peeks.delete(agent.id);
-    if (!all && s !== "working" && chat.peeks.has(agent.id)) return;
-    try {
-      const entries = (await api("POST", inOrg("read"), { id: agent.id, last: 1 })).entries || [];
-      const e = entries.at(-1);
-      if (!e || e.type === "compacted") return chat.peeks.delete(agent.id);
-      const text = e.type === "tool" ? toolText(e) : (e.text || "").replace(/\s+/g, " ").trim();
-      chat.peeks.set(agent.id, { text: text.length > 200 ? text.slice(0, 200) + "…" : text, failed: !!e.failed });
-    } catch {
-      chat.peeks.delete(agent.id);
-    }
-  }));
-  drawSide();
+        active && fact("Active", active === "now" ? "Now" : active + " ago"))));
 }

@@ -177,6 +177,9 @@ func (h host) KeepWords(org, userID, agent, text string) {
 }
 
 func (h host) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (sdk.File, error) {
+	if a.Source == "website" && h.ext == "agents" {
+		return h.s.webAttachment(org, agent, a)
+	}
 	for _, e := range h.s.Extensions {
 		if at, ok := e.(sdk.Attacher); ok && e.Name() == a.Source {
 			return at.Attachment(ctx, org, agent, a)

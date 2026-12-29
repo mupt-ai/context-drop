@@ -3,6 +3,8 @@
 import { $, el, icon, show } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { kindMark, KINDS, STATUSES, statusOf } from "../components/agent-mark.js";
+import { hirePicture } from "../hires/picture.js";
+import { roster } from "../hires/store.js";
 import { hireOf } from "../agents/roster.js";
 import { machineAvatar, personAvatar } from "../components/avatar.js";
 import { plural } from "../format.js";
@@ -36,7 +38,6 @@ export const chat = {
 
   query: "", // what the search box over the list holds
   detailsOver: false, // the details are over the conversation, in a window with no room beside it
-  peeks: new Map(), // agent ID → what it last did
 };
 
 export const threadChanged = signal(); // the open conversation has to be drawn again
@@ -117,6 +118,8 @@ export function memberPicture(agent, saysStatus) {
   if (!isAgent(agent)) return el("span", { class: "ava", role: "img", "aria-label": whatIs(agent) }, agent.kind === "person"
     ? personAvatar(state.people.find((p) => p.id === agent.id) || agent, "ava-person")
     : el("span", { class: "ava-face" }, icon(agent.kind === "machine" ? "monitor" : "terminal")));
+  const hire = roster?.agents.find((h) => h.agent === agent.id);
+  if (hire) return hirePicture(hire);
   const doing = doingNow(agent.id), busy = saysStatus && (doing === "working" || doing === "blocked");
   const machine = state.machines.find((m) => m.name === machineOf(agent.id)) || {};
   return el("span", { class: "ava", role: "img", "aria-label": whatIs(agent) + (busy ? ", " + doing : ""), title: kindAndID(agent) },

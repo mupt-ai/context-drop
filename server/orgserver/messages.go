@@ -99,7 +99,11 @@ type Member struct {
 
 // Message is one message as the console shows it.
 type Message struct {
-	ID string `json:"id"`
+	plan    *pool.WebPlan
+	web     bool
+	uploads []webFile
+	Files   []webFile `json:"files,omitempty"`
+	ID      string    `json:"id"`
 	// Conv is the conversation it belongs to: the two members, whichever sent it.
 	Conv string `json:"conv"`
 	At   int64  `json:"at"` // Unix milliseconds
@@ -212,7 +216,13 @@ func (s *Server) keepMessage(org string, m Message) (string, error) {
 		return "", nil
 	}
 	reader, other := readers(m)
-	id, err := insertMessage(s.store.db, org, m, reader, other)
+	var id string
+	var err error
+	if m.web {
+		id, err = s.store.saveWebMessage(org, m, reader, other)
+	} else {
+		id, err = insertMessage(s.store.db, org, m, reader, other)
+	}
 	if err == nil {
 		s.store.changed.Store(true)
 	}
@@ -248,7 +258,18 @@ func (s *Server) keepSent(org string, m Message, text string, res pool.SendResul
 	if watched {
 		m.Receipt = receiptWaiting
 	}
-	id, err := s.keepMessage(org, m)
+	var id string
+	var err error
+	if m.web && m.ID != "" {
+		id = m.ID
+		var code, reason string
+		if m.Error != nil {
+			code, reason = m.Error.Code, m.Error.Message
+		}
+		err = s.store.exec("UPDATE messages SET via = ?, receipt = ?, error_code = ?, error = ? WHERE org = ? AND id = ?", m.Via, m.Receipt, code, reason, org, id)
+	} else {
+		id, err = s.keepMessage(org, m)
+	}
 	if err != nil {
 		s.log.Warn("keeping a message", "org", org, "err", err)
 	}
@@ -278,6 +299,13 @@ func (s *Server) answerMessage(org, id, answer string, perr *pool.Error) {
 // sweepMessages forgets messages older than kept. A server that keeps none has only what people and apps have yet to
 // read, which it holds for DefaultMessagesKept at most.
 func (s *Store) sweepMessages(kept time.Duration) error {
+	if err := s.deleteExpired(kept); err != nil {
+		return err
+	}
+	return s.exec("DELETE FROM web_messages WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = message_id)")
+}
+
+func (s *Store) deleteExpired(kept time.Duration) error {
 	if kept > 0 {
 		_, err := s.db.Exec(`DELETE FROM messages WHERE at < ?`, time.Now().Add(-kept).UnixMilli())
 		return err

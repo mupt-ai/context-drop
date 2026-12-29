@@ -1,4 +1,4 @@
-// A hire's page. Its tabs are its conversation, which people message it in too, then its prompt, its
+// A hire's page. Its tabs are activity, then its prompt, its
 // model and computer, where people message it, and what it may reach.
 
 import { copyText } from "../../shared/copy.js";
@@ -13,7 +13,7 @@ import { me, noSignIn, orgName } from "../session.js";
 import { messagingTab } from "./bots.js";
 import { card, cardOnce, chip, keyOf, row } from "./cards.js";
 import { answersAs, modelLabel, standing } from "./catalog.js";
-import { activityTab, loadingLog, readActivity } from "./hire-activity.js";
+import { activityTab } from "./hire-activity.js";
 import { keysTab, leaveKeys, loadingKeys } from "./hire-keys.js";
 import { modelTab } from "./model.js";
 import { permissionsTab } from "./permissions.js";
@@ -54,9 +54,6 @@ export function drawHire(hire, wanted) {
   if (model) model.textContent = modelLabel(hire);
   leaveKeys(tab === "api" && hire.name);
   sync(body, [!["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire), ...TABS[tab][1](hire)].filter(Boolean));
-  const opened = body.dataset.tab !== hire.name + "/" + tab;
-  body.dataset.tab = hire.name + "/" + tab;
-  if (tab === "activity" && opened) readActivity();
 }
 
 // loadingHire keeps the real tabs and cards on screen before the first list comes: we know the address,
@@ -77,7 +74,7 @@ function loadingTab(tab) {
   const control = (width) => bone(width, 36);
   const line = (width) => el("div", { class: "hire-row" }, bone(width), bone(56));
   const cards = {
-    activity: () => [el("div", { class: "entries hire-log" }, loadingLog()), el("div", { class: "hire-say hire-say-row" }, control("100%"), control(68))],
+    activity: () => [card("Activity", {}, line(108), line(86), line(72))],
     prompt: () => [card("Prompt", { side: bone(72) }, el("div", { class: "hire-prompt-input" }, [88, 94, 60, 78, 40].map((w) => bone(w + "%"))))],
     model: () => [card("Model", { side: control(68) },
       row("Provider", bone(72)), row("Model", bone(96)), row("Price per Million Tokens", bone(116)), row("API Key", bone(96)))],

@@ -240,7 +240,7 @@ function toggleFolded(key) {
 export function showAgent(id) {
   const agent = state.agents.find((agent) => agent.id === id);
   if (!agent) return;
-  // A hire's transcript is on its own page.
+  // A hire has its own page.
   if (hireOf(id)) return void (location.hash = "#hires/" + encodeURIComponent(hireOf(id)));
   if (!agentMatches()(agent)) clearFilters();
   const name = agentMachine(agent);
