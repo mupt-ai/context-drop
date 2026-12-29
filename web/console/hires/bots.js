@@ -19,7 +19,7 @@ export const messagingTab = (hire) => [
 function consoleCard(hire) {
   const enabled = hire.console !== false;
   const error = errorBox("hire-note");
-  const toggle = tick("Console messaging", enabled);
+  const toggle = tick("Console Messaging", enabled);
   toggle.setAttribute("role", "switch");
   toggle.disabled = !hire.can_edit;
   toggle.addEventListener("change", async () => {
@@ -91,7 +91,7 @@ function botRow(hire, source, app, error) {
   return el("div", { class: "hire-row hire-bot-row" }, el("span", { class: "hire-bot" }, picture, app.name, source.apps.length > 1 && botStanding(app)),
     el("span", { class: "hire-bot-acts" },
       hire.can_edit && (!app.installed || app.outdated) && button("primary sm", [(app.installed ? "Approve in " : "Install in ") + source.title, icon("out")], () => install(hire, source, app)),
-      items.length > 0 && menuButton("more", "More for the bot " + app.name, () => items)));
+      items.length > 0 && menuButton("more", "More for the Bot " + app.name, () => items)));
 }
 
 // install opens where a person approves the bot. The link is good for half an hour, so a press opens the

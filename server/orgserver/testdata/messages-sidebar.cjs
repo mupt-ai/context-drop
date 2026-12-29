@@ -61,7 +61,7 @@ async function exercise(browser, width) {
   await page.waitForFunction(() => document.querySelectorAll(".inbox-row .agent-avatar")[1]?.textContent === "A");
   const previews = rows.locator(".inbox-preview");
   assert.match(await previews.first().textContent(), /^The draft is ready\. I added/);
-  assert.equal(await previews.nth(1).textContent(), "No messages yet");
+  assert.equal(await previews.nth(1).textContent(), "No Messages Yet");
   assert.equal(await previews.nth(2).textContent(), "You: Attachment · outline.pdf");
   assert.equal(await rows.last().locator(".unread-count").textContent(), "1");
   assert.ok(await previews.first().evaluate(node => node.scrollWidth > node.clientWidth && node.clientHeight === 20 && getComputedStyle(node).textOverflow === "ellipsis"));

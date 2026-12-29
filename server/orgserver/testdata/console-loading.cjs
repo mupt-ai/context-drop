@@ -121,7 +121,7 @@ async function check(browser, width) {
   const saved = page.locator("#hire-saved");
   await saved.getByRole("button", { name: "Add ChatGPT Account", exact: true }).waitFor();
   assert.deepEqual(await saved.locator("h2").allTextContents(), ["My Subscriptions", "Model API Keys", "Sandboxes"]);
-  assert.match(await saved.innerText(), /Not connected/);
+  assert.match(await saved.innerText(), /Not Connected/);
   assert.match(await saved.innerText(), /No credentials yet/);
   for (const [title, scope] of [["My Subscriptions", "personal"], ["Model API Keys", "organization"], ["Sandboxes", "organization"]]) {
     const about = saved.getByRole("button", { name: "About " + title });

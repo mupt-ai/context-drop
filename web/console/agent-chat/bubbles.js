@@ -24,7 +24,7 @@ export function messageRow({ m, side, first, all, others }, query, newest) {
     messageBody(m, textOf(m), query));
   const head = first && el("div", { class: "msg-head" },
     all
-      ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open this conversation" }, speaker(m.from), icon("to", "icon between"),
+      ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open This Conversation" }, speaker(m.from), icon("to", "icon between"),
         others.length ? el("span", { class: "clip" }, sent.length + " agents") : agentLabel(m.to))
       : el("span", { class: "msg-who", title: kindAndID(m.from) }, speaker(m.from)),
     sentTime(m.at));
@@ -32,7 +32,7 @@ export function messageRow({ m, side, first, all, others }, query, newest) {
   const beside = !first && el("time", { class: "msg-at", datetime: isoTime(m.at), title: exactTime(m.at) }, minute(m.at));
   const foot = [
     others.length ? recipients(sent)
-      : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also sent to " + otherAgents(m)),
+      : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also Sent to " + otherAgents(m)),
     // Like the newest message in any chat: the last one says it arrived.
     failed ? failure(m.error) : newest && !ask && !all && arrival(m),
   ].filter(Boolean);
@@ -188,7 +188,7 @@ function messageInfo(m) {
       ask && m.answer_at && !m.error ? row("Answered", exactTime(m.answer_at)) : null,
       m.error ? row(m.error.code === "forbidden" ? "Refused" : ask ? "Not Answered" : "Not Delivered", m.error.message) : null,
       !m.error && !ask ? row("Delivered By", m.via || "–") : null,
-      !m.error && !ask && m.receipt ? row("Read", m.receipt === "read" ? exactTime(m.read_at) : m.receipt === "ended" ? "Never: it ended first" : "Not yet") : null,
+      !m.error && !ask && m.receipt ? row("Read", m.receipt === "read" ? exactTime(m.read_at) : m.receipt === "ended" ? "Never: it ended first" : "Not Yet") : null,
       m.batch_size > 1 ? row("Also Sent To", el("button", { type: "button", class: "text-btn", onclick: () => batchInfo(m) }, otherAgents(m))) : null));
 }
 

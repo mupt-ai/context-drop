@@ -33,11 +33,11 @@ async function read(into, endpoint, onLoad) {
 // installation shares one owner, and bound the DOM for large catalogs.
 export function repositoryList({ repos, repo_base_url: base, error }) {
   if (error) return el("p", { role: "alert" }, error);
-  if (!repos?.length) return el("p", { role: "status" }, repos ? "No repositories" : "Loading repositories…");
+  if (!repos?.length) return el("p", { role: "status" }, repos ? "No Repositories" : "Loading repositories…");
   const size = 50;
   const prefix = repos[0].split("/")[0] + "/";
   const shared = repos.every((name) => name.startsWith(prefix));
-  const search = el("input", { class: "input", type: "search", placeholder: "Search repositories", "aria-label": "Search repositories", oninput: filter });
+  const search = el("input", { class: "input", type: "search", placeholder: "Search Repositories", "aria-label": "Search Repositories", oninput: filter });
   const list = el("ul", { "aria-label": "Repositories" });
   const count = el("span", { class: "conn-line", role: "status" });
   const previous = el("button", { class: "btn outline sm", onclick: () => draw(start - size) }, "Previous");
@@ -57,7 +57,7 @@ export function repositoryList({ repos, repo_base_url: base, error }) {
     previous.hidden = next.hidden = matches.length <= size;
     previous.disabled = !start;
     next.disabled = start + size >= matches.length;
-    count.textContent = !matches.length ? "No matches"
+    count.textContent = !matches.length ? "No Matches"
       : matches.length > size ? `${start + 1}–${start + page.length} of ${matches.length}`
         : matches === repos ? "" : `${matches.length} of ${repos.length}`;
   }

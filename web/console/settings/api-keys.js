@@ -87,7 +87,7 @@ function card(key) {
       }) }, "Revoke")),
     el("ul", { class: "api-powers" }, POWERS.filter(([power]) => power !== "manage" || isOwner()).map(([power, label, shape]) =>
       el("li", { class: has(key, power) ? "on" : "", "aria-label": (has(key, power) ? "Can " : "Cannot ") + label }, icon(shape), el("span", {}, label)))),
-    el("div", { class: "api-when" }, "Made " + day(key.created) + " · " + (key.used ? "Used " + since(key.used).replace("Just now", "just now") : "Never used")));
+    el("div", { class: "api-when" }, "Made " + day(key.created) + " · " + (key.used ? "Used " + since(key.used).replace("Just now", "just now") : "Never Used")));
 }
 
 // The toggles, tabs and copy button are made once and only re-marked, so the one in use keeps the focus.

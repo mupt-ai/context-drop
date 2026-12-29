@@ -54,7 +54,7 @@ async function check(browser, width) {
   assert.equal(await links.first().textContent(), "project-50");
   const search = panel.getByRole("searchbox");
   await search.fill("missing");
-  assert.ok(await panel.getByText("No matches").isVisible());
+  assert.ok(await panel.getByText("No Matches").isVisible());
   await search.fill("STUDIO/project-100");
   assert.equal(await links.getAttribute("href"), "https://example.invalid/studio/project-100");
   assert.ok(await fits());
@@ -64,7 +64,7 @@ async function check(browser, width) {
   assert.equal(await links.first().textContent(), "studio/site");
   data.repos.repos = [];
   await open("github");
-  await panel.getByText("No repositories").waitFor();
+  await panel.getByText("No Repositories").waitFor();
   delete data.repos;
   await open("github");
   await panel.getByRole("alert").filter({ hasText: "Catalog unavailable" }).waitFor();

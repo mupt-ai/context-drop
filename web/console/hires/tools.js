@@ -97,8 +97,8 @@ function toolCards(hire, reposReady) {
   function toolRow([title, labels, integration]) {
     const has = Object.keys(labels).filter((name) => tools.includes(name));
     const links = integration?.repos_endpoint ? [
-      integration.connected ? el("a", { class: "link", href: hireHref(hire.name, "permissions") }, "Repository scope") : el("span", { class: "hire-faint" }, "Not connected"),
-      el("a", { class: "link", href: "#connections/" + encodeURIComponent(integration.name) }, "Organization connection"),
+      integration.connected ? el("a", { class: "link", href: hireHref(hire.name, "permissions") }, "Repository Scope") : el("span", { class: "hire-faint" }, "Not Connected"),
+      el("a", { class: "link", href: "#connections/" + encodeURIComponent(integration.name) }, "Organization Connection"),
     ] : [];
     if (!has.length && !links.length) return null;
     for (const name of has) {

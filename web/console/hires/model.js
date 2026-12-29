@@ -15,7 +15,7 @@ import { creds, roster, sameHire } from "./store.js";
 let resumed = "";
 
 export function modelTab(hire) {
-  if (hire.sender_plan) return [cardOnce(hire, "model", "senders", () => card("Model", {}, row("Model", "Chosen by each sender"), row("Subscription", "Each sender’s own")))];
+  if (hire.sender_plan) return [cardOnce(hire, "model", "senders", () => card("Model", {}, row("Model", "Chosen by Each Sender"), row("Subscription", "Each Sender’s Own")))];
   // Which plans the viewer must sign in to again is part of what the card shows, as are the keys it offers.
   const offers = hire.can_edit && [plans().map((p) => [p, savedPlan(p.id)?.at, signedIn(p)]), orgKeys().map((item) => item.kind)];
   return [cardOnce(hire, "model", [hire.agent, hire.provider, hire.model, hire.base_url, hire.credential, hire.own_key, hire.key_from, hire.can_edit, hire.subscription, modelError(hire), roster.providers, offers, credsState()], () => {
@@ -42,7 +42,7 @@ function summary(hire) {
     row("Model", hire.model ? el("span", {}, modelLabel(hire), listed && listed.name !== hire.model && [" · ", el("code", { class: "id" }, hire.model)]) : "None"),
     listed?.in && row("Price per Million Tokens", cents(listed.in) + " in · " + cents(listed.out) + " out"),
     router ? row("Router", hire.base_url || "The Account's Default") : hire.base_url && row("Endpoint", hire.base_url),
-    subscription ? row("Subscription", hire.own_key ? payerOf(hire) : hire.key_from ? payerOf(hire) + " (not authorized)" : "Not authorized") : row("API Key", payerOf(hire)),
+    subscription ? row("Subscription", hire.own_key ? payerOf(hire) : hire.key_from ? payerOf(hire) + " (not authorized)" : "Not Authorized") : row("API Key", payerOf(hire)),
     subscription && modelError(hire) && el("div", { class: "notice warning hire-note", role: "status" }, modelError(hire)));
 }
 
@@ -63,7 +63,7 @@ function modelEditor(hire) {
   const key = (!hire.key_from || !hire.own_key) && orgKeys().find((item) => item.kind === hire.provider && !explicitSlot(item));
   const useSaved = key && button("outline sm", "Use Saved " + keyName(key.kind) + " Key", () => submit(useSaved, { key_saved: true, provider: key.kind, model: hire.model }));
   if (useSaved) picker.keyInput.after(useSaved);
-  const editor = el("form", { "aria-label": "Change model", hidden: "", onsubmit: (e) => {
+  const editor = el("form", { "aria-label": "Change Model", hidden: "", onsubmit: (e) => {
     e.preventDefault();
     update();
     if (editor.hidden || save.disabled) return;

@@ -81,7 +81,7 @@ function modRow(mod) {
   return el("tr", { class: "mod-row", onclick: () => { location.hash = href; } },
     el("td", { class: "mod-main" }, el("a", { class: "mod-title", href, onclick: (e) => e.stopPropagation() }, mod.name), el("p", { class: "muted" }, mod.description)),
     el("td", {}, canChips(mod)),
-    el("td", { class: "mod-used num", title: mod.calls ? (mod.failed ? failures(mod) + ". " : "") + "Last used " + new Date(mod.last_called).toLocaleString() : "Never used" }, mod.calls.toLocaleString()),
+    el("td", { class: "mod-used num", title: mod.calls ? (mod.failed ? failures(mod) + ". " : "") + "Last Used " + new Date(mod.last_called).toLocaleString() : "Never Used" }, mod.calls.toLocaleString()),
     el("td", { class: "mod-author", title: mod.author }, agentID(mod.author)),
     el("td", { class: "mod-when", title: new Date(mod.deployed).toLocaleString() }, dayTime(mod.deployed)));
 }
@@ -100,16 +100,16 @@ function drawMod(name) {
   fillOnce(box, JSON.stringify(open), () => [
     el("div", { class: "page-head" },
       el("div", { class: "heading" }, el("a", { class: "back", href: "#mods", "aria-label": "Back to Mods" }, icon("chevron-left")), el("h1", {}, mod.name)),
-      canEdit && actions(button("outline sm", "Edit current", () => editMod(mod)), button("outline sm", "Remove", () => confirmRemove(mod)))),
+      canEdit && actions(button("outline sm", "Edit Current", () => editMod(mod)), button("outline sm", "Remove", () => confirmRemove(mod)))),
     el("p", { class: "mod-lead" }, mod.description),
     el("div", { class: "mod-facts" },
       canChips(mod),
-      el("span", {}, mod.calls ? plural(mod.calls, "call") : "Never used", mod.failed > 0 && ", " + failures(mod)),
+      el("span", {}, mod.calls ? plural(mod.calls, "call") : "Never Used", mod.failed > 0 && ", " + failures(mod)),
       (mod.stored > 0 || mod.can.includes("kv")) && el("span", {}, storedText(mod.stored, limit)),
       el("span", {}, "Deployed " + dayTime(mod.deployed) + " by ", agentID(mod.author))),
     el("div", { class: "section", id: "mod-editor", hidden: "" }),
     modSource(mod),
-    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Current input")), inputTable(mod.input))]);
+    el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Current Input")), inputTable(mod.input))]);
 }
 
 function loadingMod() {
@@ -168,7 +168,7 @@ function editMod(mod) {
   editor.hidden = false;
   editor.replaceChildren(el("div", { class: "heading" }, el("h2", {}, "Edit")),
     el("p", { class: "muted" }, "Saving replaces " + mod.name + " for the whole org at once. The name has to stay " + mod.name + "."),
-    source, el("h3", { class: "diff-title" }, "Your changes"), review, error, actions(save, cancel));
+    source, el("h3", { class: "diff-title" }, "Your Changes"), review, error, actions(save, cancel));
   editing = mod.name;
   source.focus();
   editor.scrollIntoView({ block: "start" });

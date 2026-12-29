@@ -73,7 +73,7 @@ function reviewParked(hire) {
       });
       const row = el("div", { class: "hire-parked-row" },
         el("div", { class: "hire-parked-meta" },
-          el("strong", {}, item.at ? dayTime(item.at) : "Unresolved input"),
+          el("strong", {}, item.at ? dayTime(item.at) : "Unresolved Input"),
           el("code", { class: "id" }, item.id)),
         btn);
       list.append(row);

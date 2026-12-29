@@ -70,7 +70,7 @@ export const standing = (hire) => {
 export const answersAs = (source) => source.apps[0]?.name || "The Org's App";
 
 export const providerName = (hire) => (hire.provider && hire.provider !== "custom" ? hire.subscription || provider(hire.provider).name : "");
-export const modelName = (hire) => (hire.sender_plan ? "Sender’s choice" : [providerName(hire), hire.model].filter(Boolean).join(" · ") || "None");
+export const modelName = (hire) => (hire.sender_plan ? "Sender’s Choice" : [providerName(hire), hire.model].filter(Boolean).join(" · ") || "None");
 // modelLabel is a model by the name people know it by, where the catalog has it.
 export const modelLabel = (hire) => [provider(hire.provider), ...plans().filter((p) => p.kind === hire.provider || p.id === hire.provider)]
   .flatMap((p) => p.models).find((m) => m.id === hire.model)?.name || hire.model;

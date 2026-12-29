@@ -111,8 +111,8 @@ async function check(browser, mobile) {
     await go("hires/atlas/model");
     const change = button(page, "Change");
     await change.click();
-    const editor = page.getByRole("form", { name: "Change model" });
-    await editor.getByRole("combobox", { name: "Plan" }).getByText("Choose your plan").waitFor();
+    const editor = page.getByRole("form", { name: "Change Model" });
+    await editor.getByRole("combobox", { name: "Plan" }).getByText("Choose Your Plan").waitFor();
     assert.ok(await button(editor, "Save").isDisabled());
     await choose(editor, "Plan", "ChatGPT · Workshop");
     const savePlan = button(editor, "Save · Use ChatGPT · Workshop Subscription");

@@ -181,11 +181,11 @@ async function checkPlans(page, server) {
   assert.match(await card.innerText(), /sol/i);
   const change = card.getByRole("button", { name: "Change" });
   await change.click();
-  const edit = card.getByRole("form", { name: "Change model" });
+  const edit = card.getByRole("form", { name: "Change Model" });
   const save = edit.getByRole("button", { name: /^Save/ });
   assert.equal(await edit.getByRole("checkbox").count(), 0);
   assert.ok(await save.isDisabled());
-  assert.ok(await edit.getByRole("combobox", { name: "Plan" }).getByText("Choose your plan").isVisible());
+  assert.ok(await edit.getByRole("combobox", { name: "Plan" }).getByText("Choose Your Plan").isVisible());
   await edit.evaluate(form => form.requestSubmit());
   assert.equal(writes().length, 1);
   await choose("Plan", "ChatGPT");
@@ -372,7 +372,7 @@ async function checkTools(page, server) {
   await page.getByRole("region", { name: "Base Tools" }).getByRole("button", { name: "Agents: Ask" }).waitFor();
   await page.getByRole("region", { name: "Extension Tools" }).getByRole("button", { name: "Code: Watch" }).waitFor();
   assert.equal(await page.getByRole("region", { name: "Machines" }).count(), 0);
-  await page.getByRole("link", { name: "Repository scope" }).click();
+  await page.getByRole("link", { name: "Repository Scope" }).click();
   await page.getByRole("form", { name: "Code Repositories" }).waitFor();
   assert.equal(await watch.count(), 0);
   await page.locator(".hire-tabs").getByText("Tools", { exact: true }).click();
