@@ -1,6 +1,7 @@
 /* Hires: the org's in a list, and a page for each: a column of square cards under its tabs. */
 .hire-table td { font-size: 13px; }
-.hire-identity { display: flex; align-items: center; gap: 12px; width: clamp(190px, 24vw, 300px); }
+.hire-identity { display: flex; align-items: center; gap: 4px; width: clamp(190px, 24vw, 300px); }
+.hire-identity .message-action { margin-left: 0; }
 .hire-name { min-width: 0; display: inline-flex; align-items: center; gap: 10px; color: inherit; font-size: 14px; font-weight: 550; text-decoration: none; }
 .hire-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .hire-sources { display: flex; flex-wrap: wrap; gap: 6px 16px; }

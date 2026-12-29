@@ -135,7 +135,7 @@ async function webChat(browser) {
       })));
     assert.equal(boxes.length, 4);
     for (const [avatar, name, action, icon] of boxes) {
-      assert.equal(action.x, boxes[0][2].x);
+      assert.equal(icon.x - (name.x + name.width), 12);
       assert.ok(action.width >= 32 && action.height >= 32 && action.x + action.width <= width);
       assert.ok(name.x + name.width < action.x);
       for (const item of [name, action, icon]) assert.ok(Math.abs(item.center - avatar.center) <= 1);
