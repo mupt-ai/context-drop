@@ -289,9 +289,10 @@ func TestHireSingleMachineAccessPathCoversUnjoinedAndFutureLegacyGrants(t *testi
 		t.Fatalf("fixture-new agents leaked after legacy:all revoke: %s", got)
 	}
 
-	// Unjoined named legacy machines remain visible and revokable through the same endpoint.
+	// Unjoined named legacy machines remain visible and revokable through the same endpoint,
+	// even if "*" is also stored alongside them.
 	changeAgentsState(t, f.lab, func(st map[string]any) {
-		st["agents"].(map[string]any)["scout"].(map[string]any)["machines"] = []string{f.machine.name, "offline-workstation"}
+		st["agents"].(map[string]any)["scout"].(map[string]any)["machines"] = []string{hireapi.All, f.machine.name, "offline-workstation"}
 	})
 	adaRows = allRows(f.ada)
 	unjoinedRow, ok := rowByID(adaRows, "legacy:machine:offline-workstation")
@@ -305,12 +306,12 @@ func TestHireSingleMachineAccessPathCoversUnjoinedAndFutureLegacyGrants(t *testi
 	deskRow, _ = rowByName(adaRows, f.machine.name)
 	requiretest.That(t, deskRow.LegacyGiven, "fixture-desk affected by unjoined revoke: %+v", deskRow)
 
-	// Joining offline-workstation later does not grant access.
+	// Joining offline-workstation later does not grant access, even while "*" remains active.
 	_ = f.add(f.invite(f.ada), &fakeMachine{name: "offline-workstation"}, pool.AcceptOrg)
 	waitFor(t, "offline-workstation joined", func() bool {
 		_, found := rowByName(allRows(f.ada), "offline-workstation")
 		return found
 	})
 	rejoined, _ := rowByName(allRows(f.ada), "offline-workstation")
-	requiretest.That(t, !rejoined.LegacyGiven && string(rejoined.Grant) == "null", "rejoined machine got legacy access: %+v", rejoined)
+	requiretest.That(t, !rejoined.LegacyGiven && rejoined.Revoked && string(rejoined.Grant) == "null", "rejoined machine got legacy access: %+v", rejoined)
 }

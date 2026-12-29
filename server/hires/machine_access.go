@@ -521,9 +521,12 @@ func (e *Ext) revokeLegacyAccess(w http.ResponseWriter, r *http.Request, viewer 
 			return errAccessGone
 		}
 		c.Machines = withoutMachine(c.Machines, name)
+		var targetID string
 		if liveIdx := slices.IndexFunc(joined, func(t corehost.MachineAccessTarget) bool { return t.Name == name }); liveIdx >= 0 {
-			c.MachineAccess[name] = machineAccessPolicy{Target: joined[liveIdx].ID, Generation: newID()}
+			targetID = joined[liveIdx].ID
 		}
+		// Record a denial generation even when unjoined so a concurrent "*" wildcard cannot grant access on later join.
+		c.MachineAccess[name] = machineAccessPolicy{Target: targetID, Generation: newID()}
 		return nil
 	})
 	if err != nil {
