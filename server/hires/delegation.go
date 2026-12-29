@@ -42,11 +42,12 @@ func (c *hire) delegate(j job, agent, source string) {
 // in any order. Only a confirmed child can acquire a private return route.
 func (c *hire) followUp(j job, agent string) (string, error) {
 	for _, d := range c.Delegates {
-		if d.Agent != agent {
+		// An expired binding grants no return route and cannot restrict ordinary sends.
+		if d.Agent != agent || time.Since(d.At) > delegationLifetime {
 			continue
 		}
-		if !j.Direct || j.Address == "" || !d.matches(*c, j, j.Scope) || time.Since(d.At) > delegationLifetime {
-			return "", errors.New("this agent belongs to a different or expired conversation")
+		if !j.Direct || j.Address == "" || !d.matches(*c, j, j.Scope) {
+			return "", errors.New("this agent belongs to a different conversation")
 		}
 		if j.Address == d.Address {
 			return "", nil

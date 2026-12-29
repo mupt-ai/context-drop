@@ -60,6 +60,14 @@ func TestFollowUpRoutesStayWithTheirChildAndThread(t *testing.T) {
 	reject(wrong, child)
 	c.Reports[0].At = time.Now().Add(-delegationLifetime)
 	reject(report, child)
+
+	// An expired start no longer owns the session's replies. It cannot
+	// revive private routing or prevent an otherwise permitted send.
+	c.Delegates[0].At = time.Now().Add(-delegationLifetime)
+	requiretest.Equal(t, send(parent.Address), "")
+	requiretest.Equal(t, send("web:new"), "")
+	report.ReportRoute = ""
+	reject(report, child)
 }
 
 func TestDelegationUsesSeenWebFollowUp(t *testing.T) {
