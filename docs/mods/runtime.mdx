@@ -19,4 +19,3 @@ See [Self-Hosting](/server).
 - Each call gets a signed, expiring `cdx_` token encoding org, mod, `can` and call depth. The org server verifies it and enforces `can`.
 - Deno's network access is limited to the org server and the mods service (for `cd.kv`).
 - Expired values read as absent at once, and are deleted within about ten minutes while mods are being called.
-- Deploy approval stays on the org server.

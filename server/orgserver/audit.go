@@ -50,7 +50,7 @@ const (
 	evSignIn          = "console.signin"   // actor opened the console
 	evConnected       = "connection.added" // target is Slack or Linear; detail its workspace
 	evDisconnected    = "connection.removed"
-	evModDeployed     = "mod.deployed"    // actor replaced the mod target in the console
+	evModDeployed     = "mod.deployed"    // actor deployed the mod target
 	evModRemoved      = "mod.removed"     // actor removed the mod target in the console
 	evChanged         = "console.changed" // actor changed target, such as a hire, in the console
 	evToolCalled      = "tool.called"     // actor called a tool of the MCP server target; detail is the tool, and who a hire did it for

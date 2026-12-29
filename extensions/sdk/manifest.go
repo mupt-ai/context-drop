@@ -247,7 +247,7 @@ type CapabilitySpec struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Methods     []string `json:"methods,omitempty"`
-	// RequiresOwner means deploying a mod that requests this capability requires the org to have an owner.
+	// RequiresOwner keeps a mod without this capability from using it through a mod it calls.
 	RequiresOwner bool `json:"requires_owner,omitempty"`
 }
 

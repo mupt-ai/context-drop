@@ -188,7 +188,7 @@ export default mod({ name: "` + name + `", description: "Issues", input: z.objec
 		if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if out, stderr, _, err := laptop.runWithOwnerApproval(owner, "deploy", file); err != nil {
+		if out, stderr, err := laptop.run("deploy", file); err != nil {
 			t.Fatalf("cdrop deploy %s: %v\n%s\n%s", name, err, out, stderr)
 		}
 	}

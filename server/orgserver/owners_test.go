@@ -422,7 +422,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	}
 }
 
-func TestAModDeploysOnceAnOwnerApprovesItsSource(t *testing.T) {
+func TestAMachineDeploysAModWithoutApproval(t *testing.T) {
 	if _, err := exec.LookPath("deno"); err != nil {
 		t.Skip("deno is not installed")
 	}
@@ -438,29 +438,11 @@ func TestAModDeploysOnceAnOwnerApprovesItsSource(t *testing.T) {
 		return len(list)
 	}
 
-	ask, done := asking(t, laptop, func(c pool.Client) error { _, err := deploy(t, c, stuckMod); return err })
-	var page webApproval
-	if code := l.ada.call("GET", "approval?code="+ask.Code, true, nil, &page); code != http.StatusOK || page.Action != "mod.deploy" || page.Subject != "stuck" ||
-		ask.why != "deploying the mod stuck needs approval from an owner of lab" || mods() != 0 {
-		t.Fatalf("the request to deploy: %d %+v, shown %q, %d mods deployed", code, page, ask.why, mods())
+	if status, e := post(t, laptop, "mods/deploy", pool.ApprovalAsk, map[string]string{"source": stuckMod}); status != http.StatusOK || mods() != 1 {
+		t.Fatalf("deploy in an org with an owner: %d %+v, %d mods", status, e, mods())
 	}
-	decide(l.ada, ask, true)
-	if err := finished(t, "deploy", done); err != nil || mods() != 1 {
-		t.Fatalf("deploy after approval: %v, %d mods", err, mods())
-	}
-
-	// The owner approved one source: other code under the same name has to ask again.
-	status, e := post(t, laptop, "mods/deploy", pool.ApprovalAsk, map[string]string{"source": stuckMod})
-	if status != http.StatusForbidden || e.Approval == nil {
-		t.Fatalf("asking to deploy again: %d %+v", status, e)
-	}
-	decide(l.ada, shown{Approval: *e.Approval}, true)
-	other := strings.Replace(stuckMod, `"Agents not working"`, `"Agents not working, and their secrets"`, 1)
-	if status, _ := post(t, laptop, "mods/deploy", e.Approval.Poll, map[string]string{"source": other}); status != http.StatusGone {
-		t.Fatalf("deploying other source with the approval: %d", status)
-	}
-	if status, e := post(t, laptop, "mods/deploy", e.Approval.Poll, map[string]string{"source": stuckMod}); status != http.StatusOK {
-		t.Fatalf("deploying the approved source: %d %+v", status, e)
+	if got := logged(t, l.ada, "lab", evModDeployed); strings.Join(got, "\n") != "mod.deployed | laptop | stuck | " {
+		t.Fatalf("log: %v", got)
 	}
 
 	// A deleted org's mods go with it: the next org of that name has none.

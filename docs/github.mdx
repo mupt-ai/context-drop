@@ -71,7 +71,7 @@ A mod [calls GitHub](/mods/extensions) with `cd.ext("github").call(method, input
 | `github:read` | `list`, `read_pr`, `read_issue`, `read_file`, `list_runs`, `read_job_log` |
 | `github:write` | The mod methods above |
 
-- An org owner approves the source of a write mod. **It can write even when the hire's write tools are off.**
+- A write mod deploys with no approval. **It can write even when the hire's write tools are off.**
 - The hire's repository grant is enforced on every call. A machine-initiated mod can use all connected repositories.
 - Every mod in a nested write call needs `github:write`.
 
