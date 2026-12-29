@@ -263,6 +263,7 @@
           <li hidden><a class="nav-item" href="#hires" data-view="hires"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span>Hires</span><span class="count" id="n-hires"></span></a></li>
           <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
           <li><a class="nav-item" href="#messages" data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-messages"/></svg><span>Messages</span><span class="count" id="n-messages"></span></a></li>
+          <li hidden><a class="nav-item" href="#agent-history" data-view="agent-history"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg><span>Agent History</span></a></li>
           <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
         </ul>
       </div>
@@ -347,6 +348,16 @@
     </section>
 
     <!-- Messages: the conversations on the left, the open one beside them, and who is in it on the right. -->
+    <section id="v-agent-history" class="page" hidden>
+      <div class="page-head">
+        <h1>Agent History</h1>
+        <button type="button" class="btn outline sm" id="history-refresh">Refresh</button>
+      </div>
+      <p class="muted">Read-only messages between agents in this organization. Your web chats are in <a class="link" href="#messages">Messages</a>.</p>
+      <div id="history-rows" aria-live="polite"></div>
+      <button type="button" class="btn outline sm" id="history-more" hidden>Load older messages</button>
+    </section>
+
     <section id="v-messages" class="chat" hidden>
       <div class="chat-none" id="chat-none" hidden>
         <div class="page-head">

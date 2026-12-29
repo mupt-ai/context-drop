@@ -46,6 +46,11 @@ func TestWebHireThread(t *testing.T) {
 	hidden, err := l.server.keepMessage("lab", Message{From: describe(ada), To: describe(ops), Human: true, Kind: kindSend, Text: "private elsewhere"})
 	requiretest.NoError(t, err)
 	labCall(t, l.bob, "POST", "messages", map[string]string{"to": ops, "text": "private to Bob"}, nil, 200)
+	for _, viewer := range []*browser{l.ada, l.bob} {
+		var history messagesPage
+		labCall(t, viewer, "GET", "messages?scope=agents&conv="+conv, nil, &history, 200)
+		requiretest.Equal(t, len(history.Messages), 0)
+	}
 	var unchanged conversationsPage
 	labCall(t, l.ada, "GET", "conversations?since="+list.Seen, nil, &unchanged, 200)
 	requiretest.That(t, unchanged.Unchanged, "other messages changed web cursor: %+v", unchanged)

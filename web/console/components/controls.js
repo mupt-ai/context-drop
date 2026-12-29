@@ -6,6 +6,14 @@ import { sentence } from "../format.js";
 export const button = (kind, label, onclick, attrs) => el("button", { type: "button", class: "btn " + kind, onclick, ...attrs }, label);
 export const submitButton = (kind, label) => el("button", { type: "submit", class: "btn " + kind }, label);
 export const iconButton = (name, label, onclick, attrs) => el("button", { type: "button", class: "icon-btn", "aria-label": label, onclick, ...attrs }, icon(name));
+export function messageButton(name, open) {
+  const label = "Message " + name;
+  return iconButton("message", label, (e) => {
+    e.stopPropagation();
+    open();
+  }, { class: "icon-btn message-action", title: label });
+}
+
 export const actions = (...nodes) => el("div", { class: "actions" }, nodes);
 export const note = (text) => el("p", { class: "note" }, text);
 

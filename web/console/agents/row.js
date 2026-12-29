@@ -4,7 +4,7 @@ import { copyText } from "../../shared/copy.js";
 import { calm, el, icon } from "../../shared/dom.js";
 import { kindMark, kindName, status, statusOf } from "../components/agent-mark.js";
 import { personAvatar } from "../components/avatar.js";
-import { button } from "../components/controls.js";
+import { button, messageButton } from "../components/controls.js";
 import { atEnd, readTranscript } from "../components/transcript.js";
 import { age, millis, shortPath } from "../format.js";
 import { api } from "../api.js";
@@ -53,7 +53,7 @@ export function agentRow(agent, depth) {
     },
   },
     el("td", { title: kindName(agent.kind) + " · " + agent.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, kindName(agent.kind)), copyCell(agent.id + " id", agent.id, shownID(agent), "id"), fromMark(agent),
-      canMessage(agent) && button("outline sm", "Message", (e) => { e.stopPropagation(); messageAgent(agent); }))),
+      canMessage(agent) && messageButton(name || agent.id, () => messageAgent(agent)))),
     el("td", {}, status(statusOf(agent))),
     el("td", { class: "muted agent-active" }, age(millis(agent.last_active))),
     ownerCell(agent),

@@ -96,6 +96,9 @@ async function webChat(browser) {
   const coding = { ...agents[0], machine: "desk", status: "idle", role: "main", name: "Lead" };
   const state = { ...base.state, keeps_agents: true, agents: [hire, coding, { ...coding, id: agents[1].id, status: "offline" }] };
   const roster = { agents: [{ name: "ops", agent: hire.id, sources: [], can_message: true, running: true, tools: [], machines: [], waiting: 2, recent: [{ at: "2026-12-26T12:00:00Z", messages: 3 }] }], providers: [], tools: [] };
+  for (const name of ["kobe", "tingus", "a-much-longer-agent-name-for-testing"]) {
+    roster.agents.push({ ...roster.agents[0], name, agent: "agent-" + name + "/pi-00000001" });
+  }
   const messages = [said("1", "ops", ada, hire, "Hello"), { ...said("2", "ops", hire, ada, "Here you go"), files: [{ name: "reply.txt", type: "text/plain", size: 5 }] }];
   const sends = [], reads = [];
   const page = await open(browser, (path, query, body) => {
@@ -111,9 +114,42 @@ async function webChat(browser) {
       return { results: [{ id: body.to }] };
     }
     if (path.startsWith("messages/files/")) return [{ data: btoa("ready") }];
+    if (path === "messages" && query.get("scope") === "agents") {
+      if (query.has("before")) {
+        assert.equal(query.get("before"), "9".padStart(40, "0"));
+        return { messages: [said("8", "pair", coding, hire, "Older handoff")] };
+      }
+      return { messages: [said("9", "pair", hire, coding, "Latest handoff")], older: true };
+    }
     if (path === "messages") return { messages, conversation };
     return { ...base, state, agents: roster, links: { links: [{ id: "a", verified: 1 }], channels: [] } }[path];
   });
+  await page.goto("https://console.invalid/?org=demo#hires");
+  await page.getByRole("button", { name: "Message kobe" }).waitFor();
+  for (const width of [390, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    const boxes = await page.locator(".hire-identity").evaluateAll(rows => rows.map(row =>
+      [".avatar", ".clip", ".message-action", ".message-action svg"].map(selector => {
+        const { x, y, width, height } = row.querySelector(selector).getBoundingClientRect();
+        return { x, center: y + height / 2, width, height };
+      })));
+    assert.equal(boxes.length, 4);
+    for (const [avatar, name, action, icon] of boxes) {
+      assert.equal(action.x, boxes[0][2].x);
+      assert.ok(action.width >= 32 && action.height >= 32 && action.x + action.width <= width);
+      assert.ok(name.x + name.width < action.x);
+      for (const item of [name, action, icon]) assert.ok(Math.abs(item.center - avatar.center) <= 1);
+    }
+  }
+  await page.getByRole("button", { name: "Message ops" }).click();
+  await page.locator("#chat-thread").getByText("Hello").waitFor();
+  await page.locator('a.nav-item[href="#agent-history"]').click();
+  const history = page.locator("#v-agent-history");
+  await history.getByText("Latest handoff").waitFor();
+  await history.getByText("Load older messages").click();
+  await history.getByText("Older handoff").waitFor();
+  assert.equal(await history.locator("textarea").count(), 0);
+  assert.equal(await history.getByText("Hello").count(), 0);
   await page.goto("https://console.invalid/?org=demo#hires/ops");
   await page.locator("#hire-detail").getByText("2 messages").waitFor();
   await page.locator("#hire-detail").getByText("Handled 3 messages").waitFor();
@@ -148,7 +184,7 @@ async function webChat(browser) {
   await page.locator("#chat-thread").getByText("Live reply").waitFor();
   assert.deepEqual(reads, []);
   await page.evaluate(() => { location.hash = "agents"; });
-  const action = page.locator("#agents-panel").getByRole("button", { name: "Message", exact: true });
+  const action = page.locator("#agents-panel").getByRole("button", { name: "Message Lead", exact: true });
   await action.click();
   const box = page.locator(".agent-details textarea");
   assert.ok(await box.evaluate(node => node === document.activeElement));

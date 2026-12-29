@@ -17,6 +17,8 @@
   width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px;
   background: transparent; color: hsl(var(--muted-foreground)); cursor: pointer; transition: background-color .15s, color .15s;
 }
+.message-action { margin-left: auto; }
+.message-action .icon { width: 16px; height: 16px; }
 .icon-btn:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
 .icon-btn.sm { width: 24px; height: 24px; border-radius: 4px; color: hsl(var(--faint)); }
 /* A quiet action under a form: Cancel, Back. */

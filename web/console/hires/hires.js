@@ -2,7 +2,7 @@
 // says what each viewer may do with each one.
 
 import { $, el, icon, show } from "../../shared/dom.js";
-import { button, fail, fillOnce } from "../components/controls.js";
+import { button, fail, fillOnce, messageButton } from "../components/controls.js";
 import { bone, loadingTable } from "../components/loading.js";
 import { routeParts } from "../router.js";
 import { state } from "../session.js";
@@ -98,8 +98,9 @@ function drawList() {
 function hireRow(hire) {
   const href = hireHref(hire.name);
   return el("tr", { class: "mod-row", onclick: () => { location.hash = href; } },
-    el("td", {}, el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() }, hirePicture(hire), hire.name),
-      hire.can_message && hire.running && button("outline sm", "Message", (e) => { e.stopPropagation(); newMessage(hire.agent); })),
+    el("td", {}, el("div", { class: "hire-identity" },
+      el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() }, hirePicture(hire), el("span", { class: "clip" }, hire.name)),
+      hire.can_message && hire.running && messageButton(hire.name, () => newMessage(hire.agent)))),
     el("td", {}, standing(hire)),
     el("td", {}, hire.by || "—"),
     el("td", { class: "muted" }, modelName(hire)),
