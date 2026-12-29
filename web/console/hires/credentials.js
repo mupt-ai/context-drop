@@ -20,7 +20,7 @@ export function drawCredentials() {
     const old = (mine || []).filter((item) => !item.subscription);
     const endpoints = shared.filter((item) => item.kind === "custom"), sandboxes = shared.filter(isSandbox);
     return [
-      el("header", { class: "page-head" }, el("div", {}, el("h1", {}, "Credentials"), el("p", { class: "page-sub" },
+      el("header", { class: "page-head" }, el("div", { class: "heading page-title" }, el("h1", {}, "Credentials"), el("p", { class: "page-sub" },
         (mine ? "Only you can authorize a hire to use your subscriptions. Other credentials are shared with " : "Shared with ") + orgOf + "."))),
       !owner && el("p", { class: "page-sub" }, "Only organization owners can change shared credentials."),
       owner && !canWrite && el("p", { class: "page-sub" }, "Adding and replacing keys requires a hires worker."),
@@ -45,10 +45,12 @@ export function drawCredentials() {
 
 export function loadingCredentials() {
   delete $("hire-saved").dataset.key;
-  if (credsError && !credsLoading()) return $("hire-saved").replaceChildren(el("div", { class: "page-head" }, el("h1", {}, "Credentials")), credentialsWait());
+  const head = () => el("header", { class: "page-head" }, el("div", { class: "heading page-title" },
+    el("h1", {}, "Credentials"), el("p", { class: "page-sub" }, "Personal subscriptions and shared keys for hires.")));
+  if (credsError && !credsLoading()) return $("hire-saved").replaceChildren(head(), credentialsWait());
   const lines = (count) => el("div", { class: "hire-card" }, Array.from({ length: count }, () =>
     el("div", { class: "hire-credential-line" }, el("div", { class: "hire-credential-identity" }, bone(144), bone(192, 10)))));
-  pending($("hire-saved"), "credentials", el("div", { class: "page-head" }, el("h1", {}, "Credentials")),
+  pending($("hire-saved"), "credentials", head(),
     section("My Subscriptions", null, lines(1)), section("Model API Keys", bone(112, 32), lines(3)), section("Sandboxes", bone(124, 32), lines(2)));
 }
 

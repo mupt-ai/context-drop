@@ -265,7 +265,6 @@
           <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
           <li hidden><a class="nav-item" href="#inbox" data-view="inbox"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg><span>Direct Messages</span><span class="count" id="n-inbox"></span></a></li>
           <li><a class="nav-item" href="#messages" data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-messages"/></svg><span>Agent Messages</span><span class="count" id="n-messages"></span></a></li>
-          <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
         </ul>
       </div>
       <div class="sb-group">
@@ -317,15 +316,10 @@
     <div id="unreached" class="notice warning" hidden>Agents can't reach you yet. <a href="#links">Set It Up</a></div>
 
     <section id="v-agents" class="page" hidden>
-      <div class="page-head agents-head">
-        <div class="heading">
+      <div class="page-head">
+        <div class="heading page-title">
           <h1>Agents</h1>
-        </div>
-        <div id="agents-filters" class="agent-filters" role="search" aria-label="Agents" hidden>
-          <div class="agent-filter agent-search">
-            <label class="sr-only" for="agents-search">Search agents</label>
-            <input id="agents-search" class="input" type="search" placeholder="Search Agents">
-          </div>
+          <p class="page-sub">Coding agents running on the org's machines, with their status and latest messages.</p>
         </div>
         <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label">Add a Machine</span></button></div>
       </div>
@@ -334,6 +328,12 @@
         <div class="tile"><dt>Working Now</dt><dd id="t-working"></dd><div class="detail" id="t-working-d"></div></div>
         <div class="tile"><dt>Machines Online</dt><dd id="t-machines"></dd><div class="detail" id="t-machines-d"></div></div>
       </dl>
+      <div id="agents-filters" class="agent-filters" role="search" aria-label="Agents" hidden>
+        <div class="agent-filter agent-search">
+          <label class="sr-only" for="agents-search">Search agents</label>
+          <input id="agents-search" class="input" type="search" placeholder="Search Agents">
+        </div>
+      </div>
       <div id="agents-summary" class="agent-summary" hidden>
         <span id="agents-count" role="status"></span>
         <button id="agents-clear" type="button" class="btn sm" hidden>Clear filters</button>
@@ -397,6 +397,7 @@
         <div class="page-head">
           <div class="heading page-title">
             <h1>Direct Messages</h1>
+            <p class="page-sub">Your conversations with people, hires, and agents in the org.</p>
           </div>
           <div class="page-actions"><button type="button" class="btn primary sm" id="chat-new-first"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Message</button></div>
         </div>
@@ -464,6 +465,7 @@
       <div class="page-head">
         <div class="heading page-title">
           <h1>People</h1>
+          <p class="page-sub">Everyone in the org, their handles, and groups. Owners manage roles and remove members.</p>
         </div>
         <div class="page-actions"><button type="button" class="btn outline sm" id="new-group"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Group</button><button type="button" class="btn primary sm" id="invite-people"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Invite a Person</button></div>
       </div>
@@ -571,7 +573,12 @@
       <div id="mod-detail" hidden></div>
     </section>
     <section id="v-org-settings" class="page" hidden>
-      <div class="page-head"><div class="heading"><h1>Settings</h1></div></div>
+      <div class="page-head">
+        <div class="heading page-title">
+          <h1>Settings</h1>
+          <p class="page-sub">Your org's name, photo, file link access, and how agents write to people.</p>
+        </div>
+      </div>
       <div class="settings-stack">
         <section class="settings-card org-card" aria-label="Org">
           <div class="org-card-top" id="org-name-view">
@@ -644,13 +651,21 @@
     </section>
 
     <section id="v-billing" class="page" hidden>
-      <div class="page-head"><div class="heading"><h1>Billing</h1></div></div>
+      <div class="page-head">
+        <div class="heading page-title">
+          <h1>Billing</h1>
+          <p class="page-sub">Your org's plan, agent computer hours this month, and monthly spending limit.</p>
+        </div>
+      </div>
       <div class="settings-stack" id="billing-body"></div>
     </section>
 
-    <section id="v-api-keys" class="page api-page" hidden>
+    <section id="v-api-keys" class="page" hidden>
       <div class="page-head">
-        <h1>API Keys</h1>
+        <div class="heading page-title">
+          <h1>API Keys</h1>
+          <p class="page-sub">Personal keys for calling the org's API as you, with only the access you choose.</p>
+        </div>
         <div class="page-actions"><a class="btn outline sm" href="https://docs.cdrop.dev/api" target="_blank" rel="noopener noreferrer">Docs<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a></div>
       </div>
       <div id="api-key-made" class="api-made" hidden></div>
@@ -673,7 +688,12 @@
     </section>
 
     <section id="v-settings" class="page personal-settings" hidden>
-      <div class="page-head"><h1>Personal Settings</h1></div>
+      <div class="page-head">
+        <div class="heading page-title">
+          <h1>Personal Settings</h1>
+          <p class="page-sub">Your photo, the handle you go by, and where agents reach you.</p>
+        </div>
+      </div>
       <div class="settings-stack">
         <section class="settings-card" aria-label="Profile">
           <div class="photo-now">

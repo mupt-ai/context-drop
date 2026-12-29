@@ -22,21 +22,15 @@
 .shell[inert] .tile dd { display: flex; align-items: center; min-height: 32px; }
 .shell[inert] .tile .detail { display: flex; align-items: center; }
 
-.agents-head .heading { flex-shrink: 0; }
-/* The Agents page's heading, with its search and filters, stays at the top of the window as the list scrolls. */
+.agent-filters { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin-bottom: 16px; }
+/* The search and filters stay at the top of the window as the list scrolls. */
 @media (min-width: 861px) {
-  .agents-head { position: sticky; top: 0; z-index: var(--z-jump); margin: -12px 0 12px; padding: 12px 0; background: hsl(var(--background)); }
+  .agent-filters { position: sticky; top: 0; z-index: var(--z-jump); margin: -12px 0 4px; padding: 12px 0; background: hsl(var(--background)); }
 }
-.agent-filters { display: flex; flex: 1; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .agent-filter { flex: 1 1 100px; min-width: 0; }
 .agent-filter.agent-search { flex: 2 1 148px; }
 .agent-filter .input, .agent-filter select, .agent-filter .select-button { height: 32px; font-size: 13px; }
-/* Where the search and four filters don't fit beside the heading, they take their own row under it. */
-@media (max-width: 1180px) {
-  .agents-head { flex-wrap: wrap; }
-  .agents-head .agent-filters { order: 1; flex-basis: 100%; }
-}
-.agent-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; min-height: 30px; color: hsl(var(--muted-foreground)); font-size: 12px; font-variant-numeric: tabular-nums; }
+.agent-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; min-height: 30px; color: hsl(var(--muted-foreground)); font-size: 12px; font-variant-numeric: tabular-nums; }
 .agent-summary .btn { margin-left: auto; }
 /* The messages row spans all six columns, so the widths of the columns shown must add up to 100%:
    a fixed-layout table hands any remainder to the hidden ones. The last column takes what is left. */
