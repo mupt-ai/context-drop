@@ -102,6 +102,7 @@ type Message struct {
 	plan     *pool.WebPlan
 	web      bool
 	after    string
+	retry    bool
 	ClientID string `json:"client_id,omitempty"`
 	uploads  []webFile
 	Files    []webFile `json:"files,omitempty"`

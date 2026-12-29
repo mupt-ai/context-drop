@@ -244,6 +244,7 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 	var in struct {
 		ClientID string        `json:"client_id"`
 		After    string        `json:"after"`
+		Retry    bool          `json:"retry"`
 		To       string        `json:"to"`
 		Text     string        `json:"text"`
 		ReplyTo  string        `json:"reply_to"`
@@ -282,7 +283,7 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 			writeError(w, 400, "bad_request", "invalid message key")
 			return
 		}
-		m.ClientID, m.after = in.ClientID, in.After
+		m.ClientID, m.after, m.retry = in.ClientID, in.After, in.Retry
 	}
 	sent, perr := s.sendTo(r.Context(), a, in.To, m, "")
 	if perr != nil {

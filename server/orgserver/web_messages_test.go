@@ -172,11 +172,19 @@ func TestWebSendWhileBusy(t *testing.T) {
 	labCall(t, l.ada, "POST", "messages", body, &replay, 200)
 	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == a.Results[0].Message, "lost response resent the message")
 	labCall(t, l.ada, "POST", "messages", map[string]any{"to": ops, "text": "stall once", "client_id": first, "files": []webFile{{Name: "a.txt", Text: "changed"}}}, nil, 409)
+	// A replay must return its original ID before trying to order itself
+	// behind an unrelated, later handoff on the same thread.
+	describe := l.server.members("lab")
+	later, err := l.server.keepMessage("lab", Message{ClientID: strings.Repeat("d", 32), web: true, Kind: kindSend, Human: true, From: describe(l.ada.me().User.ID), To: describe(ops), Text: "later", Receipt: receiptSending})
+	requiretest.NoError(t, err)
+	labCall(t, l.ada, "POST", "messages", body, &replay, 200)
+	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == a.Results[0].Message, "replay waited for later handoff")
 	body["text"] = "different"
 	labCall(t, l.ada, "POST", "messages", body, nil, 409)
 	var page messagesPage
 	labCall(t, l.ada, "GET", "messages", nil, &page, 200)
-	requiretest.Equal(t, len(page.Messages), 2)
+	requiretest.Equal(t, len(page.Messages), 3)
+	requiretest.Equal(t, page.Messages[2].ID, later)
 	requiretest.Equal(t, page.Messages[0].ClientID, first)
 	requiretest.Equal(t, page.Messages[0].Receipt, receiptRead)
 	requiretest.Equal(t, page.Messages[1].ClientID, second)
@@ -222,6 +230,7 @@ func TestWebHandoffOutsideLoadedPage(t *testing.T) {
 		return k
 	}
 	requiretest.Equal(t, pending(ada, ops, "next"), m.ClientID)
+	requiretest.That(t, l.server.store.orderWebSend(t.Context(), "lab", ada, ops, Message{retry: true, ClientID: "earlier"}) == nil, "retry waited for successor")
 	requiretest.Equal(t, pending(ada, ops, m.ClientID), "")
 	requiretest.Equal(t, pending(bob, ops, "next"), "")
 	requiretest.Equal(t, pending(ada, "agent-ops/pi-00000002", "next"), "")

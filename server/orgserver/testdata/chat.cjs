@@ -123,6 +123,7 @@ const assert = require("node:assert/strict");
     assert.equal(attempts[1].after, attempts[0].client_id);
     assert.equal(attempts[2].client_id, attempts[1].client_id);
     assert.equal(attempts[2].after, undefined);
+    assert.equal(attempts[2].retry, true);
     console.log("retry after rejected predecessor passed");
     // Exercise the intermediate server state deterministically. A persisted
     // address is visible to the history reader before queue admission.

@@ -47,6 +47,25 @@ func (s *Store) finishWebSend(once string, timedOut bool) {
 	}
 }
 
+func webOnce(sender, id string) string { return "web\x00" + sender + "\x00" + id }
+
+func (s *Store) orderWebSend(ctx context.Context, org, sender, recipient string, m Message) *pool.Error {
+	// Only a new send can infer its predecessor from the current tail. A
+	// retry can have successors there, so honor only its explicit dependency.
+	previous := m.after
+	if previous == "" && !m.retry && isAgent(recipient) {
+		var err error
+		previous, err = s.pendingWebSend(org, sender, recipient, m.ClientID)
+		if err != nil {
+			return pool.Errorf("unavailable", "could not check pending messages")
+		}
+	}
+	if previous == "" {
+		return nil
+	}
+	return s.awaitWebSend(ctx, hash(org+"\x00"+webOnce(sender, previous)+"\x00"+recipient))
+}
+
 // A reload, another tab or an old linked page can hide a pending handoff
 // from the browser. Look only in the signed-in sender's own web conversation.
 func (s *Store) pendingWebSend(org, sender, recipient, current string) (string, error) {

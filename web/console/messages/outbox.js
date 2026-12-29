@@ -24,8 +24,9 @@ export async function send(message) {
 const outgoing = new Map();
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
 
-export function enqueue(to, text, files, encode, changed = () => {}, id = key()) {
-  const body = { to: to.id, text, client_id: id };
+export function enqueue(to, text, files, encode, changed = () => {}, savedID) {
+  const id = savedID || key();
+  const body = { to: to.id, text, client_id: id, retry: !!savedID };
   const row = {
     id, client_id: id, local: true, kind: "send", at: Date.now(), to,
     from: { id: me.user.id, name: me.user.name, kind: "person" },
@@ -41,7 +42,7 @@ export function enqueue(to, text, files, encode, changed = () => {}, id = key())
     // admission to wait for, and a retry must never depend on its successor.
     delete body.after;
     for (const earlier of outgoing.values()) {
-      if (earlier === row) break;
+      if (savedID || earlier === row) break;
       if (earlier.to.id === to.id && !earlier.accepted && (!earlier.error || earlier.handoff)) body.after = earlier.client_id;
     }
     delete row.handoff;
@@ -56,6 +57,7 @@ export function enqueue(to, text, files, encode, changed = () => {}, id = key())
       row.receipt = result.delivered && result.message && to.kind !== "person" ? "waiting" : "";
       if (!result.message) outgoing.delete(id);
     } catch (e) {
+      body.retry = true;
       if (e.status) delete row.handoff;
       if (e.code === "forbidden") delete body.plan;
       row.error = { code: e.code, message: e.message };
