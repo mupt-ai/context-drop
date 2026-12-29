@@ -157,21 +157,73 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 
 // A hire that everyone messages reads a DM, here one with its own bot, only for the person it is with.
 func TestAHireReadsADMOnlyForWhoItIsWith(t *testing.T) {
-	o := newStaffed(t, false)
-	o.people(t)
-	ops := o.create(t, o.c, hireapi.Settings{Name: "ops"})
-	app := o.ownBot(t, "ops")
-	for i, tc := range []struct {
-		from string
-		says string
-	}{{"ALX", "ship it"}, {"BOB", "only on a message from the person it is with"}} {
-		for j, target := range []string{"D0000ALX", "@alex"} {
-			ts := slackTS(10*i + j)
-			o.botEvent(t, app, "own-signing", "E"+ts, msgEvent("U0000"+tc.from, "D0000"+tc.from, "read "+target, ts))
-			_, got := o.slackTool(t, ops, ts, "read_slack")
-			requiretest.Contains(t, got, tc.says)
+	t.Run("bot-only", func(t *testing.T) {
+		o := newStaffed(t, false)
+		o.people(t)
+		ops := o.create(t, o.c, hireapi.Settings{Name: "ops"})
+		app := o.ownBot(t, "ops")
+		for i, tc := range []struct {
+			from string
+			says string
+		}{{"ALX", "ship it"}, {"BOB", "only on a message from the person it is with"}} {
+			for j, target := range []string{"D0000ALX", "@alex"} {
+				ts := slackTS(10*i + j)
+				o.botEvent(t, app, "own-signing", "E"+ts, msgEvent("U0000"+tc.from, "D0000"+tc.from, "read "+target, ts))
+				_, got := o.slackTool(t, ops, ts, "read_slack")
+				requiretest.Contains(t, got, tc.says)
+			}
 		}
-	}
+	})
+
+	t.Run("org-app-and-own-bot", func(t *testing.T) {
+		o := staffedOrg(t)
+		o.slack.mu.Lock()
+		o.slack.isolatedDMs = true
+		o.slack.mu.Unlock()
+		o.people(t)
+		ops := o.ops(t) // front hire, with both org Slack app and its own Slack bot installed
+		app := o.ownBot(t, "ops")
+
+		// Inbound DM from linked org person Ada via own bot (D1000ALX): read_slack works for channel ID,
+		// thread ref, @handle, and user ID using the bot's own DM (not the org app's), and send works too.
+		for i, target := range []string{"D1000ALX", "slack:D1000ALX/1700000001.000000", "@alex", "U0000ALX"} {
+			ts := slackTS(10 + i)
+			o.botEvent(t, app, "own-signing", "OwnAda"+ts, msgEvent("U0000ALX", "D1000ALX", "read "+target, ts))
+			_, got := o.slackTool(t, ops, ts, "read_slack")
+			requiretest.Contains(t, got, "bot ship it")
+		}
+		sendTS := slackTS(19)
+		o.botEvent(t, app, "own-signing", "OwnAdaSend", msgEvent("U0000ALX", "D1000ALX", "post in D1000ALX: ack", sendTS))
+		_, sent := o.slackTool(t, ops, sendTS, "send")
+		requiretest.Contains(t, sent, "slack:D1000ALX")
+		auths := o.slack.auths("chat.postMessage")
+		requiretest.Equal(t, auths[len(auths)-1], "Bearer xoxb-own")
+
+		// Inbound DM from Ada via the org app (D0000ALX): read_slack still falls back to the org app for D0000ALX.
+		orgTS := slackTS(20)
+		o.slackEvent(t, "OrgAda", msgEvent("U0000ALX", "D0000ALX", "read D0000ALX", orgTS))
+		_, gotOrg := o.slackTool(t, ops, orgTS, "read_slack")
+		requiretest.Contains(t, gotOrg, "org ship it")
+
+		// Negative controls: Bob on his own bot DM (D1000BOB) cannot read Ada's bot DM, Ada's org DM, or @alex/U0000ALX,
+		// and a refused @alex read does not open a DM.
+		opensBefore := len(o.slack.called("conversations.open"))
+		for i, target := range []string{"D1000ALX", "D0000ALX", "@alex", "U0000ALX"} {
+			ts := slackTS(30 + i)
+			o.botEvent(t, app, "own-signing", "OwnBob"+ts, msgEvent("U0000BOB", "D1000BOB", "read "+target, ts))
+			_, got := o.slackTool(t, ops, ts, "read_slack")
+			requiretest.Contains(t, got, "only on a message from the person it is with")
+		}
+		requiretest.Equal(t, len(o.slack.called("conversations.open")), opensBefore)
+
+		// Negative control: unlinked Slack user on own bot DM cannot read any DM.
+		for i, target := range []string{"D1000STR", "@alex"} {
+			ts := slackTS(40 + i)
+			o.botEvent(t, app, "own-signing", "OwnStr"+ts, msgEvent("U0000STR", "D1000STR", "read "+target, ts))
+			_, got := o.slackTool(t, ops, ts, "read_slack")
+			requiretest.Contains(t, got, "only on a message from the person it is with")
+		}
+	})
 }
 
 func TestHireThreadParentWithoutSlackHistory(t *testing.T) {
