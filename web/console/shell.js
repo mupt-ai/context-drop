@@ -86,7 +86,7 @@ function drawer(on) {
   $("content").inert = on;
   document.querySelector(".topbar").inert = on;
   // The drawer is hidden until its class applies, so focus moves once it shows.
-  if (on) requestAnimationFrame(() => $("sidebar").querySelector(".nav-item[aria-current]")?.focus());
+  if (on) requestAnimationFrame(() => ($("sidebar").querySelector(".nav-item[aria-current]") || [...pageLinks].find((link) => !link.parentNode.hidden))?.focus());
   else if ($("sidebar").contains(document.activeElement) || document.activeElement === document.body) $("drawer-open").focus();
 }
 

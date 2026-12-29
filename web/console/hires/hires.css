@@ -37,8 +37,8 @@
   .hire-tile:is(:hover, :focus-within) .avatar { transform: rotate(-6deg) scale(1.06); }
 }
 
-/* An agent's page is its own column: its name and how it is doing, its tabs, and the open tab's cards. */
-#hire-detail { max-width: 760px; margin: 0 auto; }
+/* An agent's page keeps a readable column on the page's left rail: its name and how it is doing, its tabs, and the open tab's cards. */
+#hire-detail { max-width: 760px; }
 #hire-detail .page-head { margin-bottom: 16px; }
 #hire-detail .page-head .heading { gap: 10px; }
 .hire-tabs { display: flex; gap: 24px; margin-bottom: 20px; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid hsl(var(--border)); }
@@ -255,9 +255,7 @@
 .hire-key-name .input { flex: 1 1 120px; max-width: 320px; height: 32px; font-size: 13px; }
 
 /* Credentials: provider groups, inline quota windows, and shared-key rows. */
-#hire-saved { max-width: 1152px; margin: 0 auto; container-type: inline-size; }
-#hire-saved .page-head { margin-bottom: 24px; }
-#hire-saved .page-head .page-sub { margin-top: 4px; }
+#hire-saved { container-type: inline-size; }
 .hire-credentials + .hire-credentials { margin-top: 40px; }
 .hire-credentials .hire-card-head { min-height: 24px; padding: 0; gap: 8px; margin-bottom: 12px; }
 .hire-credentials .hire-card-head h2 { font-size: 16px; line-height: 24px; }

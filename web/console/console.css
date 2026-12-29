@@ -164,7 +164,8 @@ button.nav-item { width: 100%; border: 0; background: none; font-family: inherit
 .scrim { display: none; }
 .content { min-width: 0; }
 .page { max-width: 1160px; margin: 0 auto; padding: 28px 32px 64px; }
-.page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; margin-bottom: 24px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; min-height: 36px; margin-bottom: 24px; }
+.page-head:has(> .page-title) { align-items: flex-start; }
 .page-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-actions { display: flex; flex-shrink: 0; gap: 8px; }
 /* A main page's title, with one line under it saying what the page is. */

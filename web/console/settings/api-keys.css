@@ -1,5 +1,4 @@
-/* API Keys: your keys on one side, calls to try on the other, across the whole window. */
-.page.api-page { max-width: none; }
+/* API Keys: your keys on one side, calls to try on the other, within the standard page gutter. */
 .api-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .api-col { display: grid; gap: 16px; min-width: 0; }
 .api-panel { display: grid; gap: 14px; min-width: 0; padding: 20px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
