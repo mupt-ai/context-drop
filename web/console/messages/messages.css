@@ -40,10 +40,16 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 /* ———— The list ———— */
 .chat-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid hsl(var(--border)); }
 .chat-list-head { flex-shrink: 0; }
-/* The page has no visible title. All Messages fills a band as tall as the sidebar's logo row, with a
-   rule under it in line with the logo's; the search sits under it on the org selector's line, as tall. */
-.chat-all-band { display: flex; align-items: center; height: 56px; padding: 0 8px; border-bottom: 1px solid hsl(var(--border)); }
-.chat-all-band > .chat-all { flex: 1; margin: 0; }
+.chat-all-band { display: flex; align-items: center; height: 56px; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
+.chat-all-band h2 { margin: 0; font-size: 15px; font-weight: 550; }
+.chat-all-band a { color: inherit; text-decoration: none; }
+.chat-all-band a[aria-current] { color: hsl(var(--brand)); }
+.chat-all-band a[href]:hover, .chat-all-band a.marked { text-decoration: underline; text-underline-offset: 3px; }
+.chat-all-band button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; border: 0; background: none; color: hsl(var(--muted-foreground)); cursor: pointer; }
+.chat-all-band button:hover { color: hsl(var(--foreground)); }
+.chat-all-band .icon { width: 14px; height: 14px; }
+.chat-all-band [aria-expanded="true"] .icon { transform: rotate(90deg); }
+.chat-all-band :focus-visible { outline: 1px solid hsl(var(--brand)); outline-offset: 2px; }
 .chat-find { display: flex; align-items: center; gap: 4px; margin: 12px 8px 8px 12px; }
 .chat-search { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; }
 .chat-search > .icon { position: absolute; left: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
@@ -66,10 +72,6 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .names { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; font-size: 13.5px; line-height: 20px; color: hsl(var(--foreground)); }
 .names > .clip { flex: 0 1 auto; min-width: 24px; }
 .chat-row time { flex-shrink: 0; font-size: 11px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
-/* All Messages is a full row in its band: a tile with the two-way mark, its name, and what it shows. */
-.chat-all { padding: 6px 8px; }
-.chat-all .ava-face > svg { width: 15px; height: 15px; }
-.chat-all-sub { font-size: 12.5px; line-height: 18px; color: hsl(var(--muted-foreground)); }
 /* Personal web threads share the grid with the agent log, but have room for a preview. */
 #v-inbox { --list-width: clamp(300px, 26vw, 376px); }
 .inbox-row { gap: 12px; padding: 12px 10px; border-radius: 12px; }
