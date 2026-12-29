@@ -60,6 +60,7 @@ export interface ReadRequest extends Agent, Server {
 	reader?: string;
 	reader_source?: string;
 	reader_since?: string;
+	console_only?: boolean;
 	model: Model;
 	limit?: number;
 }

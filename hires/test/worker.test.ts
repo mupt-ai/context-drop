@@ -115,3 +115,31 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 	assert.ok(catalog.providers.some((p) => p.models.length > 0));
 	assert.deepEqual(catalog.providers.flatMap((p) => p.models.filter(({ id }) => !openModels({ provider: p.id, model: id }, "key").getModel(p.id, id)).map(({ id }) => `${p.id}/${id}`)), []);
 });
+
+test("console_only transcript read scans past non-console turns beyond the limit window", async (t) => {
+	const org = await orgServer(t, {}, { pageSize: 1000 });
+	const model = await scriptedModel(t, [
+		{ say: "console answer" },
+		{ say: "slack answer" },
+	]);
+	t.after(() => w.forget("acme-console-only", "ops"));
+	const base = { org: "acme-console-only", agent: "ops", scope: "direct", tools: [] };
+	assert.equal((await w.turn(w.req(org, model, {
+		...base, id: "c1", text: '<message source="web" thread="ops" channel="ops" sender="u_ada" id="c1" reply_to="console" reply="false"></message>\nhello from console',
+	}), t)).body.failed, "");
+	for (let i = 0; i < 6; i++) {
+		assert.equal((await w.turn(w.req(org, model, {
+			...base, id: `s${i}`, text: `<message source="slack" thread="D1" channel="D1" sender="U1" id="s${i}" reply_to="slack:D1" reply="false"></message>\nslack msg ${i}`,
+		}), t)).body.failed, "");
+	}
+	const read = await w.post("/v1/read", {
+		org: "acme-console-only", agent: "ops", api: org.url, token: "cdh_test",
+		model: { provider: "custom", model: "fake", base_url: model.url },
+		limit: 4, console_only: true,
+	});
+	assert.equal(read.status, 200);
+	const entries = read.body.entries as { role: string; text: string }[];
+	assert.deepEqual(entries.map((e) => e.role), ["user", "assistant"]);
+	assert.match(entries[0].text, /hello from console/);
+	assert.equal(entries[1].text, "console answer");
+});

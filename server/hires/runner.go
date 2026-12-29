@@ -257,6 +257,8 @@ type turnResult struct {
 	confirmedSender bool
 	// steered are the messages that joined the turn (see steer.go).
 	steered []string
+	// imported are the legacy scopes actually imported into this turn's input (see history.go).
+	imported []string
 }
 
 // finish takes a message off the queue, with those that joined its turn, and notes how the hire's model fared.
@@ -293,7 +295,7 @@ func (c *hire) finish(j job, res turnResult) error {
 		c.recordPaidHistory(*input)
 	}
 	if res.failed == "" {
-		for _, scope := range c.previous(*input) {
+		for _, scope := range res.imported {
 			if c.Imported == nil {
 				c.Imported = map[string]bool{}
 			}

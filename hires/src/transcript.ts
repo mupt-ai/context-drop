@@ -23,14 +23,29 @@ interface Message {
 	isError?: boolean;
 }
 
-// transcript turns a conversation's latest entries into what `cdrop read` shows.
-export async function transcript(storage: durable.Storage, limit?: number): Promise<Line[]> {
-	const conversationId = durable.ROOT_CONVERSATION_ID;
-	if (!(await storage.conversation(conversationId, ctx))) return [];
-	const page = await storage.scanEntries({ conversationId }, Math.min(limit ?? 400, 2000), undefined, ctx);
+function isConsoleEnvelope(text: string): boolean {
+	const msgEnd = text.indexOf("</message>\n");
+	if (msgEnd > 0 && text.startsWith("<message ")) {
+		const openEnd = text.indexOf(">");
+		if (openEnd > 0 && openEnd < msgEnd) {
+			const open = text.slice(0, openEnd + 1);
+			return open.includes(' source="web"') && open.includes(' reply_to="console"');
+		}
+	}
+	const reportEnd = text.indexOf("</agent_report>\n");
+	if (reportEnd > 0 && text.startsWith("<agent_report ")) {
+		const openEnd = text.indexOf(">");
+		if (openEnd > 0 && openEnd < reportEnd) {
+			return text.slice(0, openEnd + 1).includes(' report_to="console"');
+		}
+	}
+	return false;
+}
+
+function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 	const out: Line[] = [];
 	const calls = new Map<string | undefined, Line>();
-	for (const e of [...page.items].reverse()) {
+	for (const e of entries) {
 		if (e.kind === "pi.reset" || e.kind === "pi.compaction") out.push({ role: "compacted", text: "" });
 		for (const m of (e.model ?? []) as Message[]) {
 			const time = m.timestamp ? new Date(m.timestamp).toISOString() : undefined;
@@ -53,4 +68,43 @@ export async function transcript(storage: durable.Storage, limit?: number): Prom
 		}
 	}
 	return out;
+}
+
+// transcript turns a conversation's latest entries into what `cdrop read` shows.
+// When consoleOnly is set, scans backward across pages by turn boundary so Slack/web turns in a
+// shared direct journal never push console turns or their answers out of the window.
+export async function transcript(storage: durable.Storage, limit?: number, consoleOnly = false): Promise<Line[]> {
+	const conversationId = durable.ROOT_CONVERSATION_ID;
+	if (!(await storage.conversation(conversationId, ctx))) return [];
+	const cap = Math.min(limit ?? 400, 2000);
+	if (!consoleOnly) {
+		const page = await storage.scanEntries({ conversationId }, cap, undefined, ctx);
+		return renderEntries([...page.items].reverse());
+	}
+	const keptTurns: Line[][] = [];
+	let keptLines = 0;
+	let currentReversed: durable.EntryRecord[] = [];
+	let cursor: durable.Cursor | undefined;
+	for (;;) {
+		const page = await storage.scanEntries({ conversationId }, 400, cursor, ctx);
+		for (const e of page.items) {
+			currentReversed.push(e);
+			const user = ((e.model ?? []) as Message[]).find((m) => m.role === "user");
+			if (!user) continue;
+			if (isConsoleEnvelope(partText(user.content))) {
+				const turnLines = renderEntries([...currentReversed].reverse());
+				if (keptTurns.length > 0 && keptLines + turnLines.length > cap) {
+					keptLines = cap;
+					break;
+				}
+				keptTurns.push(turnLines);
+				keptLines += turnLines.length;
+			}
+			currentReversed = [];
+			if (keptLines >= cap) break;
+		}
+		if (keptLines >= cap || !page.next) break;
+		cursor = page.next;
+	}
+	return keptTurns.reverse().flat();
 }

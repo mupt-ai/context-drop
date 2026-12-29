@@ -29,10 +29,11 @@ type inputSpec struct {
 
 // inputAttempt is one start of a turn on a message.
 type inputAttempt struct {
-	job     job
-	request turnRequest
-	with    thinking // what the hire thinks with for it
-	hold    string   // the hold on its computer's time, where the org is billed for it
+	job      job
+	request  turnRequest
+	with     thinking // what the hire thinks with for it
+	hold     string   // the hold on its computer's time, where the org is billed for it
+	imported []string // legacy scopes actually imported into request.Text
 }
 
 // workerInputFrame is the worker's receipt for a turn.
@@ -184,7 +185,7 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 	if a.request.SenderPlan && failed != "" {
 		failed = senderTurnFailed
 	}
-	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered})
+	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered, imported: a.imported})
 	r.busyNow(true)
 	return nil
 }

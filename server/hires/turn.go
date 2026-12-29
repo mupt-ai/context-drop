@@ -49,7 +49,7 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 		inputSpec: r.input(ctx, j), Scope: j.Scope, SenderPlan: sender, Org: r.org, Agent: st.workerKey(),
 		API: r.e.api(), Token: token, Model: workerModel(model), Key: key, Tools: r.e.toolsFor(ctx, r.org, tools),
 	}
-	a.request.Text, err = r.withHistory(ctx, st, token, j, a.request.Text)
+	a.request.Text, a.imported, err = r.withHistory(ctx, st, token, j, a.request.Text)
 	if err != nil {
 		return a, "", err
 	}

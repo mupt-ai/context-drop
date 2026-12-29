@@ -197,7 +197,7 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 		req["scope"], req["limit"] = paidScope, paidEntries
 	}
 	if reader.Direct {
-		req["reader"], req["reader_since"], req["reader_source"] = reader.Requester, reader.MemberSince, "direct"
+		req["reader"], req["reader_since"], req["reader_source"], req["console_only"] = reader.Requester, reader.MemberSince, "direct", true
 	} else if reader.OrgKey != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.KeyOwner, reader.MemberSince, orgKeySource+reader.OrgKey
 	} else if reader.Requester != "" || reader.Sender != "" {

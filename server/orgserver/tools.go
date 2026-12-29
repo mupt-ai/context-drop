@@ -680,14 +680,11 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 		if machine, _, valid := pool.SplitID(out.ID); valid && machine == req.Machine {
 			var joined string
 			if err := s.store.db.QueryRow("SELECT joined_at FROM machines WHERE org = ? AND name = ?", c.Org, machine).Scan(&joined); err != nil {
-				return "", fmt.Errorf("started %s but could not identify its machine: %w", out.ID, err)
-			}
-			at, err := time.Parse(time.RFC3339Nano, joined)
-			if err != nil {
-				return "", err
-			}
-			if err := bind(out.ID, (caller{machine: machine, joinedAt: at}).machineSource()); err != nil {
-				return "", fmt.Errorf("started %s but could not bind its replies: %w", out.ID, err)
+				s.log.Warn("delegation bind failed", "org", c.Org, "agent", out.ID, "err", err)
+			} else if at, err := time.Parse(time.RFC3339Nano, joined); err != nil {
+				s.log.Warn("delegation bind failed", "org", c.Org, "agent", out.ID, "err", err)
+			} else if err := bind(out.ID, (caller{machine: machine, joinedAt: at}).machineSource()); err != nil {
+				s.log.Warn("delegation bind failed", "org", c.Org, "agent", out.ID, "err", err)
 			}
 		}
 	}
