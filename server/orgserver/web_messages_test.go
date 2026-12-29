@@ -230,10 +230,21 @@ func TestWebHandoffOutsideLoadedPage(t *testing.T) {
 		return k
 	}
 	requiretest.Equal(t, pending(ada, ops, "next"), m.ClientID)
-	requiretest.That(t, l.server.store.orderWebSend(t.Context(), "lab", ada, ops, Message{retry: true, ClientID: "earlier"}) == nil, "retry waited for successor")
+	// A failed send between two handoffs must wait for the first and
+	// never on the later one, whether or not the browser still has them.
+	failed := m
+	failed.ID, failed.ClientID, failed.Receipt, failed.Error = "", strings.Repeat("d", 32), "", pool.Errorf("busy", "queue full")
+	_, err = l.server.keepMessage("lab", failed)
+	requiretest.NoError(t, err)
+	later := m
+	later.ID, later.ClientID = "", strings.Repeat("e", 32)
+	_, err = l.server.keepMessage("lab", later)
+	requiretest.NoError(t, err)
+	requiretest.Equal(t, pending(ada, ops, failed.ClientID), m.ClientID)
+	requiretest.Equal(t, pending(ada, ops, "new"), later.ClientID)
 	requiretest.Equal(t, pending(ada, ops, m.ClientID), "")
 	requiretest.Equal(t, pending(bob, ops, "next"), "")
 	requiretest.Equal(t, pending(ada, "agent-ops/pi-00000002", "next"), "")
 	l.server.keepSent("lab", m, m.Text, pool.SendResult{Delivered: true, Via: "agents", At: time.Now().UnixMilli()}, "", sdk.Watch{})
-	requiretest.Equal(t, pending(ada, ops, "next"), "")
+	requiretest.Equal(t, pending(ada, ops, failed.ClientID), "")
 }

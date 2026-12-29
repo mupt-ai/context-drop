@@ -26,7 +26,7 @@ const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => 
 
 export function enqueue(to, text, files, encode, changed = () => {}, savedID) {
   const id = savedID || key();
-  const body = { to: to.id, text, client_id: id, retry: !!savedID };
+  const body = { to: to.id, text, client_id: id };
   const row = {
     id, client_id: id, local: true, kind: "send", at: Date.now(), to,
     from: { id: me.user.id, name: me.user.name, kind: "person" },
@@ -57,7 +57,6 @@ export function enqueue(to, text, files, encode, changed = () => {}, savedID) {
       row.receipt = result.delivered && result.message && to.kind !== "person" ? "waiting" : "";
       if (!result.message) outgoing.delete(id);
     } catch (e) {
-      body.retry = true;
       if (e.status) delete row.handoff;
       if (e.code === "forbidden") delete body.plan;
       row.error = { code: e.code, message: e.message };

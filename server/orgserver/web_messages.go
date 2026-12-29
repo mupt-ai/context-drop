@@ -50,10 +50,8 @@ func (s *Store) finishWebSend(once string, timedOut bool) {
 func webOnce(sender, id string) string { return "web\x00" + sender + "\x00" + id }
 
 func (s *Store) orderWebSend(ctx context.Context, org, sender, recipient string, m Message) *pool.Error {
-	// Only a new send can infer its predecessor from the current tail. A
-	// retry can have successors there, so honor only its explicit dependency.
 	previous := m.after
-	if previous == "" && !m.retry && isAgent(recipient) {
+	if previous == "" && isAgent(recipient) {
 		var err error
 		previous, err = s.pendingWebSend(org, sender, recipient, m.ClientID)
 		if err != nil {
@@ -71,10 +69,15 @@ func (s *Store) orderWebSend(ctx context.Context, org, sender, recipient string,
 func (s *Store) pendingWebSend(org, sender, recipient, current string) (string, error) {
 	cond, args := readable(org, webPrefix+sender)
 	var key string
-	err := s.db.QueryRow(`SELECT client_id FROM web_send_keys WHERE client_id <> ? AND message_id IN
-        (SELECT id FROM messages WHERE `+cond+` AND conv = ? AND sender = ? AND recipient = ? AND receipt = ? AND at > ?)
-        ORDER BY message_id DESC LIMIT 1`,
-		append(append([]any{current}, args...), conversationID(sender, recipient), sender, recipient, receiptSending, time.Now().Add(-handoffShown).UnixMilli())...).Scan(&key)
+	// An existing attempt fixes the upper bound for a retry. A draft that
+	// never reached the server joins the tail on its first admission.
+	err := s.db.QueryRow(`WITH attempts AS (
+        SELECT id, (SELECT client_id FROM web_send_keys WHERE message_id = id) AS client_id, receipt, at FROM messages
+        WHERE `+cond+` AND conv = ? AND sender = ? AND recipient = ?
+    )
+    SELECT client_id FROM attempts WHERE client_id IS NOT NULL AND receipt = ? AND at > ?
+        AND NOT EXISTS (SELECT 1 FROM attempts prior WHERE prior.client_id = ? AND prior.id <= attempts.id)
+    ORDER BY id DESC LIMIT 1`, append(args, conversationID(sender, recipient), sender, recipient, receiptSending, time.Now().Add(-handoffShown).UnixMilli(), current)...).Scan(&key)
 	if db.NoRows(err) {
 		return "", nil
 	}
