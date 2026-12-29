@@ -79,6 +79,9 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		return
 	}
 	if in.Tool == sendTool {
+		// Re-read authoritative state right before CallTool so any runner.Send committed before this read
+		// defers a stale outbound send. A follow-up committed after this read (or during external delivery)
+		// is not intercepted here and instead steers into the next boundary or runs as its own turn.
 		fresh, err := e.get(c.Org, ch.Name)
 		if err != nil {
 			sdk.WriteError(w, http.StatusServiceUnavailable, "unavailable", err.Error())

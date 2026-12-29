@@ -286,20 +286,38 @@ test("deferred send waits for delayed WS offer, bounds lost offer wait, and neve
 	assert.deepEqual(r1?.result, { failed: "", accepted: ["job-2"] });
 	assert.deepEqual(delivered1, ["consolidated after delay"]);
 
-	// 2. Lost WS offer (socket stays open) bounds its wait and never hangs or sends.
+	// 2. Lost WS offer (socket stays open) bounds its wait, does not re-defer a retry, and leaves the
+	// un-accepted offer for eventual delivery on its own turn.
 	const c2 = await w.connect(t);
+	const delivered2: string[] = [];
 	const org2 = await orgServer(t, {
-		send: () => ({ deferred: true, pending: ["lost-job"], text: "deferred: newer message arrived" }),
+		send: (args, body) => {
+			if (body.turn === "job-1" && (!Array.isArray(body.seen) || !body.seen.includes("lost-job"))) {
+				return { deferred: true, pending: ["lost-job"], text: "deferred: newer message arrived" };
+			}
+			delivered2.push(args.text);
+			return "sent";
+		},
 	});
 	const model2 = await scriptedModel(t, [
-		{ call: ["send", { to: "slack:D0CQBDL9QB1", text: "should defer" }] },
+		{ call: ["send", { to: "slack:D0CQBDL9QB1", text: "first attempt" }] },
+		{ call: ["send", { to: "slack:D0CQBDL9QB1", text: "retry after timeout" }] },
 		{ say: "waited cleanly" },
+		{ call: ["send", { to: "slack:D0CQBDL9QB1", text: "answered lost follow-up" }] },
+		{ say: "done follow-up" },
 	]);
 	t.after(() => w.forget("steer-lost-ws", "kobe"));
-	await c2.run(w.req(org2, model2, { org: "steer-lost-ws", agent: "kobe", scope: "dm", text: "switch agents to agy", tools: [sendTool] }));
+	const req2 = w.req(org2, model2, { org: "steer-lost-ws", agent: "kobe", scope: "dm", text: "switch agents to agy", tools: [sendTool] });
+	await c2.run(req2);
 	const r2 = await c2.next(8000);
 	assert.deepEqual(r2?.result, { failed: "", accepted: [] });
-	assert.equal(org2.calls.length, 1);
+	assert.deepEqual(delivered2, ["retry after timeout"]);
+	assert.equal(org2.calls.length, 2);
+	assert.deepEqual(org2.calls[1].seen, ["lost-job"]);
+	// Because "lost-job" was not in `accepted`, the server runs it as its own next turn and delivers it.
+	const followUp = await w.turn({ ...req2, id: "lost-job", text: "and kill the old agent" }, t);
+	assert.deepEqual(followUp.body, { failed: "", accepted: [] });
+	assert.deepEqual(delivered2, ["retry after timeout", "answered lost follow-up"]);
 
 	// 3. Disconnect mid-wait on deferred send; reconnect never replays stale send and delivers one consolidated reply.
 	const c3a = await w.connect(t);

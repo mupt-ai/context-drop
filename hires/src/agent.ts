@@ -21,6 +21,10 @@ export class Conversation {
 	private _handoff = false;
 	private waiters = new Set<() => void>();
 	private joinedOffers = new Set<string>();
+	// Offers whose server deferral timed out before reaching this socket; reported in `seen`
+	// so a lost WS offer never defers retries repeatedly, while still excluded from `accepted`
+	// so the server runs the follow-up on its own turn when this turn settles.
+	private timedOutOffers = new Set<string>();
 
 	get handoff() {
 		return this._handoff;
@@ -74,15 +78,26 @@ export class Conversation {
 			return;
 		}
 		await new Promise<void>((resolve, reject) => {
+			let timedOut = false;
 			const finish = () => {
 				cleanup();
 				if (signal.aborted) reject(signal.reason ?? new Error("aborted"));
-				else resolve();
+				else {
+					if (timedOut && !this.closed && !this._handoff) {
+						for (const id of ids) {
+							if (!this.joinedOffers.has(id)) this.timedOutOffers.add(id);
+						}
+					}
+					resolve();
+				}
 			};
 			const check = () => {
 				if (done()) finish();
 			};
-			const timer = setTimeout(finish, DEFER_OFFER_WAIT_MS);
+			const timer = setTimeout(() => {
+				timedOut = true;
+				finish();
+			}, DEFER_OFFER_WAIT_MS);
 			const cleanup = () => {
 				clearTimeout(timer);
 				this.waiters.delete(check);
@@ -110,6 +125,9 @@ export class Conversation {
 							const seen: string[] = [];
 							for (const [subId, offerId] of admitted) {
 								if (!queued.has(subId)) seen.push(offerId);
+							}
+							for (const offerId of this.timedOutOffers) {
+								if (!seen.includes(offerId)) seen.push(offerId);
 							}
 							return seen;
 						},
@@ -150,6 +168,7 @@ export class Conversation {
 						admitted.set(sub.id, input.id);
 						joined.add(input.id);
 						this.joinedOffers.add(input.id);
+						this.timedOutOffers.delete(input.id);
 						this.notifyWaiters();
 					});
 					await root.waitForIdle(ctx);
