@@ -20,7 +20,7 @@ export function composer(label, send, { reply, recipient } = {}) {
   if (reply) [box.id, go.id, error.id] = ["chat-reply-text", "chat-reply-send", "chat-reply-error"];
   function fit() {
     box.style.height = "auto";
-    box.style.height = Math.min(box.scrollHeight + 2, 180) + "px";
+    box.style.height = Math.min(box.scrollHeight, 180) + "px";
     box.readOnly = plus.disabled = busy;
     if (recipient) recipient.disabled = busy;
     go.disabled = busy || (!box.value.trim() && !files.length);
