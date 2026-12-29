@@ -1,6 +1,6 @@
 // A hire's picture: its face wherever people see it, on its page and on its bots.
 
-import { $, el } from "../../shared/dom.js";
+import { $, el, svgEl } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { fillAvatar } from "../components/avatar.js";
 import { button, outLink, working } from "../components/controls.js";
@@ -11,11 +11,33 @@ import { routeParts } from "../router.js";
 import { withQuery } from "../session.js";
 import { hirePath, loadHires, ownsOrg } from "./store.js";
 
+// A little robot for each name on the roster. Pick its shell, antenna and expression
+// independently so neighboring names needn't look alike.
+export function robot(name) {
+  let seed = 0;
+  for (const letter of name) seed = (Math.imul(seed, 31) + letter.codePointAt(0)) >>> 0;
+  const pick = (choices) => {
+    const value = choices[seed % choices.length];
+    seed = Math.floor(seed / choices.length);
+    return value;
+  };
+  const color = pick(["#91e6c0", "#ffc087", "#bcaaff", "#8ad8ff", "#ffacc1", "#ecdf85"]);
+  const face = svgEl("svg", { viewBox: "0 0 40 40", fill: color, "data-fallback": name });
+  const ink = "#1c1c28";
+  face.append(
+    svgEl("rect", { width: 40, height: 40, opacity: .13 }),
+    svgEl("path", { d: pick(["M20 14V6m-2 0h4", "M14 14 9 6m17 8 5-8", "M18 14V8h7V5", "M13 14V6m14 8V6"]), stroke: color, "stroke-width": 2.5, "stroke-linecap": "round" }),
+    svgEl("rect", { x: 5, y: 11, width: 30, height: 22, rx: pick([6, 11, 3]) }),
+    svgEl("path", { d: pick(["M14 19v3m12-3v3", "M12 21l2-2 2 2m8 0 2-2 2 2", "M14 19v3m10-1h4", "M12 20h4m8 0h4"]), stroke: ink, "stroke-width": 3, "stroke-linecap": "round", fill: "none" }),
+    svgEl("path", { d: pick(["M17 26q3 4 6 0", "M18 27h4", "M18 26q2 3 5-1"]), stroke: ink, "stroke-width": 2, "stroke-linecap": "round", fill: "none" }));
+  return face;
+}
+
 // hirePicture is the picture a hire shows: its own, or else the one its bot shows people somewhere, or
 // the initials of its name.
-export function hirePicture(hire, cls = "") {
+export function hirePicture(hire, cls = "", fallback) {
   const photo = hire.photo || hire.sources.flatMap((source) => source.apps).find((app) => app.icon)?.icon;
-  return fillAvatar(el("span", { class: ("avatar agent-avatar " + cls).trim(), "aria-hidden": "true" }), photo, initials(hire.name.replace(/[-_.]+/g, " ")), !cls);
+  return fillAvatar(el("span", { class: ("avatar agent-avatar " + cls).trim(), "aria-hidden": "true" }), photo, fallback || initials(hire.name.replace(/[-_.]+/g, " ")), !cls);
 }
 
 // photoPath names the hire as this page has it, by when it was made: one removed and made again since is
