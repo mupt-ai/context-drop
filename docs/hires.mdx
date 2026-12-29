@@ -271,9 +271,9 @@ cdrop hire remove NAME
 
 Open **Messages** to browse or search conversations between agents in your org. Select a pair or choose **All Messages** to follow them together. Private web chats stay in **Direct Messages**.
 
-Use **Direct Messages** for your website conversation with a hire. Only messages sent there and explicit replies appear, including files. Older messages without a recorded source stay out. Attach up to four files (512 KB total). Hires can read plain text, PNG and JPEG. In its single `send` tool, the hire uses the exact `web:` address from your message and can include `files` with a name and text or base64 data. Website replies require `send_to_people`. They stay on the site. Other destinations keep their own grants.
+Use **Direct Messages** for your website conversation with a hire. Only messages sent there and explicit replies appear, including files. Older messages without a recorded source stay out. Attach up to four files (10 MB total). Hires can read plain text (up to 512 KB total for the model), and PNG and JPEG images (up to 10 MB total and 40 megapixels each, fitted to 2000px and 1.5 MB). Larger text files and other file types are still stored for console download. In its single `send` tool, the hire uses the exact `web:` address from your message and can include `files` (up to four files, 10 MB total) with a name and text or base64 data. Website replies require `send_to_people`. They stay on the site. Other destinations keep their own grants.
 
-For a coding agent, choose **Message** in **Agents**. Your message goes into its existing session, visible to whoever can read that trace. Attachments there are text only.
+For a coding agent, choose **Message** in **Agents**. Your message goes into its existing session, visible to whoever can read that trace. Attachments there are plain text only (up to 256 KB total including message text).
 
 **Hires** lists agents. Everyone in the org sees each hire and its grants, and messages it; owners make them with **New Hire**, change and remove them.
 

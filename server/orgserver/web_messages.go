@@ -1,11 +1,18 @@
 package orgserver
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -108,12 +115,33 @@ func (s *Store) awaitWebSend(ctx context.Context, key string) *pool.Error {
 	}
 }
 
+const (
+	maxWebFiles     = 4
+	maxWebFileBytes = 10 << 20
+	// maxWebSendBody fits up to maxWebFileBytes of base64-encoded files (~13.33 MB),
+	// maxAPIText, and JSON framing while staying well below Cloud Run's 32 MB HTTP/1.1 cap.
+	maxWebSendBody = 16 << 20
+)
+
 type webFile struct {
 	Name string `json:"name"`
 	Data []byte `json:"data,omitempty"`
 	Text string `json:"text,omitempty"`
 	Type string `json:"type,omitempty"`
 	Size int    `json:"size,omitempty"`
+}
+
+func decodeWebSend(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxWebSendBody)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("request too large; attach up to four nonempty files, %d MB total", maxWebFileBytes>>20))
+			return false
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
+		return false
+	}
+	return true
 }
 
 func webMessage(text string, files []webFile) (Message, *pool.Error) {
@@ -127,12 +155,12 @@ func webMessage(text string, files []webFile) (Message, *pool.Error) {
 			f.Text = ""
 		}
 		total += len(f.Data)
-		if names[f.Name] || len(files) > 4 || total > 512<<10 || len(f.Data) == 0 || f.Text != "" || len(f.Name) > 200 || strings.TrimSpace(f.Name) == "" || strings.ContainsAny(f.Name, "/\\\r\n\x00") {
-			return Message{}, pool.Errorf("bad_request", "attach up to four nonempty files with simple names, 512 KB total")
+		if names[f.Name] || len(files) > maxWebFiles || total > maxWebFileBytes || len(f.Data) == 0 || f.Text != "" || len(f.Name) > 200 || strings.TrimSpace(f.Name) == "" || strings.ContainsAny(f.Name, "/\\\r\n\x00") {
+			return Message{}, pool.Errorf("bad_request", "attach up to four nonempty files with simple names, %d MB total", maxWebFileBytes>>20)
 		}
 		names[f.Name] = true
 		f.Type = http.DetectContentType(f.Data)
-		if utf8.Valid(f.Data) && !strings.ContainsRune(string(f.Data), 0) {
+		if utf8.Valid(f.Data) && bytes.IndexByte(f.Data, 0) < 0 {
 			f.Type = "text/plain"
 		}
 		f.Size = len(f.Data)
@@ -144,9 +172,67 @@ func webMessage(text string, files []webFile) (Message, *pool.Error) {
 	return m, checkText(m.Text)
 }
 
+// webSendHash computes the exact SHA-256 of json.Marshal([]any{m.Text, m.ReplyTo, m.uploads, m.plan})
+// while streaming base64 file bytes so rolling upgrades preserve sent_once hashes without extra multi-MB buffers.
+func webSendHash(m Message) string {
+	h := sha256.New()
+	writeJSON := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = h.Write(b)
+	}
+	_, _ = h.Write([]byte("["))
+	writeJSON(m.Text)
+	_, _ = h.Write([]byte(","))
+	writeJSON(m.ReplyTo)
+	_, _ = h.Write([]byte(","))
+	if m.uploads == nil {
+		_, _ = h.Write([]byte("null"))
+	} else {
+		_, _ = h.Write([]byte("["))
+		for i, f := range m.uploads {
+			if i > 0 {
+				_, _ = h.Write([]byte(","))
+			}
+			_, _ = h.Write([]byte(`{"name":`))
+			writeJSON(f.Name)
+			if len(f.Data) > 0 {
+				_, _ = h.Write([]byte(`,"data":"`))
+				enc := base64.NewEncoder(base64.StdEncoding, h)
+				_, _ = enc.Write(f.Data)
+				_ = enc.Close()
+				_, _ = h.Write([]byte(`"`))
+			}
+			if f.Text != "" {
+				_, _ = h.Write([]byte(`,"text":`))
+				writeJSON(f.Text)
+			}
+			if f.Type != "" {
+				_, _ = h.Write([]byte(`,"type":`))
+				writeJSON(f.Type)
+			}
+			if f.Size != 0 {
+				_, _ = h.Write([]byte(`,"size":`))
+				_, _ = h.Write([]byte(strconv.Itoa(f.Size)))
+			}
+			_, _ = h.Write([]byte("}"))
+		}
+		_, _ = h.Write([]byte("]"))
+	}
+	_, _ = h.Write([]byte(","))
+	writeJSON(m.plan)
+	_, _ = h.Write([]byte("]"))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id string, err error) {
-	meta, _ := json.Marshal(m.Files)
-	data, _ := json.Marshal(m.uploads)
+	meta, err := json.Marshal(m.Files)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(m.uploads)
+	if err != nil {
+		return "", err
+	}
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		var e error
 		id, e = insertMessage(tx, org, m, reader, other)
@@ -174,13 +260,21 @@ func (s *Server) webReply(org, agent, user, id string) *pool.Error {
 	return pool.Errorf("not_found", "no web message to answer here")
 }
 
-func (s *Store) webFiles(org, id string) ([]webFile, error) {
+func (s *Store) webFilesRaw(org, id string) ([]byte, error) {
 	var raw string
 	if err := s.db.QueryRow("SELECT payload FROM web_messages WHERE org = ? AND message_id = ?", org, id).Scan(&raw); err != nil {
 		return nil, err
 	}
+	return []byte(raw), nil
+}
+
+func (s *Store) webFiles(org, id string) ([]webFile, error) {
+	raw, err := s.webFilesRaw(org, id)
+	if err != nil {
+		return nil, err
+	}
 	var files []webFile
-	err := json.Unmarshal([]byte(raw), &files)
+	err = json.Unmarshal(raw, &files)
 	return files, err
 }
 
@@ -194,13 +288,15 @@ func (s *Server) handleWebFiles(w http.ResponseWriter, r *http.Request, c webCal
 		storeError(w, err)
 		return
 	}
-	files, err := s.store.webFiles(org, m.ID)
+	raw, err := s.store.webFilesRaw(org, m.ID)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, http.StatusOK, files)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
 }
 
 func (s *Server) webAttachment(org, agent string, a pool.Attachment) (sdk.File, error) {

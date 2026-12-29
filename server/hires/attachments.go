@@ -1,9 +1,13 @@
 package hires
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"slices"
 	"strings"
 	"time"
@@ -11,13 +15,15 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 )
 
-// The images a message gives a hire are bounded: how many, how large each, how large all of them, and
-// how long they may take to fetch. The worker fits each to its model's limits besides (see the worker's session.ts).
+// The files a message gives a hire are bounded: how many, how large each, how large all of them, and
+// how long they may take to fetch. The worker fits each image to its model's limits besides (see the worker's input.ts).
 const (
-	maxAttachments     = 4
-	maxAttachmentBytes = 5 << 20
-	maxAttachedBytes   = 10 << 20
-	attachmentWait     = 30 * time.Second
+	maxAttachments       = 4
+	maxAttachmentBytes   = 5 << 20
+	maxAttachedBytes     = 10 << 20
+	maxAttachedTextBytes = 512 << 10
+	maxImagePixels       = 40_000_000
+	attachmentWait       = 30 * time.Second
 )
 
 // imageTypes are the types of image a hire is given.
@@ -37,7 +43,7 @@ type imageSpec struct {
 func (e *Ext) attached(ctx context.Context, org, agent string, j job) (images []imageSpec, notes []string) {
 	ctx, cancel := context.WithTimeout(ctx, attachmentWait)
 	defer cancel()
-	total := 0
+	imageTotal, textTotal := 0, 0
 	for _, a := range j.Files {
 		name := a.Name
 		if name == "" {
@@ -50,16 +56,36 @@ func (e *Ext) attached(ctx context.Context, org, agent string, j job) (images []
 		switch {
 		case err != nil:
 			failed(err.Error())
-		case a.Source == "website" && f.Type == "text/plain" && len(f.Data) <= maxAttachmentBytes:
+		case a.Source == "website" && f.Type == "text/plain":
+			if textTotal+len(f.Data) > maxAttachedTextBytes {
+				failed(fmt.Sprintf("plain text attachments may come to %d KB at most for the model", maxAttachedTextBytes>>10))
+				continue
+			}
+			textTotal += len(f.Data)
 			notes = append(notes, fmt.Sprintf("[Attachment %q]\n%s", name, f.Data))
 		case !slices.Contains(imageTypes, f.Type):
-			failed("only PNG and JPEG images are opened")
-		case len(f.Data) > maxAttachmentBytes:
+			if a.Source == "website" {
+				failed("only plain text, PNG, and JPEG files are opened")
+			} else {
+				failed("only PNG and JPEG images are opened")
+			}
+		case a.Source != "website" && len(f.Data) > maxAttachmentBytes:
 			failed(fmt.Sprintf("it is larger than %d MB", maxAttachmentBytes>>20))
-		case total+len(f.Data) > maxAttachedBytes:
+		case imageTotal+len(f.Data) > maxAttachedBytes:
 			failed(fmt.Sprintf("a message's images may come to %d MB at most", maxAttachedBytes>>20))
 		default:
-			total += len(f.Data)
+			if a.Source == "website" {
+				cfg, format, err := image.DecodeConfig(bytes.NewReader(f.Data))
+				if err != nil || "image/"+format != f.Type {
+					failed("only readable PNG and JPEG images are opened")
+					continue
+				}
+				if int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+					failed("it is larger than 40 megapixels")
+					continue
+				}
+			}
+			imageTotal += len(f.Data)
 			images = append(images, imageSpec{Data: base64.StdEncoding.EncodeToString(f.Data), MimeType: f.Type, Name: a.Name})
 		}
 	}

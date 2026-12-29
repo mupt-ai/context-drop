@@ -2,12 +2,20 @@
 import { el, icon } from "../../shared/dom.js";
 import { errorBox, showError } from "../components/controls.js";
 
-const encode = async (file) => {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let raw = "";
-  for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return { name: file.name, data: btoa(raw) };
-};
+const MAX_FILES = 4;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+const encode = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const url = String(reader.result || "");
+    const comma = url.indexOf(",");
+    if (comma < 0) return reject(new Error("Could not read " + file.name));
+    resolve({ name: file.name, data: url.slice(comma + 1) });
+  };
+  reader.onerror = () => reject(reader.error || new Error("Could not read " + file.name));
+  reader.readAsDataURL(file);
+});
 
 export function composer(label, send, { reply, recipient, enqueue } = {}) {
   let files = [], busy = false;
@@ -30,8 +38,8 @@ export function composer(label, send, { reply, recipient, enqueue } = {}) {
   function add(selected) {
     if (busy) return;
     const next = [...files, ...selected];
-    if (next.length > 4 || next.some((f) => !f.size) || next.reduce((n, f) => n + f.size, 0) > 524288)
-      return showError(error, "Choose up to four nonempty files, 512 KB total.");
+    if (next.length > MAX_FILES || next.some((f) => !f.size) || next.reduce((n, f) => n + f.size, 0) > MAX_FILE_BYTES)
+      return showError(error, "Choose up to four nonempty files, 10 MB total.");
     error.hidden = true;
     files = next;
     fit();

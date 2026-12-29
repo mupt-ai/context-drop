@@ -145,21 +145,22 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 	if perr != nil {
 		return sent, perr
 	}
-	content := m.Thread + "\x00" + m.Text
+	contentHash := ""
 	if m.web && m.ClientID != "" {
 		if len(ids) != 1 || ids[0] != typed || (!pool.IsPersonID(typed) && !isAgent(typed)) {
 			return sent, pool.Errorf("bad_request", "choose one member by ID")
 		}
 		once = webOnce(a.ID, m.ClientID)
-		data, _ := json.Marshal([]any{m.Text, m.ReplyTo, m.uploads, m.plan})
-		content = string(data)
+		contentHash = webSendHash(m)
+	} else if once != "" {
+		contentHash = hash(m.Thread + "\x00" + m.Text)
 	}
 	if once != "" {
 		if len(ids) == 1 {
 			ids[0] = s.fullID(a.org, ids[0]) // the message is one to the agent, however it was named
 		}
 		once = hash(a.org + "\x00" + once + "\x00" + strings.Join(ids, " "))
-		if send, message, perr := s.claimOnce(once, a.org, content); perr != nil {
+		if send, message, perr := s.claimOnceHash(once, a.org, contentHash); perr != nil {
 			return sent, perr
 		} else if !send {
 			for _, id := range ids {
