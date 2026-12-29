@@ -14,6 +14,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/cloudagents"
 )
 
 type mockCloud struct {
@@ -21,30 +22,30 @@ type mockCloud struct {
 	starts, sends, stops atomic.Int32
 }
 
-func (*mockCloud) Validate(_ context.Context, a cloudAccount) error {
+func (*mockCloud) Validate(_ context.Context, a cloudagents.Account) error {
 	if a.Token != "private-test-token" {
 		return errors.New(a.Token)
 	}
 	return nil
 }
-func (m *mockCloud) Start(_ context.Context, a cloudAccount, in cloudStart) (cloudSession, error) {
+func (m *mockCloud) Start(_ context.Context, a cloudagents.Account, in cloudagents.StartRequest) (cloudagents.Session, error) {
 	m.starts.Add(1)
 	if a.Token != "private-test-token" || in.Repo != "org/repo" || in.Environment != "test" || in.RequestID == "" {
-		return cloudSession{}, errors.New(a.Token)
+		return cloudagents.Session{}, errors.New(a.Token)
 	}
-	return cloudSession{ID: "remote", Status: "working"}, nil
+	return cloudagents.Session{ID: "remote", Status: "working"}, nil
 }
-func (m *mockCloud) Read(_ context.Context, _ cloudAccount, id string) (cloudSession, error) {
+func (m *mockCloud) Read(_ context.Context, _ cloudagents.Account, id string) (cloudagents.Session, error) {
 	if m.duringRead != nil {
 		m.duringRead()
 	}
-	return cloudSession{ID: id, Status: "idle", Transcript: "synthetic reply"}, nil
+	return cloudagents.Session{ID: id, Status: "idle", Transcript: "synthetic reply"}, nil
 }
-func (m *mockCloud) Send(_ context.Context, _ cloudAccount, id, text string) error {
+func (m *mockCloud) Send(_ context.Context, _ cloudagents.Account, id, text string) error {
 	m.sends.Add(1)
 	return nil
 }
-func (m *mockCloud) Stop(_ context.Context, _ cloudAccount, id string) error {
+func (m *mockCloud) Stop(_ context.Context, _ cloudagents.Account, id string) error {
 	m.stops.Add(1)
 	return nil
 }

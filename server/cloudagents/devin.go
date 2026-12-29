@@ -1,4 +1,4 @@
-package orgserver
+package cloudagents
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ import (
 // https://docs.devin.ai/api-reference/v3/self/self
 type devinCloud struct{ client *http.Client }
 
-func newDevinCloud() cloudProvider {
+func newDevinCloud() Provider {
 	return &devinCloud{client: &http.Client{
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -33,7 +33,7 @@ func newDevinCloud() cloudProvider {
 var devinOrg = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var devinID = regexp.MustCompile(`^devin-[A-Za-z0-9_-]{1,128}$`)
 
-func (d *devinCloud) request(ctx context.Context, a cloudAccount, method, path string, body, out any) error {
+func (d *devinCloud) request(ctx context.Context, a Account, method, path string, body, out any) error {
 	if !devinOrg.MatchString(a.Organization) || !strings.HasPrefix(a.Token, "cog_") || len(a.Token) <= 4 {
 		return errors.New("Devin requires an organization ID and personal access token")
 	}
@@ -74,7 +74,7 @@ func (d *devinCloud) request(ctx context.Context, a cloudAccount, method, path s
 	return nil
 }
 
-func (d *devinCloud) Validate(ctx context.Context, a cloudAccount) error {
+func (d *devinCloud) Validate(ctx context.Context, a Account) error {
 	var self struct {
 		Principal string `json:"principal_type"`
 		Org       string `json:"devin_sessions_org_id"`
@@ -88,7 +88,7 @@ func (d *devinCloud) Validate(ctx context.Context, a cloudAccount) error {
 	return nil
 }
 
-func devinSessions(a cloudAccount) string { return "organizations/" + a.Organization + "/sessions" }
+func devinSessions(a Account) string { return "organizations/" + a.Organization + "/sessions" }
 
 type devinSession struct {
 	ID     string `json:"session_id"`
@@ -97,9 +97,9 @@ type devinSession struct {
 	URL    string
 }
 
-func (s devinSession) session() (cloudSession, error) {
+func (s devinSession) session() (Session, error) {
 	if !devinID.MatchString(s.ID) || s.Status == "" {
-		return cloudSession{}, errors.New("invalid Devin session")
+		return Session{}, errors.New("invalid Devin session")
 	}
 	link := "https://app.devin.ai/sessions/" + s.ID
 	if s.URL == "https://app.devin.ai/sessions/"+strings.TrimPrefix(s.ID, "devin-") {
@@ -123,15 +123,15 @@ func (s devinSession) session() (cloudSession, error) {
 	case s.Status == "new" || s.Status == "claimed" || s.Status == "running" || s.Status == "resuming":
 		status = "working"
 	}
-	return cloudSession{ID: s.ID, URL: link, Status: status}, nil
+	return Session{ID: s.ID, URL: link, Status: status}, nil
 }
 
 // https://docs.devin.ai/api-reference/v3/sessions/post-organizations-sessions
 // Environment selects a platform or outpost pool. Devin documents branch
 // hints in prompts only, and no create idempotency key. Never retry a POST.
-func (d *devinCloud) Start(ctx context.Context, a cloudAccount, in cloudStart) (cloudSession, error) {
+func (d *devinCloud) Start(ctx context.Context, a Account, in StartRequest) (Session, error) {
 	if in.Ref != "" {
-		return cloudSession{}, fmt.Errorf("Devin cannot pin a Git ref: %w", errCloudUnsupported)
+		return Session{}, fmt.Errorf("Devin cannot pin a Git ref: %w", ErrUnsupported)
 	}
 	body := map[string]any{"repos": []string{in.Repo}, "prompt": "Repo: " + in.Repo + "\n" + in.Prompt}
 	if in.Name != "" {
@@ -142,29 +142,29 @@ func (d *devinCloud) Start(ctx context.Context, a cloudAccount, in cloudStart) (
 	}
 	var s devinSession
 	if err := d.request(ctx, a, "POST", devinSessions(a), body, &s); err != nil {
-		return cloudSession{}, err
+		return Session{}, err
 	}
 	return s.session()
 }
 
 // https://docs.devin.ai/api-reference/v3/sessions/get-organizations-session-messages
-func (d *devinCloud) Read(ctx context.Context, a cloudAccount, id string) (cloudSession, error) {
+func (d *devinCloud) Read(ctx context.Context, a Account, id string) (Session, error) {
 	if !devinID.MatchString(id) {
-		return cloudSession{}, errors.New("invalid Devin session ID")
+		return Session{}, errors.New("invalid Devin session ID")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	path := devinSessions(a) + "/" + id
 	var s devinSession
 	if err := d.request(ctx, a, "GET", path, nil, &s); err != nil {
-		return cloudSession{}, err
+		return Session{}, err
 	}
 	if s.ID != id {
-		return cloudSession{}, errors.New("unexpected Devin session ID")
+		return Session{}, errors.New("unexpected Devin session ID")
 	}
 	result, err := s.session()
 	if err != nil {
-		return cloudSession{}, err
+		return Session{}, err
 	}
 	var transcript strings.Builder
 	cursor := ""
@@ -179,14 +179,14 @@ func (d *devinCloud) Read(ctx context.Context, a cloudAccount, id string) (cloud
 			query += "&after=" + url.QueryEscape(cursor)
 		}
 		if err := d.request(ctx, a, "GET", path+"/messages"+query, nil, &messages); err != nil {
-			return cloudSession{}, err
+			return Session{}, err
 		}
 		if messages.Items == nil {
-			return cloudSession{}, errors.New("invalid Devin messages")
+			return Session{}, errors.New("invalid Devin messages")
 		}
 		for _, m := range messages.Items {
 			if transcript.Len()+len(m.Message)+len(m.Source) > 4<<20 {
-				return cloudSession{}, errors.New("Devin transcript too large")
+				return Session{}, errors.New("Devin transcript too large")
 			}
 			fmt.Fprintf(&transcript, "%s: %s\n", m.Source, m.Message)
 		}
@@ -195,16 +195,16 @@ func (d *devinCloud) Read(ctx context.Context, a cloudAccount, id string) (cloud
 			return result, nil
 		}
 		if messages.End == "" || messages.End == cursor || len(messages.End) > 4096 {
-			return cloudSession{}, errors.New("invalid Devin cursor")
+			return Session{}, errors.New("invalid Devin cursor")
 		}
 		cursor = messages.End
 	}
-	return cloudSession{}, errors.New("Devin transcript too long")
+	return Session{}, errors.New("Devin transcript too long")
 }
 
 // Sending can resume a suspended session.
 // https://docs.devin.ai/api-reference/v3/sessions/post-organizations-sessions-messages
-func (d *devinCloud) Send(ctx context.Context, a cloudAccount, id, message string) error {
+func (d *devinCloud) Send(ctx context.Context, a Account, id, message string) error {
 	if !devinID.MatchString(id) {
 		return errors.New("invalid Devin session ID")
 	}
@@ -212,7 +212,7 @@ func (d *devinCloud) Send(ctx context.Context, a cloudAccount, id, message strin
 }
 
 // https://docs.devin.ai/api-reference/v3/sessions/delete-organizations-sessions
-func (d *devinCloud) Stop(ctx context.Context, a cloudAccount, id string) error {
+func (d *devinCloud) Stop(ctx context.Context, a Account, id string) error {
 	if !devinID.MatchString(id) {
 		return errors.New("invalid Devin session ID")
 	}

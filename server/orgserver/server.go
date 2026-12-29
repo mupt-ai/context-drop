@@ -17,6 +17,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/server/cloudagents"
 	"contextdrop.dev/context-drop/server/db"
 	"contextdrop.dev/context-drop/server/llm"
 	"contextdrop.dev/context-drop/server/mcpremote"
@@ -25,7 +26,7 @@ import (
 // Server serves the org endpoints.
 type Server struct {
 	store      *Store
-	devin      cloudProvider
+	devin      cloudagents.Provider
 	adminToken string
 	log        *slog.Logger
 	// CallTimeout bounds one relayed call to a machine (default 60s).

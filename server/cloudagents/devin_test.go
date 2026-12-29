@@ -1,4 +1,4 @@
-package orgserver
+package cloudagents
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ func devinReply(body string) *http.Response {
 
 func TestDevinLifecycle(t *testing.T) {
 	ctx := t.Context()
-	a := cloudAccount{Token: "cog_fixture", Organization: "org-a"}
+	a := Account{Token: "cog_fixture", Organization: "org-a"}
 	d := newDevinCloud().(*devinCloud)
 	const sessions = "/v3/organizations/org-a/sessions"
 	const path = sessions + "/devin-123"
@@ -53,7 +53,7 @@ func TestDevinLifecycle(t *testing.T) {
 	if err := d.Validate(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	s, err := d.Start(ctx, a, cloudStart{Repo: "a/b", Prompt: "fix", Name: "test", Environment: "windows"})
+	s, err := d.Start(ctx, a, StartRequest{Repo: "a/b", Prompt: "fix", Name: "test", Environment: "windows"})
 	if err != nil || s.Status != "working" || s.URL != "https://app.devin.ai/sessions/devin-123" {
 		t.Fatal(s, err)
 	}
@@ -74,19 +74,19 @@ func TestDevinLifecycle(t *testing.T) {
 
 func TestDevinRejectsUnsafeRequests(t *testing.T) {
 	ctx := t.Context()
-	a := cloudAccount{Token: "cog_fixture", Organization: "org-a"}
+	a := Account{Token: "cog_fixture", Organization: "org-a"}
 	d := newDevinCloud().(*devinCloud)
 	d.client.Transport = devinTransport(func(*http.Request) *http.Response { t.Fatal("unexpected network call"); return nil })
-	if err := d.Validate(ctx, cloudAccount{Token: a.Token}); err == nil {
+	if err := d.Validate(ctx, Account{Token: a.Token}); err == nil {
 		t.Fatal("ambiguous organization")
 	}
-	if _, err := d.Start(ctx, a, cloudStart{Ref: "main"}); !errors.Is(err, errCloudUnsupported) {
+	if _, err := d.Start(ctx, a, StartRequest{Ref: "main"}); !errors.Is(err, ErrUnsupported) {
 		t.Fatal(err)
 	}
 	if err := d.Stop(ctx, a, "devin-../other"); err == nil {
 		t.Fatal("invalid session")
 	}
-	if err := d.Validate(ctx, cloudAccount{Token: a.Token, Organization: "../other"}); err == nil {
+	if err := d.Validate(ctx, Account{Token: a.Token, Organization: "../other"}); err == nil {
 		t.Fatal("invalid organization")
 	}
 	for _, body := range []string{`{"principal_type":"service_user","devin_sessions_org_id":"org-a"}`, `{"principal_type":"pat_user","devin_sessions_org_id":"org-b"}`, strings.Repeat(" ", 4<<20) + `{"principal_type":"pat_user","devin_sessions_org_id":"org-a"}`} {

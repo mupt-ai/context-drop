@@ -13,6 +13,7 @@ import (
 
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/server/cloudagents"
 )
 
 func cloudID(id string) bool {
@@ -85,9 +86,9 @@ func (s *Server) startCloud(ctx context.Context, c Caller, in map[string]string)
 		return "", errors.New("cloud must be claude, codex or devin")
 	}
 	if provider != "devin" {
-		return "", errCloudUnsupported
+		return "", cloudagents.ErrUnsupported
 	}
-	req := cloudStart{Repo: strings.ToLower(in["repo"]), Name: in["name"], Prompt: in["prompt"], Ref: in["ref"], Environment: in["environment"]}
+	req := cloudagents.StartRequest{Repo: strings.ToLower(in["repo"]), Name: in["name"], Prompt: in["prompt"], Ref: in["ref"], Environment: in["environment"]}
 	if !cloudRepo.MatchString(req.Repo) || !pool.HasName(req.Name) || len(req.Name) > 256 || strings.ContainsAny(req.Name, "\r\n\x00") || checkText(req.Prompt) != nil {
 		return "", errors.New("provide owner/repo, a short task name and a prompt")
 	}
@@ -194,7 +195,7 @@ func (s *Server) cloudAction(ctx context.Context, a cloudAccess, id, action, tex
 	p := s.provider(x.Kind)
 	switch action {
 	case "read":
-		var session cloudSession
+		var session cloudagents.Session
 		session, err = p.Read(ctx, g.Account, x.remote)
 		if session.ID != x.remote || err != nil {
 			return out, errors.New("could not read cloud session")
@@ -215,7 +216,7 @@ func (s *Server) cloudAction(ctx context.Context, a cloudAccess, id, action, tex
 		}
 		x.Status = "stopped"
 	default:
-		return out, errCloudUnsupported
+		return out, cloudagents.ErrUnsupported
 	}
 	if err != nil {
 		return out, errors.New("cloud operation unconfirmed. Check the provider")

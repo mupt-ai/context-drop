@@ -1,4 +1,4 @@
-package orgserver
+package cloudagents
 
 import (
 	"errors"
@@ -8,12 +8,12 @@ import (
 func TestClaudeCloudUnsupported(t *testing.T) {
 	provider := newClaudeCloud()
 	ctx := t.Context()
-	account := cloudAccount{Token: "mock-token", Organization: "mock-org", Environment: "mock-env"}
-	request := cloudStart{Repo: "owner/repo", Ref: "main", Environment: account.Environment, Prompt: "test"}
+	account := Account{Token: "mock-token", Organization: "mock-org", Environment: "mock-env"}
+	request := StartRequest{Repo: "owner/repo", Ref: "main", Environment: account.Environment, Prompt: "test"}
 	check := func(op string, err error) {
 		t.Helper()
-		if !errors.Is(err, errCloudUnsupported) {
-			t.Errorf("%s returned %v, want errCloudUnsupported", op, err)
+		if !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s returned %v, want ErrUnsupported", op, err)
 		}
 	}
 	check("validate", provider.Validate(ctx, account))
@@ -21,7 +21,7 @@ func TestClaudeCloudUnsupported(t *testing.T) {
 	check("start", err)
 	read, err := provider.Read(ctx, account, "mock-session")
 	check("read", err)
-	if started != (cloudSession{}) || read != (cloudSession{}) {
+	if started != (Session{}) || read != (Session{}) {
 		t.Error("unsupported Claude Cloud returned session data")
 	}
 	check("send", provider.Send(ctx, account, "mock-session", "test"))

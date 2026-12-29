@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,21 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"contextdrop.dev/context-drop/server/cloudagents"
 	"contextdrop.dev/context-drop/server/db"
 )
 
-type cloudAccount struct{ Token, Organization, Environment string }
-type cloudStart struct{ Repo, Name, Prompt, Ref, Environment, RequestID string }
-type cloudSession struct{ ID, URL, Status, Transcript string }
-type cloudProvider interface {
-	Validate(context.Context, cloudAccount) error
-	Start(context.Context, cloudAccount, cloudStart) (cloudSession, error)
-	Read(context.Context, cloudAccount, string) (cloudSession, error)
-	Send(context.Context, cloudAccount, string, string) error
-	Stop(context.Context, cloudAccount, string) error
-}
-
-var errCloudUnsupported = errors.New("this operation is unavailable for this cloud provider")
 var errCloudDenied = errors.New("no access to this cloud account, agent or repository")
 var cloudRepo = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}/[a-zA-Z0-9_.-]{1,100}$`)
 
@@ -61,23 +49,15 @@ func cloudOptions() []cloudConnection {
 	}
 }
 
-func (s *Server) provider(name string) cloudProvider {
-	switch name {
-	case "claude":
-		return newClaudeCloud()
-	case "codex":
-		return newCodexCloud()
-	case "devin":
-		if s.devin != nil {
-			return s.devin
-		}
-		return newDevinCloud()
+func (s *Server) provider(name string) cloudagents.Provider {
+	if name == "devin" && s.devin != nil {
+		return s.devin
 	}
-	return nil
+	return cloudagents.New(name)
 }
 
 type cloudGrant struct {
-	Account    cloudAccount
+	Account    cloudagents.Account
 	Repos      []string
 	Generation string
 }
@@ -184,7 +164,11 @@ func (s *Server) handleCloudAccounts(w http.ResponseWriter, r *http.Request, c w
 					repos = append(repos, repo)
 				}
 			}
-			account := cloudAccount{strings.TrimSpace(in.Token), strings.TrimSpace(in.Organization), strings.TrimSpace(in.Environment)}
+			account := cloudagents.Account{
+				Token:        strings.TrimSpace(in.Token),
+				Organization: strings.TrimSpace(in.Organization),
+				Environment:  strings.TrimSpace(in.Environment),
+			}
 			p := s.provider(provider)
 			err = p.Validate(r.Context(), account)
 			if err != nil {
