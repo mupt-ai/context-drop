@@ -20,6 +20,9 @@ const webMessageSchema = `CREATE TABLE IF NOT EXISTS web_messages (
 )`
 const webPrefix = "web:"
 
+// Until handoff finishes the worker needs an address, but delivery is unconfirmed.
+const receiptSending = "sending"
+
 type webFile struct {
 	Name string `json:"name"`
 	Data []byte `json:"data,omitempty"`

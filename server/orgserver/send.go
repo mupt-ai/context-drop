@@ -297,6 +297,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 				return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "web chat requires message retention")}
 			}
 			// Persist before delivery so even a synchronous reply can be addressed.
+			m.Receipt = receiptSending
 			m.ID, err = s.keepMessage(a.org, m)
 			if err != nil {
 				return pool.SendResult{ID: id, Error: pool.Errorf("failed", "could not save your message")}

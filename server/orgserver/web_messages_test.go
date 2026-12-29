@@ -122,3 +122,23 @@ func TestWebPlanRequiresCurrentConsent(t *testing.T) {
 	m, key := givenKey(t, w, 0)
 	requiretest.That(t, m.Model == subAstra && key == "at-1", "did not use the confirmed plan")
 }
+
+// A poll racing handoff must see the final status even if no other message follows.
+func TestWebHandoffAdvancesCursor(t *testing.T) {
+	l := newLab(t)
+	describe := l.server.members("lab")
+	for _, result := range []pool.SendResult{{Error: pool.Errorf("offline", "not available")}, {Delivered: true, Via: "agents"}} {
+		m := Message{web: true, Kind: kindSend, Human: true, From: describe(l.ada.me().User.ID), To: describe("agent-ops/pi-00000001"), Text: "hello", Receipt: receiptSending}
+		var err error
+		m.ID, err = l.server.keepMessage("lab", m)
+		requiretest.NoError(t, err)
+		var before, after conversationsPage
+		labCall(t, l.ada, "GET", "conversations", nil, &before, 200)
+		requiretest.Equal(t, before.Conversations[0].Last.Receipt, receiptSending)
+		l.server.keepSent("lab", m, m.Text, result, "", sdk.Watch{})
+		labCall(t, l.ada, "GET", "conversations?since="+before.Seen, nil, &after, 200)
+		requiretest.That(t, !after.Unchanged && len(after.Conversations) == 1, "missed handoff: %+v", after)
+		got := after.Conversations[0].Last
+		requiretest.That(t, got.ID == m.ID && got.Receipt == "" && got.Via == result.Via && (got.Error == nil) == (result.Error == nil), "wrong delivery state: %+v", got)
+	}
+}

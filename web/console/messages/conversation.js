@@ -128,7 +128,7 @@ export async function catchUp() {
   // A reader back among old messages gets only the answers: scrolling down reads on from there.
   const following = !chat.hasNewer;
   let from = chat.messages.length ? justBefore(lastMessage().id) : "";
-  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "waiting" || (m.to.kind === "person" && !isMine(m.to) && !m.read_at)) && (!following || m.id < from)).slice(-8);
+  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "sending" || m.receipt === "waiting" || (m.to.kind === "person" && !isMine(m.to) && !m.read_at)) && (!following || m.id < from)).slice(-8);
   const answers = Promise.all(waiting.map((m) => readChat("messages/" + m.id).catch(() => null)));
   // A page at a time, each on from the end of the one before: a burst can be longer than a page, and
   // so can the moment that is read again.
