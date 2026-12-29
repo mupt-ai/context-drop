@@ -10,6 +10,7 @@ import { bone } from "../components/loading.js";
 import { dropdown } from "../components/select.js";
 import { page, replaceAddress, routeParts } from "../router.js";
 import { inOrg, isOwner, me, orgName, refresh, state } from "../session.js";
+import { cloudPanel } from "./cloud.js";
 import { changeAppIcon } from "./app-icon.js";
 import { repositories, repositoryList } from "./repositories.js";
 import { serverControls } from "./servers.js";
@@ -23,6 +24,8 @@ export const connections = () => (state.integrations || []).toSorted((a, b) => (
 
 export function drawConnections() {
   const list = connections();
+  const cloud = { name: "cloud-agents", title: "Cloud agents", icon: "bot" };
+  if (me.user) list.push(cloud);
   show("add-server", canManage() && !state.extensions_off);
   show("integrations", list.length > 0);
   show("conn-empty", !list.length);
@@ -35,8 +38,8 @@ export function drawConnections() {
     el("nav", { class: "conn-list", "aria-label": "Connections" }, list.map((connection) =>
       el("a", { class: "conn-pick" + (connection.connected ? " on" : ""), href: "#connections/" + encodeURIComponent(connection.name), "aria-current": connection === open ? "true" : undefined },
         mark(connection), el("span", { class: "clip" }, connection.title),
-        el("span", { class: "dot" }), el("span", { class: "sr-only" }, connection.connected ? "Connected" : "Not Connected")))),
-    connectionPanel(open, catalog)]);
+        connection !== cloud && [el("span", { class: "dot" }), el("span", { class: "sr-only" }, connection.connected ? "Connected" : "Not Connected")]))),
+    open === cloud ? cloudPanel() : connectionPanel(open, catalog)]);
 }
 
 export function loadingConnections() {

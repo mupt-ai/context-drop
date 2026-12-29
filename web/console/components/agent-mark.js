@@ -3,9 +3,11 @@
 import { el, icon } from "../../shared/dom.js";
 
 export const KINDS = { claude: "Claude Code", codex: "Codex", pi: "Pi", opencode: "OpenCode", agy: "Antigravity" };
-export const STATUSES = { working: "Working", idle: "Idle", blocked: "Blocked", unknown: "Unknown", offline: "Offline", online: "Online" };
+export const cloudNames = { claude: "Claude Code Cloud", codex: "Codex Cloud", devin: "Devin" };
+export const isCloud = (agent) => agent.id.startsWith("cloud/cs-");
+export const STATUSES = { completed: "Completed", failed: "Failed", stopped: "Stopped", working: "Working", idle: "Idle", blocked: "Blocked", unknown: "Unknown", offline: "Offline", online: "Online" };
 
-export const kindName = (kind) => KINDS[kind] || kind;
+export const kindName = (kind) => KINDS[kind] || cloudNames[kind] || kind;
 export const statusOf = (agent) => (STATUSES[agent.status] ? agent.status : "unknown");
 export const status = (kind, label = STATUSES[kind]) => el("span", { class: "status st-" + kind }, el("span", { class: "dot" }), label);
 

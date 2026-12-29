@@ -10,6 +10,7 @@ import { closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
 import { dropdown } from "../components/select.js";
 import { members } from "../members.js";
 import { me, state } from "../session.js";
+import { isCloud } from "../components/agent-mark.js";
 import { canAnswer, canMessageAgent, chat, chatHref, conversation, isAgent, known, otherThanMe, plainName, readChat } from "./chat.js";
 import { jump } from "./conversation.js";
 import { toBottom } from "./thread.js";
@@ -105,7 +106,7 @@ function replyBlocked(other) {
   const now = known(other.id);
   if (!now || now.status === "offline") return plainName(other) + " has ended. History is preserved here.";
   if (now.role !== "main") return "Subagents are read-only.";
-  if (!canMessageAgent(now)) return "This machine does not accept messages from you.";
+  if (!canMessageAgent(now)) return isCloud(now) ? "This cloud session is read-only." : "This machine does not accept messages from you.";
   return "";
 }
 

@@ -2,6 +2,7 @@
 
 import { copyText } from "../../shared/copy.js";
 import { $, el, icon, show } from "../../shared/dom.js";
+import { cloudNames, isCloud } from "../components/agent-mark.js";
 import { fillOnce } from "../components/controls.js";
 import { copyIcon } from "../components/copy-row.js";
 import { age, dayTime, millis, shortPath } from "../format.js";
@@ -148,8 +149,8 @@ function agentDetails(agent, open) {
     el("div", { class: "side-part" }, copy,
       el("dl", { class: "facts" },
         fact("Status", el("span", { class: "st-" + (doing === "ended" ? "offline" : doing) }, doingWord(agent.id))),
-        fact("Machine", machineOf(agent.id)),
-        now && fact("Folder", el("span", { class: "path", title: now.cwd }, shortPath(now.cwd))),
+        isCloud(agent) ? fact("Provider", cloudNames[agent.kind]) : fact("Machine", machineOf(agent.id)),
+        now && fact(isCloud(agent) ? "Repository" : "Folder", el("span", { class: "path", title: now.cwd }, shortPath(now.cwd))),
         now && fact("Runs In", now.location_label),
         active && fact("Active", active === "now" ? "Now" : active + " ago"))));
 }

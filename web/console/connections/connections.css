@@ -56,3 +56,9 @@ label.conn-server { cursor: pointer; }
   .conn-list { grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; border-right: 0; border-bottom: 1px solid hsl(var(--border)); }
   .conn-open { padding: 16px; }
 }
+
+.cloud-account { padding: 16px 0; border-top: 1px solid hsl(var(--border)); }
+.cloud-account h3 { font-size: 15px; font-weight: 550; }
+.cloud-form textarea.input { height: auto; padding: 8px 12px; resize: vertical; }
+.cloud-form .conn-repos .field { margin-top: 12px; }
+.cloud-form .conn-repos .input { margin: 0; }

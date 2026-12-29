@@ -2,7 +2,7 @@
 
 import { $, el, icon, show } from "../../shared/dom.js";
 import { api } from "../api.js";
-import { kindMark, KINDS, STATUSES, statusOf } from "../components/agent-mark.js";
+import { cloudNames, isCloud, kindMark, KINDS, STATUSES, statusOf } from "../components/agent-mark.js";
 import { hirePhoto, hirePicture } from "../hires/picture.js";
 import { roster } from "../hires/store.js";
 import { hireOf } from "../agents/roster.js";
@@ -84,6 +84,7 @@ export function agentDMHref(agent) {
 // canMessageAgent reports whether the signed-in viewer can message a live coding agent right now.
 export function canMessageAgent(agent) {
   if (!me.user || !agent || agent.role !== "main" || agent.status === "offline" || hireOf(agent.id)) return false;
+  if (isCloud(agent)) return !!state.agent_dms?.[agent.id] && ["working", "idle", "blocked"].includes(agent.status);
   const machine = state?.machines?.find((m) => m.name === (agent.machine || machineOf(agent.id)));
   return !!machine?.online && (!machine.accept || machine.accept === "org" || (machine.accept === "mine" && machine.added_by_id === me.user.id));
 }
@@ -141,8 +142,8 @@ export const isAgent = (member) => member.id.includes("/");
 // canAnswer is whether a member takes messages: a machine, a mod or an app only sends them.
 export const canAnswer = (member) => isAgent(member) || member.kind === "person";
 const NO_AGENT = { person: "A person", machine: "A machine" };
-const chatKind = (agent) => (hireOf(agent.id) ? "Hire" : KINDS[agent.kind] || "Agent");
-export const whatIs = (member) => (!isAgent(member) ? NO_AGENT[member.kind] || "A program" : hireOf(member.id) ? "A hire" : chatKind(member) + " on " + machineOf(member.id));
+const chatKind = (agent) => (hireOf(agent.id) ? "Hire" : isCloud(agent) ? cloudNames[agent.kind] || "Cloud agent" : KINDS[agent.kind] || "Agent");
+export const whatIs = (member) => (!isAgent(member) ? NO_AGENT[member.kind] || "A program" : hireOf(member.id) ? "A hire" : isCloud(member) ? chatKind(member) : chatKind(member) + " on " + machineOf(member.id));
 export const kindAndID = (member) => (isAgent(member) ? chatKind(member) + " · " + member.id : member.name);
 
 // memberPicture is a person's photo, or an agent's picture: its machine, with what the agent is in a badge at the lower right.
@@ -157,7 +158,7 @@ export function memberPicture(agent, saysStatus) {
   const doing = doingNow(agent.id), busy = saysStatus && (doing === "working" || doing === "blocked");
   const machine = state.machines.find((m) => m.name === machineOf(agent.id)) || {};
   return el("span", { class: "ava", role: "img", "aria-label": whatIs(agent) + (busy ? ", " + doing : ""), title: kindAndID(agent) },
-    el("span", { class: "ava-face" }, machineAvatar(machine, "ava-photo")),
+    el("span", { class: "ava-face" }, isCloud(agent) ? icon("bot") : machineAvatar(machine, "ava-photo")),
     el("span", { class: "ava-kind" }, kindMark(agent.kind)));
 }
 
