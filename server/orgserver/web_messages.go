@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -170,25 +172,55 @@ func webMessage(text string, files []webFile) (Message, *pool.Error) {
 	return m, checkText(m.Text)
 }
 
-// webSendContent hashes a web send's text, reply target, plan, and files without
-// buffering an extra base64 copy of up to 10 MB of attachments in memory.
-func webSendContent(m Message) string {
+// webSendHash computes the exact SHA-256 of json.Marshal([]any{m.Text, m.ReplyTo, m.uploads, m.plan})
+// while streaming base64 file bytes so rolling upgrades preserve sent_once hashes without extra multi-MB buffers.
+func webSendHash(m Message) string {
 	h := sha256.New()
-	write := func(v any) {
+	writeJSON := func(v any) {
 		b, _ := json.Marshal(v)
-		_, _ = fmt.Fprintf(h, "%d:", len(b))
 		_, _ = h.Write(b)
 	}
-	write(m.Text)
-	write(m.ReplyTo)
-	write(m.plan)
-	_, _ = fmt.Fprintf(h, "%d:", len(m.uploads))
-	for _, f := range m.uploads {
-		write(f.Name)
-		write(f.Type)
-		_, _ = fmt.Fprintf(h, "%d:", len(f.Data))
-		_, _ = h.Write(f.Data)
+	_, _ = h.Write([]byte("["))
+	writeJSON(m.Text)
+	_, _ = h.Write([]byte(","))
+	writeJSON(m.ReplyTo)
+	_, _ = h.Write([]byte(","))
+	if m.uploads == nil {
+		_, _ = h.Write([]byte("null"))
+	} else {
+		_, _ = h.Write([]byte("["))
+		for i, f := range m.uploads {
+			if i > 0 {
+				_, _ = h.Write([]byte(","))
+			}
+			_, _ = h.Write([]byte(`{"name":`))
+			writeJSON(f.Name)
+			if len(f.Data) > 0 {
+				_, _ = h.Write([]byte(`,"data":"`))
+				enc := base64.NewEncoder(base64.StdEncoding, h)
+				_, _ = enc.Write(f.Data)
+				_ = enc.Close()
+				_, _ = h.Write([]byte(`"`))
+			}
+			if f.Text != "" {
+				_, _ = h.Write([]byte(`,"text":`))
+				writeJSON(f.Text)
+			}
+			if f.Type != "" {
+				_, _ = h.Write([]byte(`,"type":`))
+				writeJSON(f.Type)
+			}
+			if f.Size != 0 {
+				_, _ = h.Write([]byte(`,"size":`))
+				_, _ = h.Write([]byte(strconv.Itoa(f.Size)))
+			}
+			_, _ = h.Write([]byte("}"))
+		}
+		_, _ = h.Write([]byte("]"))
 	}
+	_, _ = h.Write([]byte(","))
+	writeJSON(m.plan)
+	_, _ = h.Write([]byte("]"))
 	return hex.EncodeToString(h.Sum(nil))
 }
 

@@ -50,8 +50,12 @@ type sentOnce struct {
 // claimSend takes a message's Idempotency-Key, as id. When it is taken already, mine is false and was is the message
 // it was taken by.
 func (s *Store) claimSend(id, org, text string) (mine bool, was sentOnce, err error) {
+	return s.claimSendHash(id, org, hash(text))
+}
+
+func (s *Store) claimSendHash(id, org, textHash string) (mine bool, was sentOnce, err error) {
 	res, err := s.db.Exec(`INSERT INTO sent_once (id, org, text_hash, at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-		id, org, hash(text), time.Now().UnixMilli())
+		id, org, textHash, time.Now().UnixMilli())
 	if err != nil {
 		return false, was, err
 	}
@@ -60,7 +64,7 @@ func (s *Store) claimSend(id, org, text string) (mine bool, was sentOnce, err er
 	}
 	var said string
 	err = s.db.QueryRow(`SELECT text_hash, delivered, message FROM sent_once WHERE id = ?`, id).Scan(&said, &was.delivered, &was.message)
-	was.same = said == hash(text)
+	was.same = said == textHash
 	return false, was, err
 }
 
@@ -175,7 +179,11 @@ func (s *Server) recordAPI(r *http.Request, c apiCaller, target, kind string, pe
 // claimOnce takes a message's idempotency key before the message is sent. send is whether to send it: not
 // when it arrived already, as message, and it fails when that cannot be ruled out.
 func (s *Server) claimOnce(once, org, text string) (send bool, message string, perr *pool.Error) {
-	mine, was, err := s.store.claimSend(once, org, text)
+	return s.claimOnceHash(once, org, hash(text))
+}
+
+func (s *Server) claimOnceHash(once, org, textHash string) (send bool, message string, perr *pool.Error) {
+	mine, was, err := s.store.claimSendHash(once, org, textHash)
 	switch {
 	case err != nil:
 		s.log.Warn("claiming an Idempotency-Key", "err", err)

@@ -299,6 +299,22 @@ func TestWebAttachmentLimitsAndRoundtrip(t *testing.T) {
 	requiretest.That(t, msgID != "", "missing message ID")
 
 	// Replay with identical 10 MB files returns duplicate; changing 1 byte conflicts.
+	// Also verify streaming webSendHash matches the legacy json.Marshal fingerprint across upgrades.
+	legacy, err := json.Marshal([]any{"hi <tag> & \"q\"", "0000000000000000000000000000000000000001", []webFile{
+		{Name: "a&b.txt", Data: []byte("hello"), Type: "text/plain", Size: 5},
+		{Name: "empty.bin"},
+	}, &pool.WebPlan{Agent: ops, Provider: "openai_codex", Model: "m", At: time.Unix(1700000000, 0).UTC()}})
+	requiretest.NoError(t, err)
+	requiretest.Equal(t, webSendHash(Message{
+		Text:    "hi <tag> & \"q\"",
+		ReplyTo: "0000000000000000000000000000000000000001",
+		uploads: []webFile{{Name: "a&b.txt", Data: []byte("hello"), Type: "text/plain", Size: 5}, {Name: "empty.bin"}},
+		plan:    &pool.WebPlan{Agent: ops, Provider: "openai_codex", Model: "m", At: time.Unix(1700000000, 0).UTC()},
+	}), hash(string(legacy)))
+	legacyNil, err := json.Marshal([]any{"plain", "", ([]webFile)(nil), (*pool.WebPlan)(nil)})
+	requiretest.NoError(t, err)
+	requiretest.Equal(t, webSendHash(Message{Text: "plain"}), hash(string(legacyNil)))
+
 	labCall(t, l.ada, "POST", "messages", map[string]any{"to": bob, "text": "ten megs", "client_id": clientID, "files": four}, &replay, 200)
 	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == msgID, "expected duplicate replay")
 	altered := append([]webFile(nil), four...)
