@@ -86,6 +86,15 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 	const kept = org2.log.map((e) => e.data).join("\n"), sent = JSON.stringify(model.seen[1]);
 	assert.ok(kept.includes(PNG) && !kept.includes(NOT_PNG) && sent.includes("this") && !sent.includes(PNG) && /image omitted: model does not support images/.test(sent) && /cannot be prepared for the model and was left out/.test(sent));
 	assert.ok(!JSON.stringify((await w.post("/v1/read", { org: "acme-img", agent: "novision", api: org2.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url } })).body).includes(PNG));
+	const sendOrg = await orgServer(t);
+	const sendModel = await scriptedModel(t, [
+		{ call: ["send", { to: "web:0000000000000000000000000000000000000001", text: "attached", files: [{ name: "out.bin", data: PNG }] }] as [string, object] },
+		{ say: "done" },
+	]);
+	t.after(() => w.forget("acme-img", "reply"));
+	assert.equal((await w.turn(w.req(sendOrg, sendModel, { org: "acme-img", agent: "reply", tools: [{ name: "send" }] }), t)).body.failed, "");
+	const sendRead = JSON.stringify((await w.post("/v1/read", { org: "acme-img", agent: "reply", api: sendOrg.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: sendModel.url } })).body);
+	assert.ok(sendRead.includes("out.bin") && !sendRead.includes(PNG), "transcript leaked send file data");
 	const large = Buffer.alloc(5 << 20, 1).toString("base64");
 	const big = await w.turn(w.req(await orgServer(t), model, { org: "acme-img", agent: "big", id: "big-1", text: "these", images: [0, 1].map((i) => ({ data: large, mime_type: "image/png", name: `big${i}.png` })) }), t);
 	assert.ok(big.status === 200 && big.body.failed === "" && /cannot be prepared for the model and was left out/.test(JSON.stringify(model.seen[2])));

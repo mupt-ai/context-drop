@@ -18,9 +18,9 @@ import (
 // hires/). They are kept in the server's database, so a worker instance that dies loses nothing, and any instance can
 // open a log and carry on. The worker reaches them as the hire, with the credential of its hosted machine.
 
-// maxLogEntry is how large one entry may be: a message with its images is one, up to four at 1.5 MB of base64 each
-// (see the worker's input.ts), with room for the rest of the transaction.
-const maxLogEntry = 8 << 20
+// maxLogEntry is how large one entry may be: fits fitted inbound images with text attachments
+// (see the worker's input.ts) and outbound web replies carrying up to 10 MB of base64-encoded files.
+const maxLogEntry = 16 << 20
 
 // A page of a log holds at most this much entry data, and this many entries: a conversation's whole log can be
 // far larger than one response should be (a long-running agent's grew to about 100 MB, which a cold worker could not
@@ -250,12 +250,21 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c sdk.Caller
 // handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, or the message
 // it is for is no longer the hire's to work on: another server or worker is writing the conversation now.
 func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
+	if !pool.IsAgentMachine(c.Machine) {
+		logError(w, errLogAuthority)
+		return
+	}
 	var in struct {
 		logEntry
 		logAccess
 		Placed []string `json:"placed"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLogEntry)).Decode(&in); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			sdk.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "entry too large")
+			return
+		}
 		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid or too large an entry: "+err.Error())
 		return
 	}

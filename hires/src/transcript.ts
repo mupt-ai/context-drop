@@ -42,6 +42,17 @@ function isConsoleEnvelope(text: string): boolean {
 	return false;
 }
 
+function toolInput(name: string | undefined, args: unknown): string {
+	if (name === "send" && args && typeof args === "object" && Array.isArray((args as { files?: unknown }).files)) {
+		const a = args as Record<string, unknown> & { files: unknown[] };
+		const files = a.files.map((f) =>
+			f && typeof f === "object" ? { name: (f as { name?: unknown }).name } : f,
+		);
+		return JSON.stringify({ ...a, files });
+	}
+	return JSON.stringify(args ?? {});
+}
+
 function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 	const out: Line[] = [];
 	const calls = new Map<string | undefined, Line>();
@@ -56,7 +67,7 @@ function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 				else if (m.stopReason === "error" && m.errorMessage) out.push({ role: "error", text: m.errorMessage, time });
 				for (const part of Array.isArray(m.content) ? m.content : []) {
 					if (part.type !== "toolCall") continue;
-					const tool: Line = { role: "tool", name: part.name, input: JSON.stringify(part.arguments ?? {}), time };
+					const tool: Line = { role: "tool", name: part.name, input: toolInput(part.name, part.arguments), time };
 					calls.set(part.id, tool);
 					out.push(tool);
 				}

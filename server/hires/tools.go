@@ -34,6 +34,9 @@ type tool struct {
 	Seen []string `json:"seen,omitempty"`
 }
 
+// maxToolBody fits a hire's send tool call carrying up to 10 MB of base64-encoded web attachments (~13.33 MB).
+const maxToolBody = 16 << 20
+
 const deferSendText = "A newer message from this conversation arrived before this send ran. Nothing was sent. Read the follow-up message next and send one consolidated reply."
 
 // agentOf is the hire a call by its worker is made as; when it is none's, it has answered.
@@ -60,7 +63,13 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		return
 	}
 	var in tool
-	if !sdk.Decode(w, r, &in) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxToolBody)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			sdk.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "tool request too large")
+			return
+		}
+		sdk.WriteError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
 	if len(in.Args) == 0 || string(in.Args) == "null" {

@@ -228,13 +228,28 @@ async function batchInfo(m) {
           : arrival({ ...x, via: "" })))));
 }
 
-// Fetch bytes only on demand. Preview plain text as text and only raster images as images.
+const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
+
+function fileSize(bytes) {
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  return Math.max(1, Math.ceil(bytes / 1024)) + " KB";
+}
+
+function decodeBase64(data) {
+  const raw = atob(data);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+// Fetch bytes only on demand. Preview small plain text as text and only raster images as images.
 function fileCard(id, file, index) {
-  const image = ["image/png", "image/jpeg"].includes(file.type), preview = image || file.type === "text/plain";
+  const image = ["image/png", "image/jpeg"].includes(file.type);
+  const preview = image || (file.type === "text/plain" && file.size <= MAX_TEXT_PREVIEW_BYTES);
   async function open(download) {
     try {
       const files = await readChat("messages/files/" + id);
-      const bytes = Uint8Array.from(atob(files[index].data), (ch) => ch.charCodeAt(0));
+      const bytes = decodeBase64(files[index].data);
       if (!download && !image) return openDialog(file.name, "", el("pre", { class: "file-preview" }, new TextDecoder().decode(bytes)));
       const url = URL.createObjectURL(new Blob([bytes], { type: download ? "application/octet-stream" : file.type }));
       if (download) {
@@ -250,6 +265,6 @@ function fileCard(id, file, index) {
   }
   return el("div", { class: "file-card" }, icon(image ? "image" : "file"),
     el(preview ? "button" : "span", { class: "file-name", ...(preview ? { type: "button", onclick: () => open(false) } : {}) },
-      file.name, el("small", {}, Math.ceil(file.size / 1024) + " KB" + (preview ? " · Preview" : ""))),
+      file.name, el("small", {}, fileSize(file.size) + (preview ? " · Preview" : ""))),
     el("button", { class: "icon-btn", type: "button", "aria-label": "Download " + file.name, onclick: () => open(true) }, icon("download")));
 }

@@ -23,7 +23,7 @@ func WorkerSession[T any](w http.ResponseWriter, r *http.Request, secret string,
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(16 << 20)
+	conn.SetReadLimit(20 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	var mu sync.Mutex

@@ -17,7 +17,7 @@ if (!secret) {
 	process.exit(1);
 }
 const secretBuf = Buffer.from(secret);
-const maxBody = 16 << 20; // Fits up to 10 MB of base64-encoded image attachments.
+const maxBody = 20 << 20; // Fits up to 10 MB of base64-encoded image attachments plus turn metadata.
 
 function allowed(header: string | string[] | undefined) {
 	const given = Buffer.from(String(header ?? ""));

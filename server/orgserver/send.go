@@ -151,8 +151,7 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 			return sent, pool.Errorf("bad_request", "choose one member by ID")
 		}
 		once = webOnce(a.ID, m.ClientID)
-		data, _ := json.Marshal([]any{m.Text, m.ReplyTo, m.uploads, m.plan})
-		content = string(data)
+		content = webSendContent(m)
 	}
 	if once != "" {
 		if len(ids) == 1 {

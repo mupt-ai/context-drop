@@ -1,7 +1,15 @@
 package orgserver
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
+	"image"
+	"image/png"
+	"net/http"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +18,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
 
 func TestWebHireThread(t *testing.T) {
@@ -260,4 +269,204 @@ func TestWebHandoffOutsideLoadedPage(t *testing.T) {
 	requiretest.Equal(t, pending(ada, "agent-ops/pi-00000002", "next"), "")
 	l.server.keepSent("lab", m, m.Text, pool.SendResult{Delivered: true, Via: "agents", At: time.Now().UnixMilli()}, "", sdk.Watch{})
 	requiretest.Equal(t, pending(ada, ops, failed.ClientID), "")
+}
+
+func tinyPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	requiretest.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	return buf.Bytes()
+}
+
+func TestWebAttachmentLimitsAndRoundtrip(t *testing.T) {
+	l, _, _, _, _ := staffedLab(t)
+	ops := hireOf(t, l.ada, "ops").Agent
+	bob := l.bob.me().User.ID
+
+	// Exact 10 MB total across 4 files to a person roundtrips byte-for-byte,
+	// preserves idempotency/conflict checks, and stays private to participants.
+	part := bytes.Repeat([]byte{0, 1, 2, 3}, (maxWebFileBytes/4)/4)
+	four := []webFile{
+		{Name: "p1.bin", Data: part},
+		{Name: "p2.bin", Data: part},
+		{Name: "p3.bin", Data: part},
+		{Name: "p4.bin", Data: part},
+	}
+	clientID := strings.Repeat("f", 32)
+	var sent, replay pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": bob, "text": "ten megs", "client_id": clientID, "files": four}, &sent, 200)
+	msgID := sent.Results[0].Message
+	requiretest.That(t, msgID != "", "missing message ID")
+
+	// Replay with identical 10 MB files returns duplicate; changing 1 byte conflicts.
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": bob, "text": "ten megs", "client_id": clientID, "files": four}, &replay, 200)
+	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == msgID, "expected duplicate replay")
+	altered := append([]webFile(nil), four...)
+	altered[3] = webFile{Name: "p4.bin", Data: append([]byte{9}, part[1:]...)}
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": bob, "text": "ten megs", "client_id": clientID, "files": altered}, nil, 409)
+
+	// Both sender and recipient can download exact bytes; third party cannot.
+	for _, viewer := range []*browser{l.ada, l.bob} {
+		var got []webFile
+		labCall(t, viewer, "GET", "messages/files/"+msgID, nil, &got, 200)
+		requiretest.Equal(t, len(got), 4)
+		for i := range four {
+			requiretest.That(t, got[i].Name == four[i].Name && got[i].Size == len(part) && bytes.Equal(got[i].Data, part), "file %d mismatch", i)
+		}
+	}
+	var link struct{ URL string `json:"url"` }
+	l.ada.call("POST", "people/invite?org=lab", true, nil, &link)
+	carol, _ := signInAs(t, l.org, l.p, logintest.Person{ID: "1003", Email: "carol@example.com", Name: "Carol", Verified: true})
+	requiretest.Equal(t, carol.call("POST", "join/"+path.Base(link.URL), true, nil, nil), 200)
+	labCall(t, carol, "GET", "messages/files/"+msgID, nil, nil, 404)
+
+	// 10 MB + 1 byte is refused with 400; body exceeding 16 MB request cap is refused with 413.
+	over := append([]byte(nil), part...)
+	over = append(over, 7)
+	labCall(t, l.ada, "POST", "messages", map[string]any{
+		"to": bob, "text": "too big",
+		"files": []webFile{four[0], four[1], four[2], {Name: "p4.bin", Data: over}},
+	}, nil, 400)
+	labCall(t, l.ada, "POST", "messages", map[string]any{
+		"to": bob, "text": "way too big",
+		"files": []webFile{{Name: "huge.bin", Data: make([]byte, 13<<20)}},
+	}, nil, 413)
+
+	// Single 6 MB PNG to a hire (above Slack's 5 MB per-image cap, within 10 MB console cap)
+	// reaches the worker intact and stays private to Ada.
+	bigPNG := append(tinyPNG(t), make([]byte, 6<<20)...)
+	var imgSent pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]any{
+		"to": ops, "text": "inspect image",
+		"files": []webFile{{Name: "shot.png", Data: bigPNG}},
+	}, &imgSent, 200)
+	imgID := imgSent.Results[0].Message
+	wantB64 := base64.StdEncoding.EncodeToString(bigPNG)
+	waitFor(t, "the worker to receive the 6 MB PNG", func() bool {
+		for _, e := range scopedEntries(t, l.org, "lab", ops) {
+			if strings.Contains(e.Text, webPrefix+imgID) && len(e.Images) == 1 && e.Images[0].Data == wantB64 {
+				return true
+			}
+		}
+		return false
+	})
+	labCall(t, l.bob, "GET", "messages/files/"+imgID, nil, nil, 404)
+
+	// Large plain text (>512 KB), non-image binary, corrupt PNG, and >40 MP PNG bomb:
+	// all stay downloadable in full by Ada, while the hire receives clear model notes instead of crashing.
+	bigText := bytes.Repeat([]byte("a"), 600<<10)
+	corruptPNG := []byte("\x89PNG\r\n\x1a\nnot-a-real-png")
+	bombPNG := append([]byte(nil), tinyPNG(t)...)
+	binary.BigEndian.PutUint32(bombPNG[16:20], 10000)
+	binary.BigEndian.PutUint32(bombPNG[20:24], 10000)
+	binary.BigEndian.PutUint32(bombPNG[29:33], crc32.ChecksumIEEE(bombPNG[12:29]))
+	pdfBytes := []byte("%PDF-1.7\n\x00binary")
+	var notesSent pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]any{
+		"to": ops, "text": "mixed attachments",
+		"files": []webFile{
+			{Name: "big.txt", Data: bigText},
+			{Name: "bad.png", Data: corruptPNG},
+			{Name: "bomb.png", Data: bombPNG},
+			{Name: "doc.pdf", Data: pdfBytes},
+		},
+	}, &notesSent, 200)
+	notesID := notesSent.Results[0].Message
+	waitFor(t, "the worker to receive bounded attachment notes", func() bool {
+		for _, e := range scopedEntries(t, l.org, "lab", ops) {
+			if strings.Contains(e.Text, webPrefix+notesID) &&
+				len(e.Images) == 0 &&
+				strings.Contains(e.Text, "big.txt (plain text attachments may come to 512 KB at most for the model)") &&
+				strings.Contains(e.Text, "bad.png (only readable PNG and JPEG images are opened)") &&
+				strings.Contains(e.Text, "bomb.png (it is larger than 40 megapixels)") &&
+				strings.Contains(e.Text, "doc.pdf (only plain text, PNG, and JPEG files are opened)") &&
+				!strings.Contains(e.Text, string(bigText[:1024])) {
+				return true
+			}
+		}
+		return false
+	})
+	var downloaded []webFile
+	labCall(t, l.ada, "GET", "messages/files/"+notesID, nil, &downloaded, 200)
+	requiretest.That(t, len(downloaded) == 4 && bytes.Equal(downloaded[0].Data, bigText), "stored big text mismatch")
+
+	// Coding sessions accept small plain text attachments, and still refuse >256 KB text and non-text attachments.
+	box := &fakeMachine{name: "box", answers: "ok", agents: []pool.Agent{agent("box", "cc-00000001", "/app", pool.RoleMain, "", "")}}
+	c := l.add(l.invite(l.ada), box, pool.AcceptOrg)
+	waitFor(t, "coding agent", func() bool { a, _ := c.List(t.Context(), pool.Selector{Machine: "box"}); return len(a) == 1 })
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": "box/cc-00000001", "text": "hi", "files": []webFile{{Name: "note.txt", Data: []byte("small text")}}}, nil, 200)
+	requiretest.That(t, len(box.sent) == 1 && strings.Contains(box.sent[0].Text, "small text"), "coding session missed text attachment")
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": "box/cc-00000001", "text": "hi", "files": []webFile{{Name: "big.txt", Data: bigText}}}, nil, 400)
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": "box/cc-00000001", "text": "hi", "files": []webFile{{Name: "img.png", Data: tinyPNG(t)}}}, nil, 400)
+}
+
+func TestWebHireToolAndJournalAttachmentBounds(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+
+	var trigger pool.SendResponse
+	stalledOn(t, w, func() {
+		labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "stall once"}, &trigger, 200)
+	})
+	defer close(w.Resume)
+	webID := trigger.Results[0].Message
+	turn := w.Given()[0]
+
+	postWorker := func(endpoint string, payload any) int {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		requiretest.NoError(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, l.srv.URL+"/v1/lab/agents/"+endpoint, bytes.NewReader(raw))
+		requiretest.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+turn.Token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		requiretest.NoError(t, err)
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+
+	// Exact 10 MB hire web reply succeeds over /v1/{org}/agents/tool, roundtrips byte-for-byte,
+	// and stays private to the requester.
+	replyData := bytes.Repeat([]byte{0xde, 0xad, 0xbe, 0xef}, maxWebFileBytes/4)
+	requiretest.Equal(t, postWorker("tool", map[string]any{
+		"tool": "send", "turn": turn.ID, "scope": turn.Scope,
+		"args": map[string]any{"to": webPrefix + webID, "text": "exact reply", "files": []webFile{{Name: "report.bin", Data: replyData}}},
+	}), http.StatusOK)
+
+	// 10 MB + 1 byte is refused by webMessage (422 tool error); >16 MB JSON body is refused with 413.
+	requiretest.Equal(t, postWorker("tool", map[string]any{
+		"tool": "send", "turn": turn.ID, "scope": turn.Scope,
+		"args": map[string]any{"to": webPrefix + webID, "text": "over reply", "files": []webFile{{Name: "over.bin", Data: make([]byte, maxWebFileBytes+1)}}},
+	}), http.StatusUnprocessableEntity)
+	requiretest.Equal(t, postWorker("tool", map[string]any{
+		"tool": "send", "turn": turn.ID, "scope": turn.Scope,
+		"args": map[string]any{"to": webPrefix + webID, "text": "huge reply", "files": []webFile{{Name: "huge.bin", Data: make([]byte, 13<<20)}}},
+	}), http.StatusRequestEntityTooLarge)
+
+	// Verify the 10 MB reply was stored and roundtrips for Ada while remaining 404 for Bob.
+	var list conversationsPage
+	labCall(t, l.ada, "GET", "conversations", nil, &list, 200)
+	requiretest.Equal(t, len(list.Conversations), 1)
+	var page messagesPage
+	labCall(t, l.ada, "GET", "messages?conv="+list.Conversations[0].ID+"&after="+webID, nil, &page, 200)
+	requiretest.Equal(t, len(page.Messages), 1)
+	reply := page.Messages[0]
+	requiretest.Equal(t, reply.Files[0].Name, "report.bin")
+	requiretest.Equal(t, reply.Files[0].Size, len(replyData))
+	var got []webFile
+	labCall(t, l.ada, "GET", "messages/files/"+reply.ID, nil, &got, 200)
+	requiretest.That(t, len(got) == 1 && bytes.Equal(got[0].Data, replyData), "10 MB hire reply bytes mismatch")
+	labCall(t, l.bob, "GET", "messages/files/"+reply.ID, nil, nil, 404)
+
+	// Journal commit accepts a 13.4 MB entry (10 MB base64) and rejects >16 MB with 413.
+	requiretest.Equal(t, postWorker("log/commit", map[string]any{
+		"seq": 99, "id": "big-entry", "turn": turn.ID, "scope": turn.Scope,
+		"data": strings.Repeat("A", 13<<20+500<<10),
+	}), http.StatusOK)
+	requiretest.Equal(t, postWorker("log/commit", map[string]any{
+		"seq": 100, "id": "huge-entry", "turn": turn.ID, "scope": turn.Scope,
+		"data": strings.Repeat("A", 17<<20),
+	}), http.StatusRequestEntityTooLarge)
 }

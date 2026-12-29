@@ -263,7 +263,7 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 		Plan     *pool.WebPlan `json:"plan"`
 		Files    []webFile     `json:"files"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeWebSend(w, r, &in) {
 		return
 	}
 	a, err := s.personAuthor(r, org, c.user.ID)
