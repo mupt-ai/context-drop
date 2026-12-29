@@ -28,7 +28,24 @@ const webPrefix = "web:"
 // Until handoff finishes the worker needs an address, but delivery is unconfirmed.
 const receiptSending = "sending"
 
+// On an unconfirmed claim this marker distinguishes timeout from an in-flight
+// POST. claimOnce returns a message ID only for a confirmed delivery.
+const webTimedOut = "timeout"
+
 var webKey = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+func (s *Store) finishWebSend(once string, timedOut bool) {
+	if timedOut {
+		// Release successors while keeping this claim unconfirmed. A timeout
+		// is terminal for ordering but must never allow another delivery.
+		_, _ = s.db.Exec("UPDATE sent_once SET message = ? WHERE id = ?", webTimedOut, once)
+	}
+	topic := "web/" + once
+	s.signals.wake(topic)
+	if s.db.PG {
+		_, _ = s.db.Exec("SELECT pg_notify(?, ?)", relayChannel, "signal|"+topic)
+	}
+}
 
 // Concurrent POSTs can reach different replicas in reverse order. Only overlapping
 // sends carry a predecessor. Wait for queue admission, never for a turn or reply.
@@ -39,7 +56,7 @@ func (s *Store) awaitWebSend(ctx context.Context, key string) *pool.Error {
 	defer stop()
 	for {
 		var done bool
-		err := s.db.QueryRow("SELECT delivered FROM sent_once WHERE id = ?", key).Scan(&done)
+		err := s.db.QueryRow("SELECT delivered OR message = ? FROM sent_once WHERE id = ?", webTimedOut, key).Scan(&done)
 		if err == nil && done {
 			return nil
 		}

@@ -96,6 +96,34 @@ const assert = require("node:assert/strict");
     await page.evaluate(() => resume());
     await page.locator("#chat-thread .bubble").getByText("hello robbie").waitFor();
     console.log("new conversation passed");
+    // Reject an overlapping pair before admission. Retrying the second
+    // should re-use its key without depending on the rejected first send.
+    await page.evaluate(() => {
+      const request = window.fetch;
+      window.attempts = [];
+      window.fetch = async (path, opts) => {
+        if (opts?.method !== "POST" || !path.startsWith("/api/messages?")) return request(path, opts);
+        attempts.push(JSON.parse(opts.body));
+        if (attempts.length <= 2) throw Error("Offline");
+        window.fetch = request;
+        const response = request(path, opts);
+        resume();
+        return response;
+      };
+      const box = document.querySelector("#chat-reply-text");
+      for (const text of ["first offline", "second offline"]) {
+        box.value = text;
+        box.dispatchEvent(new Event("input"));
+        box.form.requestSubmit();
+      }
+    });
+    await page.getByRole("button", { name: "Retry", exact: true }).nth(1).click();
+    await page.locator("#chat-thread .checks.read").nth(1).waitFor();
+    const attempts = await page.evaluate(() => window.attempts);
+    assert.equal(attempts[1].after, attempts[0].client_id);
+    assert.equal(attempts[2].client_id, attempts[1].client_id);
+    assert.equal(attempts[2].after, undefined);
+    console.log("retry after rejected predecessor passed");
   } catch (error) {
     console.error((await page.locator("body").innerText()).slice(-850));
     throw error;

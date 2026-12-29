@@ -25,8 +25,7 @@ const outgoing = new Map();
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
 
 export function enqueue(to, text, files, encode, changed = () => {}, id = key()) {
-  const previous = [...outgoing.values()].findLast((m) => m.to.id === to.id && !m.error && !m.accepted);
-  const body = { to: to.id, text, client_id: id, after: previous?.client_id };
+  const body = { to: to.id, text, client_id: id };
   const row = {
     id, client_id: id, local: true, kind: "send", at: Date.now(), to,
     from: { id: me.user.id, name: me.user.name, kind: "person" },
@@ -38,6 +37,13 @@ export function enqueue(to, text, files, encode, changed = () => {}, id = key())
     changed(row);
   }
   async function dispatch() {
+    // Rebuild the dependency on each attempt. A rejected draft has no
+    // admission to wait for, and a retry must never depend on its successor.
+    delete body.after;
+    for (const earlier of outgoing.values()) {
+      if (earlier === row) break;
+      if (earlier.to.id === to.id && !earlier.error && !earlier.accepted) body.after = earlier.client_id;
+    }
     delete row.error;
     delete row.retry;
     draw();
@@ -46,7 +52,7 @@ export function enqueue(to, text, files, encode, changed = () => {}, id = key())
       const [result] = await send(body);
       row.serverID = result.message;
       row.accepted = true;
-      row.receipt = result.delivered || to.kind === "person" ? "waiting" : "sending";
+      row.receipt = result.delivered && result.message && to.kind !== "person" ? "waiting" : "";
       if (!result.message) outgoing.delete(id);
     } catch (e) {
       if (e.code === "forbidden") delete body.plan;

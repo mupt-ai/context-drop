@@ -187,12 +187,8 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		}
 	}
 	s.settleOnce(once, sent.Results, perr)
-	if m.web && m.ClientID != "" && perr == nil {
-		topic := "web/" + once
-		s.store.signals.wake(topic)
-		if s.store.db.PG {
-			_, _ = s.store.db.Exec("SELECT pg_notify(?, ?)", relayChannel, "signal|"+topic)
-		}
+	if m.web && m.ClientID != "" && (perr == nil || perr.Code == "timeout") {
+		s.store.finishWebSend(once, perr != nil)
 	}
 	if len(sent.Results) > 1 {
 		return sent, nil // each result says how it went

@@ -194,3 +194,15 @@ func TestWebSendWhileBusy(t *testing.T) {
 	requiretest.NoError(t, l.server.store.db.QueryRow("SELECT count(*) FROM web_send_keys WHERE org = ?", "lab").Scan(&keys))
 	requiretest.Equal(t, keys, 0)
 }
+
+func TestWebTimeoutReleasesOnlyTheNextSend(t *testing.T) {
+	l := newLab(t)
+	key := hash("unconfirmed web send")
+	mine, _, err := l.server.claimOnce(key, "lab", "first")
+	requiretest.That(t, mine && err == nil, "claim failed")
+	l.server.settleOnce(key, nil, pool.Errorf("timeout", "lost response"))
+	l.server.store.finishWebSend(key, true)
+	requiretest.That(t, l.server.store.awaitWebSend(t.Context(), key) == nil, "successor blocked")
+	mine, _, err = l.server.claimOnce(key, "lab", "first")
+	requiretest.That(t, !mine && err != nil && err.Code == "unconfirmed", "timeout allowed duplicate or implied delivery")
+}
