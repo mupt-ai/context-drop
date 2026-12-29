@@ -308,6 +308,7 @@ async function checkMachines(page, server, mobile) {
   const link = dialog.getByRole("link", { name: "Review Request" });
   assert.ok(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth));
   assert.ok(await link.evaluate(n => getComputedStyle(n).whiteSpace === "nowrap"));
+  assert.ok(await dialog.locator(".hire-access-footer").evaluate(n => n.lastElementChild.offsetTop < n.firstElementChild.offsetTop + n.firstElementChild.offsetHeight));
   assert.equal(await link.getAttribute("href"), "/?org=studio&machine_access_request=fake-request");
   await card.getByText("Awaiting Owner Approval").waitFor();
   const review = await open(page.context().browser(), {}, server);

@@ -90,6 +90,7 @@ export function requestMachine(hire, machine) {
       readAccess(hire);
       if (!form.isConnected || !dialogOpen()) return;
       const link = reviewLink(request, machine.can_manage);
+      link.className = "link";
       const url = el("code", { class: "hire-access-url", hidden: "" }, link.href);
       const copy = button("outline sm", "Copy Link", () => copyText(link.href, url,
         (on) => { copy.textContent = on ? "Copied" : "Copy Link"; }, () => { url.hidden = false; }));

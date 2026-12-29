@@ -217,8 +217,11 @@
 .hire-access-row .hire-box { margin-top: 2px; }
 .hire-access-start { margin-left: 7px; padding-left: 18px; border-left: 1px solid hsl(var(--border)); }
 .hire-access-start .hire-access-row:last-child { padding-bottom: 0; }
-.hire-access-sent .btn { padding-inline: 9px; }
-.hire-access-sent a { margin-right: auto; white-space: nowrap; }
+@media (max-width: 380px) {
+  .dialog-in:has(.hire-access-sent) { padding-inline: 14px; }
+}
+.hire-access-sent .btn.sm { padding-inline: 8px; }
+.hire-access-sent a { font-size: 13px; margin-right: auto; white-space: nowrap; }
 .hire-access-url { overflow-wrap: anywhere; min-width: 0; }
 .hire-access-summary { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .hire-access-target { font-size: 16px; overflow-wrap: anywhere; }
