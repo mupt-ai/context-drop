@@ -134,6 +134,8 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.Web
 	now := time.Now().UTC()
 	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them", Origin: &pool.Origin{Human: true}}
 	j := job{ID: newID(), At: now, Text: heading(from, now) + "\n\n" + text, Requester: c.UserID, Grant: &grant}
+	from.Origin.Message = &sdk.MessageDetails{Source: "web", Sender: c.UserID, Channel: a.id(c.Org), ReplyTo: "console"}
+	j.Prefix = messagePrefix(from, j.ID)
 	err = e.updateInbox(context.Background(), c.Org, a.Name, func(cur *hire) error {
 		if cur.Session != a.Session || cur.thinking() != a.thinking() {
 			return errNoAgent

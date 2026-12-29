@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/coder/websocket"
+
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // Who a machine accepts messages and questions (ask) from: a message becomes an agent's next prompt,
@@ -49,6 +51,7 @@ type Origin struct {
 	Human bool `json:"human,omitempty"`
 
 	// The rest is for a hire, which keeps apart what it hears from each sender.
+	Message *sdk.MessageDetails `json:"message,omitempty"`
 
 	// Requester is the ID of the person in the org the message is from, or on whose behalf an agent sends
 	// it. A hire binds it to the turn the message starts, and starts agents on another person's machine only

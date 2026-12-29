@@ -402,6 +402,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	}
 	now := time.Now()
 	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
+	j.Prefix = messagePrefix(in, j.ID)
 	if err := r.bindSender(&j, in.Origin); err != nil {
 		return pool.SendResult{}, err
 	}

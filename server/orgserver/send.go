@@ -268,6 +268,14 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		}
 		m.To, id = describe(full), full
 		origin := a.origin(machine)
+		if a.human && pool.IsAgentMachine(machine) {
+			source := "web"
+			if origin.APIKey != "" {
+				source = "api"
+			}
+			// Use the hire's delivery ID here. The inbox cursor is assigned only when kept.
+			origin.Message = &sdk.MessageDetails{Source: source, Sender: a.ID, Channel: conversationID(a.ID, full), Thread: cmp.Or(m.Thread, m.ReplyTo), Reply: m.ReplyTo != "", ReplyTo: a.replyTo}
+		}
 		if a.only != "" {
 			// The hire answers the message by its ID, which it has whether or not the message is kept.
 			m.ID = messageID(time.Now())

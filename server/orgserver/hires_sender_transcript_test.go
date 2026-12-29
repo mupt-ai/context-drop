@@ -61,11 +61,16 @@ func readsOnlyOwn(t *testing.T, l lab, worker *fakeWorker, team consoleAgent, se
 		sendAs(b, text)
 		turns++
 		waitFor(t, text+" to be answered", func() bool { return len(worker.Given()) == turns && consoleAgents(t, l.ada)["team"].Waiting == 0 })
+		got := worker.Given()[turns-1].Text
+		requiretest.That(t, strings.HasPrefix(got, `<message source="web"`) && strings.Contains(got, `sender="`+b.me().User.ID+`"`) && strings.Contains(got, `reply_to="console"`) && !strings.Contains(got, "<parent>"), "web metadata: %s", got)
 	}
 	const adaFirst, bobOld, adaSecond, bobNew = "alpha-first", "beta-old", "alpha-second", "beta-new"
 	// check wants each of own answered once in entries, and no other message in them.
 	check := func(entries []pool.Entry, own ...string) {
 		t.Helper()
+		for _, e := range entries {
+			requiretest.That(t, !strings.Contains(e.Text, "<message "), "model metadata exposed: %s", e.Text)
+		}
 		raw, err := json.Marshal(entries)
 		requiretest.NoError(t, err)
 		for _, text := range own {

@@ -140,6 +140,16 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 	// No machine sent it, so only a machine that accepts the whole org takes it. Who it is from, when the
 	// extension knows, goes to a hire, to bind to the turn the message starts.
 	origin := &pool.Origin{Human: human}
+	if pool.IsAgentMachine(machine) {
+		if d, ok := sdk.MessageDetailsOf(ctx); ok {
+			d.Source = h.ext
+			origin.Message = &d
+		} else if since != "" {
+			origin.Message = &sdk.MessageDetails{Source: "web", Channel: agent, Sender: who, ReplyTo: "console"}
+		} else if human {
+			origin.Message = &sdk.MessageDetails{Source: h.ext, Sender: who, ID: sdk.MessageOf(ctx)}
+		}
+	}
 	if id := sdk.SenderOf(ctx); id != "" && pool.IsAgentMachine(machine) {
 		origin.Sender = "extension/" + h.ext + "/" + id
 	}

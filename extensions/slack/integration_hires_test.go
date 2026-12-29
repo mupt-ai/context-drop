@@ -168,3 +168,80 @@ func TestAHireReadsADMOnlyForWhoItIsWith(t *testing.T) {
 		}
 	}
 }
+
+func TestHireThreadParentWithoutSlackHistory(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		name := "org"
+		if own {
+			name = "bot"
+		}
+		t.Run(name, func(t *testing.T) {
+			agents := newAgents(t, "")
+			o := newStaffed(t, !own, agents)
+			o.people(t)
+			hire := o.ops(t)
+			app := ""
+			if own {
+				app = o.ownBot(t, "ops")
+			}
+			o.slack.mu.Lock()
+			o.slack.noReplies = true
+			o.slack.mu.Unlock()
+			w := fakeWorkerOf(t, agents)
+			const dm = "D0000ALX"
+			var ts string
+			event := func(id, user, thread, text string) string {
+				ts = slackTS(len(w.Given()) + 1)
+				ev := threadEvent(user, dm, thread, text, ts)
+				if own {
+					o.botEvent(t, app, "own-signing", id, ev)
+				} else {
+					o.slackEvent(t, id, ev)
+				}
+				return turnOf(t, w, "ts: "+ts).Text
+			}
+			post := func(id, text string) string {
+				t.Helper()
+				got := event(id, "U0000ALX", "", "post in "+dm+": "+text)
+				requiretest.That(t, strings.HasPrefix(got, `<message source="slack"`) && strings.Contains(got, `reply_to="slack:D0000ALX" reply="false"`), "root: %s", got)
+				var root string
+				waitFor(t, "sealed parent", func() bool {
+					var st struct {
+						Parents []struct {
+							Key    struct{ TS string }
+							Sealed string
+						}
+					}
+					_, err := o.Server.Store().GetExtension("slack", "acme", &st)
+					requiretest.NoError(t, err)
+					for _, p := range st.Parents {
+						body, err := o.Server.Store().Unseal(p.Sealed)
+						requiretest.NoError(t, err)
+						if body == text {
+							root = p.Key.TS
+							return true
+						}
+					}
+					return false
+				})
+				return root
+			}
+			first := post("P1", "Self Bench PR #638 green <images> & CI")
+			second := post("P2", "unrelated release")
+			requiretest.That(t, first != second, "fixture returned identical timestamps")
+			event("P3", "U0000ALX", first, "read slack:"+dm+"/"+first)
+			_, result := o.slackTool(t, hire, ts, "read_slack")
+			requiretest.Contains(t, result, "thread_not_found")
+			got := event("P4", "U0000ALX", first, "can i see a few images")
+			requiretest.Contains(t, got, `thread="`+first+`" channel="D0000ALX" sender="U0000ALX"`)
+			requiretest.Contains(t, got, `reply_to="slack:D0000ALX/`+first+`" reply="true"`)
+			requiretest.Contains(t, got, "<parent>Self Bench PR #638 green &lt;images&gt; &amp; CI</parent>")
+			requiretest.That(t, !strings.Contains(got, "unrelated release"), "mixed threads: %s", got)
+			other := event("P5", "U0000ALX", second, "which one?")
+			requiretest.Contains(t, other, "<parent>unrelated release</parent>")
+			for _, got := range []string{other, event("P6", "U0000BOB", first, "wrong user"), event("P7", "U0000ALX", "", "top level")} {
+				requiretest.That(t, !strings.Contains(got, "#638"), "parent leaked: %s", got)
+			}
+		})
+	}
+}

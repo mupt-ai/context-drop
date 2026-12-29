@@ -309,6 +309,16 @@ func TestAHireIsAnAgentLikeAnyOther(t *testing.T) {
 		}
 		return asked && answered
 	})
+	got := workerOf(t, l.org).Given()[0].Text
+	user := l.ada.me().User.ID
+	full, _, _, err := l.server.resolveAgent("lab", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, `<message source="api" thread="`+conversationID(user, full)+`"`) ||
+		!strings.Contains(got, `sender="`+user+`"`) || !strings.Contains(got, `reply_to="ada" reply="false"`) || strings.Contains(got, key) {
+		t.Fatalf("wrong API message metadata: %q", got)
+	}
 	// A different key from the same owner does not inherit this conversation.
 	for _, can := range []string{canRead, canMessage, canStart} {
 		other := l.makeKeyTo(l.ada, "another "+can, can).Key
