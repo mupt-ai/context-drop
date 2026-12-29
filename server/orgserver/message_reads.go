@@ -88,6 +88,11 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 	if code != "" {
 		m.Error = &pool.Error{Code: code, Message: msg}
 	}
+	// A crash can interrupt delivery after saving but before recording the result.
+	if m.Receipt == receiptSending && time.Since(time.UnixMilli(m.At)) >= handoffShown {
+		m.Receipt = ""
+		m.Error = pool.Errorf("unknown", "Delivery could not be confirmed")
+	}
 	m.Pending = m.Kind == kindAsk && m.AnswerAt == 0 && m.Error == nil && time.Since(time.UnixMilli(m.At)) < askShown
 	return m, nil
 }
@@ -96,18 +101,21 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 // server waits for an answer. One left unanswered after that, as when the server stopped, never got one.
 const askShown = pool.AskWait + time.Minute
 
+const handoffShown = 2 * time.Minute
+
 // LatestMessage returns the ID of the newest message a reader may read and how many there are. seen changes whenever a
 // reader's copy of the org's messages would: a message was kept or swept, a question was answered, or
 // one stopped waiting for an answer, or a message was taken in or stopped being watched.
 func (s *Store) LatestMessage(org, reader string) (latest string, total int, seen string, err error) {
-	var answered, waiting, read, watched, sending int64
+	var answered, waiting, read, watched, sending, expired int64
 	cond, args := readable(org, reader)
 	err = s.db.QueryRow(`SELECT COALESCE(max(id), ''), count(*), COALESCE(max(answer_at), 0),
 		COALESCE(sum(CASE WHEN kind = ? AND answer_at = 0 AND error_code = '' AND at > ? THEN 1 ELSE 0 END), 0),
 		COALESCE(max(read_at), 0), COALESCE(sum(CASE WHEN receipt = ? THEN 1 ELSE 0 END), 0),
-		COALESCE(sum(CASE WHEN receipt = ? THEN 1 ELSE 0 END), 0)
-		FROM messages WHERE `+cond, append([]any{kindAsk, time.Now().Add(-askShown).UnixMilli(), receiptWaiting, receiptSending}, args...)...).Scan(&latest, &total, &answered, &waiting, &read, &watched, &sending)
-	return latest, total, fmt.Sprintf("%s.%d.%d.%d.%d.%d.%d", latest, total, answered, waiting, read, watched, sending), err
+		COALESCE(sum(CASE WHEN receipt = ? THEN 1 ELSE 0 END), 0),
+		COALESCE(sum(CASE WHEN receipt = ? AND at <= ? THEN 1 ELSE 0 END), 0)
+		FROM messages WHERE `+cond, append([]any{kindAsk, time.Now().Add(-askShown).UnixMilli(), receiptWaiting, receiptSending, receiptSending, time.Now().Add(-handoffShown).UnixMilli()}, args...)...).Scan(&latest, &total, &answered, &waiting, &read, &watched, &sending, &expired)
+	return latest, total, fmt.Sprintf("%s.%d.%d.%d.%d.%d.%d.%d", latest, total, answered, waiting, read, watched, sending, expired), err
 }
 
 // Conversations returns the conversations a reader may read, the one with the newest message first. The console

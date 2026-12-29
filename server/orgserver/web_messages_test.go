@@ -135,6 +135,11 @@ func TestWebHandoffAdvancesCursor(t *testing.T) {
 		var before, after conversationsPage
 		labCall(t, l.ada, "GET", "conversations", nil, &before, 200)
 		requiretest.Equal(t, before.Conversations[0].Last.Receipt, receiptSending)
+		requiretest.NoError(t, l.server.store.exec("UPDATE messages SET at = at - ? WHERE org = ? AND id = ?", handoffShown.Milliseconds(), "lab", m.ID))
+		var expired conversationsPage
+		labCall(t, l.ada, "GET", "conversations?since="+before.Seen, nil, &expired, 200)
+		requiretest.That(t, !expired.Unchanged && expired.Conversations[0].Last.Error.Code == "unknown", "missed interrupted handoff: %+v", expired)
+		before = expired
 		l.server.keepSent("lab", m, m.Text, result, "", sdk.Watch{})
 		labCall(t, l.ada, "GET", "conversations?since="+before.Seen, nil, &after, 200)
 		requiretest.That(t, !after.Unchanged && len(after.Conversations) == 1, "missed handoff: %+v", after)
