@@ -551,6 +551,9 @@ type Caller struct {
 	ReplyTo       string // sending agent's org ID, when acting on behalf of an agent
 	// Requester is the ID of the person whose message a hire is working on, for the activity log.
 	Requester string `json:"-"`
+	// Recipient is the org person selected by send before resolving the app address.
+	// Empty for an explicit app address. The extension must verify the address belongs to them.
+	Recipient string `json:"-"`
 	can       map[string]bool
 }
 

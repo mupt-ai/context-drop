@@ -35,6 +35,8 @@ type author struct {
 	only string
 	// caller is the author as an extension that carries the message, or limits who may send one, sees them.
 	caller sdk.Caller
+	// recipients maps each app address in a send (possibly to a group) to its intended org person.
+	recipients map[string]string
 	// origin is what the machine that runs an agent is told of them, to take the message or refuse it.
 	origin func(machine string) *pool.Origin
 	// request is the one that asked, for the activity log; nil for a hire's tool.
@@ -365,6 +367,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "no extension on this server sends to %q", id)}
 		}
 		var perr *pool.Error
+		a.caller.Recipient = a.recipients[id]
 		res, perr = ext.Send(ctx, a.caller, id, m.Text, s.shownAs(a), a.agent())
 		res.Error = perr
 	}
