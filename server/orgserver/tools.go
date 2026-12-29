@@ -374,64 +374,260 @@ func (s *Server) maySendTo(c Caller, id string, size int) error {
 	return nil
 }
 
+// resolveOrgPeople resolves typed only when it names an org person ("me", handle, or person ID)
+// or an org group, returning matched=false for agents, hires, channels, or unknown names.
+func (s *Server) resolveOrgPeople(org, me, typed string) (ids []string, matched bool, perr *pool.Error) {
+	typed = strings.TrimSpace(typed)
+	id, name := typed, strings.ToLower(typed)
+	if name == "me" {
+		if me == "" {
+			return nil, true, pool.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
+		}
+		id = me
+	} else if member, err := s.named(org, name); err != nil {
+		return nil, true, pool.AsError(err)
+	} else if member != "" {
+		id = member
+	}
+	switch {
+	case pool.IsPersonID(id) && s.store.Role(org, id) != "":
+		return []string{id}, true, nil
+	case strings.HasPrefix(id, groupPrefix):
+		groups, err := s.store.Groups(org)
+		if err != nil {
+			return nil, true, pool.AsError(err)
+		}
+		if i := slices.IndexFunc(groups, func(g Group) bool { return g.ID == id }); i >= 0 {
+			members, err := s.store.sessions(org, groups[i].Members)
+			if err != nil {
+				return nil, true, pool.AsError(err)
+			}
+			return members, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func (s *Server) personHandle(org, userID string) string {
+	var handle string
+	_ = s.store.db.QueryRow(`SELECT name FROM names WHERE org = ? AND member = ?`, org, userID).Scan(&handle)
+	return handle
+}
+
+// personAppTarget resolves an org person to a send target owned by ext (app):
+// first using their verified link for app, then falling back to ext's optional AppTargeter
+// with that person's own handle or name (never a group name or ID).
+func (s *Server) personAppTarget(org, userID, app string, ext sdk.Binding) (string, error) {
+	links, err := s.store.Links(org, userID)
+	if err != nil {
+		return "", err
+	}
+	for _, l := range links {
+		if l.Verified > 0 && l.Channel == app && ext.Owns(l.address) {
+			return l.address, nil
+		}
+	}
+	if targeter, ok := ext.InProcess().(sdk.AppTargeter); ok {
+		who := cmp.Or(s.personHandle(org, userID), s.store.nameOf(userID))
+		if cand := targeter.AppTarget(who, true); cand != "" && ext.Owns(cand) {
+			return cand, nil
+		}
+	}
+	return "", fmt.Errorf("%s has no verified %s link", s.store.nameOf(userID), app)
+}
+
+func appChannelExists(ctx context.Context, ext sdk.Binding, org, cand string) bool {
+	if cand == "" || !ext.Owns(cand) {
+		return false
+	}
+	src, ok := ext.InProcess().(sdk.Source)
+	if !ok {
+		return false
+	}
+	places, err := src.Places(ctx, org, []string{cand})
+	return err == nil && len(places) == 1
+}
+
+func resolveAppTarget(ext sdk.Binding, app, target string) string {
+	if targeter, ok := ext.InProcess().(sdk.AppTargeter); ok {
+		return targeter.AppTarget(target, false)
+	}
+	if cand := app + ":" + target; ext.Owns(cand) {
+		return cand
+	}
+	return ""
+}
+
+const sendAppConsole = "console"
+
 // toolSend sends a hire's message to whoever to names, as anyone's is sent, where the hire was given leave to send. It
 // learns nothing of a hire that does not take its messages, not even that it is there.
 func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
 	var in struct {
 		Files []webFile `json:"files"`
 		To    string    `json:"to"`
+		App   string    `json:"app"`
 		Text  string    `json:"text"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", err
 	}
+	in.To = strings.TrimSpace(in.To)
+	app := strings.ToLower(strings.TrimSpace(in.App))
+	if in.To == "" {
+		return "", errors.New("name who or where the message is for")
+	}
+
 	m := Message{Text: in.Text}
-	if strings.HasPrefix(in.To, webPrefix) {
-		id := strings.TrimPrefix(in.To, webPrefix)
-		if c.Keyed {
-			return "", errors.New("this turn cannot answer a web message")
+	var may, refused []string
+	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
+
+	switch {
+	case app == "" || app == sendAppConsole:
+		if strings.HasPrefix(in.To, webPrefix) {
+			id := strings.TrimPrefix(in.To, webPrefix)
+			if c.Keyed {
+				return "", errors.New("this turn cannot answer a web message")
+			}
+			if err := s.webReply(c.Org, c.ReplyTo, c.Requester, id); err != nil {
+				return "", err
+			}
+			var perr *pool.Error
+			m, perr = webMessage(in.Text, in.Files)
+			if perr != nil {
+				return "", perr
+			}
+			m.ReplyTo = id
+			in.To, in.Text = c.Requester, m.Text
+		} else if app == sendAppConsole {
+			var perr *pool.Error
+			m, perr = webMessage(in.Text, in.Files)
+			if perr != nil {
+				return "", perr
+			}
+			in.Text = m.Text
+		} else if len(in.Files) > 0 {
+			return "", errors.New("files require app \"console\" or a web: reply address")
 		}
-		if err := s.webReply(c.Org, c.ReplyTo, c.Requester, id); err != nil {
-			return "", err
-		}
-		var perr *pool.Error
-		m, perr = webMessage(in.Text, in.Files)
-		if perr != nil {
+		if perr := checkText(in.Text); perr != nil {
 			return "", perr
 		}
-		m.ReplyTo = id
-		in.To, in.Text = c.Requester, m.Text
-	} else if len(in.Files) > 0 {
-		return "", errors.New("files require a web reply address")
+		ids, perr := s.resolve(c.Org, c.Requester, in.To)
+		if perr != nil && perr.Code == "not_found" {
+			return "", untaken
+		} else if perr != nil {
+			return "", perr
+		}
+		for _, id := range ids {
+			if len(ids) > 1 && id == c.ReplyTo {
+				continue // a group it is in itself
+			}
+			if app == sendAppConsole && !pool.IsPersonID(id) {
+				target := id
+				if len(ids) == 1 {
+					target = in.To
+				}
+				refused = append(refused, fmt.Sprintf("console messages reach people in the org, not %s", target))
+				continue
+			}
+			if err := s.maySendTo(c, id, len(in.Text)); err != nil {
+				refused = append(refused, err.Error())
+			} else {
+				may = append(may, id)
+			}
+		}
+
+	default:
+		if len(in.Files) > 0 {
+			return "", errors.New("files require app \"console\" or a web: reply address")
+		}
+		if strings.HasPrefix(in.To, webPrefix) {
+			return "", fmt.Errorf("web: addresses go to console, not %s", app)
+		}
+		if perr := checkText(in.Text); perr != nil {
+			return "", perr
+		}
+		s.syncOrgExtensions(c.Org)
+		ext, ok := s.registry().Get(c.Org, app)
+		if !ok {
+			return "", fmt.Errorf("unknown or unavailable app %q", in.App)
+		}
+		if !slices.Contains(c.Sends, app) {
+			return "", fmt.Errorf("%s was not given leave to message %s", c.Name, app)
+		}
+		switch {
+		case ext.Owns(in.To):
+			if other, owned := s.registry().Owns(c.Org, in.To); owned && other.Manifest().Name != app {
+				return "", fmt.Errorf("%q is a %s address, not %s", in.To, other.Manifest().Name, app)
+			}
+			may = append(may, in.To)
+		default:
+			if other, owned := s.registry().Owns(c.Org, in.To); owned && other.Manifest().Name != app {
+				return "", fmt.Errorf("%q is a %s address, not %s", in.To, other.Manifest().Name, app)
+			}
+			if isAgent(in.To) {
+				return "", fmt.Errorf("%s is an agent; omit app to message an agent", in.To)
+			}
+			people, matched, perr := s.resolveOrgPeople(c.Org, c.Requester, in.To)
+			if perr != nil {
+				return "", perr
+			}
+			if matched {
+				bareName := !strings.EqualFold(in.To, "me") && !pool.IsPersonID(in.To) && !strings.HasPrefix(in.To, groupPrefix)
+				if bareName {
+					if channelCand := resolveAppTarget(ext, app, in.To); appChannelExists(ctx, ext, c.Org, channelCand) {
+						return "", fmt.Errorf("%q matches both an org member and a %s channel; pass %s for the channel or an explicit person target", in.To, app, channelCand)
+					}
+				}
+				for _, id := range people {
+					if len(people) > 1 && id == c.ReplyTo {
+						continue
+					}
+					if !pool.IsPersonID(id) {
+						refused = append(refused, fmt.Sprintf("%s is not a person on %s", id, app))
+						continue
+					}
+					if err := s.maySendTo(c, id, len(in.Text)); err != nil {
+						refused = append(refused, err.Error())
+						continue
+					}
+					target, err := s.personAppTarget(c.Org, id, app, ext)
+					if err != nil {
+						refused = append(refused, err.Error())
+						continue
+					}
+					if !slices.Contains(may, target) {
+						may = append(may, target)
+					}
+				}
+			} else {
+				if hire, perr := s.hireNamed(c.Org, strings.ToLower(in.To)); perr != nil {
+					return "", perr
+				} else if hire != "" {
+					if channelCand := resolveAppTarget(ext, app, in.To); appChannelExists(ctx, ext, c.Org, channelCand) {
+						return "", fmt.Errorf("%q matches both hire %s and a %s channel; omit app for the hire or pass %s for the channel", in.To, in.To, app, channelCand)
+					}
+					return "", fmt.Errorf("%s is an agent; omit app to message an agent", in.To)
+				}
+				cand := resolveAppTarget(ext, app, in.To)
+				if cand == "" || !ext.Owns(cand) {
+					return "", fmt.Errorf("%q is not a valid %s target", in.To, app)
+				}
+				if other, owned := s.registry().Owns(c.Org, cand); owned && other.Manifest().Name != app {
+					return "", fmt.Errorf("%q is a %s address, not %s", cand, other.Manifest().Name, app)
+				}
+				may = append(may, cand)
+			}
+		}
 	}
-	if perr := checkText(in.Text); perr != nil {
-		return "", perr
-	}
-	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
-	ids, perr := s.resolve(c.Org, c.Requester, in.To)
-	if perr != nil && perr.Code == "not_found" {
-		return "", untaken
-	} else if perr != nil {
-		return "", perr
-	}
+
 	from := s.members(c.Org)(c.ReplyTo)
 	from.Name = c.from()
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
 	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, via: viaTools,
 		origin: func(machine string) *pool.Origin { return originOf(c, machine) }}
-	var said, refused []string
-	may := ids[:0:0]
-	for _, id := range ids {
-		if len(ids) > 1 && id == c.ReplyTo {
-			continue // a group it is in itself
-		}
-		if err := s.maySendTo(c, id, len(in.Text)); err != nil {
-			refused = append(refused, err.Error())
-		} else {
-			may = append(may, id)
-		}
-	}
+	var said []string
 	for _, r := range s.sendEach(ctx, a, may, m) {
 		machine, _, _ := pool.SplitID(r.ID)
 		if pool.IsAgentAddress(r.ID) {
@@ -449,6 +645,8 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			said = append(said, "Saved for "+r.ID+": "+r.Reason+".")
 		case r.TS != "" && strings.HasSuffix(r.ID, "/"+r.TS):
 			said = append(said, "Posted at the top of "+strings.TrimSuffix(r.ID, "/"+r.TS)+". A thread under it is "+r.ID+".")
+		case app == sendAppConsole && r.Via == "website":
+			said = append(said, "Delivered to "+r.ID+" in console. What it sends back comes to you as a message.")
 		default:
 			said = append(said, "Delivered to "+r.ID+". What it sends back comes to you as a message.")
 		}

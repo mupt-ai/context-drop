@@ -164,7 +164,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case sendTool:
-		if strings.HasPrefix(a.To, "web:") && !ch.allowsWebAddress(a.To) {
+		if to := strings.TrimSpace(a.To); strings.HasPrefix(to, "web:") && !ch.allowsWebAddress(to) {
 			return "", errors.New("only a website turn can reply to its web address")
 		}
 		caller := e.toolCaller(org, ch)

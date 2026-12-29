@@ -35,6 +35,13 @@ type Extension interface {
 	Send(ctx context.Context, c Caller, target, text, from, replyTo string) (SendResult, *Error)
 }
 
+// AppTargeter is an optional interface for messaging extensions that normalize a bare person name,
+// channel name, or provider ID into an extension-owned send target when the caller explicitly names
+// the extension in send({to, app, text}).
+type AppTargeter interface {
+	AppTarget(target string, isPerson bool) string
+}
+
 // Capable is an extension that declares the mod capabilities it accepts at deploy time.
 type Capable interface {
 	Capabilities() []string

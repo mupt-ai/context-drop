@@ -110,7 +110,8 @@ var sendAbout = map[string]string{
 	hireapi.SendAgents: "To an agent, by its ID (laptop/cc-1234abcd) or a hire's name: it arrives as the agent's next prompt (queued if it is working), " +
 		"naming you as the sender, and what the agent sends back arrives as a message to you later. The agent sees nothing of your " +
 		"conversations, so say what you need, why, and what done looks like.",
-	hireapi.SendPeople: "To a person or a group, by the name members lists: it waits for each of them in Context Drop, and they are notified where they said.",
+	hireapi.SendPeople: "To a person or a group, by the name members lists: pass app: \"console\" to deliver in Context Drop Console without notifying external apps, " +
+		"pass a connected messaging app name in app to reach them there, or omit app to wait in Context Drop and notify where they said.",
 }
 
 // safeToRepeat are the core tools that change nothing, so a call cut off by a restart is made again.
@@ -140,9 +141,15 @@ func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSp
 	}
 	out := make([]toolSpec, 0, len(names))
 	sends := []string{"Send a message."}
+	var apps []string
 	for _, n := range names {
 		if to, ok := strings.CutPrefix(n, hireapi.SendsTo); ok {
 			sends = append(sends, cmp.Or(sendAbout[to], extSpecs[n].Description))
+			if to == hireapi.SendPeople {
+				apps = append(apps, "console")
+			} else if to != hireapi.SendAgents {
+				apps = append(apps, to)
+			}
 			continue
 		}
 		if d, ok := extSpecs[n]; ok {
@@ -156,9 +163,23 @@ func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSp
 		}
 	}
 	if len(sends) > 1 {
-		out = append(out, toolSpec{Name: sendTool, Description: strings.Join(sends, "\n\n"), Schema: object([]string{"to", "text"}, map[string]any{
-			"to": text("Exact destination from the message, including web: for a website reply, or a permitted member or extension address"), "text": text("The message"),
-			"files": map[string]any{"type": "array", "description": "For web: replies only, up to four files, 10 MB total", "items": object([]string{"name"}, map[string]any{"name": text("Filename"), "text": text("UTF-8 contents"), "data": text("Base64 bytes instead of text")})}})})
+		props := map[string]any{
+			"to":   text("Recipient: a person or group name from members, a channel or thread name/address, an agent ID, or a web: reply address"),
+			"text": text("The message"),
+			"files": map[string]any{
+				"type":        "array",
+				"description": "For console or web: messages only, up to four files, 10 MB total",
+				"items": object([]string{"name"}, map[string]any{
+					"name": text("Filename"),
+					"text": text("UTF-8 contents"),
+					"data": text("Base64 bytes instead of text"),
+				}),
+			},
+		}
+		if len(apps) > 0 {
+			props["app"] = text("Delivery app for people or channels: " + strings.Join(apps, ", ") + ". Choose based on the request context (console for Context Drop console/web updates, or an extension name for that app). Omit when messaging an agent.")
+		}
+		out = append(out, toolSpec{Name: sendTool, Description: strings.Join(sends, "\n\n"), Schema: object([]string{"to", "text"}, props)})
 	}
 	return out
 }
