@@ -154,6 +154,14 @@ func (e *Ext) applyComputer(c *hire, in hireapi.Settings, fresh bool) error {
 func (e *Ext) useSavedComputerKey(org string, draft *hire, in hireapi.Settings, fresh bool) error {
 	own := strings.TrimSpace(in.E2BKey) != ""
 	switch {
+	case in.E2BServer:
+		if !fresh || own || in.E2BSaved {
+			return refuse("choose the server's E2B account only when creating a hire with no other computer key")
+		}
+		if e.E2BKey == "" {
+			return refuse("this server has no E2B account for hires")
+		}
+		return nil
 	case own && in.E2BSaved:
 		return refuse("give its computer a key of its own or put it on the saved one, not both")
 	case own || !fresh && !in.E2BSaved:

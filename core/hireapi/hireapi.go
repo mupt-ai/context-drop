@@ -44,6 +44,8 @@ type Settings struct {
 	// E2BSaved moves its computer to the saved E2B key, from a key of its own or the server's account.
 	E2BKey   string `json:"e2b_key,omitempty"`
 	E2BSaved bool   `json:"e2b_saved,omitempty"`
+	// E2BServer requests the server's account at creation even when the org has a saved key.
+	E2BServer bool `json:"e2b_server,omitempty"`
 }
 
 // MaxPrompt is the most characters a hire's prompt may have.

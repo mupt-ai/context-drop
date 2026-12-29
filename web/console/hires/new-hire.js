@@ -4,6 +4,7 @@ import { el } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { actions, errorBox, field, showError, slug, submitButton, textInput } from "../components/controls.js";
 import { cancelButton, closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
+import { dropdown } from "../components/select.js";
 import { inOrg } from "../session.js";
 import { tick } from "./cards.js";
 import { defaultKey, orgSandbox, plans, provider } from "./catalog.js";
@@ -45,6 +46,8 @@ function hireForm(name) {
   const sender = tick(SENDERS, false), senderField = checked(sender, SENDERS + " · Console only");
   const share = tick(SHARE, false), shareField = checked(share, SHARE);
   const sandbox = el("div", { class: "muted", role: "status" });
+  const account = el("select", { "aria-label": "E2B Account", onchange: update });
+  const picker = dropdown(account);
   const prompt = el("textarea", { class: "input style-input", rows: "4", maxlength: roster.max_prompt, placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
   const error = errorBox("hire-note");
   const go = submitButton("primary", "Make Agent");
@@ -62,40 +65,54 @@ function hireForm(name) {
     fields.start();
   }
 
-  // selection is what the form comes to: the body to send, whether to save its key for the org, and why
-  // there would be no computer for it.
+  function refreshSandbox() {
+    if (!creds) return sandbox.replaceChildren(credentialsWait());
+    const saved = orgSandbox(), previous = account.options.length ? account.value : null;
+    const options = [];
+    if (saved) options.push(el("option", { value: "org" }, saved.label || "Organization’s Saved E2B Key"));
+    if (roster.server_sandbox) options.push(el("option", { value: "server" }, "The Server’s E2B Account"));
+    if (!options.length) {
+      account.replaceChildren();
+      return sandbox.replaceChildren("No organization sandbox credential is saved. Add one in ", credentialsLink(closeDialog), ".");
+    }
+    // A refresh must not silently move the hire to another account.
+    const selected = options.find(option => option.value === previous);
+    if (selected) selected.selected = true;
+    else if (previous !== null) {
+      options.unshift(el("option", { value: "", hidden: "" }, "Choose an E2B account"));
+    }
+    account.replaceChildren(...options);
+    if (!picker.parentNode) sandbox.replaceChildren(picker);
+  }
+
   function selection() {
     const bySender = sender.checked, body = bySender ? { sender_plan: true } : fields.body();
     const sub = !!provider(body.provider).sub;
     // A key typed here stays with this hire unless an owner opts into sharing it.
     const shareable = creds?.can_org && body.key && !body.base_url ? body.provider : "";
-    const saved = orgSandbox();
-    return { body, sub, shareable, saved, noComputer: !saved && !roster.server_sandbox };
+    return { body, sub, shareable };
   }
 
   function update() {
-    const { body, sub, shareable, saved, noComputer } = selection();
+    const { body, sub, shareable } = selection();
     senderField.hidden = !roster.sender_plans || !plans().length;
     if (shareable !== sharing) share.checked = false; // agreed to for another provider's key
     sharing = shareable;
     shareField.hidden = !shareable;
-    sandbox.replaceChildren(...[!creds || credsLoading() ? credentialsWait()
-      : saved ? "E2B Account: " + (saved.label || "Organization’s Saved E2B Key")
-        : !noComputer ? "E2B Account: The Server’s E2B Account"
-          : ["No organization sandbox credential is saved. Add one in ", credentialsLink(closeDialog), "."]].flat());
     go.textContent = busy ? "Making Hire…" : sub && body.plan_at ? "Make Hire · Use " + payerName(body) + " Subscription" : "Make Agent";
-    go.disabled = busy || !roster.can_make || !creds || credsLoading() || noComputer || (!sender.checked && !fields.canPay());
+    go.disabled = busy || !roster.can_make || !creds || credsLoading() || !account.value || (!sender.checked && !fields.canPay());
   }
 
   async function make() {
     update();
     if (go.disabled) return;
-    const { body, shareable, saved } = selection(), { provider: chosen } = body;
+    const { body, shareable } = selection(), { provider: chosen } = body;
     if (!sender.checked && !chosen && !roster.server_model) return showError(error, "This server has no model of its own for hires: choose one and give its key");
     if (chosen && !body.model && !provider(chosen).router) return showError(error, "Choose a model or enter its ID");
     if (chosen && !body.key && !body.plan_at && !body.key_saved) return showError(error, "Enter an API key or select a saved credential");
     body.name = name.value.trim();
-    if (saved) body.e2b_saved = true;
+    if (account.value === "org") body.e2b_saved = true;
+    else body.e2b_server = true;
     if (prompt.value.trim()) body.prompt = prompt.value;
     const open = () => node.isConnected && dialogOpen();
     error.hidden = true;
@@ -128,9 +145,11 @@ function hireForm(name) {
     el("div", { class: "actions hire-payer-actions" }, cancelButton(), go));
   sender.addEventListener("change", startModel);
   share.addEventListener("change", update);
+  refreshSandbox();
   startModel();
   return { node, refresh() {
     if (!roster) return void (go.disabled = true);
+    refreshSandbox();
     if (sender.checked && (!roster.sender_plans || !plans().length)) {
       sender.checked = false;
       return startModel();

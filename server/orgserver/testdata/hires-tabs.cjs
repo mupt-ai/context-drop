@@ -144,6 +144,7 @@ async function checkPlans(page, server) {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("orbit");
   const make = dialog.getByRole("button", { name: /^(Make Agent|Make Hire · Use ChatGPT Subscription)$/ });
+  await dialog.getByRole("combobox", { name: "E2B Account" }).getByText("The Server’s E2B Account").waitFor();
   await make.click();
   assert.deepEqual(writes(), []);
   await choose("Provider", "Subscription");
@@ -157,7 +158,7 @@ async function checkPlans(page, server) {
   // so the console then returns to the hire list.
   const created = page.waitForURL("**#hires/orbit/activity");
   await make.click();
-  assert.deepEqual(writes(), [{ method: "POST", body: { name: "orbit", provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
+  assert.deepEqual(writes(), [{ method: "POST", body: { name: "orbit", e2b_server: true, provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
   await dialog.waitFor({ state: "hidden" });
   await created;
   await page.waitForURL("**#hires");
