@@ -100,9 +100,18 @@ func (r launchRecord) processExited(procs map[int]Process) bool {
 	return !alive || (!r.Started.IsZero() && !p.Start.IsZero() && !p.Start.Equal(r.Started))
 }
 
-func (r launchRecord) matchesExited(s Session, proc Process) bool {
+func (r launchRecord) matchesProcess(s Session, proc Process) bool {
 	return s.PID > 0 && r.Session != "" && r.Session == s.ID && r.Agent == s.Agent &&
 		r.PID == s.PID && !r.Started.IsZero() && r.Started.Equal(proc.Start)
+}
+
+// Pi can acquire a session file after launch. Only accept a change from
+// the provisional ID derived from this exact live process, never another file.
+func (r launchRecord) matchesOwnLaunch(s Session, proc Process) bool {
+	if r.Session != s.ID && s.Agent == pool.Pi {
+		s.ID = pool.MakeID(pool.Pi, fmt.Sprintf("pid-%d-%d", s.PID, proc.Start.Unix()))
+	}
+	return r.matchesProcess(s, proc)
 }
 
 // takeLaunch atomically claims the pane but keeps worktree ownership on disk.
@@ -120,8 +129,11 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 	}
 	err = updateJSON(e.launchesPath(), &records, func() (bool, error) {
 		for i, r := range records {
+			if opts.StartedBy != "" && (!alive || r.StartedBy != opts.StartedBy || !r.matchesOwnLaunch(s, proc) || r.Pane == "" || !inPane(r)) {
+				continue
+			}
 			if !alive && r.Worktree != "" {
-				if !opts.RemoveWorktree || !r.matchesExited(s, proc) {
+				if !opts.RemoveWorktree || !r.matchesProcess(s, proc) {
 					continue
 				}
 			} else if !alive && opts.RemoveWorktree && s.PID > 0 {
@@ -251,7 +263,11 @@ func (a StopAction) FinishWorktree(ctx context.Context, e *Env, remove, force bo
 	return
 }
 
-type StopOptions struct{ RemoveWorktree, Force bool }
+type StopOptions struct {
+	RemoveWorktree, Force bool
+	// StartedBy restricts a scoped stop to an exact, live launch by this hire.
+	StartedBy string
+}
 
 // Stop ends a session. A session in a pane that `start` opened for it has
 // that pane closed, found from the launch record even when the session's
@@ -263,6 +279,9 @@ type StopOptions struct{ RemoveWorktree, Force bool }
 // there is to do. It returns what it did.
 func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopAction, error) {
 	var action StopAction
+	if opts.StartedBy != "" && (opts.Force || opts.RemoveWorktree || s.Status != pool.StatusIdle || asleep(s)) {
+		return action, pool.Errorf("forbidden", "only idle launches can be stopped without force or cleanup")
+	}
 	if s.Subagent {
 		return action, fmt.Errorf("%s is a subagent; stop its parent %s instead", s.ID, s.ParentID)
 	}
@@ -306,6 +325,9 @@ func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopActio
 		}
 	}
 
+	if opts.StartedBy != "" {
+		return action, pool.Errorf("forbidden", "cannot verify this hire launched the session in this pane")
+	}
 	if !alive {
 		return action, fmt.Errorf("%s has no running process to stop", s.ID)
 	}

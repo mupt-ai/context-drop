@@ -62,6 +62,7 @@ var toolDefs = map[string]toolSpec{
 		Schema: object(nil, map[string]any{"machine": text("The exact joined machine name; omit only to discover candidates"), "scope": object([]string{"read", "start"}, map[string]any{
 			"read":        map[string]any{"type": "boolean", "description": "Allow reading already shared sessions, without sharing anything new"},
 			"start":       map[string]any{"type": "boolean", "description": "Allow launching agents on the machine"},
+			"stop_own":    map[string]any{"type": "boolean", "description": "Only when explicitly requested with start, allow stopping idle agents this hire launched. No force or worktree removal."},
 			"folders":     words("Exact absolute folder paths to allow for starts, including their subdirectories"),
 			"all_folders": map[string]any{"type": "boolean", "description": "Allow starts in any folder; use only when explicitly requested, instead of folders"},
 			"args":        map[string]any{"type": "boolean", "description": "Allow launch arguments which may escape the folder restriction; use only if explicitly requested"},
@@ -90,7 +91,7 @@ var toolDefs = map[string]toolSpec{
 	"list_sessions": {Name: "list_sessions", Description: "List the sessions of a machine's terminal multiplexer (Rex or tmux sessions, herdr workspaces): the places start_agent can open a new agent in, to name one as its session. " +
 		"These are not agents; members lists those. It answers only on a machine that lets you start agents there.",
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as members names it")})},
-	"stop_agent": {Name: "stop_agent", Description: "Stop an agent on a machine that lets you start agents there, and close the window it was started in. Stop the ones you started once their work is done; " +
+	"stop_agent": {Name: "stop_agent", Description: "Close an agent window. Scoped machine access requires explicit stop_own approval and only permits your own idle launches without force or worktree removal. Stop the ones you started once their work is done; " +
 		"leave anyone else's alone unless a person asks. One that is working or blocked is refused unless force is set. " +
 		"An agent you will not need once it reports back can end itself: tell it in its prompt to stop itself (its stop tool, with id me) when its work is done.",
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "remove_worktree": map[string]any{"type": "boolean", "description": "Remove its recorded worktree after stopping. If dirty, refuse to stop unless force is set."}, "force": map[string]any{"type": "boolean", "description": "Stop it even while it is working or blocked; with remove_worktree, discard uncommitted changes"}})},

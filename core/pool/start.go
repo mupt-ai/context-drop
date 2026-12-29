@@ -258,6 +258,7 @@ const (
 
 // HireStartScope is the owner-approved launch scope attached by the server, not by a caller.
 type HireStartScope struct {
+	StopOwn    bool     `json:"stop_own,omitempty"`
 	Folders    []string `json:"folders"`
 	AllFolders bool     `json:"all_folders"`
 	Args       bool     `json:"args"`

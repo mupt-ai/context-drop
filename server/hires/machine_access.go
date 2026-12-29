@@ -39,8 +39,8 @@ func (s *machineScope) validate() error {
 	if s.Start && !s.HireStartScope.Validate() {
 		return errors.New("choose absolute, clean start folders or explicitly choose all folders")
 	}
-	if !s.Start && (s.Args || s.AllFolders || len(s.Folders) != 0) {
-		return errors.New("folders and arguments require start access")
+	if !s.Start && (s.StopOwn || s.Args || s.AllFolders || len(s.Folders) != 0) {
+		return errors.New("stopping own agents, folders and arguments require start access")
 	}
 	s.Folders = slices.Compact(slices.Clone(s.Folders))
 	if s.Folders == nil {
@@ -109,7 +109,7 @@ func machineScopeCovers(live, old machineScope) bool {
 	if !old.Start {
 		return true
 	}
-	if !live.Start || (old.Args && !live.Args) || (old.AllFolders && !live.AllFolders) {
+	if !live.Start || (old.StopOwn && !live.StopOwn) || (old.Args && !live.Args) || (old.AllFolders && !live.AllFolders) {
 		return false
 	}
 	if live.AllFolders {
@@ -194,6 +194,7 @@ func (c hire) turnMachineAccessFor(snap *turnMachineAccess, t corehost.MachineAc
 	out.Read = oldActive.Read && liveActive.Read
 	if oldActive.Start && liveActive.Start && c.has("start_agent") {
 		scope := oldActive.HireStartScope
+		scope.StopOwn = scope.StopOwn && liveActive.StopOwn
 		scope.Folders = slices.Clone(scope.Folders)
 		out.Start = &pool.AuthorizedHireStart{HireStartScope: scope, TargetCredentialHash: t.CredentialHash}
 	}
@@ -237,16 +238,18 @@ func (e *Ext) MachineAccess(org, id, turn string, t corehost.MachineAccessTarget
 }
 
 type machineAccessView struct {
-	ID          string       `json:"id"`
-	Hire        string       `json:"hire"`
-	HireID      string       `json:"hire_id"`
-	Machine     string       `json:"machine"`
-	MachineName string       `json:"machine_name"`
-	Scope       machineScope `json:"scope"`
-	Status      string       `json:"status"`
-	Expires     time.Time    `json:"expires_at"`
-	CanConfirm  bool         `json:"can_confirm"`
-	URL         string       `json:"url"`
+	Current     *machineScope `json:"current,omitempty"`
+	LegacyGiven bool          `json:"legacy_given,omitempty"`
+	ID          string        `json:"id"`
+	Hire        string        `json:"hire"`
+	HireID      string        `json:"hire_id"`
+	Machine     string        `json:"machine"`
+	MachineName string        `json:"machine_name"`
+	Scope       machineScope  `json:"scope"`
+	Status      string        `json:"status"`
+	Expires     time.Time     `json:"expires_at"`
+	CanConfirm  bool          `json:"can_confirm"`
+	URL         string        `json:"url"`
 }
 
 func accessView(base, org string, c hire, t corehost.MachineAccessTarget, req machineAccessRequest, user string) machineAccessView {
@@ -255,7 +258,9 @@ func accessView(base, org string, c hire, t corehost.MachineAccessTarget, req ma
 		status = "expired"
 	}
 	q := url.Values{"machine_access_request": {req.ID}, "org": {org}}
-	return machineAccessView{ID: req.ID, Hire: c.preferred(), HireID: c.id(org), Machine: t.ID, MachineName: t.Name, Scope: req.Scope,
+	p := c.MachineAccess[t.Name]
+	legacy := p.Generation == "" && (slices.Contains(c.Machines, hireapi.All) || slices.Contains(c.Machines, t.Name))
+	return machineAccessView{Current: p.active(t), LegacyGiven: legacy, ID: req.ID, Hire: c.preferred(), HireID: c.id(org), Machine: t.ID, MachineName: t.Name, Scope: req.Scope,
 		Status: status, Expires: req.Expires, CanConfirm: status == "pending" && user != "" && user == req.Owner,
 		URL: strings.TrimRight(base, "/") + "/?" + q.Encode()}
 }
@@ -439,7 +444,7 @@ func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t co
 		p := c.MachineAccess[t.Name]
 		if old := p.Request; visibleRequest(t, p, actor, true) && old.Status == "pending" && time.Now().Before(old.Expires) &&
 			old.Requester == actor && old.RequesterSince == m.Since && old.Scope.Read == scope.Read && old.Scope.Start == scope.Start &&
-			old.Scope.Args == scope.Args && old.Scope.AllFolders == scope.AllFolders && slices.Equal(old.Scope.Folders, scope.Folders) {
+			old.Scope.StopOwn == scope.StopOwn && old.Scope.Args == scope.Args && old.Scope.AllFolders == scope.AllFolders && slices.Equal(old.Scope.Folders, scope.Folders) {
 			req = *old
 			return nil
 		}
@@ -522,6 +527,7 @@ func (e *Ext) webMachineAccessRequest(w http.ResponseWriter, r *http.Request, vi
 func (e *Ext) webDecideMachineAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
 	var in struct {
 		Approve *bool `json:"approve"`
+		StopOwn bool  `json:"stop_own"`
 	}
 	if !sdk.Decode(w, r, &in) {
 		return
@@ -550,6 +556,10 @@ func (e *Ext) webDecideMachineAccess(w http.ResponseWriter, r *http.Request, vie
 			return errAccessDecided
 		}
 		if *in.Approve {
+			// Older consoles cannot show this permission. Never let one approve it silently.
+			if in.StopOwn != req.Scope.StopOwn {
+				return pool.Errorf("bad_request", "reload to review the stop permission before approving")
+			}
 			maker := people[req.Requester]
 			if maker.Since != req.RequesterSince || !maker.Owner {
 				return errAccessDecided

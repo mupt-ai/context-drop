@@ -453,6 +453,19 @@ func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
 		return base, persisted
 	}
 
+	t.Run("stop own is capped by the turn and revocable", func(t *testing.T) {
+		start := grant(false, true, true, false)
+		stop := grant(false, true, true, false)
+		stop.StopOwn = true
+		h, j := claimed(hire{MachineAccess: map[string]machineAccessPolicy{"desk": policy(deskTarget, "start", start)}})
+		h.MachineAccess["desk"] = policy(deskTarget, "stop", stop)
+		capped := h.turnMachineAccessFor(j.TurnAccess, deskTarget)
+		requiretest.That(t, h.turnScopeValid(j) && capped.Start != nil && !capped.Start.StopOwn, "existing turn acquired stop permission")
+		h, j = claimed(h)
+		h.MachineAccess["desk"] = policy(deskTarget, "start", start)
+		requiretest.That(t, !h.turnScopeValid(j), "turn survived stop revocation")
+	})
+
 	// 1. Adding a new machine grant alongside an existing legacy machine stays valid, while capping the new machine.
 	h, j := claimed(hire{Machines: []string{"legacy-mini"}})
 	h.MachineAccess = map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, true, false, false, "/work"))}

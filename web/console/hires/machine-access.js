@@ -34,3 +34,20 @@ export const given = (m) => !!m.grant || (m.legacy_given && !m.revoked);
 
 export const requestURL = (request) => orgURL(org) + "&machine_access_request=" + encodeURIComponent(request.id);
 export const reviewLink = (request, mine) => el("a", { class: "btn outline sm", href: requestURL(request) }, mine ? "Review request" : "Open approval link");
+
+export const argumentRisk = "Custom flags can bypass folder restrictions and change approval prompts.";
+export const stopLimit = "Only idle agents this hire launched. No force, keystrokes or worktree removal.";
+
+// Describe the replacement against the active grant, never another pending request.
+export function accessChanges(current = {}, next, legacy) {
+  if (legacy) return "Replaces legacy machine access with the permissions shown.";
+  const changes = [];
+  for (const [key, label] of [["read", "read and message"], ["start", "start agents"], ["stop_own", "stop own agents"], ["args", "custom arguments"]]) {
+    if (!!current[key] !== !!next[key]) changes.push((next[key] ? "Add " : "Remove ") + label);
+  }
+  if (current.start && next.start) {
+    if (!!current.all_folders !== !!next.all_folders) changes.push(next.all_folders ? "Expand to any folder" : "Limit to selected folders");
+    else if (!next.all_folders && JSON.stringify(current.folders) !== JSON.stringify(next.folders)) changes.push("Change allowed folders");
+  }
+  return changes.join(" · ");
+}
