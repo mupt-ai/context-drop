@@ -66,6 +66,7 @@ type Typing struct {
 	Channel   string    `json:"channel"`
 	Thread    string    `json:"thread"`
 	MessageTS string    `json:"message_ts,omitempty"`
+	Agents    []string  `json:"agents,omitempty"`
 	TopLevel  bool      `json:"top_level,omitempty"`
 	Active    bool      `json:"active,omitempty"`
 	At        time.Time `json:"at"`

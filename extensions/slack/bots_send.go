@@ -86,7 +86,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	e.clearTyping(ctx, org, b.AppID, cl, conv.channel, conv.thread, conv.dm, true)
+	e.clearTypingSend(ctx, org, b.AppID, cl, conv.channel, conv.thread, conv.dm, agent)
 	root := cmp.Or(conv.thread, at.TS)
 	if err := e.botRoute(org, b.AppID, at.Channel, root, agent); err != nil {
 		e.host.Log().Warn("slack bot route", "err", err)

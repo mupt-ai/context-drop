@@ -201,7 +201,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	typingID := e.beginTyping(org, appID, ev.Channel, root, ev.TS, dm && !threaded)
+	typingID := e.beginTyping(org, appID, ev.Channel, root, ev.TS, dm && !threaded, []string{b.Agent})
 	if perr := e.host.DeliverWatched(e.asWriter(ctx, org, appID, appID, b.Agent, who, env.TeamID, ev), org, b.Agent, msg, who.Name+" on Slack", watch, files...); perr != nil {
 		e.cancelTyping(ctx, org, typingID, cl)
 		if !hire {
@@ -214,5 +214,5 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		notice("Not delivered to `" + b.Agent + "` (" + perr.Message + ").")
 		return
 	}
-	e.startTyping(ctx, org, appID, cl, ev.Channel, root, typingID, "is typing…")
+	e.startTyping(ctx, org, appID, cl, ev.Channel, root, typingID, "is typing…", []string{b.Agent})
 }
