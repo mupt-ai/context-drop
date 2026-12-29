@@ -55,12 +55,19 @@ export const keyOf = (data) => JSON.stringify(data, (name, value) => (name === "
 // it is while the page reloads around it.
 export function cardOnce(hire, id, data, build) {
   const where = hire.name + "/" + id, key = keyOf(data);
-  if (drawn.get(where)?.key !== key) drawn.set(where, { key, node: build() });
+  if (drawn.get(where)?.key !== key) {
+    drawn.get(where)?.node.dispose?.();
+    drawn.set(where, { key, node: build() });
+  }
   return drawn.get(where).node;
 }
 
 export function forgetCards(gone) {
-  for (const [where, { node }] of drawn) if (gone(where.split("/")[0], node)) drawn.delete(where);
+  for (const [where, { node }] of drawn) {
+    if (!gone(where.split("/")[0], node)) continue;
+    node.dispose?.();
+    drawn.delete(where);
+  }
 }
 
 // ———— Saving ————

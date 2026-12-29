@@ -89,18 +89,39 @@ function startNote(empty) {
 const traceBox = el("div", { class: "entries chat-trace" });
 let traceSig = "";
 
+// Terminal paste joins lines and removes controls. Website attachments
+// follow the message as named sections, with their contents inline.
+const pasted = (text) => (text || "").replace(/\r\n?|\n/g, " ").replace(/\p{Cc}/gu, (c) => c === "\t" ? c : "").trim();
+
+function matchesPrompt(body, text, files, cut) {
+  if (cut) return body.startsWith(text);
+  if (!files?.length) return body === text;
+  if (!body.startsWith(text) || !body.slice(text.length).trimStart().startsWith("[Attachment ")) return false;
+  let start = text.length;
+  for (const file of files) {
+    const marker = "[Attachment " + pasted(file.name) + "]";
+    const index = body.indexOf(marker, start);
+    if (index < 0) return false;
+    start = index + marker.length;
+  }
+  return true;
+}
+
 // Receipts can lag the trace. Consume each timestamped prompt once, including
 // those already read, so sending the same words twice keeps the second row.
 function tracePending(opened, other) {
-  const prompts = chat.trace.entries.filter((e) => e.type === "user" && e.time);
+  const prompts = chat.trace.entries.filter((e) => e.type === "user" && e.time)
+    .map((e) => ({ at: Date.parse(e.time), body: pasted(e.text) }));
   return withOutbox(chat.messages, opened).filter((m) => {
     if (!isMine(m.from) || m.to.id !== other.id || m.kind === "ask") return false;
     if (m.error || m.receipt === "ended") return true;
-    const text = (m.text || "").trim();
-    const match = text && !m.cut ? prompts.findIndex((e) => {
-      if (!(Date.parse(e.time) >= m.at - 2000)) return false;
-      const body = (e.text || "").trim();
-      return body === text || (body.startsWith("[context-drop]") && body.endsWith("\n" + text));
+    const text = pasted(m.text);
+    const match = text ? prompts.findIndex(({ at, body }) => {
+      if (!Number.isFinite(at) || at < m.at - 2000) return false;
+      if (matchesPrompt(body, text, m.files, m.cut)) return true;
+      // A non-owner DM can carry the sender line from agents.SenderLine.
+      const sender = /^\[context-drop\] From a person in your org: .*?\. (?:Reply with: cdrop send \S+ "\.\.\." +)?/;
+      return sender.test(body) && matchesPrompt(body.replace(sender, "").trimStart(), text, m.files, m.cut);
     }) : -1;
     if (match >= 0) {
       prompts.splice(match, 1);

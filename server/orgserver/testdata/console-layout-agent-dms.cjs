@@ -322,6 +322,15 @@ async function runSuite(browser, mobile) {
   await thread.getByText(/Machine unreachable/).waitFor();
   assert.equal(await thread.getByText("Run the tests", { exact: true }).count(), 2);
 
+  // The terminal flattened the lines and appended a text file before the receipt caught up.
+  coderAMsgs.push({ ...said("22", dmCoderA, ada, coderA, "Review\nthis\u0007"), at: Date.now(),
+    client_id: "with-file", receipt: "waiting", files: [{ name: "notes.txt", type: "text/plain", size: 5 }] });
+  version++;
+  await queued.waitFor();
+  coderATrace.push({ type: "user", text: "Review this  [Attachment notes.txt] hello", time: new Date().toISOString() });
+  await thread.locator(".chat-trace").getByText(/Attachment notes/).waitFor();
+  await queued.waitFor({ state: "detached" });
+
   // 5. Thread-specific typing indicator: shows for active DM only, no cross-chat leak, clears on completion.
   typing = { [dmCoderA]: true };
   await page.locator(".typing-indicator").getByText("Builder is typing…").waitFor();

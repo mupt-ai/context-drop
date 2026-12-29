@@ -45,6 +45,7 @@ function activityLog(hire) {
   });
   resize.observe(log);
   resize.observe(feed);
+  log.dispose = () => resize.disconnect();
   return log;
 }
 
