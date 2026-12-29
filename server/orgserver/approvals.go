@@ -45,7 +45,6 @@ CREATE TABLE IF NOT EXISTS approvals (
 // The changes an owner approves. Extensions also ask approval with "<ext>.connect" and "<ext>.disconnect", and
 // with "<ext>.access" for who reaches agents there and how, whose subject says what would be so.
 const (
-	actModDeploy     = "mod.deploy"     // subject is the mod's name, binding a hash of its source
 	actMachineRemove = "machine.remove" // subject is the machine
 	// A hire's, which its package names: hires.Name and what is done to it.
 	actAgentCreate = "agents.create"
@@ -66,11 +65,9 @@ const (
 // the same subject, and where the subject does not pin it down, the same binding.
 type change struct{ action, subject, binding string }
 
-// phrase says a change in a sentence: "deploying the mod standup".
+// phrase says a change in a sentence: "removing extension linear".
 func (c change) phrase() string {
 	switch c.action {
-	case actModDeploy:
-		return "deploying the mod " + c.subject
 	case actMachineRemove:
 		return "removing " + c.subject + ", which chose whose messages it takes,"
 	case actAgentCreate:
@@ -192,20 +189,12 @@ func (s *Store) TakeApproval(poll, org, machine string, c change) error {
 // it may not. In an org with an owner, the machine's CLI asks for approval (pool.ApprovalAsk), waits
 // for an owner, and sends the request again with the approval it got.
 func (s *Server) approved(w http.ResponseWriter, r *http.Request, org, machine string, c change) bool {
-	return s.approveChange(w, r, org, machine, c, "")
-}
-
-func (s *Server) approveChange(w http.ResponseWriter, r *http.Request, org, machine string, c change, ownerCap string) bool {
 	owned, err := s.store.HasOwner(org)
 	if err != nil { // not knowing is no reason to let the change through
 		storeError(w, err)
 		return false
 	}
 	if !owned {
-		if ownerCap != "" {
-			writeError(w, http.StatusForbidden, "forbidden", "claim ownership of this org before deploying a "+ownerCap+" Mod")
-			return false
-		}
 		return true
 	}
 	needs := c.phrase() + " needs approval from an owner of " + org

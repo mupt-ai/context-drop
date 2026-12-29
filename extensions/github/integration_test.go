@@ -85,15 +85,17 @@ export default mod({name:"writer",description:"comment",can:["github:write"],asy
 	const delegate = `import {mod} from "@contextdrop/mod"
 export default mod({name:"delegate",description:"delegate",can:["call","github:read"],async run(_,cd){return cd.call("writer",{})}})`
 	for _, src := range []string{writer, delegate, strings.NewReplacer(`name:"delegate"`, `name:"chain"`, `"github:read"`, `"github:write"`).Replace(delegate)} {
-		ask, done := orgtest.Asking(t, laptop, func(c pool.Client) error { _, err := orgtest.Deploy(t, c, src); return err })
-		orgtest.Decide(l.Ada, ask, true)
-		requiretest.NoError(t, orgtest.Finished(t, "deploy", done))
+		_, err := orgtest.Deploy(t, laptop, src)
+		requiretest.NoError(t, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	hosting, err := l.Server.HostMachine(ctx, "lab", "agent-ops", &orgtest.FakeMachine{Name: "agent-ops"})
 	requiretest.NoError(t, err)
 	agent := pool.Client{Membership: pool.Membership{Org: "lab", Server: l.Srv.URL, Machine: "agent-ops", Credential: hosting.Credential}}
+	if _, err := orgtest.Deploy(t, agent, writer); err == nil || !strings.Contains(err.Error(), "hires cannot deploy mods") {
+		t.Fatalf("a hire deployed a mod: %v", err)
+	}
 	config := func(repo string, enabled []string) {
 		row := map[string]any{"name": "ops", "host": orgtest.Hash(hosting.Credential), "repos": []string{repo}, "enabled_writes": enabled}
 		requiretest.NoError(t, l.Server.Store().SaveExtension(hires.Name, "lab", map[string]any{"agents": map[string]any{"ops": row}}))
@@ -127,9 +129,6 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	}
 	_, err = orgtest.Call(agent, "writer", nil)
 	check(err, "agent GitHub tool")
-	o := orgtest.WithMods(t, &github.Ext{})
-	_, err = orgtest.Deploy(t, o.Join(&orgtest.FakeMachine{Name: "desk"}), writer)
-	check(err, "claim ownership")
 }
 
 // TestPreMoveBundledGitHubStateUnchanged writes a pre-move bundled SQLite row into extension_state

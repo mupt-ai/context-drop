@@ -60,7 +60,7 @@ The file default-exports `mod({...})`. See [Write a mod](/mods/writing).
 ## Managing Mods
 
 ```bash
-cdrop mods deploy FILE   # add or replace; if the org has an owner, one approves in the browser
+cdrop mods deploy FILE   # add or replace; live at once, no approval
 cdrop mods               # every mod with its capabilities and author
 cdrop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 ```
@@ -69,7 +69,7 @@ cdrop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 
 ## Agents
 
-Agents with Context Drop's tools get every mod as a tool, without a restart, and are told which mods came and went. Each description says who deployed it and what it can use; the `mods` tool lists them too. Agents are told to use existing mods, suggest new ones, and ask before `cdrop deploy`.
+Agents with Context Drop's tools get every mod as a tool, without a restart, and are told which mods came and went. Each description says who deployed it and what it can use; the `mods` tool lists them too. Agents are told to use existing mods, and write and deploy new ones.
 
 To add MCP tools alongside the CLI skill:
 

@@ -27,7 +27,7 @@ import (
 func runScenarioMods(t *testing.T, s *e2eStack) {
 	trace := newTraceRecorder(
 		"mods-service",
-		"Mods-as-a-service end-to-end: owner-approved deploy, CLI/MCP/HTTP execution, concurrent lock CAS on context-drop-mods, cdx_ token isolation, outage degradation & recovery, and extension requires gating.",
+		"Mods-as-a-service end-to-end: deploy, CLI/MCP/HTTP execution, concurrent lock CAS on context-drop-mods, cdx_ token isolation, outage degradation & recovery, and extension requires gating.",
 		[]string{"cdrop", "context-drop-server", "context-drop-mods", "deno", "metrics-ext"},
 	)
 
@@ -64,18 +64,15 @@ export default mod({
 	if err := os.WriteFile(echoModPath, []byte(echoModSrc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, stderr, code, err := laptop.runWithOwnerApproval(owner, "deploy", echoModPath)
+	out, stderr, err := laptop.run("deploy", echoModPath)
 	if err != nil {
 		t.Fatalf("cdrop deploy echo-who: %v\nstdout: %s\nstderr: %s", err, out, stderr)
-	}
-	if code == "" {
-		t.Fatalf("expected owner approval prompt on deploy; stderr=%q", stderr)
 	}
 	trace.record(TraceEvent{
 		Phase: "deploy", Actor: "cdrop(laptop)", Target: "context-drop-server -> context-drop-mods",
 		Action: "deploy_mod", Method: "POST", Path: "/v1/mods-org/mods/deploy", Status: "ok",
-		Summary: "Deployed echo-who after owner approval",
-		Detail:  map[string]any{"mod": "echo-who", "approval_code": code},
+		Summary: "Deployed echo-who",
+		Detail:  map[string]any{"mod": "echo-who"},
 	})
 
 	// 2. Call echo-who via CLI, MCP tool, and raw HTTP.
@@ -134,14 +131,13 @@ export default mod({
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, stderr, lockCode, err := laptop.runWithOwnerApproval(owner, "deploy", lockPath)
-	if err != nil || lockCode == "" {
-		t.Fatalf("cdrop deploy lock.ts: err=%v code=%q\nstdout: %s\nstderr: %s", err, lockCode, out, stderr)
+	out, stderr, err = laptop.run("deploy", lockPath)
+	if err != nil {
+		t.Fatalf("cdrop deploy lock.ts: err=%v\nstdout: %s\nstderr: %s", err, out, stderr)
 	}
 	trace.record(TraceEvent{
 		Phase: "lock-cas", Actor: "cdrop(laptop)", Target: "context-drop-mods",
-		Action: "deploy_lock_example", Status: "ok", Summary: "Deployed examples/lock.ts with owner approval",
-		Detail: map[string]any{"approval_code": lockCode},
+		Action: "deploy_lock_example", Status: "ok", Summary: "Deployed examples/lock.ts",
 	})
 
 	// Race concurrent lock claims on the same path from laptop (agent cc-11111111) and desktop (agent cc-22222222).
@@ -388,10 +384,10 @@ export default mod({
 		Detail:  map[string]any{"error": strings.TrimSpace(failErr)},
 	})
 
-	// Connect metrics -> deploy through owner approval succeeds and calling the mod returns "checkout=healthy".
+	// Connect metrics -> deploy succeeds and calling the mod returns "checkout=healthy".
 	metricsConnected.Store(true)
-	if out, stderr, reqCode, err := laptop.runWithOwnerApproval(owner, "deploy", reqModPath); err != nil || reqCode == "" {
-		t.Fatalf("deploy metrics-check after connecting: err=%v code=%q out=%s stderr=%s", err, reqCode, out, stderr)
+	if out, stderr, err := laptop.run("deploy", reqModPath); err != nil {
+		t.Fatalf("deploy metrics-check after connecting: err=%v out=%s stderr=%s", err, out, stderr)
 	}
 	checkOut, checkErr, err := laptop.run("metrics-check")
 	if err != nil || strings.TrimSpace(checkOut) != "checkout=healthy" {
