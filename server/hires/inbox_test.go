@@ -618,3 +618,62 @@ func TestParkedSummaryDistinguishesActiveAndSupersededScopes(t *testing.T) {
 	requiretest.That(t, unscoped != nil && unscoped.Inputs == 1 && unscoped.Held == 1 && unscoped.ActiveScope,
 		"unscoped parked summary: %+v", unscoped)
 }
+
+func TestDelegationCallbackSurvivesAdditiveMachineGrantButDetachesOnRevocation(t *testing.T) {
+	const (
+		child  = "mini/cc-child"
+		source = "machine/mini/2026-01-01T00:00:00Z"
+	)
+	deskTarget := corehost.MachineAccessTarget{
+		ID: "m-desk", Name: "desk", Owner: "u_bob", OwnerSince: "2026-01-01T00:00:00Z",
+	}
+
+	e := &Ext{}
+	h := hire{Name: "team", Session: "session", Machines: []string{"mini"}}
+	e.bindPolicy(orgState{}, &h)
+	parent := job{ID: "parent-1", Direct: true, Address: "console", Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"}
+	parent.Scope = h.inputScope(parent)
+	parent.TurnAccess = h.snapshotMachineAccess()
+	h.delegate(parent, child, source)
+
+	// 1. Additive machine grant before child reports: resume binds callback into the live direct scope.
+	h.MachineAccess = map[string]machineAccessPolicy{
+		"desk": {Target: deskTarget.ID, Generation: "g1", Owner: deskTarget.Owner, OwnerSince: deskTarget.OwnerSince, Grant: &machineScope{Read: true}},
+	}
+	report := job{ID: "rep-1", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
+	h.resume(&report, child)
+	liveScope := h.inputScope(job{Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"})
+	requiretest.That(t, report.Direct && report.Callback == child && report.Address == "console" && report.CallbackScope == liveScope,
+		"child callback detached after additive grant: %+v", report)
+
+	// 2. A second additive machine grant while the report is already queued and bound: claim re-binds to the newest scope.
+	h.MachineAccess["desk"] = machineAccessPolicy{
+		Target: deskTarget.ID, Generation: "g2", Owner: deskTarget.Owner, OwnerSince: deskTarget.OwnerSince,
+		Grant: &machineScope{Read: true, Start: true, HireStartScope: pool.HireStartScope{AllFolders: true}},
+	}
+	h.Pending = []job{report}
+	host := &inboxHost{agent: h}
+	const token = "fake-lease"
+	host.agent.Host = hostOf(token)
+	e.host = host
+	r := &runner{e: e, org: "test", name: "team", session: "session", token: token}
+	claimed, err := r.claim()
+	requiretest.NoError(t, err)
+	got := claimed.turnJob()
+	newestScope := claimed.inputScope(job{Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"})
+	requiretest.That(t, got != nil && got.Direct && got.Callback == child && got.CallbackScope == newestScope && got.Scope == newestScope,
+		"queued callback detached on second additive grant: %+v", got)
+
+	// 3. Revoking the pre-grant legacy machine detaches the callback on resume and claim.
+	host.agent.Machines = []string{}
+	host.agent.MachineAccess["mini"] = machineAccessPolicy{Target: "m-mini", Generation: "rev-mini"}
+	revokedReport := job{ID: "rep-2", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
+	host.agent.resume(&revokedReport, child)
+	requiretest.That(t, !revokedReport.Direct && revokedReport.Callback == "", "callback stayed bound after revocation: %+v", revokedReport)
+
+	// 4. Archiving the originating scope detaches the callback even when machine access only expanded.
+	h.ScopeGeneration = map[string]string{parent.Scope: "archived-1"}
+	archivedReport := job{ID: "rep-3", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
+	h.resume(&archivedReport, child)
+	requiretest.That(t, !archivedReport.Direct && archivedReport.Callback == "", "callback stayed bound across archive rotation: %+v", archivedReport)
+}

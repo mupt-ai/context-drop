@@ -11,16 +11,17 @@ import (
 // Never promote a machine's words to a human message or authorize via
 // machine ownership alone.
 type delegation struct {
-	Agent   string    `json:"agent"`
-	Source  string    `json:"source"`
-	Scope   string    `json:"scope"`
-	Address string    `json:"address"`
-	At      time.Time `json:"at"`
+	Agent      string             `json:"agent"`
+	Source     string             `json:"source"`
+	Scope      string             `json:"scope"`
+	TurnAccess *turnMachineAccess `json:"turn_access,omitempty"`
+	Address    string             `json:"address"`
+	At         time.Time          `json:"at"`
 }
 
 func (c *hire) delegate(j job, agent, source string) {
 	c.Delegates = slices.DeleteFunc(c.Delegates, func(d delegation) bool { return d.Agent == agent })
-	c.Delegates = append(c.Delegates, delegation{Agent: agent, Source: source, Scope: j.Scope, Address: j.Address, At: time.Now().UTC()})
+	c.Delegates = append(c.Delegates, delegation{Agent: agent, Source: source, Scope: j.Scope, TurnAccess: j.TurnAccess, Address: j.Address, At: time.Now().UTC()})
 	c.Delegates = c.Delegates[max(0, len(c.Delegates)-maxPending):]
 	// Bind any unclaimed report from this child that arrived while start_agent was still in flight.
 	for i := range c.Pending {
@@ -29,6 +30,13 @@ func (c *hire) delegate(j job, agent, source string) {
 			c.resume(p, p.ReplyAgent)
 		}
 	}
+}
+
+func (d delegation) matches(c hire, candidate job, liveScope string) bool {
+	if d.Scope == liveScope {
+		return true
+	}
+	return d.TurnAccess != nil && c.scopeWithAccess(candidate, d.TurnAccess) == d.Scope && c.stillAllowsMachineAccess(d.TurnAccess)
 }
 
 func (c hire) resume(j *job, agent string) {
@@ -41,10 +49,11 @@ func (c hire) resume(j *job, agent string) {
 		}
 		candidate := *j
 		candidate.Direct = true
-		if d.Scope != c.inputScope(candidate) {
+		liveScope := c.inputScope(candidate)
+		if !d.matches(c, candidate, liveScope) {
 			return
 		}
-		j.Direct, j.Address, j.Callback, j.CallbackScope = true, d.Address, agent, d.Scope
+		j.Direct, j.Address, j.Callback, j.CallbackScope = true, d.Address, agent, liveScope
 		data, _ := xml.Marshal(struct {
 			XMLName xml.Name `xml:"agent_report"`
 			Agent   string   `xml:"agent,attr"`
