@@ -36,11 +36,11 @@ async function open(browser, options, server) {
 }
 
 // machineServer has a hire that may use some of 520 machines plus an unjoined legacy entry.
-function machineServer() {
+function machineServer(owner) {
   const machines = Array.from({ length: 520 }, (_, i) => ({
     id: `joined-${i + 1}`, name: `desk-${String(i + 1).padStart(3, "0")}`,
     owner_name: i === 519 ? "Ada Lovelace" : "Bob", legacy_given: i < 250,
-    can_request: i !== 518, can_manage: i === 519, can_revoke: i < 250 || i === 519, pending: [],
+    can_request: i !== 518, can_manage: owner && i === 519, can_revoke: i < 250 || i === 519, pending: [],
   }));
   machines[1].legacy_given = machines[2].legacy_given = false;
   machines[1].grant = { read: true, start: true, folders: ["/work/demo"], all_folders: false, args: false };
@@ -86,7 +86,7 @@ function machineServer() {
 }
 
 async function check(browser, mobile) {
-  const server = machineServer();
+  const server = machineServer(!mobile);
   const page = await open(browser, mobile ? {
     ...devices["iPhone 15 Pro"], viewport: { width: 402, height: 874 },
   } : { viewport: { width: 1440, height: 900 } }, server);
@@ -305,11 +305,14 @@ async function checkMachines(page, server, mobile) {
   await submit.click();
   await dialog.getByText("Request Sent").waitFor();
   if (process.env.ACCESS_SHOTS) await page.screenshot({ path: path.join(process.env.ACCESS_SHOTS, mobile ? "sent-mobile.png" : "sent.png"), scale: "css" });
-  const link = dialog.getByRole("link", { name: "Review Request" });
+  const link = dialog.getByRole("link", { name: mobile ? "Approval Link" : "Review Request" });
   assert.ok(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth));
   assert.ok(await link.evaluate(n => getComputedStyle(n).whiteSpace === "nowrap"));
   assert.ok(await dialog.locator(".hire-access-footer").evaluate(n => n.lastElementChild.offsetTop < n.firstElementChild.offsetTop + n.firstElementChild.offsetHeight));
   assert.equal(await link.getAttribute("href"), "/?org=studio&machine_access_request=fake-request");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copiedLink = text; } } }));
+  await dialog.getByRole("button", { name: "Copy Link" }).click();
+  assert.equal(await page.evaluate(() => window.copiedLink), await link.evaluate(n => n.href));
   await card.getByText("Awaiting Owner Approval").waitFor();
   const review = await open(page.context().browser(), {}, server);
   await review.goto(await link.evaluate(n => n.href));
