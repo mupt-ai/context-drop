@@ -37,9 +37,7 @@ function threadItems() {
     const sameSender = !newDay && before.from.id === m.from.id;
     const continues = sameSender && !isNew && before.kind !== "ask" && before.to.id === m.to.id
       && m.at - before.at <= RUN && !(all && (m.batch || before.batch));
-    // How long the other agent took to answer, when this message is its turn.
-    const wait = !all && !newDay && !sameSender ? m.at - (before.answer_at || before.at) : 0;
-    const item = { kind: "message", key: m.id, m, side: sideOf(m.from), first: !continues, wait, all, others: [] };
+    const item = { kind: "message", key: m.id, m, side: sideOf(m.from), first: !continues, all, others: [] };
     items.push(item);
     if (all && m.batch) batches.set(m.batch, item);
     if (m.kind === "ask") items.push({ kind: "answer", key: m.id + ":answer", m, side: sideOf(m.to) });
