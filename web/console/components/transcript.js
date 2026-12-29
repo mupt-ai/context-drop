@@ -7,14 +7,17 @@ import { inOrg } from "../session.js";
 
 // readTranscript reads an agent's last entries. key changes only when what draw returns would.
 export async function readTranscript(id, last, none, extra) {
-  let entries = [], why = none;
+  let entries = [], prompt, why = none;
   try {
-    entries = (await api("POST", inOrg("read"), { id, last, ...extra })).entries || [];
+    const read = await api("POST", inOrg("read"), { id, last, ...extra });
+    entries = read.entries || [];
+    prompt = read.prompt;
   } catch (e) {
     why = "Can't read it right now: " + e.message;
   }
   return {
-    key: JSON.stringify(entries.length ? entries : why),
+    key: JSON.stringify([entries.length ? entries : why, prompt]),
+    entries, prompt,
     draw: () => (entries.length ? transcript(entries) : [el("p", { class: "muted" }, why)]),
   };
 }

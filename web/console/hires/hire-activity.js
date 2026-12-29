@@ -14,9 +14,39 @@ export const activityTab = (hire) => {
   return [
     err && cardOnce(hire, "failed", err, () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + err)),
     hire.parked && cardOnce(hire, "parked", [hire.parked, hire.can_edit, hire.agent], () => parkedNotice(hire)),
-    cardOnce(hire, "log", hire.agent, () => el("div", { class: "entries hire-log", tabindex: "0", role: "log", "aria-label": "What " + hire.name + " has been doing" }, loadingLog())),
+    cardOnce(hire, "log", hire.agent, () => activityLog(hire)),
   ];
 };
+
+// Remember whether the reader was following before layout changes. The log
+// can stay the same size while wrapping or a late font changes its contents.
+function activityLog(hire) {
+  const feed = el("div", { class: "hire-feed" }, loadingLog());
+  const log = el("div", { class: "entries hire-log", tabindex: "0", role: "log", "aria-label": "What " + hire.name + " has been doing" }, feed);
+  let following = true, pinnedTop = 0;
+  function pin() {
+    log.scrollTop = log.scrollHeight;
+    pinnedTop = log.scrollTop;
+  }
+  log.update = (nodes) => {
+    following = !log.dataset.key || atEnd(log);
+    const top = log.scrollTop;
+    feed.replaceChildren(...nodes);
+    if (following) pin();
+    else log.scrollTop = top;
+  };
+  log.addEventListener("scroll", () => {
+    // The scroll event for pin() may arrive after another reflow.
+    if (log.clientHeight && (!following || log.scrollTop !== pinnedTop)) following = atEnd(log);
+  });
+  const resize = new ResizeObserver(() => {
+    if (!log.clientHeight) following = true; // Reopening a cached tab starts at the latest entry.
+    else if (following) pin();
+  });
+  resize.observe(log);
+  resize.observe(feed);
+  return log;
+}
 
 function parkedNotice(hire) {
   const p = hire.parked;
@@ -121,11 +151,8 @@ export async function readActivity(hire) {
   try {
     const { key, draw } = await readTranscript(hire.agent, ACTIVITY_LIMIT, "Nothing yet.", { activity: true });
     if (!log.isConnected || log.dataset.key === key) return;
-    const end = !log.dataset.key || atEnd(log);
-    const top = log.scrollTop;
+    log.update(draw());
     log.dataset.key = key;
-    log.replaceChildren(...draw());
-    log.scrollTop = end ? log.scrollHeight : top;
   } finally {
     reading.delete(log);
   }

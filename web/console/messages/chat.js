@@ -26,7 +26,7 @@ export const chat = {
   loadedID: "", // the conversation messages belongs to
   unlisted: null, // the conversation as last heard of, for when it is too old to be among conversations
   messages: [],
-  trace: null, // live coding agent raw trace: { agentID, key, draw }
+  trace: null, // live coding agent raw trace: { agentID, key, entries, prompt, draw }
   hasOlder: false, // there are messages before the first one loaded
   hasNewer: false, // and after the last: the reader went back to an old message
   target: "", // the message the address names, shown and marked

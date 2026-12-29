@@ -89,6 +89,27 @@ function startNote(empty) {
 const traceBox = el("div", { class: "entries chat-trace" });
 let traceSig = "";
 
+// Receipts can lag the trace. Consume each timestamped prompt once, including
+// those already read, so sending the same words twice keeps the second row.
+function tracePending(opened, other) {
+  const prompts = chat.trace.entries.filter((e) => e.type === "user" && e.time);
+  return withOutbox(chat.messages, opened).filter((m) => {
+    if (!isMine(m.from) || m.to.id !== other.id || m.kind === "ask") return false;
+    if (m.error || m.receipt === "ended") return true;
+    const text = (m.text || "").trim();
+    const match = text && !m.cut ? prompts.findIndex((e) => {
+      if (!(Date.parse(e.time) >= m.at - 2000)) return false;
+      const body = (e.text || "").trim();
+      return body === text || (body.startsWith("[context-drop]") && body.endsWith("\n" + text));
+    }) : -1;
+    if (match >= 0) {
+      prompts.splice(match, 1);
+      return false;
+    }
+    return m.local || ["sending", "waiting", "unconfirmed"].includes(m.receipt);
+  });
+}
+
 export function drawThread() {
   if (!chat.onScreen) return;
   if (chat.openID && chat.loadedID !== chat.openID) return; // loadingThread stands in for it
@@ -99,11 +120,14 @@ export function drawThread() {
         traceSig = chat.trace.agentID + "\n" + chat.trace.key;
         traceBox.replaceChildren(...chat.trace.draw());
       }
-      const pending = withOutbox(chat.messages, opened)
-        .filter((m) => (m.local && !m.accepted) || (m.error && m.local))
+      const pending = tracePending(opened, other)
         .map((m) => messageRow({ m, side: "right", first: true, all: false, others: [] }, "", false));
       chat.nodes.clear();
-      sync($("chat-thread"), [traceBox, ...pending, live]);
+      const prompt = chat.trace.prompt;
+      const permission = prompt && el("div", { class: "notice warning", role: "status" },
+        el("strong", {}, "Permission requested"),
+        el("div", { class: "chat-permission" }, prompt));
+      sync($("chat-thread"), [traceBox, ...pending, permission, live].filter(Boolean));
       drawLive();
       drawDay();
       return;

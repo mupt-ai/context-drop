@@ -57,6 +57,19 @@ func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 	k := approver(l.ada)
 	agentID := l.idOn(k.Key, "desk")
 
+	checkPrompt := func(b *browser, request bool, want string) {
+		t.Helper()
+		var out struct {
+			Prompt string `json:"prompt"`
+		}
+		in := map[string]any{"id": "desk/cc-00000001", "prompt": request}
+		if code := b.call("POST", "read?org=lab", true, in, &out); code != 200 || out.Prompt != want {
+			t.Fatalf("console prompt: %d %q, want %q", code, out.Prompt, want)
+		}
+	}
+	checkPrompt(l.ada, true, "Bash command\n npm test\nDo you want to proceed?")
+	checkPrompt(l.ada, false, "")
+	checkPrompt(l.bob, true, "")
 	without := l.makeKeyTo(l.ada, "all but", canStart).Key
 	if status, _, code := l.do(without, "GET", "/v1/approvals", nil); status != http.StatusForbidden || code != "not_allowed" {
 		t.Fatalf("a key not made to approve: %d %s", status, code)
@@ -93,4 +106,5 @@ func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 	if status, _, code := l.do(k.Key, "POST", "/v1/approvals/"+id+"/answer", map[string]string{"choice": "allow"}); status != http.StatusConflict || code != pool.CodeNotAsking {
 		t.Errorf("answering twice: %d %s", status, code)
 	}
+	checkPrompt(l.ada, true, "")
 }

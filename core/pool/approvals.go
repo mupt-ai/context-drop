@@ -23,7 +23,8 @@ type AgentApproval struct {
 }
 
 type LocalApprovals struct {
-	Origin *Origin `json:"origin,omitempty"`
+	Session string  `json:"session,omitempty"` // limit screen reads to this session when set
+	Origin  *Origin `json:"origin,omitempty"`
 }
 
 type ApprovalsResult struct {

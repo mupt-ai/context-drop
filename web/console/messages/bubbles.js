@@ -63,6 +63,10 @@ export function answerRow({ m, side }, query) {
 export const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, el("i"), el("i"), el("i"));
 
 function receipt(m) {
+  if (chat.trace?.agentID === m.to.id) {
+    if (m.receipt === "waiting") return el("span", { class: "msg-state", role: "status" }, "Queued");
+    if (m.receipt) return arrival(m);
+  }
   if (m.local && !m.accepted) return el("span", { class: "msg-state", role: "status" }, "Sending…");
   const read = m.receipt === "read" && m.read_at > 0;
   const accepted = m.receipt === "sending" || m.receipt === "unconfirmed";

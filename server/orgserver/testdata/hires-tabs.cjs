@@ -502,12 +502,30 @@ async function checkActivity(browser) {
   assert.match(await toolGroups.nth(0).innerText(), /1 tool call · Console/);
   assert.match(await toolGroups.nth(1).innerText(), /1 tool call · Slack/);
   assert.equal(await page.locator("#hire-detail textarea, #hire-detail form").count(), 0);
+  const atBottom = () => page.waitForFunction(() => {
+    const log = document.querySelector(".hire-log");
+    return log && log.scrollHeight > log.clientHeight && Math.abs(log.scrollHeight - log.clientHeight - log.scrollTop) <= 1
+      && log.lastElementChild.lastElementChild.getBoundingClientRect().bottom <= innerHeight;
+  });
+  await atBottom();
+  entries.push({ type: "assistant", text: "Long answer " + "line of output\n".repeat(300) + "Tail" });
+  await redraw(page);
+  await log.getByText(/Long answer/).waitFor();
+  await atBottom();
+  await page.setViewportSize({ width: 390, height: 700 });
+  await atBottom();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await atBottom();
   // Live refresh on unchanged roster preserves scroll position when scrolled up.
   await log.evaluate(el => { el.style.maxHeight = "200px"; el.style.overflow = "auto"; el.scrollTop = 20; });
   entries.push({ type: "user", from: "Slack", text: "Live update from Slack", time: "2026-01-02T12:02:00Z" });
   await redraw(page);
   await log.getByText("Live update from Slack").waitFor();
   assert.equal(await log.evaluate(el => el.scrollTop), 20);
+  await page.goto(url.replace("/activity", "/prompt"));
+  await log.waitFor({ state: "detached" });
+  await page.goto(url);
+  await atBottom();
   const chat = page.getByRole("button", { name: "Chat", exact: true });
   assert.deepEqual(server.writes, []);
   await chat.click();
