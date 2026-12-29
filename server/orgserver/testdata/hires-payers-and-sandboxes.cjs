@@ -142,7 +142,12 @@ async function check(browser, mobile) {
     inventory.org = [sandbox];
     await reload();
     assert.ok(await make.isDisabled());
-    await choose(dialog, "E2B Account", "The Server’s E2B Account");
+    await choose(dialog, "E2B Account", sandbox.label);
+    await account.click();
+    await page.keyboard.press("ArrowDown");
+    await reload();
+    await page.keyboard.press("Enter");
+    await account.getByText("The Server’s E2B Account").waitFor();
     await choose(dialog, "Provider", "Subscription");
     await choose(dialog, "Provider", "The Server's Model");
     await reload();

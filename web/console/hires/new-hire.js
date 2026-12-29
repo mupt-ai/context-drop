@@ -6,7 +6,7 @@ import { actions, errorBox, field, showError, slug, submitButton, textInput } fr
 import { cancelButton, closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
 import { dropdown } from "../components/select.js";
 import { inOrg } from "../session.js";
-import { tick } from "./cards.js";
+import { keyOf, tick } from "./cards.js";
 import { defaultKey, orgSandbox, plans, provider } from "./catalog.js";
 import { credentialsLink, credentialsWait } from "./credentials-wait.js";
 import { payerName } from "./model-choice.js";
@@ -65,11 +65,17 @@ function hireForm(name) {
     fields.start();
   }
 
+  let sandboxKey;
   function refreshSandbox() {
     if (!creds) return sandbox.replaceChildren(credentialsWait());
     const saved = orgSandbox(), previous = account.options.length ? account.value : null;
+    const label = saved && (saved.label || "Organization’s Saved E2B Key");
+    const key = keyOf([label, roster.server_sandbox]);
+    // Keep the highlighted option while the menu is open across a roster refresh.
+    if (picker.parentNode && key === sandboxKey) return;
+    sandboxKey = key;
     const options = [];
-    if (saved) options.push(el("option", { value: "org" }, saved.label || "Organization’s Saved E2B Key"));
+    if (label) options.push(el("option", { value: "org" }, label));
     if (roster.server_sandbox) options.push(el("option", { value: "server" }, "The Server’s E2B Account"));
     if (!options.length) {
       account.replaceChildren();
