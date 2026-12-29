@@ -4,8 +4,7 @@ import { millis } from "../format.js";
 import { state } from "../session.js";
 import { signal } from "../signal.js";
 
-export const openRows = new Map(); // agents whose messages are open: ID → the row of them, kept across refreshes
-export const agentsChanged = signal(); // the page is arranged or filtered another way, or, with true, has messages to read
+export const agentsChanged = signal(); // the page is arranged or filtered another way
 
 export const agentMachine = (agent) => agent.machine || agent.id.split("/")[0];
 
@@ -56,7 +55,7 @@ export function withParents(list) {
 // ones would bury the sessions people care about.
 export function listedAgents() {
   const recent = Date.now() - 3600e3;
-  return withParents(machineAgents().filter((agent) => agent.role === "main" || openRows.has(agent.id) || millis(agent.last_active) > recent));
+  return withParents(machineAgents().filter((agent) => agent.role === "main" || millis(agent.last_active) > recent));
 }
 
 // agentTree orders one machine's agents with each subagent right under the agent that started it, as

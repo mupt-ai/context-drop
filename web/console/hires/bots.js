@@ -7,11 +7,36 @@ import { button, errorBox } from "../components/controls.js";
 import { confirmDo } from "../components/dialog.js";
 import { menuButton } from "../components/menu.js";
 import { changeAppIcon } from "../connections/app-icon.js";
-import { card, cardOnce, saveChange } from "./cards.js";
+import { card, cardOnce, saveChange, tick } from "./cards.js";
 import { giveBot } from "./picture.js";
-import { hireNamed, hirePath, loadHires, ownsOrg } from "./store.js";
+import { hireNamed, hirePath, loadHires, ownsOrg, sameHire } from "./store.js";
 
-export const messagingTab = (hire) => hire.sources.map((source) => cardOnce(hire, source.kind + "/bot", [source, hire.can_edit, hire.photo, hire.at], () => botCard(hire, source)));
+export const messagingTab = (hire) => [
+  cardOnce(hire, "console", [hire.agent, hire.console !== false, hire.can_edit], () => consoleCard(hire)),
+  ...hire.sources.map((source) => cardOnce(hire, source.kind + "/bot", [source, hire.can_edit, hire.photo, hire.at], () => botCard(hire, source))),
+];
+
+function consoleCard(hire) {
+  const enabled = hire.console !== false;
+  const error = errorBox("hire-note");
+  const toggle = tick("Console messaging", enabled);
+  toggle.setAttribute("role", "switch");
+  toggle.disabled = !hire.can_edit;
+  toggle.addEventListener("change", async () => {
+    const next = toggle.checked;
+    const ok = await saveChange(toggle, error, () => api("PUT", sameHire(hire), { console: next }));
+    if (!ok) toggle.checked = enabled;
+  });
+  return card("Console", {
+    logo: "mark",
+    tip: "Allow people in the org to start and send direct messages to this hire in the console. Existing conversation history stays readable if turned off.",
+    side: status(enabled ? "online" : "offline", enabled ? "On" : "Off"),
+  },
+    el("label", { class: "hire-row" + (hire.can_edit ? " hire-pick" : "") },
+      el("span", { class: "hire-label" }, "Direct Messages in Console"),
+      el("span", { class: "hire-value" }, toggle)),
+    error);
+}
 
 // botStanding is whether a bot is in. One made before bots could open files (outdated) is approved again in
 // the place, so its hire sees the images people send it.

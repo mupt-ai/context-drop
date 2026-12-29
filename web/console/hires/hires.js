@@ -103,15 +103,18 @@ function drawList() {
       roster.can_make && button("primary sm", [icon("plus"), "New Hire"], newHire)]));
   const body = $("hire-panel");
   const focused = body.contains(document.activeElement) && document.activeElement.getAttribute("href");
-  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.dm, hire.can_message, hire.running, hire.failed, hire.model_error, hire.parked, hire.by, modelName(hire), hire.sources, hire.photo, hireDMHref(hire)])), () => roster.agents.map(hireTile));
+  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.dm, hire.console !== false, hire.can_message, hire.running, hire.failed, hire.model_error, hire.parked, hire.by, modelName(hire), hire.sources, hire.photo, hireDMHref(hire)])), () => roster.agents.map(hireTile));
   if (focused && !body.contains(document.activeElement)) [...body.querySelectorAll(".hire-name")].find((link) => link.getAttribute("href") === focused)?.focus({ preventScroll: true });
 }
 
 function hireTile(hire) {
   const href = hireDMHref(hire) || hireHref(hire.name, "activity");
   const field = (label, value) => [el("dt", {}, label), el("dd", {}, value)];
-  const sources = hire.sources.map((source) => el("span", { class: "hire-source" },
-    icon(source.kind, "conn-logo"), answersAs(source), source.apps[0] && !source.apps[0].installed && chip("Not Installed")));
+  const sources = [
+    ...(hire.console !== false ? [el("span", { class: "hire-source" }, icon("mark", "conn-logo"), "Console")] : []),
+    ...hire.sources.map((source) => el("span", { class: "hire-source" },
+      icon(source.kind, "conn-logo"), answersAs(source), source.apps[0] && !source.apps[0].installed && chip("Not Installed"))),
+  ];
   return el("li", { class: "hire-tile", onclick: () => { location.hash = href; } },
     el("div", { class: "hire-identity" },
       el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() },

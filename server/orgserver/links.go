@@ -237,6 +237,7 @@ func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.Sen
 	}
 	res.Message = id
 	if m.web && !m.Human {
+		s.store.ClearWebTyping(a.org, m.From.ID, conversationID(m.From.ID, m.To.ID))
 		res.Delivered, res.Via = true, "website"
 		return res
 	}

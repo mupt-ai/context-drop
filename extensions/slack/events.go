@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -240,6 +241,8 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		queued bool
 		err    *pool.Error
 	}
+	typingThread := cmp.Or(ev.ThreadTS, ev.TS)
+	typingID := e.beginTyping(org, "", ev.Channel, typingThread, ev.TS, dm && !threaded, agents)
 	results := make([]reached, len(agents))
 	var wg sync.WaitGroup
 	for i, id := range agents {
@@ -272,12 +275,15 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	// The asks may have used up the event's time; what's left to say to the person gets its own.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	var failed, gone []string
+	var failed, gone, deliveredAgents []string
 	queued := 0
 	for i, id := range agents {
 		perr := results[i].err
-		if perr == nil && results[i].queued && !hireAgent(id) {
-			queued++
+		if perr == nil && results[i].queued {
+			deliveredAgents = append(deliveredAgents, id)
+			if !hireAgent(id) {
+				queued++
+			}
 		}
 		switch {
 		case perr == nil:
@@ -300,6 +306,11 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	}
 	if handed.Load() && queued == 0 {
 		react(ctx, "remove", reactDelivered)
+	}
+	if len(deliveredAgents) > 0 {
+		e.startTyping(ctx, org, "", cl, ev.Channel, typingThread, typingID, "is typing…", deliveredAgents)
+	} else {
+		e.cancelTyping(org, typingID)
 	}
 }
 
@@ -391,6 +402,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 		react := func(method, name string) {
 			_, _ = s.cl.Call(ctx, "reactions."+method, map[string]any{"channel": channel, "timestamp": ts, "name": name})
 		}
+		agentID := r.Agent
 		hire := hireAgent(r.Agent)
 		if s.name != "" {
 			// People know a bot's agent by the bot's name.
@@ -402,6 +414,10 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 				react("add", reactRead)
 			}
 		case sdk.ReceiptSlow:
+			if r.Status == pool.StatusOffline {
+				_, thread, _ := unwatched(r.Conversation)
+				e.clearTypingReceipt(ctx, org, app, s.cl, channel, thread, ts, agentID)
+			}
 			if r.Conversation == "" {
 				continue // said to nobody, as a message an agent overheard: there is no one to tell
 			}
@@ -411,6 +427,8 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 			slow[r.Conversation] = append(slow[r.Conversation], r)
 			continue
 		case sdk.ReceiptEnded:
+			_, endThread, _ := unwatched(r.Conversation)
+			e.clearTypingReceipt(ctx, org, app, s.cl, channel, endThread, ts, agentID)
 			if r.Conversation == "" {
 				break // the same: no route to drop and no one to tell
 			}

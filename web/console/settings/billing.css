@@ -21,7 +21,7 @@
 .bill dd { margin: 0; font-variant-numeric: tabular-nums; }
 .bill .bill-total { padding-top: 8px; border-top: 1px solid hsl(var(--border)); font-weight: 600; }
 .bill .bill-total dt { color: hsl(var(--foreground)); }
-.limit-form { display: flex; align-items: center; gap: 8px; }
+.limit-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .money { position: relative; width: 140px; }
 .money > span { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: hsl(var(--faint)); pointer-events: none; }
 .money .input { padding-left: 24px; font-variant-numeric: tabular-nums; }

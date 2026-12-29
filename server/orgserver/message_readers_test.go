@@ -124,8 +124,12 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(everything(l.ada), "secret-public") || strings.Contains(string(raw), "secret-from-bob") {
-		t.Error("agent chatter entered web chat or trace input was saved as a DM")
+	// Bob's web DM to a coding agent is kept in Bob's own web chat and history, never in Ada's or agent messages.
+	if !strings.Contains(everything(l.bob), "secret-from-bob") || !strings.Contains(string(raw), "secret-from-bob") {
+		t.Error("Bob's coding agent DM missing from Bob's web chat or history")
+	}
+	if strings.Contains(everything(l.ada), "secret-public") || strings.Contains(everything(l.ada), "secret-from-bob") {
+		t.Error("agent chatter or Bob's coding agent DM entered Ada's web chat")
 	}
 
 	// Who writes to whom is told the same way.

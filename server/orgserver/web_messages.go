@@ -29,6 +29,16 @@ const webMessageSchema = `CREATE TABLE IF NOT EXISTS web_messages (
 );
 CREATE TABLE IF NOT EXISTS web_send_keys (
  message_id TEXT PRIMARY KEY, org TEXT NOT NULL, client_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_typing (
+ org TEXT NOT NULL,
+ agent TEXT NOT NULL,
+ conv TEXT NOT NULL,
+ user_id TEXT NOT NULL,
+ message_id TEXT NOT NULL,
+ started_at BIGINT NOT NULL,
+ seen_working BOOLEAN NOT NULL,
+ PRIMARY KEY (org, agent)
 )`
 const webPrefix = "web:"
 
@@ -258,6 +268,115 @@ func (s *Server) webReply(org, agent, user, id string) *pool.Error {
 		}
 	}
 	return pool.Errorf("not_found", "no web message to answer here")
+}
+
+// webReplyUser resolves the person who sent a web DM message to this exact coding agent session.
+func (s *Server) webReplyUser(org, agent, id string) (string, *pool.Error) {
+	if agent == "" || !messageIDShape.MatchString(id) {
+		return "", pool.Errorf("not_found", "no web message to answer here")
+	}
+	var user string
+	err := s.store.db.QueryRow(`SELECT sender FROM messages WHERE org = ? AND id = ? AND recipient = ? AND id IN (SELECT message_id FROM web_messages)`,
+		org, id, agent).Scan(&user)
+	if err != nil {
+		return "", pool.Errorf("not_found", "no web message to answer here")
+	}
+	if perr := s.webReply(org, agent, user, id); perr != nil {
+		return "", perr
+	}
+	return user, nil
+}
+
+const typingStartGrace = 15 * time.Second
+
+// SetWebTyping records that a coding agent is handling a specific user's web DM message.
+func (s *Store) SetWebTyping(org, agent, conv, userID, messageID string, seenWorking bool) {
+	_, _ = s.db.Exec(`INSERT INTO web_typing (org, agent, conv, user_id, message_id, started_at, seen_working)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (org, agent) DO UPDATE SET
+			conv = excluded.conv,
+			user_id = excluded.user_id,
+			message_id = excluded.message_id,
+			started_at = excluded.started_at,
+			seen_working = excluded.seen_working`,
+		org, agent, conv, userID, messageID, time.Now().UnixMilli(), seenWorking)
+}
+
+// ClearWebTyping clears the active typing state for an agent (optionally scoped to one conversation).
+func (s *Store) ClearWebTyping(org, agent, conv string) {
+	if conv != "" {
+		_, _ = s.db.Exec(`DELETE FROM web_typing WHERE org = ? AND agent = ? AND conv = ?`, org, agent, conv)
+		return
+	}
+	_, _ = s.db.Exec(`DELETE FROM web_typing WHERE org = ? AND agent = ?`, org, agent)
+}
+
+// ClearMachineWebTyping clears active typing state for all agents on a disconnected or forgotten machine.
+func (s *Store) ClearMachineWebTyping(org, machine string) {
+	_, _ = s.db.Exec(`DELETE FROM web_typing WHERE org = ? AND agent LIKE ?`, org, machine+"/%")
+}
+
+// SyncWebTyping advances or clears thread-specific coding agent typing state on each presence report.
+func (s *Store) SyncWebTyping(org, machine string, agents []pool.Agent) {
+	rows, err := s.db.Query(`SELECT agent, started_at, seen_working FROM web_typing WHERE org = ? AND agent LIKE ?`, org, machine+"/%")
+	if err != nil {
+		return
+	}
+	type entry struct {
+		agent       string
+		startedAt   int64
+		seenWorking bool
+	}
+	var tracked []entry
+	for rows.Next() {
+		var e entry
+		if rows.Scan(&e.agent, &e.startedAt, &e.seenWorking) == nil {
+			tracked = append(tracked, e)
+		}
+	}
+	rows.Close()
+	if len(tracked) == 0 {
+		return
+	}
+	status := make(map[string]string, len(agents))
+	for _, a := range agents {
+		status[a.ID] = a.Status
+	}
+	cutoff := time.Now().Add(-typingStartGrace).UnixMilli()
+	for _, e := range tracked {
+		st, present := status[e.agent]
+		switch {
+		case present && st == pool.StatusWorking:
+			if !e.seenWorking {
+				_, _ = s.db.Exec(`UPDATE web_typing SET seen_working = TRUE WHERE org = ? AND agent = ?`, org, e.agent)
+			}
+		case !present, e.seenWorking, e.startedAt <= cutoff:
+			_, _ = s.db.Exec(`DELETE FROM web_typing WHERE org = ? AND agent = ?`, org, e.agent)
+		}
+	}
+}
+
+// WebTypingFor returns convID -> originating message ID for coding agents actively working on userID's web DMs.
+func (s *Store) WebTypingFor(org, userID string, liveStatus map[string]string) map[string]string {
+	if userID == "" {
+		return nil
+	}
+	rows, err := s.db.Query(`SELECT agent, conv, message_id FROM web_typing WHERE org = ? AND user_id = ?`, org, userID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out map[string]string
+	for rows.Next() {
+		var agent, conv, msgID string
+		if rows.Scan(&agent, &conv, &msgID) == nil && liveStatus[agent] == pool.StatusWorking {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[conv] = msgID
+		}
+	}
+	return out
 }
 
 func (s *Store) webFilesRaw(org, id string) ([]byte, error) {

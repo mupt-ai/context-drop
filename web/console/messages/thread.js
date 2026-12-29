@@ -1,10 +1,10 @@
 // The open conversation: its messages by day, and where the reader is in it.
 
-import { $, calm, el, icon, show, sync } from "../../shared/dom.js";
+import { $, calm, el, show, sync } from "../../shared/dom.js";
 import { bone, pending } from "../components/loading.js";
 import { plural } from "../format.js";
 import { answerRow, dots, messageRow } from "./bubbles.js";
-import { ALL, chat, conversation, doingNow, face, isMine, kept, lastMessage, nameOf, otherThanMe, plainName, threadChanged } from "./chat.js";
+import { ALL, chat, conversation, face, isAgent, isLiveCodingAgent, isMine, kept, lastMessage, nameOf, otherThanMe, plainName, threadChanged } from "./chat.js";
 import { withOutbox } from "./outbox.js";
 import { dayName, sameDay } from "./time.js";
 
@@ -86,10 +86,28 @@ function startNote(empty) {
     + (kept() && ". Messages are " + kept()) + ".";
 }
 
+const traceBox = el("div", { class: "entries chat-trace" });
+let traceSig = "";
+
 export function drawThread() {
   if (!chat.onScreen) return;
   if (chat.openID && chat.loadedID !== chat.openID) return; // loadingThread stands in for it
   if (chat.openID) {
+    const opened = conversation(), other = opened && otherThanMe(opened);
+    if (other && isLiveCodingAgent(other) && chat.trace?.agentID === other.id) {
+      if (traceSig !== chat.trace.agentID + "\n" + chat.trace.key) {
+        traceSig = chat.trace.agentID + "\n" + chat.trace.key;
+        traceBox.replaceChildren(...chat.trace.draw());
+      }
+      const pending = withOutbox(chat.messages, opened)
+        .filter((m) => (m.local && !m.accepted) || (m.error && m.local))
+        .map((m) => messageRow({ m, side: "right", first: true, all: false, others: [] }, "", false));
+      chat.nodes.clear();
+      sync($("chat-thread"), [traceBox, ...pending, live]);
+      drawLive();
+      drawDay();
+      return;
+    }
     const query = searchedFor();
     const rows = threadItems().map((item) => itemRow(item, query));
     const drawn = new Set(rows);
@@ -108,22 +126,16 @@ const note = el("p", { class: "chat-note" });
 // live is the last row of a conversation: what the agent whose turn it is is doing right now.
 const live = el("div", { class: "msg live", hidden: "" });
 
-// drawLive keeps the turn at the end of the open conversation up to date.
+// drawLive keeps the thread-specific typing indicator at the end of the open conversation up to date.
 export function drawLive() {
   if (!chat.onScreen) return;
-  const opened = conversation(), last = lastMessage();
-  const side = last ? sideOf(last.to) : "left";
-  let sig = "";
-  // After a message is delivered it is the other agent's turn: show it working, or stuck.
-  if (opened && last && chat.loadedID === chat.openID && !chat.hasNewer && !last.error && last.kind !== "ask" && Date.now() - last.at < 3600e3) {
-    const s = doingNow(last.to.id);
-    if (s === "working" || s === "blocked") sig = [last.to.id, side, s, nameOf(last.to)].join(" ");
-    if (sig && live.sig !== sig) {
-      live.className = "msg live first " + side;
-      live.replaceChildren(s === "working"
-        ? el("div", { class: "bubble typing", role: "status" }, dots(), el("span", {}, plainName(last.to) + " is working"))
-        : el("span", { class: "msg-state warn", role: "status" }, icon("alert"), plainName(last.to) + " is blocked, waiting for its user"));
-    }
+  const opened = conversation(), other = opened && otherThanMe(opened);
+  const typing = !!(opened && other && isAgent(other) && chat.loadedID === chat.openID && !chat.hasNewer && chat.typing?.[opened.id]);
+  const sig = typing ? [opened.id, other.id, plainName(other)].join("\n") : "";
+  if (sig && live.sig !== sig) {
+    live.className = "msg live typing-row left";
+    live.replaceChildren(el("div", { class: "typing-indicator", role: "status", "aria-live": "polite" },
+      dots(), el("span", {}, plainName(other) + " is typing…")));
   }
   const stuck = sig && live.hidden && atBottom();
   live.hidden = !sig;

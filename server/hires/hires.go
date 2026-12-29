@@ -257,3 +257,51 @@ func (e *Ext) runner(org, name string) *runner {
 	defer e.mu.Unlock()
 	return e.runners[runnerKey(org, name)]
 }
+
+// ConsoleEnabled reports whether the hire identified by full agent ID accepts new console DMs.
+func (e *Ext) ConsoleEnabled(org, agent string) bool {
+	st, err := e.all(org)
+	if err != nil {
+		return true
+	}
+	for _, c := range st.Agents {
+		if c.id(org) == agent {
+			return c.consoleEnabled()
+		}
+	}
+	return true
+}
+
+// ActiveWebTyping returns convID -> originating web message ID for hires currently running
+// a console web-DM turn for userID on a hosted runner.
+func (e *Ext) ActiveWebTyping(org, userID string) map[string]string {
+	if userID == "" {
+		return nil
+	}
+	st, err := e.all(org)
+	if err != nil {
+		return nil
+	}
+	var out map[string]string
+	for _, c := range st.Agents {
+		if c.Turn == "" || !e.host.Hosted(org, hireapi.Machine(c.Name)) {
+			continue
+		}
+		j := c.turnJob()
+		if j == nil || j.Sender != "website" || j.WebMessage == "" || j.Requester != userID {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[pool.ConversationID(userID, c.id(org))] = j.WebMessage
+	}
+	return out
+}
+
+func isConsoleOrigin(o *pool.Origin) bool {
+	if o == nil || !o.Human || o.APIKey != "" || o.Machine != "" {
+		return false
+	}
+	return o.Sender == "website" || (o.Message != nil && o.Message.Source == "web")
+}

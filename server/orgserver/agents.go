@@ -459,7 +459,27 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		if in.IdempotencyKey != "" {
 			once = "machine\x00" + c.machine + "\x00" + in.IdempotencyKey
 		}
-		sent, perr := s.sendTo(r.Context(), a, to, Message{Text: in.Text}, once)
+		m := Message{Text: in.Text}
+		if strings.HasPrefix(to, webPrefix) {
+			if c.mod != nil || a.replyTo == "" {
+				fail(w, pool.Errorf("not_found", "no web message to answer here"))
+				return
+			}
+			id := strings.TrimPrefix(to, webPrefix)
+			if _, perr := s.webReplyUser(c.org, a.replyTo, id); perr != nil {
+				fail(w, perr)
+				return
+			}
+			var perr *pool.Error
+			m, perr = webMessage(in.Text, nil)
+			if perr != nil {
+				fail(w, perr)
+				return
+			}
+			m.ReplyTo = id
+			to = ""
+		}
+		sent, perr := s.sendTo(r.Context(), a, to, m, once)
 		if perr != nil {
 			fail(w, perr)
 			return

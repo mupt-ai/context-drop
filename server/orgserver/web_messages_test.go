@@ -114,22 +114,311 @@ func TestWebHireThread(t *testing.T) {
 	requiretest.That(t, err != nil, "attachment outlived message")
 }
 
-func TestWebMessageGoesDirectlyToCodingTrace(t *testing.T) {
+func TestWebCodingAgentDMLifecycleAndIsolation(t *testing.T) {
 	l := newLab(t)
-	desk := &fakeMachine{name: "desk", answers: "session reply", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")}}
-	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
-	waitFor(t, "the agent", func() bool { a, _ := c.List(t.Context(), pool.Selector{}); return len(a) == 1 })
-	var res pool.SendResponse
-	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "desk/cc-00000001", "text": "continue"}, &res, 200)
-	got := desk.sent[0]
-	requiretest.That(t, got.ID == "cc-00000001" && got.Text == "continue" && got.Origin.Human && got.AsPerson && got.ReplyTo == "" && res.Results[0].Message == "", "wrong session delivery %+v", got)
+	adaID := l.ada.me().User.ID
+	desk := &fakeMachine{
+		name: "desk",
+		agents: []pool.Agent{
+			named("Builder", pool.StatusIdle, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")),
+			named("Peer", pool.StatusIdle, agent("desk", "cc-00000002", "/app", pool.RoleMain, "", "")),
+			agent("desk", "cc-00000003", "/app", pool.RoleSubagent, "desk/cc-00000001", ""),
+		},
+	}
+	mineBox := &fakeMachine{
+		name:   "minebox",
+		agents: []pool.Agent{named("Private", pool.StatusIdle, agent("minebox", "cc-00000004", "/app", pool.RoleMain, "", ""))},
+	}
+	quietBox := &fakeMachine{
+		name:   "quietbox",
+		agents: []pool.Agent{named("Quiet", pool.StatusIdle, agent("quietbox", "cc-00000005", "/app", pool.RoleMain, "", ""))},
+	}
+	deskClient := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
+	l.add(l.invite(l.ada), mineBox, pool.AcceptMine)
+	l.add(l.invite(l.ada), quietBox, pool.AcceptNone)
+	waitFor(t, "all machines and agents", func() bool {
+		var st webState
+		labCall(t, l.ada, "GET", "state", nil, &st, 200)
+		return len(st.Agents) == 5 && len(st.Machines) == 3
+	})
+
+	// Access control and per-user isolation on state.agent_dms, POST /api/read, and POST /api/messages.
+	var adaState, bobState webState
+	labCall(t, l.ada, "GET", "state", nil, &adaState, 200)
+	labCall(t, l.bob, "GET", "state", nil, &bobState, 200)
+	wantConv := conversationID(adaID, "desk/cc-00000001")
+	bobConv := conversationID(l.bob.me().User.ID, "desk/cc-00000001")
+	requiretest.Equal(t, adaState.AgentDMs["desk/cc-00000001"], wantConv)
+	requiretest.Equal(t, adaState.AgentDMs["minebox/cc-00000004"], conversationID(adaID, "minebox/cc-00000004"))
+	requiretest.Equal(t, adaState.AgentDMs["quietbox/cc-00000005"], conversationID(adaID, "quietbox/cc-00000005"))
+	requiretest.Equal(t, adaState.AgentDMs["desk/cc-00000003"], conversationID(adaID, "desk/cc-00000003"))
+	requiretest.Equal(t, bobState.AgentDMs["desk/cc-00000001"], bobConv)
+	requiretest.That(t, wantConv != bobConv, "per-user coding agent DMs must have distinct conversation IDs")
+
+	// Authorized raw trace read works for org members and is refused across orgs.
 	var trace pool.ReadResult
-	labCall(t, l.ada, "POST", "read", map[string]string{"id": "desk/cc-00000001"}, &trace, 200)
-	requiretest.Equal(t, len(trace.Entries), 2)
-	requiretest.Equal(t, trace.Entries[1].Text, "session reply")
-	var list conversationsPage
-	labCall(t, l.ada, "GET", "conversations", nil, &list, 200)
-	requiretest.Equal(t, list.Total, 0)
+	labCall(t, l.ada, "POST", "read", map[string]any{"id": "desk/cc-00000001", "last": 200}, &trace, 200)
+	if code := l.bob.call("POST", "read?org=outside", true, map[string]any{"id": "desk/cc-00000001", "last": 200}, nil); code != 403 {
+		t.Fatalf("cross-org read status = %d, want 403", code)
+	}
+
+	// Denied targets and subagents fail without creating phantom DM rows.
+	labCall(t, l.bob, "POST", "messages", map[string]string{"to": "minebox/cc-00000004", "text": "nope"}, nil, 403)
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "quietbox/cc-00000005", "text": "nope"}, nil, 403)
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "desk/cc-00000003", "text": "nope"}, nil, 503)
+	var bobList conversationsPage
+	labCall(t, l.bob, "GET", "conversations", nil, &bobList, 200)
+	requiretest.Equal(t, len(bobList.Conversations), 0)
+
+	// Send DM to coding agent: persists in web_messages and delivers web:<id> reply address.
+	var res pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]any{
+		"to":    "desk/cc-00000001",
+		"text":  "check tests",
+		"files": []webFile{{Name: "note.txt", Text: "details"}},
+	}, &res, 200)
+	msgID := res.Results[0].Message
+	requiretest.That(t, msgID != "", "expected saved DM message ID")
+	got := desk.sent[0]
+	requiretest.That(t, got.ID == "cc-00000001" && got.Origin.Human && !got.AsPerson && got.ReplyTo == webPrefix+msgID && strings.Contains(got.Text, "check tests") && strings.Contains(got.Text, "details"), "wrong coding DM delivery: %+v", got)
+
+	// Idle agent stays in DM list and reports idle status.
+	var adaList conversationsPage
+	labCall(t, l.ada, "GET", "conversations", nil, &adaList, 200)
+	requiretest.Equal(t, len(adaList.Conversations), 1)
+	requiretest.Equal(t, adaList.Conversations[0].ID, wantConv)
+	requiretest.Equal(t, adaList.Status["desk/cc-00000001"], pool.StatusIdle)
+
+	// Coding agent replies via cdrop send web:<msgID> -> lands in Ada's DM.
+	// Another session on the same machine or a missing agent ID is refused.
+	_, err := deskClient.Send(t.Context(), pool.SendRequest{To: webPrefix + msgID, Text: "spoof", Agent: "cc-00000002"})
+	requiretest.That(t, err != nil, "wrong session replied to web DM")
+	_, err = deskClient.Send(t.Context(), pool.SendRequest{To: webPrefix + msgID, Text: "no session"})
+	requiretest.That(t, err != nil, "machine without session replied to web DM")
+	replyRes, err := deskClient.Send(t.Context(), pool.SendRequest{To: webPrefix + msgID, Text: "all green", Agent: "cc-00000001"})
+	requiretest.NoError(t, err)
+	requiretest.That(t, len(replyRes.Results) == 1 && replyRes.Results[0].Delivered && replyRes.Results[0].Via == "website", "wrong web reply result: %+v", replyRes)
+
+	// Ada sees the full DM; Bob and Agent Messages (scope=agents) see nothing.
+	var adaMsgs, bobMsgs, agentScopeMsgs messagesPage
+	labCall(t, l.ada, "GET", "messages?conv="+wantConv, nil, &adaMsgs, 200)
+	requiretest.Equal(t, len(adaMsgs.Messages), 2)
+	requiretest.Equal(t, adaMsgs.Messages[0].Text, "check tests")
+	requiretest.Equal(t, adaMsgs.Messages[1].Text, "all green")
+	requiretest.Equal(t, adaMsgs.Messages[1].ReplyTo, msgID)
+	labCall(t, l.bob, "GET", "messages?conv="+wantConv, nil, &bobMsgs, 200)
+	requiretest.Equal(t, len(bobMsgs.Messages), 0)
+	labCall(t, l.ada, "GET", "messages?scope=agents&conv="+wantConv, nil, &agentScopeMsgs, 200)
+	requiretest.Equal(t, len(agentScopeMsgs.Messages), 0)
+	labCall(t, l.bob, "GET", "messages/search?q=green", nil, &bobMsgs, 200)
+	requiretest.Equal(t, len(bobMsgs.Messages), 0)
+
+	// End cc-00000001 (remove from desk's reported agents): removed from DM list without deleting history.
+	labCall(t, l.ada, "GET", "conversations", nil, &adaList, 200)
+	seenBeforeEnd := adaList.Seen
+	desk.run(named("Peer", pool.StatusIdle, agent("desk", "cc-00000002", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "ended coding agent removed from DM list", func() bool {
+		var after struct {
+			Unchanged     bool           `json:"unchanged"`
+			Unread        int            `json:"unread"`
+			Conversations []Conversation `json:"conversations"`
+		}
+		labCall(t, l.ada, "GET", "conversations?since="+seenBeforeEnd, nil, &after, 200)
+		return !after.Unchanged && len(after.Conversations) == 0 && after.Unread == 0
+	})
+	// Preserved history remains directly readable and searchable; new sends fail offline.
+	var lookup struct{ Found bool }
+	labCall(t, l.ada, "GET", "conversations?conv="+wantConv, nil, &lookup, 200)
+	requiretest.Equal(t, lookup.Found, true)
+	labCall(t, l.ada, "GET", "messages?conv="+wantConv, nil, &adaMsgs, 200)
+	requiretest.Equal(t, len(adaMsgs.Messages), 2)
+	var searchRes messagesPage
+	labCall(t, l.ada, "GET", "messages/search?q=green", nil, &searchRes, 200)
+	requiretest.Equal(t, len(searchRes.Messages), 1)
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "desk/cc-00000001", "text": "after end"}, nil, 503)
+}
+
+func TestWebHireConsoleToggle(t *testing.T) {
+	l, _, _, _, _ := staffedLab(t)
+	ops := hireOf(t, l.ada, "ops")
+	requiretest.Equal(t, ops.Console, true)
+	requiretest.Equal(t, ops.CanMessage, true)
+
+	// Default ON: console DM succeeds and creates history.
+	var first pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops.Agent, "text": "before disable"}, &first, 200)
+	requiretest.That(t, first.Results[0].Message != "", "missing first DM message")
+	conv := conversationID(l.ada.me().User.ID, ops.Agent)
+
+	// Turn Console OFF via hire settings.
+	disabled := false
+	labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Console: &disabled}, nil, 200)
+	ops = hireOf(t, l.ada, "ops")
+	requiretest.Equal(t, ops.Console, false)
+	requiretest.Equal(t, ops.CanMessage, false)
+
+	// New console DMs are rejected server-side without polluting history.
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops.Agent, "text": "blocked console dm"}, nil, 403)
+	labCall(t, l.ada, "POST", "agents/ops/messages", map[string]string{"text": "blocked legacy console"}, nil, 403)
+
+	// Preserved DM history stays readable.
+	var hist messagesPage
+	labCall(t, l.ada, "GET", "messages?conv="+conv, nil, &hist, 200)
+	requiretest.Equal(t, len(hist.Messages), 1)
+	requiretest.Equal(t, hist.Messages[0].Text, "before disable")
+
+	// Non-console channels (person API key) keep working while Console is off.
+	key := l.makeKeyTo(l.ada, "api-client", canMessage).Key
+	status, _, _ := l.do(key, "POST", "/v1/messages", map[string]string{"to": ops.Agent, "text": "via api key"})
+	requiretest.Equal(t, status, 200)
+
+	// Turn Console back ON: console DMs work again.
+	enabled := true
+	labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Console: &enabled}, nil, 200)
+	ops = hireOf(t, l.ada, "ops")
+	requiretest.Equal(t, ops.Console, true)
+	requiretest.Equal(t, ops.CanMessage, true)
+	var second pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops.Agent, "text": "after re-enable"}, &second, 200)
+	requiretest.That(t, second.Results[0].Message != "", "missing second DM message")
+}
+
+func TestWebDMTypingIndicators(t *testing.T) {
+	// 1. Hire DM typing: thread-specific, no cross-user leakage, clears on completion.
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+	adaHireConv := conversationID(l.ada.me().User.ID, ops)
+	bobHireConv := conversationID(l.bob.me().User.ID, ops)
+	labCall(t, l.bob, "POST", "messages", map[string]string{"to": ops, "text": "bob earlier"}, nil, 200)
+	waitFor(t, "bob turn settled", func() bool {
+		var p struct {
+			Typing map[string]bool `json:"typing"`
+		}
+		labCall(t, l.bob, "GET", "conversations", nil, &p, 200)
+		return !p.Typing[bobHireConv]
+	})
+	stalledOn(t, w, func() {
+		labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "stall once"}, nil, 200)
+	})
+	waitFor(t, "hire typing active for Ada only", func() bool {
+		var adaP, bobP struct {
+			Typing map[string]bool `json:"typing"`
+		}
+		labCall(t, l.ada, "GET", "conversations", nil, &adaP, 200)
+		labCall(t, l.bob, "GET", "conversations", nil, &bobP, 200)
+		return adaP.Typing[adaHireConv] && !bobP.Typing[bobHireConv] && !bobP.Typing[adaHireConv]
+	})
+	close(w.Resume)
+	waitFor(t, "hire typing cleared after completion", func() bool {
+		var adaP struct {
+			Typing map[string]bool `json:"typing"`
+		}
+		labCall(t, l.ada, "GET", "conversations", nil, &adaP, 200)
+		return !adaP.Typing[adaHireConv]
+	})
+
+	// 2. Coding agent DM typing: clears on reply, idle completion (no stale revival), and disconnect; no cross-chat leak.
+	desk := &fakeMachine{
+		name:   "desk",
+		agents: []pool.Agent{named("Coder", pool.StatusIdle, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", ""))},
+	}
+	deskClient := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
+	waitFor(t, "coder online", func() bool {
+		a, _ := deskClient.List(t.Context(), pool.Selector{})
+		return len(a) >= 1
+	})
+	adaCodeConv := conversationID(l.ada.me().User.ID, "desk/cc-00000001")
+	bobCodeConv := conversationID(l.bob.me().User.ID, "desk/cc-00000001")
+
+	var sent pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "desk/cc-00000001", "text": "fix bug"}, &sent, 200)
+	desk.run(named("Coder", pool.StatusWorking, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "coding agent typing active for Ada only", func() bool {
+		var adaP, bobP struct {
+			Typing map[string]bool `json:"typing"`
+		}
+		labCall(t, l.ada, "GET", "conversations", nil, &adaP, 200)
+		labCall(t, l.bob, "GET", "conversations", nil, &bobP, 200)
+		return adaP.Typing[adaCodeConv] && !bobP.Typing[bobCodeConv]
+	})
+
+	// While working on Ada's DM, Bob sends a DM; Bob must not steal typing before the agent reads Bob's message.
+	labCall(t, l.bob, "POST", "messages", map[string]string{"to": "desk/cc-00000001", "text": "bob queued"}, nil, 200)
+	var bobQueued struct {
+		Typing map[string]bool `json:"typing"`
+	}
+	labCall(t, l.bob, "GET", "conversations", nil, &bobQueued, 200)
+	requiretest.Equal(t, bobQueued.Typing[bobCodeConv], false)
+
+	// Reply clears Ada's typing immediately even while agent remains working.
+	_, err := deskClient.Send(t.Context(), pool.SendRequest{To: webPrefix + sent.Results[0].Message, Text: "done", Agent: "cc-00000001"})
+	requiretest.NoError(t, err)
+	var afterReply struct {
+		Typing map[string]bool `json:"typing"`
+	}
+	labCall(t, l.ada, "GET", "conversations", nil, &afterReply, 200)
+	requiretest.Equal(t, afterReply.Typing[adaCodeConv], false)
+
+	// Idle completion without reply clears typing and prevents stale revival on later unrelated work.
+	desk.run(named("Coder", pool.StatusIdle, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "coder idle", func() bool {
+		var p conversationsPage
+		labCall(t, l.ada, "GET", "conversations", nil, &p, 200)
+		return p.Status["desk/cc-00000001"] == pool.StatusIdle
+	})
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "desk/cc-00000001", "text": "silent work"}, nil, 200)
+	desk.run(named("Coder", pool.StatusWorking, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "typing shown for silent work", func() bool {
+		var p struct {
+			Typing map[string]bool `json:"typing"`
+		}
+		labCall(t, l.ada, "GET", "conversations", nil, &p, 200)
+		return p.Typing[adaCodeConv]
+	})
+	desk.run(named("Coder", pool.StatusIdle, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "typing cleared on idle", func() bool {
+		var p struct {
+			Typing map[string]bool `json:"typing"`
+		}
+		labCall(t, l.ada, "GET", "conversations", nil, &p, 200)
+		return !p.Typing[adaCodeConv]
+	})
+	// Unrelated work starts at terminal: must NOT revive Ada's old typing indicator.
+	desk.run(named("Coder", pool.StatusWorking, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "coder working on unrelated task", func() bool {
+		var p conversationsPage
+		labCall(t, l.ada, "GET", "conversations", nil, &p, 200)
+		return p.Status["desk/cc-00000001"] == pool.StatusWorking
+	})
+	var afterUnrelated struct {
+		Typing map[string]bool `json:"typing"`
+	}
+	labCall(t, l.ada, "GET", "conversations", nil, &afterUnrelated, 200)
+	requiretest.Equal(t, afterUnrelated.Typing[adaCodeConv], false)
+
+	// Disconnect clears active typing immediately.
+	desk.run(named("Coder", pool.StatusIdle, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "coder idle before disconnect test", func() bool {
+		var p conversationsPage
+		labCall(t, l.ada, "GET", "conversations", nil, &p, 200)
+		return p.Status["desk/cc-00000001"] == pool.StatusIdle
+	})
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "desk/cc-00000001", "text": "before disconnect"}, nil, 200)
+	desk.run(named("Coder", pool.StatusWorking, agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	waitFor(t, "typing active before disconnect", func() bool {
+		var p struct {
+			Typing map[string]bool `json:"typing"`
+		}
+		labCall(t, l.ada, "GET", "conversations", nil, &p, 200)
+		return p.Typing[adaCodeConv]
+	})
+	requiretest.NoError(t, l.server.store.Forget("lab", "desk"))
+	var afterDisconnect struct {
+		Typing map[string]bool `json:"typing"`
+	}
+	labCall(t, l.ada, "GET", "conversations", nil, &afterDisconnect, 200)
+	requiretest.Equal(t, afterDisconnect.Typing[adaCodeConv], false)
 }
 
 func TestWebPlanRequiresCurrentConsent(t *testing.T) {

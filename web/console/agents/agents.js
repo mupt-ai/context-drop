@@ -10,32 +10,29 @@ import { menuButton } from "../components/menu.js";
 import { millis, plural } from "../format.js";
 import { roster } from "../hires/store.js";
 import { noMachines } from "../machines.js";
-import { hireDMHref } from "../messages/chat.js";
+import { agentDMHref, hireDMHref } from "../messages/chat.js";
 import { state } from "../session.js";
 import { draggable, dragging, dropped, fitScroll, holdScroll } from "./drag.js";
 import { agentMatches, clearFilters, filtering, updateFilters } from "./filters.js";
 import { firstSeen, groupOf, isFolded, isPinned, itemActions, itemName, layout, saveLayout, setPinned, topLevel } from "./layout.js";
-import { agentMachine, agentsChanged, agentTree, hireOf, listedAgents, openRows, withParents } from "./roster.js";
-import { agentRow, agentToggle, loadMessages, toggleAgent, withLineage } from "./row.js";
+import { agentMachine, agentsChanged, agentTree, hireOf, listedAgents, withParents } from "./roster.js";
+import { agentRow, agentToggle } from "./row.js";
 import { drawTiles } from "./tiles.js";
 
 const drawnNodes = new Map(); // each item's card or group on the page, by key, kept while it is shown, folded or not
 
 export function drawAgents() {
   drawTiles();
-  renderAgents(true);
+  renderAgents();
 }
 
 agentsChanged.on(renderAgents);
 
-// renderAgents draws the machines and their agents. The messages of open agents are read again too, unless
-// only the way the page is arranged or filtered changed.
-function renderAgents(readMessages) {
+// renderAgents draws the machines and their agents.
+function renderAgents() {
   if (dragging) return; // the page is drawn again when the item is let go
   const focused = document.activeElement?.dataset.agent;
   const listed = listedAgents();
-  const ids = new Set(listed.map((agent) => agent.id));
-  for (const id of openRows.keys()) if (!ids.has(id)) openRows.delete(id);
   updateFilters(listed);
   const matched = listed.filter(agentMatches()), shown = withParents(matched);
   const filtered = filtering();
@@ -54,7 +51,6 @@ function renderAgents(readMessages) {
     // Without scrolling: the reader may have moved on down the page.
     again.focus({ preventScroll: true });
   }
-  if (readMessages) for (const agent of shown) if (openRows.has(agent.id)) loadMessages(agent.id);
 }
 
 export function loadingAgents() {
@@ -137,8 +133,7 @@ function machineCard(card, name, rows, filtered) {
   card.querySelector(".agent-group-detail").textContent = tally(rows);
   card.querySelector("table").setAttribute("aria-label", "Agents on " + name);
   const folded = !filtered && isFolded(key);
-  fold(card, card.querySelector("tbody"), key, folded, filtered, () => agentTree(rows).flatMap(([agent, depth]) =>
-    [agentRow(agent, depth), ...(openRows.has(agent.id) ? [withLineage(openRows.get(agent.id), agent, showAgent)] : [])]));
+  fold(card, card.querySelector("tbody"), key, folded, filtered, () => agentTree(rows).map(([agent, depth]) => agentRow(agent, depth)));
   return card;
 }
 
@@ -237,8 +232,7 @@ function toggleFolded(key) {
 
 // ———— Going to one agent ————
 
-// showAgent opens the Agents page on one agent's transcript: it unfolds the agent's machine and group if
-// they are folded, brings its row into view, and flashes the row once so the eye finds it.
+// showAgent opens an agent's DM directly (or highlights it on the Agents page when signed in as a machine).
 export function showAgent(id) {
   const agent = state.agents.find((agent) => agent.id === id);
   if (!agent) return;
@@ -247,13 +241,14 @@ export function showAgent(id) {
     const hire = roster?.agents.find((h) => h.agent === id || h.name === hireOf(id));
     return void (location.hash = (hire && hireDMHref(hire)) || "#hires/" + encodeURIComponent(hireOf(id)));
   }
+  const dm = agentDMHref(agent);
+  if (dm) return void (location.hash = dm);
   if (!agentMatches()(agent)) clearFilters();
   const name = agentMachine(agent);
   const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));
   if (shut.length) layout.folded = layout.folded.filter((k) => !shut.includes(k));
-  if (!openRows.has(id)) toggleAgent(id);
   if (shut.length) saveLayout();
-  else renderAgents(true);
+  else renderAgents();
   location.hash = "#agents";
   requestAnimationFrame(() => {
     const toggle = agentToggle(id);

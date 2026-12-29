@@ -2,14 +2,15 @@
 
 import { $, el, show } from "../../shared/dom.js";
 import { showAgent } from "../agents/agents.js";
+import { hireOf } from "../agents/roster.js";
 import { roster } from "../hires/store.js";
 import { messageRow } from "./bubbles.js";
 import { composer } from "./composer.js";
 import { closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
 import { dropdown } from "../components/select.js";
 import { members } from "../members.js";
-import { me } from "../session.js";
-import { canAnswer, chat, chatHref, conversation, otherThanMe, plainName, readChat } from "./chat.js";
+import { me, state } from "../session.js";
+import { canAnswer, canMessageAgent, chat, chatHref, conversation, isAgent, known, otherThanMe, plainName, readChat } from "./chat.js";
 import { jump } from "./conversation.js";
 import { toBottom } from "./thread.js";
 import { enqueue, send } from "./outbox.js";
@@ -18,13 +19,23 @@ import { enqueue, send } from "./outbox.js";
 export function newMessage(to = "") {
   const hire = to && roster?.agents.find((h) => h.agent === to);
   const existing = to && chat.conversations?.find((c) => otherThanMe(c)?.id === to);
-  const conv = existing?.id || (hire?.can_message && hire.dm);
+  const conv = existing?.id || (hire?.can_message && hire.console !== false && hire.dm) || (to && state?.agent_dms?.[to]);
   if (conv) {
     location.hash = chatHref(conv);
     requestAnimationFrame(() => $("chat-reply-text")?.focus());
     return;
   }
-  const everyone = members().filter(({ id, offline }) => id !== me.user.id && (!offline || id === to));
+  const everyone = members().filter(({ id, offline, hire: isHire }) => {
+    if (id === me.user.id) return false;
+    if (id === to) return true;
+    if (offline) return false;
+    if (isHire) {
+      const h = roster?.agents.find((x) => x.agent === id);
+      return !h || (h.can_message && h.console !== false);
+    }
+    if (id.includes("/")) return canMessageAgent(known(id));
+    return true;
+  });
   const pick = el("select", { "aria-label": "To" }, el("option", { value: "", hidden: "" }, "Name"), everyone.map(({ id, name }) => el("option", { value: id }, name)));
   pick.value = to;
   const pending = el("div", { class: "new-outgoing" });
@@ -83,11 +94,32 @@ async function showSent(results, everyone) {
 // ———— Answering ————
 
 const drafts = new Map();
+function replyBlocked(other) {
+  if (!other || !canAnswer(other)) return "";
+  if (!isAgent(other)) return "";
+  if (hireOf(other.id)) {
+    const hire = roster?.agents.find((h) => h.agent === other.id);
+    if (hire && (hire.console === false || !hire.can_message)) return "Console messaging is turned off for " + hire.name + ".";
+    return "";
+  }
+  const now = known(other.id);
+  if (!now || now.status === "offline") return plainName(other) + " has ended. History is preserved here.";
+  if (now.role !== "main") return "Subagents are read-only.";
+  if (!canMessageAgent(now)) return "This machine does not accept messages from you.";
+  return "";
+}
+
 export function drawReply() {
   const opened = conversation(), other = opened && otherThanMe(opened);
   const open = !!other && canAnswer(other);
   show("chat-reply", open);
   if (!open) { $("chat-reply").replaceChildren(); return; }
+  const blocked = replyBlocked(other);
+  if (blocked) {
+    const note = $("chat-reply").querySelector(".chat-readonly");
+    if (!note || note.textContent !== blocked) $("chat-reply").replaceChildren(el("p", { class: "chat-readonly", role: "status" }, blocked));
+    return;
+  }
   const id = opened.id, key = id + "\n" + other.id, placeholder = "Message " + plainName(other);
   if (!drafts.has(key)) {
     const form = composer(placeholder, null, {

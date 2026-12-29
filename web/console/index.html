@@ -264,7 +264,6 @@
           <li hidden><a class="nav-item" href="#hires" data-view="hires"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span>Hires</span><span class="count" id="n-hires"></span></a></li>
           <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
           <li hidden><a class="nav-item" href="#inbox" data-view="inbox"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg><span>Direct Messages</span><span class="count" id="n-inbox"></span></a></li>
-          <li><a class="nav-item" href="#messages" data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-messages"/></svg><span>Agent Messages</span><span class="count" id="n-messages"></span></a></li>
         </ul>
       </div>
       <div class="sb-group">
@@ -272,6 +271,8 @@
         <ul>
           <li><a class="nav-item" href="#people" data-view="people"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>People</span><span class="count" id="n-people"></span></a></li>
           <li><a class="nav-item" href="#machines" data-view="machines"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Machines</span><span class="count" id="n-machines"></span></a></li>
+          <li><a class="nav-item" href="#messages" data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-messages"/></svg><span>Agent Messages</span><span class="count" id="n-messages"></span></a></li>
+          <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
         </ul>
       </div>
       <div class="sb-group">
@@ -593,8 +594,8 @@
             <p class="org-card-sub">This name appears throughout the console and in the org switcher.</p>
             <input class="input" id="org-name-input" maxlength="64" autocomplete="off" spellcheck="false" required>
             <div class="org-card-actions">
-              <button type="submit" class="btn primary sm" id="org-name-save">Save Changes</button>
               <button type="button" class="btn outline sm" id="org-name-cancel">Cancel</button>
+              <button type="submit" class="btn primary sm" id="org-name-save">Save Changes</button>
             </div>
           </form>
           <div id="org-error" class="notice error" role="alert" hidden></div>
@@ -615,8 +616,8 @@
               <label><input type="radio" name="policy" value="public"><span>Always Public<small>Anyone with the link, without signing in.</small></span></label>
               <label><input type="radio" name="policy" value="decide"><span>Agent Can Decide<small>Choose per upload. Links are private unless marked public.</small></span></label>
             </div>
-            <div class="org-card-actions"><button class="btn primary sm" id="drop-save" disabled>Save Changes</button></div>
             <div class="notice error" role="alert" id="drop-error" hidden></div>
+            <div class="org-card-actions"><button type="submit" class="btn primary sm" id="drop-save" disabled>Save Changes</button></div>
           </form>
         </section>
         <section class="settings-card" aria-labelledby="style-title">
@@ -632,8 +633,8 @@
             <textarea class="input style-input" id="style-input" rows="7" maxlength="2000"></textarea>
             <div id="style-error" class="notice error" role="alert" hidden></div>
             <div class="org-card-actions">
-              <button type="submit" class="btn primary sm" id="style-save">Save Changes</button>
               <button type="button" class="btn outline sm" id="style-reset" hidden>Reset to Default</button>
+              <button type="submit" class="btn primary sm" id="style-save">Save Changes</button>
             </div>
           </form>
         </section>

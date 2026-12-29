@@ -26,6 +26,8 @@ func (c hire) thinking() thinking {
 	return thinking{c.Model, c.KeySealed, c.ModelFrom, c.PlanAt}
 }
 
+func (c hire) consoleEnabled() bool { return !c.ConsoleDisabled }
+
 func (c *hire) think(t thinking) {
 	c.Model, c.KeySealed, c.ModelFrom, c.PlanAt = t.model, t.sealed, t.fromWho, t.planAt
 }
@@ -105,6 +107,8 @@ type hire struct {
 	Prompt string `json:"prompt,omitempty"`
 	// Front is set for the org's hire that takes what people say to the org's app.
 	Front bool `json:"front,omitempty"`
+	// ConsoleDisabled disables new console direct messages for this hire; zero value means enabled by default.
+	ConsoleDisabled bool `json:"console_disabled,omitempty"`
 	// Sandbox gives it a computer of its own, an E2B sandbox, which the worker makes when it first needs
 	// one and finds again by the hire's name. E2BSealed is the org's own E2B key.
 	// E2BFrom is whose saved E2B key its computer is on, in place of one of its own.

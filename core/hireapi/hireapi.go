@@ -38,6 +38,8 @@ type Settings struct {
 	Prompt *string `json:"prompt,omitempty"`
 	// Front makes it the org's hire that takes what people say to the app, or stops it being that.
 	Front *bool `json:"front,omitempty"`
+	// Console enables or disables console direct messages for this hire (default true).
+	Console *bool `json:"console,omitempty"`
 	// E2BKey is the org's own E2B key for its computer, where the server has no account of its own.
 	// E2BSaved moves its computer to the saved E2B key, from a key of its own or the server's account.
 	E2BKey   string `json:"e2b_key,omitempty"`
@@ -102,6 +104,7 @@ type Status struct {
 	Denied   []string `json:"denied"`
 	Prompt   string   `json:"prompt,omitempty"`
 	Front    bool     `json:"front"`
+	Console  bool     `json:"console"`
 	// Sandbox is set when it has a computer of its own.
 	// OwnE2B is set when it is on an E2B key the org brought, and E2BFrom whose saved key that is, as KeyFrom.
 	Sandbox bool   `json:"sandbox"`
