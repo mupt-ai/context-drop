@@ -108,7 +108,6 @@ func (e *Ext) cancelTyping(ctx context.Context, org, id string, cl Client) {
 	if id == "" {
 		return
 	}
-	e.stopTypingTimer(id)
 	var removed Typing
 	var hadActive, covered bool
 	var promotedID string
@@ -132,7 +131,11 @@ func (e *Ext) cancelTyping(ctx context.Context, org, id string, cl Client) {
 		}
 		return nil
 	})
-	if (uerr != nil && !errors.Is(uerr, errNoChange)) || !hadActive {
+	if uerr != nil && !errors.Is(uerr, errNoChange) {
+		return // leave any existing timer intact so expiry still cleans up
+	}
+	e.stopTypingTimer(id)
+	if !hadActive {
 		return
 	}
 	if promotedID != "" {
@@ -158,6 +161,10 @@ func (e *Ext) stopTypingTimer(id string) {
 }
 
 func (e *Ext) scheduleTypingTimer(org, id, app, channel, threadTS string, cl Client) {
+	e.scheduleTypingTimerIn(org, id, app, channel, threadTS, cl, e.typingTTL(), false, 0)
+}
+
+func (e *Ext) scheduleTypingTimerIn(org, id, app, channel, threadTS string, cl Client, delay time.Duration, assumedActive bool, attempt int) {
 	e.typing.mu.Lock()
 	if e.typing.timers == nil {
 		e.typing.timers = map[string]*typingTimer{}
@@ -166,8 +173,8 @@ func (e *Ext) scheduleTypingTimer(org, id, app, channel, threadTS string, cl Cli
 		prev.timer.Stop()
 	}
 	entry := &typingTimer{id: id, cl: cl}
-	entry.timer = time.AfterFunc(e.typingTTL(), func() {
-		e.expireTyping(org, id, app, channel, threadTS, cl)
+	entry.timer = time.AfterFunc(delay, func() {
+		e.expireTyping(org, id, app, channel, threadTS, cl, assumedActive, attempt)
 	})
 	e.typing.timers[id] = entry
 	e.typing.mu.Unlock()
@@ -259,7 +266,7 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 		return errNoChange
 	})
 	if uerr != nil && !errors.Is(uerr, errNoChange) {
-		e.scheduleTypingTimer(org, id, app, channel, threadTS, cl)
+		e.scheduleTypingTimerIn(org, id, app, channel, threadTS, cl, e.typingTTL(), true, 0)
 		return
 	}
 	if !stillPending {
@@ -278,30 +285,50 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 	e.scheduleTypingTimer(org, id, app, channel, threadTS, cl)
 }
 
-func (e *Ext) expireTyping(org, id, app, channel, threadTS string, cl Client) {
-	e.stopTypingTimer(id)
+func (e *Ext) expireTyping(org, id, app, channel, threadTS string, cl Client, assumedActive bool, attempt int) {
 	var wasActive, covered bool
 	var promotedID string
 	uerr := e.update(org, func(s *state) error {
-		wasActive, covered, promotedID = false, false, ""
+		wasActive, covered, promotedID = assumedActive, false, ""
 		found := -1
 		for i, t := range s.Typing {
 			if t.ID == id {
 				found = i
-				wasActive = t.Active
+				if t.Active {
+					wasActive = true
+				}
 				break
 			}
 		}
-		if found < 0 {
-			return errNoChange
+		if found >= 0 {
+			s.Typing = slices.Delete(s.Typing, found, found+1)
 		}
-		s.Typing = slices.Delete(s.Typing, found, found+1)
 		if wasActive {
 			promotedID, covered = handOffActive(s.Typing, app, channel, threadTS)
 		}
+		if found < 0 && promotedID == "" {
+			return errNoChange
+		}
 		return nil
 	})
-	if (uerr != nil && !errors.Is(uerr, errNoChange)) || !wasActive {
+	if uerr != nil && !errors.Is(uerr, errNoChange) {
+		if attempt < 3 {
+			retry := min(5*time.Second, e.typingTTL())
+			e.scheduleTypingTimerIn(org, id, app, channel, threadTS, cl, retry, assumedActive, attempt+1)
+			return
+		}
+		e.stopTypingTimer(id)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+			"channel_id": channel,
+			"thread_ts":  threadTS,
+			"status":     "",
+		})
+		return
+	}
+	e.stopTypingTimer(id)
+	if !wasActive {
 		return
 	}
 	if promotedID != "" {
