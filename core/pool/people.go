@@ -1,6 +1,16 @@
 package pool
 
-import "strings"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+)
+
+// ConversationID names the conversation between two members, whichever of them is given first.
+func ConversationID(a, b string) string {
+	sum := sha256.Sum256([]byte(min(a, b) + "\n" + max(a, b)))
+	return hex.EncodeToString(sum[:8])
+}
 
 // People are as much a part of an org as its agents. A person goes by a handle (ben), one of the org's names,
 // or by their ID (u_…), and a message to them waits for them in Context Drop however they are notified of it.

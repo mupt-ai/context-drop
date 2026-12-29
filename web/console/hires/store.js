@@ -55,7 +55,7 @@ export const needsCredentials = () => onCredentials() || (onHires() && (["model"
 // ———— Where each hire is ————
 
 export const hireNamed = (name) => roster.agents.find((hire) => hire.name === name);
-export const hireHref = (name, tab) => "#hires/" + encodeURIComponent(name) + (tab && tab !== "activity" ? "/" + tab : "");
+export const hireHref = (name, tab) => "#hires/" + encodeURIComponent(name) + (tab ? "/" + tab : "");
 export const hirePath = (hire, rest = "") => inOrg("agents/" + encodeURIComponent(hire.name) + rest);
 // sameHire names the hire by its ID as well: one removed and made again since is another, and the
 // server refuses the change.

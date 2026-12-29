@@ -2,8 +2,6 @@ package orgserver
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
@@ -156,10 +154,7 @@ type Message struct {
 }
 
 // conversationID names the conversation between two members, whichever of them is given first.
-func conversationID(a, b string) string {
-	sum := sha256.Sum256([]byte(min(a, b) + "\n" + max(a, b)))
-	return hex.EncodeToString(sum[:8])
-}
+func conversationID(a, b string) string { return pool.ConversationID(a, b) }
 
 // messageID makes a message's ID. It starts with the time to the nanosecond, so IDs sort in the order
 // the messages were kept.

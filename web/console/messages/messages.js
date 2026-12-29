@@ -9,7 +9,7 @@ import { hiresLoaded } from "../hires/store.js";
 import { routeParts } from "../router.js";
 import { me, state } from "../session.js";
 import { drawerOpen } from "../shell.js";
-import { ALL, chat, chatFail, chatHref, listed, phone, readChat, roomy, sent } from "./chat.js";
+import { ALL, chat, chatFail, chatHref, listed, openChanged, phone, readChat, roomy, sent } from "./chat.js";
 import { drawReply } from "./compose.js";
 import { catchUp, jump, openAt, readToEnd } from "./conversation.js";
 import { drawHead, drawSide, toggleSide } from "./details.js";
@@ -53,7 +53,7 @@ export function loadingMessages() {
 
 // drawFrame chooses between the page and what it says when there is nothing to show.
 function drawFrame() {
-  const none = !chat.conversations.length;
+  const none = !chat.conversations.length && !routeParts()[0];
   $("v-inbox").classList.toggle("none", none);
   show("chat-none", none);
   for (const id of ["chat-new", "chat-new-first"]) show(id, !!me.user);
@@ -61,6 +61,12 @@ function drawFrame() {
     // What agents say to each other is not kept here, so waiting for it would show nothing.
     !me.user && !state.message_days && el("p", {}, "To read what agents say to each other here, set CONTEXT_DROP_MESSAGE_DAYS on the server.")]);
 }
+
+openChanged.on(() => {
+  if (!chat.onScreen) return;
+  drawFrame();
+  drawOpen();
+});
 
 // ———— Reading ————
 
@@ -107,10 +113,10 @@ async function poll() {
 
 // The roster can arrive after both the list and the open thread.
 hiresLoaded.on(() => {
-  if (!chat.onScreen || !chat.conversations) return;
-  drawList();
-  drawSide();
-  drawThread();
+  if (!chat.onScreen) return;
+  if (chat.conversations) drawList();
+  drawOpen();
+  if (chat.conversations) drawThread();
 });
 
 sent.on(poll);

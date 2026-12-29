@@ -24,6 +24,7 @@ type consoleAgent struct {
 	hireapi.Status
 	CanEdit    bool              `json:"can_edit"`
 	CanMessage bool              `json:"can_message"`
+	DM         string            `json:"dm"`
 	Sources    []sdk.AgentSource `json:"sources"`
 	Photo      string            `json:"photo"`
 }
@@ -71,6 +72,7 @@ func TestConsoleHireCRUDAndOwnership(t *testing.T) {
 	bobView, adaView := consoleAgents(t, l.bob), consoleAgents(t, l.ada)
 	requiretest.That(t, !bobView["ops"].CanEdit && !bobView["robbie"].CanEdit && bobView["robbie"].CanMessage && len(bobView) == 2, "Bob view: %+v", bobView)
 	requiretest.That(t, adaView["ops"].CanEdit && adaView["robbie"].CanEdit && adaView["robbie"].CanMessage, "Ada view: %+v", adaView)
+	requiretest.That(t, adaView["ops"].DM != "" && bobView["ops"].DM != "" && adaView["ops"].DM != bobView["ops"].DM, "viewer DMs: ada=%q bob=%q", adaView["ops"].DM, bobView["ops"].DM)
 
 	// Tool edits target a specific hire instance via ?agent= and reject stale IDs.
 	opsID := adaView["ops"].Agent
@@ -319,4 +321,49 @@ func TestHiresRosterDoesNotWaitForSubscriptionDiscovery(t *testing.T) {
 	requiretest.That(t, outsider.call("GET", path, true, nil, nil) == 403, "outsider read roster")
 	unblock()
 	requiretest.That(t, <-credDone == 200 && len(creds.Subscriptions) == 1 && creds.Subscriptions[0].ID == "openai_codex", "creds: %+v", creds)
+}
+
+func TestHireDMMatchesActualConversationAcrossRenameAndSessions(t *testing.T) {
+	l := newLab(t, newAgents(t, ""))
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil, 201)
+
+	adaBefore := hireOf(t, l.ada, "ops")
+	bobBefore := hireOf(t, l.bob, "ops")
+	requiretest.That(t, adaBefore.DM != "" && bobBefore.DM != "" && adaBefore.DM != bobBefore.DM, "dms: ada=%q bob=%q", adaBefore.DM, bobBefore.DM)
+
+	// Sending a web message lands in the exact conversation ID reported on the roster.
+	var sent struct {
+		Results []struct {
+			ID      string `json:"id"`
+			Message string `json:"message"`
+		} `json:"results"`
+	}
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": adaBefore.Agent, "text": "hello ops"}, &sent, 200)
+	requiretest.That(t, len(sent.Results) == 1 && sent.Results[0].Message != "", "sent: %+v", sent)
+	var convResp struct {
+		Conversation *Conversation `json:"conversation"`
+		Messages     []Message     `json:"messages"`
+	}
+	labCall(t, l.ada, "GET", "messages?conv="+adaBefore.DM, nil, &convResp, 200)
+	requiretest.That(t, convResp.Conversation != nil && convResp.Conversation.ID == adaBefore.DM && len(convResp.Messages) == 1, "conv: %+v", convResp)
+
+	// Renaming the hire preserves its canonical agent ID and viewer DM conversation ID.
+	labCall(t, l.ada, "POST", "agents/ops/rename", map[string]string{"agent": adaBefore.Agent, "new_name": "chief"}, nil, 200)
+	adaAfter := hireOf(t, l.ada, "chief")
+	requiretest.Equal(t, adaAfter.Agent, adaBefore.Agent)
+	requiretest.Equal(t, adaAfter.DM, adaBefore.DM)
+
+	// A machine session (not signed in as a person) has no viewer DM ID.
+	o := newOrg(t, newAgents(t, ""))
+	m := o.join(&fakeMachine{name: "desk"})
+	requiretest.NoError(t, m.Post(t.Context(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil))
+	link, err := m.WebLogin(t.Context())
+	requiretest.NoError(t, err)
+	_, tok, ok := strings.Cut(link, "#login=")
+	requiretest.That(t, ok && tok != "", "login link: %q", link)
+	machineBrowser := newBrowser(t, o.srv.URL)
+	requiretest.Equal(t, machineBrowser.call("POST", "session", true, map[string]string{"token": tok}, nil), 200)
+	var machineRoster struct{ Agents []consoleAgent }
+	requiretest.Equal(t, machineBrowser.call("GET", "agents?org=acme&catalog=base", true, nil, &machineRoster), 200)
+	requiretest.That(t, len(machineRoster.Agents) == 1 && !machineRoster.Agents[0].CanMessage && machineRoster.Agents[0].DM == "", "machine roster: %+v", machineRoster.Agents)
 }

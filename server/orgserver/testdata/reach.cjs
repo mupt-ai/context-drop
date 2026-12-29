@@ -174,7 +174,7 @@ async function webChat(browser) {
   await page.goto("https://console.invalid/?org=demo#messages/archived");
   await page.waitForURL("**#inbox/archived");
   await page.locator("#chat-thread").getByText("Outside the inbox list").waitFor();
-  await page.goto("https://console.invalid/?org=demo#hires/ops");
+  await page.goto("https://console.invalid/?org=demo#hires/ops/activity");
   await page.locator("#hire-detail").getByText("2 messages").waitFor();
   await page.locator("#hire-detail").getByText("Handled 3 messages").waitFor();
   assert.equal(await page.locator("#hire-detail textarea").count(), 0);

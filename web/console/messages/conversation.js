@@ -1,9 +1,11 @@
 // Reading the open conversation: opening the one the address names, following it, and reading back in it.
 
 import { $, el, flash } from "../../shared/dom.js";
+import { loadRoster, roster, rosterError } from "../hires/store.js";
 import { page, replaceAddress, routeParts } from "../router.js";
+import { me, state } from "../session.js";
 import { openWhole } from "./bubbles.js";
-import { ALL, chat, chatHref, isMine, lastMessage, listChanged, listed, phone, readChat } from "./chat.js";
+import { ALL, chat, chatHref, isMine, lastMessage, listChanged, listed, openChanged, phone, readChat } from "./chat.js";
 import { drawHead, drawSide, resetSideSearch } from "./details.js";
 import { drawList } from "./list.js";
 import { atBottom, drawDay, drawJump, drawThread, fromBottom, loadingThread, searchedFor, toBottom } from "./thread.js";
@@ -56,15 +58,34 @@ export async function openAt() {
   }
   if (gen !== chat.visit) return;
   if (at !== ALL) {
+    let conv = read.conversation;
+    if (!conv && me.user && state?.keeps_agents) {
+      if (!roster && !rosterError) {
+        await loadRoster();
+        if (gen !== chat.visit) return;
+      }
+      const hire = roster?.agents.find((h) => h.dm === at && h.can_message);
+      if (hire) {
+        conv = {
+          id: at,
+          a: { id: me.user.id, name: me.user.name, kind: "person" },
+          b: { id: hire.agent, name: hire.name, kind: "hire" },
+          count: 0,
+          unread: 0,
+          started: null,
+          last: null,
+        };
+      }
+    }
     // Nothing is kept of this conversation: show the newest one, or the list, in its place.
-    if (!read.conversation) {
+    if (!conv) {
       replaceAddress("#inbox");
+      openChanged.send();
       return openAt();
     }
     // The list holds only the newest conversations, so this one is kept for when it is not among them.
-    chat.unlisted = read.conversation;
-    drawHead();
-    drawSide();
+    chat.unlisted = conv;
+    openChanged.send();
   }
   Object.assign(chat, { loadedID: at, messages: read.messages, hasOlder: read.older, hasNewer: read.newer });
   const unseen = at === ALL || target ? null : chat.messages.find((m) => isMine(m.to) && !m.read_at);

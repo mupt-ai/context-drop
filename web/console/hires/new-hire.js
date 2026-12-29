@@ -120,7 +120,7 @@ function hireForm(name) {
     if (!open()) return;
     closeDialog();
     await loadHires(); // its page opens once the list has it
-    location.hash = hireHref(body.name);
+    location.hash = hireHref(body.name, "activity");
   }
 
   const node = el("form", { class: "form", onsubmit: (e) => { e.preventDefault(); make(); } },

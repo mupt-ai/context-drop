@@ -2,6 +2,7 @@
 
 import { $, el, show } from "../../shared/dom.js";
 import { showAgent } from "../agents/agents.js";
+import { roster } from "../hires/store.js";
 import { messageRow } from "./bubbles.js";
 import { composer } from "./composer.js";
 import { closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
@@ -15,9 +16,11 @@ import { enqueue, send } from "./outbox.js";
 
 // newMessage asks what to write to one of the members, to when it is known.
 export function newMessage(to = "") {
+  const hire = to && roster?.agents.find((h) => h.agent === to);
   const existing = to && chat.conversations?.find((c) => otherThanMe(c)?.id === to);
-  if (existing) {
-    location.hash = chatHref(existing.id);
+  const conv = existing?.id || (hire?.can_message && hire.dm);
+  if (conv) {
+    location.hash = chatHref(conv);
     requestAnimationFrame(() => $("chat-reply-text")?.focus());
     return;
   }
@@ -85,20 +88,26 @@ export function drawReply() {
   const open = !!other && canAnswer(other);
   show("chat-reply", open);
   if (!open) { $("chat-reply").replaceChildren(); return; }
-  const id = opened.id;
-  if (!drafts.has(id)) {
-    const form = composer("Message " + plainName(other), null, {
+  const id = opened.id, key = id + "\n" + other.id, placeholder = "Message " + plainName(other);
+  if (!drafts.has(key)) {
+    const form = composer(placeholder, null, {
       reply: true,
       enqueue(text, files, _, encode) {
-        enqueue(other, text, files, encode);
+        const current = conversation(), recipient = (current?.id === id && otherThanMe(current)) || other;
+        enqueue(recipient, text, files, encode);
         if (chat.hasNewer) jump();
         else toBottom(false);
         return true;
       },
     });
-    drafts.set(id, form);
+    drafts.set(key, form);
   }
-  const form = drafts.get(id);
+  const form = drafts.get(key);
+  const box = form.querySelector("textarea");
+  if (box && box.placeholder !== placeholder) {
+    box.placeholder = placeholder;
+    box.setAttribute("aria-label", placeholder);
+  }
   if (!form.isConnected) $("chat-reply").replaceChildren(form);
 }
 

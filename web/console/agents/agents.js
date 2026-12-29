@@ -8,7 +8,9 @@ import { copyRow, copyRows } from "../components/copy-row.js";
 import { bone, tableBones } from "../components/loading.js";
 import { menuButton } from "../components/menu.js";
 import { millis, plural } from "../format.js";
+import { roster } from "../hires/store.js";
 import { noMachines } from "../machines.js";
+import { hireDMHref } from "../messages/chat.js";
 import { state } from "../session.js";
 import { draggable, dragging, dropped, fitScroll, holdScroll } from "./drag.js";
 import { agentMatches, clearFilters, filtering, updateFilters } from "./filters.js";
@@ -240,8 +242,11 @@ function toggleFolded(key) {
 export function showAgent(id) {
   const agent = state.agents.find((agent) => agent.id === id);
   if (!agent) return;
-  // A hire has its own page.
-  if (hireOf(id)) return void (location.hash = "#hires/" + encodeURIComponent(hireOf(id)));
+  // A hire opens in its direct message when available, else on its page.
+  if (hireOf(id)) {
+    const hire = roster?.agents.find((h) => h.agent === id || h.name === hireOf(id));
+    return void (location.hash = (hire && hireDMHref(hire)) || "#hires/" + encodeURIComponent(hireOf(id)));
+  }
   if (!agentMatches()(agent)) clearFilters();
   const name = agentMachine(agent);
   const shut = ["m:" + name, groupOf(name) && "g:" + groupOf(name)].filter((k) => k && isFolded(k));

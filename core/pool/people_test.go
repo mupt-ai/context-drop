@@ -16,3 +16,12 @@ func TestOnlyWhatNamesNoAgentOrPlaceMayBeAName(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationIDIsSymmetricAndDistinct(t *testing.T) {
+	ab := ConversationID("u_ada", "agent-ops/pi-00000001")
+	ba := ConversationID("agent-ops/pi-00000001", "u_ada")
+	other := ConversationID("u_bob", "agent-ops/pi-00000001")
+	if ab == "" || ab != ba || ab == other {
+		t.Fatalf("ab=%q ba=%q other=%q", ab, ba, other)
+	}
+}

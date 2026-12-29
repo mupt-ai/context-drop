@@ -5,14 +5,27 @@ import { $, el, icon, show } from "../../shared/dom.js";
 import { fillOnce } from "../components/controls.js";
 import { copyIcon } from "../components/copy-row.js";
 import { age, dayTime, millis, shortPath } from "../format.js";
+import { hireHref, roster } from "../hires/store.js";
 import { state } from "../session.js";
-import { chat, chatHref, conversation, doingNow, doingWord, face, flipSide, isAgent, isMine, known, machineOf, memberPicture, plainName, readChat, sideOn, threadChanged } from "./chat.js";
+import { chat, chatHref, conversation, doingNow, doingWord, face, flipSide, isAgent, isMine, known, machineOf, memberPicture, otherThanMe, plainName, readChat, sideOn, threadChanged } from "./chat.js";
 import { snippet, unmarked } from "./markdown.js";
 
 export function drawHead() {
+  const opened = conversation(), other = opened && otherThanMe(opened);
+  const hire = other && roster?.agents.find((h) => h.agent === other.id);
+  const settings = $("chat-hire-settings");
+  show(settings.id, !!hire);
+  if (hire) {
+    settings.href = hireHref(hire.name, "activity");
+    const label = hire.name + " Settings";
+    settings.setAttribute("aria-label", label);
+    settings.title = label;
+  } else {
+    settings.removeAttribute("href");
+  }
   const button = $("chat-details-toggle");
   const expanded = sideOn();
-  show(button.id, !!conversation());
+  show(button.id, !!opened);
   button.setAttribute("aria-expanded", String(expanded));
   button.setAttribute("aria-label", expanded ? "Hide Details" : "Show Details");
   button.title = (expanded ? "Hide Details" : "Show Details") + " (I)";
@@ -105,9 +118,9 @@ export function drawSide() {
   fillOnce(side, JSON.stringify([opened, members.map(({ id }) => [doingNow(id), known(id)]), members.map(face)]), () => [
     el("section", { class: "side-part" },
       el("dl", { class: "facts" },
-        fact("Messages", opened.count.toLocaleString()),
-        fact("Started", dayTime(opened.started)),
-        fact("Latest", dayTime(opened.last.at)))),
+        fact("Messages", (opened.count || 0).toLocaleString()),
+        opened.started ? fact("Started", dayTime(opened.started)) : null,
+        opened.last?.at ? fact("Latest", dayTime(opened.last.at)) : null)),
     ...members.map((member) => (isAgent(member) ? agentDetails(member, unfolded.includes(member.id)) : personDetails(member)))]);
   if (focused && !side.contains(document.activeElement)) [...side.querySelectorAll("details")].find((d) => d.dataset.agent === focused)?.querySelector("summary").focus({ preventScroll: true });
 }

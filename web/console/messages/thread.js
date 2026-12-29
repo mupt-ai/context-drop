@@ -4,7 +4,7 @@ import { $, calm, el, icon, show, sync } from "../../shared/dom.js";
 import { bone, pending } from "../components/loading.js";
 import { plural } from "../format.js";
 import { answerRow, dots, messageRow } from "./bubbles.js";
-import { ALL, chat, conversation, doingNow, face, isMine, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
+import { ALL, chat, conversation, doingNow, face, isMine, kept, lastMessage, nameOf, otherThanMe, plainName, threadChanged } from "./chat.js";
 import { withOutbox } from "./outbox.js";
 import { dayName, sameDay } from "./time.js";
 
@@ -76,9 +76,12 @@ function itemRow(item, query) {
 }
 
 // startNote is what the thread says above its first message.
-function startNote() {
+function startNote(empty) {
   if (chat.hasOlder) return "Loading earlier messages…";
-  if (!chat.messages.length) return "No messages here.";
+  if (empty) {
+    const other = conversation() && otherThanMe(conversation());
+    return other ? "Start a conversation with " + plainName(other) + "." : "No messages here.";
+  }
   return (chat.openID === ALL ? "The first message" : "The start of this conversation")
     + (kept() && ". Messages are " + kept()) + ".";
 }
@@ -91,7 +94,7 @@ export function drawThread() {
     const rows = threadItems().map((item) => itemRow(item, query));
     const drawn = new Set(rows);
     for (const [key, row] of chat.nodes) if (!drawn.has(row)) chat.nodes.delete(key);
-    note.textContent = startNote();
+    note.textContent = startNote(!rows.length);
     sync($("chat-thread"), [note, ...rows, live]);
     drawLive();
   } else {
