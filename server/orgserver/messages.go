@@ -55,10 +55,25 @@ CREATE INDEX IF NOT EXISTS messages_org ON messages(org, id);
 CREATE INDEX IF NOT EXISTS messages_inbox ON messages(org, recipient, id);
 CREATE INDEX IF NOT EXISTS messages_batch ON messages(org, batch)`
 
+// Before the members redesign, chat_messages held only the org's shared agent
+// conversations. Preserve their IDs so old links and browser read positions
+// still work. On fresh installations the empty table makes the same migration
+// work on SQLite and Postgres. The copy and drop share the schema transaction.
+const migrateAgentChat = `
+CREATE TABLE IF NOT EXISTS chat_messages AS SELECT * FROM messages WHERE FALSE;
+INSERT INTO messages (id, org, conv, at, kind, sender, sender_name, sender_kind, sender_main,
+    recipient, recipient_name, recipient_kind, recipient_main, reader, other_reader, human,
+    reply_to, thread, body, answer, answer_at, batch, batch_size, via, error_code, error, receipt, read_at)
+SELECT id, org, conv, at, kind, sender, sender_name, sender_kind, sender_main,
+    recipient, recipient_name, recipient_kind, recipient_main, '', '', FALSE,
+    '', '', body, answer, answer_at, batch, batch_size, via, error_code, error, receipt, read_at
+FROM chat_messages WHERE kind IN ('send', 'ask') AND sender LIKE '%/%' AND recipient LIKE '%/%'
+ON CONFLICT (id) DO NOTHING;
+DROP TABLE chat_messages`
+
 // goneSchema drops what messages, links, and keys replaced. It held what people and agents said, which
 // nothing would sweep any more.
 const goneSchema = `
-DROP TABLE IF EXISTS chat_messages;
 DROP TABLE IF EXISTS receipts;
 DROP TABLE IF EXISTS api_keys;
 DROP TABLE IF EXISTS api_sends;

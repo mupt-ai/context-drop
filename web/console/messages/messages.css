@@ -90,7 +90,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 
 /* ———— The open conversation ———— */
 .chat-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-#chat-error { flex-shrink: 0; margin: 12px 16px 0; }
+:is(#chat-error, #agent-chat-error) { flex-shrink: 0; margin: 12px 16px 0; }
 /* One band runs across the top of the page, as tall as the sidebar's logo row and ruled like it: All
    Messages in the list, the day being read in the middle of the conversation, and the search and the
    details button over the details. What is in it sits on one centre line. */
@@ -288,12 +288,12 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .side-agent > .side-part { padding-top: 4px; border-bottom: 0; }
 /* What a search of the conversation finds opens under the field as a pane of its own, as wide as the
    details and lying over them: nothing under it moves. */
-#chat-side-results {
+:is(#chat-side-results, #agent-chat-side-results) {
   position: absolute; top: calc(100% + 8px); left: 8px; right: 8px; max-height: min(60dvh, 520px); overflow-y: auto; overscroll-behavior: contain; padding: 4px;
   border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--popover));
   box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4);
 }
-#chat-side-results .side-label { margin-bottom: 0; }
+:is(#chat-side-results, #agent-chat-side-results) .side-label { margin-bottom: 0; }
 .side-search-hit { display: grid; gap: 3px; padding: 8px; border-radius: 6px; color: inherit; text-decoration: none; }
 .side-search-hit:hover { background: hsl(var(--accent)); }
 .side-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-bottom: 1px solid hsl(var(--border)); }
@@ -363,13 +363,16 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .chat-side { width: 100%; box-shadow: none; }
 }
 
-#history-rows { display: grid; gap: 12px; margin: 16px 0; }
-.history-entry { min-width: 0; padding: 16px; overflow-wrap: anywhere; }
-.history-entry header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.history-entry header .muted { margin-left: auto; font-size: 12px; }
-.history-entry p { margin-top: 8px; white-space: pre-wrap; }
-
 .new-outgoing { max-height: 40vh; overflow: auto; }
 .new-outgoing:empty { display: none; }
 .msg-state.checks .icon { width: 18px; height: 18px; margin: 0; }
 .msg-state.checks.read { color: #1685ed; }
+
+/* The original read-only Messages layout shares the thread styles above. */
+#v-messages .chat-search { flex: initial; margin: 12px 12px 8px; }
+.unread-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--brand)); }
+#v-messages .msg-head { align-items: baseline; }
+#v-messages .bubble { border-radius: 8px; }
+#v-messages .msg.first.left .bubble { border-top-left-radius: 2px; }
+#v-messages .msg.first.right .bubble { border-top-right-radius: 2px; }
+#v-messages .chat-jump { bottom: 16px; }

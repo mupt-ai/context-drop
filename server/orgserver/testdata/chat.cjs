@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
     const [name, value] = process.env.CHAT_COOKIE.split("=");
     await page.context().addCookies([{ name, value, url }]);
     page.on("pageerror", (err) => console.error(err));
-    await page.goto(url + "/?org=lab#messages");
+    await page.goto(url + "/?org=lab#inbox");
     await page.getByText("Go On Without", { exact: true }).click();
     const box = page.locator("#chat-reply-text");
     await box.waitFor();

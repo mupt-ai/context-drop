@@ -47,6 +47,11 @@ func TestWebHireThread(t *testing.T) {
 	requiretest.NoError(t, err)
 	labCall(t, l.bob, "POST", "messages", map[string]string{"to": ops, "text": "private to Bob"}, nil, 200)
 	for _, viewer := range []*browser{l.ada, l.bob} {
+		var lookup struct{ Found bool }
+		labCall(t, viewer, "GET", "conversations?conv="+conv, nil, &lookup, 200)
+		requiretest.Equal(t, lookup.Found, viewer == l.ada)
+		labCall(t, viewer, "GET", "conversations?scope=agents&conv="+conv, nil, &lookup, 200)
+		requiretest.Equal(t, lookup.Found, false)
 		var history messagesPage
 		labCall(t, viewer, "GET", "messages?scope=agents&conv="+conv, nil, &history, 200)
 		requiretest.Equal(t, len(history.Messages), 0)

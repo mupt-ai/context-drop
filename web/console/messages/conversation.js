@@ -16,13 +16,13 @@ const readMessages = (where) => readChat("messages", { conv: chat.openID === ALL
 // openAt shows the conversation the address names. With none named, a wide window opens the newest
 // one and a phone shows the list.
 export async function openAt() {
-  if (!chat.onScreen || !chat.conversations || page() !== "messages") return;
+  if (!chat.onScreen || !chat.conversations || page() !== "inbox") return;
   let [at = "", target = ""] = routeParts();
   if (!at && !phone.matches && chat.conversations.length) {
     at = chat.conversations[0].id;
     replaceAddress(chatHref(at));
   }
-  $("v-messages").classList.toggle("reading", !!at);
+  $("v-inbox").classList.toggle("reading", !!at);
   const key = at + "/" + target;
   if (key === chat.shownAddress) return;
   const loaded = at === chat.openID && chat.loadedID === at;
@@ -58,7 +58,7 @@ export async function openAt() {
   if (at !== ALL) {
     // Nothing is kept of this conversation: show the newest one, or the list, in its place.
     if (!read.conversation) {
-      replaceAddress("#messages");
+      replaceAddress("#inbox");
       return openAt();
     }
     // The list holds only the newest conversations, so this one is kept for when it is not among them.

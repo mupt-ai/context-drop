@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -314,5 +315,39 @@ func TestAServerCanKeepNoMessages(t *testing.T) {
 	var st webState
 	if b.call("GET", "state", true, nil, &st); st.MessageDays != 0 {
 		t.Fatalf("message days = %d", st.MessageDays)
+	}
+}
+
+func TestUpgradeSharedAgentChat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	open := func() *Store {
+		s, err := OpenStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	if err := s.db.Migrate(`
+ CREATE TABLE chat_messages AS SELECT 'old' AS id, 'lab' AS org, 'pair' AS conv, 123 AS at,
+ 'ask' AS kind, 'desk/cc-00000001' AS sender, 'Lead' AS sender_name, 'claude' AS sender_kind, '' AS sender_main,
+ 'desk/cx-00000002' AS recipient, 'Build' AS recipient_name, 'codex' AS recipient_kind, '' AS recipient_main,
+ 'Ready?' AS body, 'Yes' AS answer, 456 AS answer_at, '' AS batch, 0 AS batch_size, '' AS via, '' AS error_code,
+ '' AS error, '' AS receipt, 0 AS read_at`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for range 2 {
+		s = open()
+		m, err := s.Message("lab", "", "old")
+		if err != nil || m.Conv != "pair" || m.Text != "Ready?" || m.Answer != "Yes" || m.Human {
+			t.Fatalf("upgraded message: %+v %v", m, err)
+		}
+		for _, reader := range []string{webPrefix + "u_ada", keyPrefix + "app"} {
+			if _, err := s.Message("lab", reader, "old"); err == nil {
+				t.Fatalf("unexpected inbox access for %s", reader)
+			}
+		}
+		s.Close()
 	}
 }
