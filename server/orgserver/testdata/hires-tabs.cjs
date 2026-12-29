@@ -447,12 +447,17 @@ async function checkActivity(browser) {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   const entries = [
-    { type: "user", from: "Ada", text: last.text },
-    { type: "tool", name: "read", input: "CHANGELOG.md", result: "Release notes" },
-    { type: "assistant", text: "The release notes are ready." },
+    { type: "user", from: "Console", text: last.text, time: "2026-01-02T12:00:00Z" },
+    { type: "tool", from: "Console", name: "read", input: "CHANGELOG.md", result: "Release notes", time: "2026-01-02T12:00:01Z" },
+    { type: "tool", from: "Slack", name: "members", input: "{}", result: "atlas", time: "2026-01-02T12:00:02Z" },
+    { type: "assistant", from: "Console", text: "The release notes are ready.", time: "2026-01-02T12:00:03Z" },
+    ...Array.from({ length: 18 }, (_, i) => ({
+      type: "assistant", from: "Agent · from desk/cc-1", text: `Delegated step ${i + 1}\n` + "detail ".repeat(12),
+      time: `2026-01-02T12:01:${String(i).padStart(2, "0")}Z`,
+    })),
   ];
   await page.route("**/api/read?*", route => {
-    assert.deepEqual(route.request().postDataJSON(), { id: hire.agent, last: 50 });
+    assert.deepEqual(route.request().postDataJSON(), { id: hire.agent, last: 200, activity: true });
     return route.fulfill({ json: { entries } });
   });
   await page.route("**/api/conversations?*", route => route.fulfill({ json: { conversations: [conversation] } }));
@@ -460,19 +465,29 @@ async function checkActivity(browser) {
   const url = "https://console.invalid/#hires/atlas/activity";
   await page.goto(url);
   const log = page.getByRole("log", { name: "What atlas has been doing" });
-  await log.getByText(entries[2].text).waitFor();
+  await log.getByText("The release notes are ready.").waitFor();
   assert.match(await log.innerText(), /Check the release/);
-  assert.match(await log.locator(".tool-line").getAttribute("title"), /Release notes/);
+  assert.match(await log.locator(".tool-line").first().getAttribute("title"), /Release notes/);
+  const toolGroups = log.locator(".entry.tool .entry-meta");
+  assert.equal(await toolGroups.count(), 2);
+  assert.match(await toolGroups.nth(0).innerText(), /1 tool call · Console/);
+  assert.match(await toolGroups.nth(1).innerText(), /1 tool call · Slack/);
   assert.equal(await page.locator("#hire-detail textarea, #hire-detail form").count(), 0);
+  // Live refresh on unchanged roster preserves scroll position when scrolled up.
+  await log.evaluate(el => { el.style.maxHeight = "200px"; el.style.overflow = "auto"; el.scrollTop = 20; });
+  entries.push({ type: "user", from: "Slack", text: "Live update from Slack", time: "2026-01-02T12:02:00Z" });
+  await redraw(page);
+  await log.getByText("Live update from Slack").waitFor();
+  assert.equal(await log.evaluate(el => el.scrollTop), 20);
   const chat = page.getByRole("button", { name: "Chat", exact: true });
   assert.deepEqual(server.writes, []);
   await chat.click();
-  await page.waitForURL("**#messages/atlas-thread");
+  await page.waitForURL("**#inbox/atlas-thread");
   await page.locator("#chat-thread").getByText(last.text).waitFor();
   hire.can_message = false;
   await page.goto(url);
   await page.reload();
-  await log.getByText(entries[2].text).waitFor();
+  await log.getByText("Live update from Slack").waitFor();
   assert.equal(await chat.count(), 0);
   assert.deepEqual(server.writes, []);
   assert.deepEqual(errors, []);

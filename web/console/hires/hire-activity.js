@@ -25,17 +25,20 @@ export function loadingLog() {
 // Share an in-flight read across redraws and leave a scrolled-up reader in place.
 const reading = new WeakSet();
 
+const ACTIVITY_LIMIT = 200;
+
 export async function readActivity(hire) {
   const log = drawnCard(hire, "log");
-  if (reading.has(log)) return;
+  if (!log || reading.has(log)) return;
   reading.add(log);
   try {
-    const { key, draw } = await readTranscript(hire.agent, 50, "Nothing yet.");
+    const { key, draw } = await readTranscript(hire.agent, ACTIVITY_LIMIT, "Nothing yet.", { activity: true });
     if (!log.isConnected || log.dataset.key === key) return;
     const end = !log.dataset.key || atEnd(log);
+    const top = log.scrollTop;
     log.dataset.key = key;
     log.replaceChildren(...draw());
-    if (end) log.scrollTop = log.scrollHeight;
+    log.scrollTop = end ? log.scrollHeight : top;
   } finally {
     reading.delete(log);
   }
