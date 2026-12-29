@@ -47,7 +47,7 @@ export function leaveMessages() {
 export function loadingMessages() {
   $("v-inbox").classList.toggle("reading", !!routeParts()[0]);
   pending($("chat-rows"), "conversations", [120, 104, 136, 86, 96, 108].map((w) =>
-    el("div", { class: "chat-row inbox-row" }, bone(48, 48), el("div", { class: "chat-row-text" }, bone(w), bone("76%")))));
+    el("div", { class: "chat-row inbox-row" }, bone(56, 56), el("div", { class: "chat-row-text" }, bone(w), bone("76%")))));
   loadingThread();
 }
 
