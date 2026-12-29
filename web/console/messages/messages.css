@@ -203,6 +203,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .typing-indicator .dots { gap: 3px; }
 .typing-indicator .dots i { width: 4px; height: 4px; }
 .chat-readonly { padding: 10px 14px; border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--card)); font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); text-align: center; }
+.chat-permission { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
 .entries.chat-trace { max-height: none; overflow: visible; padding: 8px 0 12px calc(var(--rail) + var(--to-text)); }
 .dots { display: inline-flex; gap: 4px; }
 .dots i { width: 5px; height: 5px; border-radius: 50%; background: hsl(var(--brand)); animation: chat-dot 1.3s ease-in-out infinite; }

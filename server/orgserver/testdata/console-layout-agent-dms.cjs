@@ -55,7 +55,7 @@ async function runSuite(browser, mobile) {
   let dropPolicy = "private";
   let liveCoders = [coderA, coderB, lockedCoder, subCoder];
   let version = 1;
-  let typing = {};
+  let typing = {}, prompt;
 
   // Build a tall raw agent trace for coderA so auto-scroll to latest is genuinely exercised.
   const coderATrace = Array.from({ length: 30 }, (_, i) => ({
@@ -128,7 +128,7 @@ async function runSuite(browser, mobile) {
       if (file === "billing/v1/owner/status") return { subscribed: true, state: "active", fee_cents: 2000, cost_cents: 0, free_seconds: 360000, used_seconds: 3600, limit_cents: 5000, max_limit_cents: 50000, until: "2027-01-01T00:00:00Z" };
       if (file === "read") {
         readCalls.push(body.id);
-        if (body.id === coderA.id) return { entries: coderATrace };
+        if (body.id === coderA.id) return { entries: coderATrace, prompt };
         if (body.id === coderB.id) return { entries: coderBTrace };
         if (body.id === lockedCoder.id) return { entries: lockedTrace };
         if (body.id === subCoder.id) return { entries: subTrace };
@@ -162,8 +162,9 @@ async function runSuite(browser, mobile) {
         }
         if (body.to === coderA.id) {
           const m = { ...said(String(20 + coderAMsgs.length), dmCoderA, ada, coderA, body.text), client_id: body.client_id };
+          m.at = Date.now();
+          m.receipt = "waiting";
           coderAMsgs.push(m);
-          coderATrace.push({ type: "user", text: body.text, time: new Date().toISOString() });
           version++;
           return { results: [{ id: coderA.id, message: m.id, delivered: true }] };
         }
@@ -294,7 +295,41 @@ async function runSuite(browser, mobile) {
   const replyBox = page.locator("#chat-reply-text");
   await replyBox.fill("Run the tests");
   await replyBox.press("Enter");
-  await page.locator("#chat-thread .chat-trace").getByText("Run the tests").waitFor();
+  const thread = page.locator("#chat-thread");
+  const queued = thread.getByText("Queued", { exact: true });
+  await queued.waitFor();
+  await page.reload();
+  await queued.waitFor();
+  assert.equal(await thread.getByText("Run the tests", { exact: true }).count(), 1);
+  prompt = "Bash command\n npm test\nDo you want to proceed?";
+  await thread.getByText(/Do you want to proceed/).waitFor();
+  assert.equal(await thread.locator(".chat-permission").textContent(), prompt);
+  prompt = undefined;
+  await thread.locator(".chat-permission").waitFor({ state: "detached" });
+  coderATrace.push({ type: "user", text: "Run the tests", time: new Date().toISOString() });
+  await thread.locator(".chat-trace").getByText("Run the tests").waitFor();
+  await queued.waitFor({ state: "detached" });
+  coderAMsgs.at(-1).receipt = "read";
+  version++;
+  await replyBox.fill("Run the tests");
+  await replyBox.press("Enter");
+  await queued.waitFor();
+  assert.equal(await thread.getByText("Run the tests", { exact: true }).count(), 2);
+  Object.assign(coderAMsgs.at(-1), { receipt: "", error: { code: "offline", message: "Machine unreachable" } });
+  version++;
+  await thread.getByText(/Machine unreachable/).waitFor();
+  await page.reload();
+  await thread.getByText(/Machine unreachable/).waitFor();
+  assert.equal(await thread.getByText("Run the tests", { exact: true }).count(), 2);
+
+  // The terminal flattened the lines and appended a text file before the receipt caught up.
+  coderAMsgs.push({ ...said("22", dmCoderA, ada, coderA, "Review\nthis\u0007"), at: Date.now(),
+    client_id: "with-file", receipt: "waiting", files: [{ name: "notes.txt", type: "text/plain", size: 5 }] });
+  version++;
+  await queued.waitFor();
+  coderATrace.push({ type: "user", text: "[context-drop] From a person in your org: Dr. Ada. Review this  [Attachment notes.txt] hello", time: new Date().toISOString() });
+  await thread.locator(".chat-trace").getByText(/Attachment notes/).waitFor();
+  await queued.waitFor({ state: "detached" });
 
   // 5. Thread-specific typing indicator: shows for active DM only, no cross-chat leak, clears on completion.
   typing = { [dmCoderA]: true };

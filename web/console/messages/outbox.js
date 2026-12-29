@@ -86,7 +86,8 @@ export function withOutbox(messages, conversation) {
     const local = outgoing.get(m.client_id);
     // The server stores the address before handing off to the queue.
     // Render the stored row but retain its ordering dependency during handoff.
-    if (local && (m.receipt === "sending" || m.error)) {
+    // A retry may still be looking at an earlier failure with the same key.
+    if (local && (m.receipt === "sending" || (m.error && local.serverID !== m.id))) {
       local.handoff = m.receipt === "sending";
       rows.push(local.handoff ? m : local);
     } else {

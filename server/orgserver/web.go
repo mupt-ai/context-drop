@@ -928,6 +928,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		ID       string `json:"id"`
 		Last     int    `json:"last"`
 		Activity bool   `json:"activity"`
+		Prompt   bool   `json:"prompt"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -1004,7 +1005,29 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		e.Summary = ""
 		e.Input, e.Result = toolLine(e.Input), toolLine(e.Result)
 	}
-	writeJSON(w, http.StatusOK, res)
+	// A transcript can say "blocked" without recording the question. Only the
+	// signed-in machine owner may see its screen, even for a shared agent.
+	var prompt string
+	if in.Prompt && !pool.IsAgentMachine(machine) && c.user != nil && c.key == nil &&
+		(res.Agent.Status == pool.StatusBlocked || res.Agent.Kind == pool.Codex && res.Agent.Status == pool.StatusWorking) &&
+		s.store.Owns(org, c.user.ID, machine) {
+		owner := *origin
+		owner.SameOwner = true
+		raw, err := s.callFor(r.Context(), apiApprovalWait, org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: &owner, Session: session})
+		var screens pool.ApprovalsResult
+		if err == nil && json.Unmarshal(raw, &screens) == nil {
+			for _, a := range screens.Approvals {
+				if a.Session == session {
+					prompt = a.Prompt
+					break
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		pool.ReadResult
+		Prompt string `json:"prompt,omitempty"`
+	}{res, prompt})
 }
 
 // toolShown is how much of a tool call's input or result the console is sent: more than a line shows, for

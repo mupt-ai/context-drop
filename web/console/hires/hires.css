@@ -347,7 +347,8 @@
 .hire-parked-row + .hire-parked-row { border-top: 1px solid hsl(var(--border)); }
 .hire-parked-meta { display: grid; gap: 2px; min-width: 0; }
 .hire-parked-meta code { font-size: 12px; overflow-wrap: anywhere; }
-.entries.hire-log { max-height: max(320px, calc(100vh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
+.entries.hire-log { max-height: max(140px, calc(100dvh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
+.hire-feed { display: grid; gap: inherit; min-width: 0; }
 .entries.hire-log .entry-body { max-width: none; }
 /* Until the log's first read: bars where its entries' lines will be, a line's height each, on the same rail. */
 .hire-sk::before, .hire-sk.user::before { background: hsl(var(--border)); }

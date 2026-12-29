@@ -106,7 +106,7 @@ export async function openAt() {
   const other = at !== ALL ? otherThanMe(chat.unlisted) : null;
   let trace = null;
   if (other && isLiveCodingAgent(other)) {
-    const got = await readTranscript(other.id, 200, "No activity yet.");
+    const got = await readTranscript(other.id, 100, "No activity yet.", { prompt: true });
     if (gen !== chat.visit) return;
     trace = { agentID: other.id, ...got };
   }
@@ -145,7 +145,7 @@ export async function refreshTrace() {
     return;
   }
   const gen = chat.visit;
-  const got = await readTranscript(other.id, 200, "No activity yet.");
+  const got = await readTranscript(other.id, 100, "No activity yet.", { prompt: true });
   if (gen !== chat.visit) return;
   if (chat.trace?.agentID === other.id && chat.trace.key === got.key) return;
   const wasAtEnd = atBottom();

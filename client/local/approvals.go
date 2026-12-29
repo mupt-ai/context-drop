@@ -51,13 +51,16 @@ func (s Shared) Decide(ctx context.Context, in pool.LocalDecide) error {
 }
 
 // Approvals looks at the screen of each agent that may be waiting. Codex says it is working while it asks.
-func (m Machine) Approvals(ctx context.Context, _ pool.LocalApprovals) (pool.ApprovalsResult, error) {
+func (m Machine) Approvals(ctx context.Context, in pool.LocalApprovals) (pool.ApprovalsResult, error) {
 	env, _, idx, err := m.discover(ctx)
 	if err != nil {
 		return pool.ApprovalsResult{}, err
 	}
 	out := pool.ApprovalsResult{Approvals: []pool.AgentApproval{}}
 	for _, s := range idx.Sessions {
+		if in.Session != "" && s.ID != in.Session {
+			continue
+		}
 		if s.Status != pool.StatusBlocked && (s.Agent != pool.Codex || s.Status != pool.StatusWorking) {
 			continue
 		}
