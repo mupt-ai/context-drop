@@ -53,7 +53,7 @@ func inboxTopic(org, name string) string { return "hires/" + org + "/" + name }
 
 // input is a message with the files it came with.
 func (r *runner) input(ctx context.Context, j job) inputSpec {
-	s := inputSpec{ID: j.ID, Text: j.Text}
+	s := inputSpec{ID: j.ID, Text: j.Prefix + j.Text}
 	if len(j.Files) > 0 {
 		var notes []string
 		s.Images, notes = r.e.attached(ctx, r.org, r.id(), j)

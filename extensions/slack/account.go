@@ -85,14 +85,30 @@ func (w writer) known() string {
 // asWriter says in ctx who wrote a Slack message and what, for what is delivered of it. It also says which message
 // it is, so one message handed to several agents, or heard by several apps, is one message.
 // For a hire, a DM is one conversation, and so is each thread, a message in a channel being the start of its own.
-func asWriter(ctx context.Context, w writer, team string, ev event) context.Context {
+func (e *Ext) asWriter(ctx context.Context, org, app, as, agent string, w writer, team string, ev event) context.Context {
+	d := sdk.MessageDetails{Team: team, App: as, Sender: w.ID, Channel: ev.Channel, ID: ev.TS, Thread: ev.ThreadTS, Reply: ev.ThreadTS != "" && ev.ThreadTS != ev.TS}
+	if !d.Reply {
+		d.Thread = ev.TS
+	}
+	route := d.Thread
+	key := parentKey{Team: team, App: app, Agent: agent, Channel: ev.Channel, TS: d.Thread}
+	if ev.ChannelType == "im" {
+		key.Peer = w.ID
+		if !d.Reply {
+			route = ""
+		}
+		if hireAgent(agent) {
+			e.remember(org, "peer/"+team+"/"+app, ev.Channel, w.ID)
+		}
+	}
+	d.ReplyTo = ref(ev.Channel, route)
+	if d.Reply {
+		d.Parent = e.parent(org, key)
+	}
+	ctx = sdk.WithMessageDetails(ctx, d)
 	ctx = sdk.WithMessage(ctx, "slack:"+ev.Channel+"/"+ev.TS)
 	if team = cmp.Or(ev.UserTeam, team); team != "" && w.ID != "" && ev.Channel != "" {
-		thread := ev.ThreadTS
-		if thread == "" && ev.ChannelType != "im" {
-			thread = ev.TS
-		}
-		ctx = sdk.WithSender(ctx, team+"/"+w.ID+"/"+ev.Channel+"/"+thread)
+		ctx = sdk.WithSender(ctx, team+"/"+w.ID+"/"+ev.Channel+"/"+route)
 	}
 	return sdk.WithRequester(sdk.WithWords(ctx, cmp.Or(ev.Text, content(ev))), w.Person)
 }

@@ -52,6 +52,7 @@ type fakeSlack struct {
 	noFiles   string
 	// noCustomize refuses a post with its own name or picture, as for an install without chat:write.customize.
 	noCustomize bool
+	noReplies   bool
 	// granted is the scope an install grants, as oauth.v2.access lists it: by default with files:read, as bots
 	// now ask for it; set, the grant of a bot made before they did.
 	granted string
@@ -169,6 +170,11 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.calls = append(f.calls, fakeCall{method, args, auth})
+	if method == "conversations.replies" && f.noReplies {
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "thread_not_found"})
+		return
+	}
 	f.ts++
 	ts := "1700000000.00010" + string(rune('0'+f.ts%10))
 	revoked, spent, missing, iconError, invited := f.revoked, f.spent, f.missing, f.iconError, slices.Clone(f.invited)

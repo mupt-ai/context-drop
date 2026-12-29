@@ -741,6 +741,7 @@ func (e *Ext) dropBot(ctx context.Context, org string, b Bot, deleteApp bool) er
 func (e *Ext) forgetBot(org, appID string) error {
 	err := e.update(org, func(st *state) error {
 		st.Bots = slices.DeleteFunc(st.Bots, func(b Bot) bool { return b.AppID == appID })
+		st.Parents = slices.DeleteFunc(st.Parents, func(p parentPost) bool { return p.Key.App == appID })
 		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == appID })
 		return nil
 	})

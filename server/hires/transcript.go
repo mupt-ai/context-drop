@@ -196,6 +196,14 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}
+	// The provider envelope belongs to model input, never the activity log or live events.
+	for i, m := range res.Entries {
+		if m.Role == "user" && strings.HasPrefix(m.Text, "<message ") {
+			if _, body, ok := strings.Cut(m.Text, "</message>\n"); ok {
+				res.Entries[i].Text = body
+			}
+		}
+	}
 	// A compaction comes with no time. It takes that of what came before it, to keep its place among other conversations.
 	for i := 1; i < len(res.Entries); i++ {
 		if res.Entries[i].Time.IsZero() {

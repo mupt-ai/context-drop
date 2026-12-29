@@ -201,7 +201,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if dm || mentioned || !e.overheardThread(org, appID, ev.Channel, root, b.Agent) {
 		e.host.Reached(org, b.Agent, ev.Channel)
 	}
-	if perr := e.host.DeliverWatched(asWriter(ctx, who, env.TeamID, ev), org, b.Agent, msg, who.Name+" on Slack", watch, files...); perr != nil {
+	if perr := e.host.DeliverWatched(e.asWriter(ctx, org, appID, appID, b.Agent, who, env.TeamID, ev), org, b.Agent, msg, who.Name+" on Slack", watch, files...); perr != nil {
 		if !hire {
 			_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		}

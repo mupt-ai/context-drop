@@ -62,6 +62,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
+	peer := conv.user
 	conv.user = "" // a hire's bot opens a DM only where the person wrote to it first, whoever they are
 	// A hire posts only where it was given or its bot was invited, through its bot as through
 	// the app, and in a thread under a message it overheard where its bot was invited.
@@ -89,6 +90,8 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err := e.botRoute(org, b.AppID, at.Channel, root, agent); err != nil {
 		e.host.Log().Warn("slack bot route", "err", err)
 	}
+	conv.user = peer
+	e.rememberParent(ctx, cl, org, b.TeamID, b.AppID, agent, conv, at, text)
 	e.echo(ctx, org, at.Channel, conv.thread, at.TS, agent, text, "")
 	return pool.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil
 }

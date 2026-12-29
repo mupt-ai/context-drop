@@ -1,6 +1,7 @@
 package linear
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -421,6 +422,7 @@ type webhook struct {
 	Type           string `json:"type"`
 	OrganizationID string `json:"organizationId"`
 	Actor          struct {
+		ID   string `json:"id"`
 		Name string `json:"name"`
 		Type string `json:"type"`
 	} `json:"actor"`
@@ -486,6 +488,8 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	styled := pool.WithStyle(text, e.host.Style(org))
 	// One comment, however many agents it is handed to.
 	ctx = sdk.WithMessage(ctx, "linear:"+hook.Data.ID)
+	ctx = sdk.WithWords(ctx, hook.Data.Body)
+	ctx = sdk.WithMessageDetails(ctx, sdk.MessageDetails{Sender: cmp.Or(hook.Actor.ID, who), Channel: rt.Identifier, Thread: hook.Data.IssueID, ID: hook.Data.ID, Reply: true, ReplyTo: Prefix + rt.Identifier, Team: hook.OrganizationID})
 	for _, id := range rt.Agents {
 		// A hire has its own instructions for how to write; any other agent is told the org's.
 		said := styled

@@ -146,7 +146,7 @@ func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev even
 					return
 				}
 			}
-			if perr := e.host.DeliverWatched(asWriter(ctx, who, team, ev), org, l.Agent, overheardText(who, as, ev), who.Name+" on Slack", watch); perr != nil {
+			if perr := e.host.DeliverWatched(e.asWriter(ctx, org, app, as, l.Agent, who, team, ev), org, l.Agent, overheardText(who, as, ev), who.Name+" on Slack", watch); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
 				e.count(org, via, notDelivered)
 				return

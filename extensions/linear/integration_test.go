@@ -194,6 +194,9 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 		if err := json.Unmarshal([]byte(data), &e); err != nil || !strings.Contains(e.Text, "us-east-1, please") || strings.Contains(e.Text, pool.StyleNote(style)) {
 			t.Fatalf("the hire got %q, want the comment without the org's style: %v", e.Text, err)
 		}
+		if !strings.HasPrefix(e.Text, `<message source="linear" thread="issue-uuid" channel="ENG-1" sender="Sam" id="c-9" reply_to="linear:ENG-1" reply="true"`) {
+			t.Fatalf("missing Linear routing: %s", e.Text)
+		}
 		return true
 	})
 	transcript, err := c.Read(ctx, ops, pool.ReadOptions{})

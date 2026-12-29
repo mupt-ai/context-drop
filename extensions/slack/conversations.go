@@ -166,13 +166,21 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 
 // dmWith reports whether a DM is with person, by the account they linked.
 func (e *Ext) dmWith(ctx context.Context, cl Client, org, channel, person string) bool {
+	peer := dmPeer(ctx, cl, channel)
+	return person != "" && peer != "" && e.host.LinkedPerson(org, "@"+peer) == person
+}
+
+func dmPeer(ctx context.Context, cl Client, channel string) string {
 	raw, err := cl.Get(ctx, "conversations.info", url.Values{"channel": {channel}})
 	var out struct {
 		Channel struct {
 			User string `json:"user"`
 		} `json:"channel"`
 	}
-	return person != "" && err == nil && json.Unmarshal(raw, &out) == nil && e.host.LinkedPerson(org, "@"+out.Channel.User) == person
+	if err != nil || json.Unmarshal(raw, &out) != nil {
+		return ""
+	}
+	return out.Channel.User
 }
 
 // reachOf is a conversation as an extension that limits where machines reach is told of it.
@@ -374,7 +382,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	if b, tok, ok := e.botFor(c.Org, replyTo); ok {
 		return e.sendAsBot(ctx, c.Org, b, tok, target, text, replyTo)
 	}
-	cl, _, perr := e.client(c.Org)
+	cl, inst, perr := e.client(c.Org)
 	if perr != nil {
 		return pool.SendResult{}, perr
 	}
@@ -424,6 +432,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 				e.host.Log().Warn("slack route", "err", err)
 			}
 		}
+		e.rememberParent(ctx, cl, c.Org, inst.TeamID, inst.AppID, replyTo, conv, at, said)
 		e.echo(ctx, c.Org, at.Channel, conv.thread, at.TS, replyTo, said, "")
 	}
 	return pool.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil

@@ -264,7 +264,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 				// The 📨 for the other agents does not wait for what comes of the hire's.
 				watch.Message = hireWatch + watch.Message
 			}
-			queued, perr := e.reach(asWriter(ctx, who, team, ev), cl, ev, threaded, org, id, asked, question, prompt, who.Name+" on Slack", watch, mark, files)
+			queued, perr := e.reach(e.asWriter(ctx, org, inst.AppID, "org", id, who, team, ev), cl, ev, threaded, org, id, asked, question, prompt, who.Name+" on Slack", watch, mark, files)
 			results[i] = reached{queued, perr}
 		}()
 	}
@@ -565,6 +565,9 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 // when set, says the message is addressed to someone else, and as is the app it came through, as react_slack takes it.
 func frontText(w writer, opened, note, as string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
+	if thread == ev.TS {
+		thread = ""
+	}
 	if ev.ChannelType != "im" {
 		where = "<#" + ev.Channel + ">"
 		if thread != "" && thread != ev.TS {
