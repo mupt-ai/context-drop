@@ -136,7 +136,7 @@ func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, to
 	if c.UserID != "" {
 		dm = pool.ConversationID(c.UserID, status.Agent)
 	}
-	return webAgent{Status: status, ModelError: a.Failed, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "", DM: dm,
+	return webAgent{Status: status, ModelError: a.Failed, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "" && status.Console, DM: dm,
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
@@ -365,6 +365,10 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.Web
 	}
 	if c.UserID == "" {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "sign in as a person to message a hire here")
+		return
+	}
+	if !cur.consoleEnabled() {
+		sdk.WriteError(w, http.StatusForbidden, "forbidden", cur.preferred()+" does not accept console messages")
 		return
 	}
 	var in struct {

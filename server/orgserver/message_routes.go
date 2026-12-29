@@ -135,15 +135,29 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 		storeError(w, err)
 		return
 	}
-	agents, err := s.store.Agents(org)
-	if err != nil {
-		s.log.Warn("presence", "err", err)
+	agents, agentsErr := s.store.Agents(org)
+	if agentsErr != nil {
+		s.log.Warn("presence", "err", agentsErr)
 	}
 	status := make(map[string]string, len(agents))
+	liveCoding := map[string]bool{}
+	liveCodingStatus := map[string]string{}
 	for _, a := range agents {
-		if c.user != nil && (reader != "" || pool.IsAgentMachine(a.Machine)) {
-			// Working and blocked describe the entire hire, including other people's turns.
-			if pool.IsAgentMachine(a.Machine) && a.Status != pool.StatusOffline {
+		if c.user != nil && reader != "" {
+			if pool.IsAgentMachine(a.Machine) {
+				// Working and blocked describe the entire hire, including other people's turns.
+				if a.Status != pool.StatusOffline {
+					status[a.ID] = "online"
+				}
+			} else if a.Status != pool.StatusOffline {
+				status[a.ID] = a.Status
+				liveCoding[a.ID] = true
+				liveCodingStatus[a.ID] = a.Status
+			}
+			continue
+		}
+		if c.user != nil && pool.IsAgentMachine(a.Machine) {
+			if a.Status != pool.StatusOffline {
 				status[a.ID] = "online"
 			}
 			continue
@@ -155,13 +169,65 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 		storeError(w, err)
 		return
 	}
+	var convs []Conversation
+	var typing map[string]bool
+	if reader != "" {
+		allConvs, err := s.store.Conversations(org, reader)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		userID := strings.TrimPrefix(reader, webPrefix)
+		// Collect thread-specific typing candidates (both coding agents and hires).
+		candidates := s.store.WebTypingFor(org, userID, liveCodingStatus)
+		if g, ok := s.keeper().(interface {
+			ActiveWebTyping(org, userID string) map[string]string
+		}); ok {
+			for convID, msgID := range g.ActiveWebTyping(org, userID) {
+				if candidates == nil {
+					candidates = map[string]string{}
+				}
+				candidates[convID] = msgID
+			}
+		}
+		var liveKeys []string
+		convs = make([]Conversation, 0, len(allConvs))
+		for _, cv := range allConvs {
+			other := cv.B
+			if other.ID == userID {
+				other = cv.A
+			}
+			if machine, _, ok := pool.SplitID(other.ID); ok && !pool.IsAgentMachine(machine) {
+				if agentsErr == nil && !liveCoding[other.ID] {
+					unread = max(0, unread-cv.Unread)
+					continue
+				}
+				liveKeys = append(liveKeys, cv.ID)
+			}
+			if msgID, ok := candidates[cv.ID]; ok && cv.Last.From.ID == userID && cv.Last.Error == nil && cv.Last.ID >= msgID {
+				if typing == nil {
+					typing = map[string]bool{}
+				}
+				typing[cv.ID] = true
+			}
+			convs = append(convs, cv)
+		}
+		if len(liveKeys) > 0 {
+			seen += "." + hash(strings.Join(liveKeys, ","))[:12]
+		}
+	}
 	out := map[string]any{"seen": seen, "latest": latest, "total": total, "status": status, "unread": unread}
+	if len(typing) > 0 {
+		out["typing"] = typing
+	}
 	if r.URL.Query().Get("since") == seen {
 		out["unchanged"] = true
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	if out["conversations"], err = s.store.Conversations(org, reader); err != nil {
+	if reader != "" {
+		out["conversations"] = convs
+	} else if out["conversations"], err = s.store.Conversations(org, reader); err != nil {
 		storeError(w, err)
 		return
 	}

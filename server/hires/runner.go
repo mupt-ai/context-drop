@@ -472,6 +472,9 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 		if c.session(r.org) != r.session {
 			return errNoAgent
 		}
+		if isConsoleOrigin(in.Origin) && !c.consoleEnabled() {
+			return pool.Errorf("forbidden", "%s does not accept console messages", c.preferred())
+		}
 		if (c.ModelFrom == senderPlan) != (j.Grant != nil) {
 			return pool.Errorf("forbidden", needConsent)
 		}

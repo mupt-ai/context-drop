@@ -57,6 +57,12 @@ func (e *Ext) apply(org string, c *hire, in hireapi.Settings, fresh bool) error 
 		}
 		c.Front = *in.Front
 	}
+	if in.Console != nil {
+		if !*in.Console && (in.SenderPlan || c.ModelFrom == senderPlan) {
+			return refuse("a sender-funded hire only takes messages in the console")
+		}
+		c.ConsoleDisabled = !*in.Console
+	}
 	return e.applyComputer(c, in, fresh)
 }
 

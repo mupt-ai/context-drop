@@ -210,5 +210,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 			return
 		}
 		notice("Not delivered to `" + b.Agent + "` (" + perr.Message + ").")
+		return
 	}
+	e.startTyping(ctx, org, appID, cl, ev.Channel, root, "is typing…")
 }

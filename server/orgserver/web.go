@@ -808,6 +808,8 @@ type webState struct {
 	// KeepsAgents is whether the server keeps agents of its own, hires, which have a page in
 	// the console: the page's place in the sidebar is drawn from this, with everything else there.
 	KeepsAgents bool `json:"keeps_agents,omitempty"`
+	// AgentDMs maps each live messageable coding agent ID to its direct-message conversation ID for the signed-in viewer.
+	AgentDMs map[string]string `json:"agent_dms,omitempty"`
 }
 
 func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCaller) {
@@ -846,6 +848,18 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	if out.Trend, err = s.store.Trend(org, time.Now().Add(-trendShown)); err != nil {
 		storeError(w, err)
 		return
+	}
+	if c.user != nil {
+		dms := map[string]string{}
+		for _, a := range agents {
+			if a.Status == pool.StatusOffline || pool.IsAgentMachine(a.Machine) {
+				continue
+			}
+			dms[a.ID] = conversationID(c.user.ID, a.ID)
+		}
+		if len(dms) > 0 {
+			out.AgentDMs = dms
+		}
 	}
 	s.claimStarts(org, agents)
 	if out.StartedBy, err = s.store.Starters(org); err != nil {

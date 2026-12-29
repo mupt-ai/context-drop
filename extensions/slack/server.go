@@ -51,9 +51,12 @@ type Ext struct {
 	// HeardEvery is how often each org's count of the channel messages agents heard and did not, by
 	// reason, is logged; zero means once a minute.
 	HeardEvery time.Duration
+	// TypingTTL bounds how long a native thread status stays set before automatic cleanup; zero is defaultTypingTTL.
+	TypingTTL time.Duration
 
-	host  sdk.Host
-	heard tally
+	host   sdk.Host
+	heard  tally
+	typing typingTracker
 
 	cacheMu sync.Mutex
 	names   map[string]string // org|kind|key → value: channel names → IDs, user IDs → names

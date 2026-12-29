@@ -50,7 +50,7 @@ func (e *Ext) statusWith(st orgState, org string, c hire, tools toolCatalog, all
 		Running: e.host.Hosted(org, hireapi.Machine(c.Name)),
 		Model:   c.Model, OwnKey: e.hasKey(st, org, c), KeyFrom: from(st, c.ModelFrom),
 		Machines: orEmpty(c.Machines), Channels: orEmpty(c.ChannelNames), Repos: c.Repos,
-		Tools: allowed, Denied: orEmpty(tools.denied(c)), Prompt: c.Prompt, Front: c.Front,
+		Tools: allowed, Denied: orEmpty(tools.denied(c)), Prompt: c.Prompt, Front: c.Front, Console: c.consoleEnabled(),
 		Sandbox: c.Sandbox, OwnE2B: c.ownE2B(), E2BFrom: from(st, c.E2BFrom),
 		Waiting: len(c.Pending), Failed: c.Failed, By: c.By, At: c.At,
 	}

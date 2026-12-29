@@ -102,13 +102,19 @@ func (s *Store) Reclaim(org, machine, server, conn string) error {
 
 // Disconnected marks a machine offline, unless a newer connection has replaced conn.
 func (s *Store) Disconnected(org, machine, conn string) error {
-	_, err := s.db.Exec(`UPDATE presence SET server = '', conn = '' WHERE org = ? AND machine = ? AND conn = ?`, org, machine, conn)
+	res, err := s.db.Exec(`UPDATE presence SET server = '', conn = '' WHERE org = ? AND machine = ? AND conn = ?`, org, machine, conn)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.ClearMachineWebTyping(org, machine)
+		}
+	}
 	return err
 }
 
 // Forget drops a machine's presence, with the agents it last reported. A server still holding the
 // machine finds its reports and its disconnection matching no row.
 func (s *Store) Forget(org, machine string) error {
+	s.ClearMachineWebTyping(org, machine)
 	_, err := s.db.Exec(`DELETE FROM presence WHERE org = ? AND machine = ?`, org, machine)
 	return err
 }
@@ -119,8 +125,13 @@ func (s *Store) Report(org, machine, conn string, agents []pool.Agent) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`UPDATE presence SET agents = ?, seen = ? WHERE org = ? AND machine = ? AND conn = ?`,
+	res, err := s.db.Exec(`UPDATE presence SET agents = ?, seen = ? WHERE org = ? AND machine = ? AND conn = ?`,
 		string(raw), time.Now().UnixMilli(), org, machine, conn)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.SyncWebTyping(org, machine, agents)
+		}
+	}
 	return err
 }
 

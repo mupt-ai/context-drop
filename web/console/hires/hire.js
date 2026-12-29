@@ -38,7 +38,7 @@ const TABS = {
 
 // A hire each sender pays for is messaged only here, and a hire's API is seen only by whoever changes it.
 const HAS = {
-  messaging: (hire) => !hire.sender_plan && hire.sources.length > 0,
+  messaging: (hire) => !hire.sender_plan,
   api: (hire) => !hire.sender_plan && (hire.can_edit || noSignIn()),
 };
 

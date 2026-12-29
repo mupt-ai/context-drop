@@ -123,6 +123,9 @@ func (c *hire) take(in hireapi.Settings, draft hire) {
 	if in.Front != nil {
 		c.Front = draft.Front
 	}
+	if in.Console != nil {
+		c.ConsoleDisabled = draft.ConsoleDisabled
+	}
 }
 
 // planStands reports whether the sign-in the settings put a hire on is still the one that was confirmed.

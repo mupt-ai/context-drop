@@ -11,7 +11,7 @@ import { me, state } from "../session.js";
 import { drawerOpen } from "../shell.js";
 import { ALL, chat, chatFail, chatHref, listed, openChanged, phone, readChat, roomy, sent } from "./chat.js";
 import { drawReply } from "./compose.js";
-import { catchUp, jump, openAt, readToEnd } from "./conversation.js";
+import { catchUp, jump, openAt, readToEnd, refreshTrace } from "./conversation.js";
 import { drawHead, drawSide, toggleSide } from "./details.js";
 import { drawBadge, drawList, markResult, openNext, openResult, search } from "./list.js";
 import { drawDay, drawLive, drawThread, loadingThread } from "./thread.js";
@@ -78,6 +78,7 @@ async function poll() {
   try {
     const answer = await readChat("conversations", { since: chat.version });
     chat.statuses = answer.status || {};
+    chat.typing = answer.typing || {};
     chat.inbox = answer.unread || 0;
     if (!answer.unchanged) {
       if (!chat.onScreen) chat.version = answer.seen;
@@ -94,8 +95,11 @@ async function poll() {
       chat.version = answer.seen;
     }
     await openAt();
+    await refreshTrace();
     drawOpen();
   } catch (e) {
+    chat.typing = {};
+    if (chat.onScreen) drawLive();
     if (!chat.onScreen || e.status === 401 || e.status === 403) return; // the page's own refresh deals with a session that ended
     const why = "Couldn't load messages: " + e.message;
     if (chat.conversations) return chatFail(why);

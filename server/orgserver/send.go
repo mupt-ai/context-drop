@@ -302,27 +302,38 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			origin.App = &pool.App{Thread: m.Thread, Message: m.ID}
 		}
 		in := pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
-		trace := m.web && !pool.IsAgentMachine(machine)
-		if trace {
-			if !slices.ContainsFunc(s.agents(a.org), func(agent pool.Agent) bool {
-				return agent.ID == full && agent.Role == pool.RoleMain && agent.Status != pool.StatusOffline
-			}) {
-				return pool.SendResult{ID: id, Error: pool.Errorf("offline", "this agent is no longer available")}
-			}
-			// The session itself is the conversation. Its reply belongs in the trace.
-			in.ReplyTo = ""
-			for _, f := range m.uploads {
-				if f.Type != "text/plain" {
-					return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "coding sessions accept text attachments only")}
-				}
-				in.Text += "\n\n[Attachment " + f.Name + "]\n" + string(f.Data)
-			}
-			if perr := checkText(in.Text); perr != nil {
-				return pool.SendResult{ID: id, Error: perr}
-			}
-		} else if m.web {
+		codingWeb := m.web && !pool.IsAgentMachine(machine)
+		wasWorking := false
+		if m.web {
 			if !s.keepsMessages() {
 				return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "web chat requires message retention")}
+			}
+			if codingWeb {
+				live := false
+				for _, agent := range s.agents(a.org) {
+					if agent.ID == full && agent.Role == pool.RoleMain && agent.Status != pool.StatusOffline {
+						live = true
+						wasWorking = agent.Status == pool.StatusWorking
+						break
+					}
+				}
+				if !live {
+					return pool.SendResult{ID: id, Error: pool.Errorf("offline", "this agent is no longer available")}
+				}
+				if perr := s.machineAcceptsPerson(a.org, machine, a.ID); perr != nil {
+					return pool.SendResult{ID: id, Error: perr}
+				}
+				for _, f := range m.uploads {
+					if f.Type != "text/plain" {
+						return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "coding sessions accept text attachments only")}
+					}
+					in.Text += "\n\n[Attachment " + f.Name + "]\n" + string(f.Data)
+				}
+				if perr := checkText(in.Text); perr != nil {
+					return pool.SendResult{ID: id, Error: perr}
+				}
+			} else if g, ok := s.keeper().(interface{ ConsoleEnabled(org, agent string) bool }); ok && !g.ConsoleEnabled(a.org, full) {
+				return pool.SendResult{ID: id, Error: pool.Errorf("forbidden", "console messaging is disabled for this hire")}
 			}
 			// Persist before delivery so even a synchronous reply can be addressed.
 			m.Receipt = receiptSending
@@ -331,12 +342,18 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 				return pool.SendResult{ID: id, Error: pool.Errorf("failed", "could not save your message")}
 			}
 			m.deliverWeb(&in)
+			if codingWeb {
+				// Deliver with sender + web:<id> reply line so the coding agent replies to this DM.
+				in.AsPerson = false
+				in.Attachments = nil
+			}
 		}
 		res = s.handOver(ctx, a.org, machine, in)
 		res.ID = full
 		res.DeliveryMethod, res.FallbackReason = knownDelivery(res, origin.SameOwner)
-		if !trace {
-			res.Message = cmp.Or(s.keepSent(a.org, m, in.Text, res, "", sdk.Watch{}), m.ID)
+		res.Message = cmp.Or(s.keepSent(a.org, m, in.Text, res, "", sdk.Watch{}), m.ID)
+		if codingWeb && res.Error == nil && res.Delivered && !wasWorking {
+			s.store.SetWebTyping(a.org, full, conversationID(a.ID, full), a.ID, res.Message, false)
 		}
 	default:
 		if len(m.uploads) > 0 {
@@ -360,6 +377,20 @@ func (a author) logged() string {
 		return a.Name
 	}
 	return a.ID
+}
+
+// machineAcceptsPerson checks the server's recorded accept policy for a machine before persisting a web DM.
+// The machine daemon itself remains the authoritative check on delivery.
+func (s *Server) machineAcceptsPerson(org, machine, userID string) *pool.Error {
+	switch s.store.AcceptOf(org, machine) {
+	case pool.AcceptNone:
+		return pool.Errorf("forbidden", "%s does not accept messages; the org can only read its agents", machine)
+	case pool.AcceptMine:
+		if !s.store.Owns(org, userID, machine) {
+			return pool.Errorf("forbidden", "%s only accepts messages from the person who added it and their machines", machine)
+		}
+	}
+	return nil
 }
 
 // handOver hands an agent's machine a message for it. A machine that takes one and says something unreadable

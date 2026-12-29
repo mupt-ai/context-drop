@@ -667,6 +667,13 @@ func (s *Store) SetAccept(org, machine, accept string) error {
 	return err
 }
 
+// AcceptOf returns the last recorded accept setting for machine in org, or "".
+func (s *Store) AcceptOf(org, machine string) string {
+	var accept string
+	_ = s.db.QueryRow(`SELECT accept FROM machines WHERE org = ? AND name = ?`, org, machine).Scan(&accept)
+	return accept
+}
+
 // SetAllowStart records who a machine's daemon says may start agents on it, joined with commas
 // (pool.StartNobody for nobody); empty is unknown.
 func (s *Store) SetAllowStart(org, machine, allow string) error {

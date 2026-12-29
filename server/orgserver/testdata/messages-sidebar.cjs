@@ -91,7 +91,9 @@ async function exercise(browser, width) {
     await page.goBack();
     await rows.first().waitFor();
   }
-  assert.equal(await page.locator('li:has(> [href="#inbox"]) + li [href="#messages"] span').first().textContent(), "Agent Messages");
+  assert.equal(await page.locator('.sb-group:has(.sb-label:text-is("Work")) [href="#inbox"] span').first().textContent(), "Direct Messages");
+  assert.equal(await page.locator('.sb-group:has(.sb-label:text-is("Team")) [href="#messages"] span').first().textContent(), "Agent Messages");
+  assert.equal(await page.locator('.sb-group:has(.sb-label:text-is("Team")) [href="#activity"] span').first().textContent(), "Activity");
   await page.evaluate(() => { location.hash = "#messages"; });
   await page.waitForFunction(() => document.title.includes("Agent Messages ·"));
   assert.deepEqual(errors, []);

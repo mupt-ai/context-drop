@@ -1,11 +1,12 @@
 // Reading the open conversation: opening the one the address names, following it, and reading back in it.
 
 import { $, el, flash } from "../../shared/dom.js";
+import { readTranscript } from "../components/transcript.js";
 import { loadRoster, roster, rosterError } from "../hires/store.js";
 import { page, replaceAddress, routeParts } from "../router.js";
 import { me, state } from "../session.js";
 import { openWhole } from "./bubbles.js";
-import { ALL, chat, chatHref, isMine, lastMessage, listChanged, listed, openChanged, phone, readChat } from "./chat.js";
+import { ALL, chat, chatHref, conversation, isLiveCodingAgent, isMine, lastMessage, listChanged, listed, openChanged, otherThanMe, phone, readChat } from "./chat.js";
 import { drawHead, drawSide, resetSideSearch } from "./details.js";
 import { drawList } from "./list.js";
 import { atBottom, drawDay, drawJump, drawThread, fromBottom, loadingThread, searchedFor, toBottom } from "./thread.js";
@@ -40,7 +41,7 @@ export async function openAt() {
     return showTarget();
   }
   const gen = ++chat.visit;
-  Object.assign(chat, { loadedID: "", messages: [], unseen: 0, firstNew: "" });
+  Object.assign(chat, { loadedID: "", messages: [], trace: null, unseen: 0, firstNew: "" });
   drawHead();
   drawSide();
   if (!at) return drawThread();
@@ -64,12 +65,27 @@ export async function openAt() {
         await loadRoster();
         if (gen !== chat.visit) return;
       }
-      const hire = roster?.agents.find((h) => h.dm === at && h.can_message);
+      const hire = roster?.agents.find((h) => h.dm === at && h.can_message && h.console !== false);
       if (hire) {
         conv = {
           id: at,
           a: { id: me.user.id, name: me.user.name, kind: "person" },
           b: { id: hire.agent, name: hire.name, kind: "hire" },
+          count: 0,
+          unread: 0,
+          started: null,
+          last: null,
+        };
+      }
+    }
+    if (!conv && me.user && state?.agent_dms) {
+      const agentID = Object.entries(state.agent_dms).find(([, dm]) => dm === at)?.[0];
+      const agent = agentID && state.agents.find((a) => a.id === agentID && a.status !== "offline");
+      if (agent) {
+        conv = {
+          id: at,
+          a: { id: me.user.id, name: me.user.name, kind: "person" },
+          b: { id: agent.id, name: agent.name || agent.agent_type || "", kind: agent.kind },
           count: 0,
           unread: 0,
           started: null,
@@ -87,7 +103,14 @@ export async function openAt() {
     chat.unlisted = conv;
     openChanged.send();
   }
-  Object.assign(chat, { loadedID: at, messages: read.messages, hasOlder: read.older, hasNewer: read.newer });
+  const other = at !== ALL ? otherThanMe(chat.unlisted) : null;
+  let trace = null;
+  if (other && isLiveCodingAgent(other)) {
+    const got = await readTranscript(other.id, 200, "No activity yet.");
+    if (gen !== chat.visit) return;
+    trace = { agentID: other.id, ...got };
+  }
+  Object.assign(chat, { loadedID: at, messages: read.messages, trace, hasOlder: read.older, hasNewer: read.newer });
   const unseen = at === ALL || target ? null : chat.messages.find((m) => isMine(m.to) && !m.read_at);
   // Reading up to the newest is what marked them read.
   const row = listed(at);
@@ -101,11 +124,34 @@ export async function openAt() {
   const searched = target && searchedFor();
   if (searched) chat.expanded.add(target);
   drawThread();
-  if (target) showTarget();
+  if (trace) toBottom(false);
+  else if (target) showTarget();
   else if (chat.firstNew) chat.nodes.get("new").scrollIntoView({ block: "start", behavior: "instant" });
   else toBottom(false);
-  if (searched) openWhole(target).then(showTarget);
+  if (searched && !trace) openWhole(target).then(showTarget);
   readToEnd();
+  drawJump();
+}
+
+// refreshTrace updates the live coding agent raw trace on screen, staying pinned at the latest entries when at bottom.
+export async function refreshTrace() {
+  if (!chat.onScreen || !chat.openID || chat.loadedID !== chat.openID) return;
+  const opened = conversation(), other = opened && otherThanMe(opened);
+  if (!other || !isLiveCodingAgent(other)) {
+    if (chat.trace) {
+      chat.trace = null;
+      drawThread();
+    }
+    return;
+  }
+  const gen = chat.visit;
+  const got = await readTranscript(other.id, 200, "No activity yet.");
+  if (gen !== chat.visit) return;
+  if (chat.trace?.agentID === other.id && chat.trace.key === got.key) return;
+  const wasAtEnd = atBottom();
+  chat.trace = { agentID: other.id, ...got };
+  drawThread();
+  if (wasAtEnd) toBottom(false);
   drawJump();
 }
 

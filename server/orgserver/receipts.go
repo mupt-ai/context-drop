@@ -320,6 +320,16 @@ func (s *Server) settle(r receipt, state string, at int64) []told {
 		if _, err := s.store.db.Exec(`UPDATE messages SET receipt = ?, read_at = ? WHERE org = ? AND id = ?`, shown, at, r.org, r.message); err != nil {
 			s.log.Warn("receipts", "err", err)
 		}
+		if machine, _, ok := pool.SplitID(r.agent); ok && !pool.IsAgentMachine(machine) {
+			switch state {
+			case receiptRead:
+				if user, perr := s.webReplyUser(r.org, r.agent, r.message); perr == nil {
+					s.store.SetWebTyping(r.org, r.agent, conversationID(user, r.agent), user, r.message, s.agentStatus(r.org, r.agent) == pool.StatusWorking)
+				}
+			case receiptEnded:
+				s.store.ClearWebTyping(r.org, r.agent, "")
+			}
+		}
 		s.store.changed.Store(true)
 	}
 	if r.ext == "" || state == receiptUnknown {

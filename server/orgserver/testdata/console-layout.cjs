@@ -139,10 +139,9 @@ async function check(browser, label, width, height) {
   await page.locator("#app:not([inert])").waitFor();
   await page.evaluate(() => document.fonts.ready);
 
-  // Activity is hidden from navigation.
-  assert.equal(await page.locator('#sidebar a[href="#activity"], #sidebar [data-view="activity"]').count(), 0, `${label}: Activity nav item must not be present`);
-  const navLabels = (await page.locator("#sidebar .nav-item").allInnerTexts()).map((t) => t.trim());
-  assert.ok(!navLabels.includes("Activity"), `${label}: sidebar must not show Activity`);
+  // Agent Messages and Activity live in the Team nav section.
+  const teamViews = await page.locator("#sidebar .sb-group").filter({ hasText: "Team" }).locator(".nav-item").evaluateAll((els) => els.map((n) => n.dataset.view));
+  assert.deepEqual(teamViews, ["people", "machines", "messages", "activity"], `${label}: Team nav must include Agent Messages and Activity`);
 
   const measurements = [];
   for (const r of ROUTES) {

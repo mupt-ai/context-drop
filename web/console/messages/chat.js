@@ -18,6 +18,7 @@ export const chat = {
   conversations: null, // newest first; null until the first answer
   inbox: 0, // how many messages to the person they have yet to read
   statuses: {}, // agent ID → what it is doing now
+  typing: {}, // conversation ID → true while the agent is actively working on this DM thread
 
   // The open conversation.
   shownAddress: "", // the conversation and message of the address last acted on
@@ -25,6 +26,7 @@ export const chat = {
   loadedID: "", // the conversation messages belongs to
   unlisted: null, // the conversation as last heard of, for when it is too old to be among conversations
   messages: [],
+  trace: null, // live coding agent raw trace: { agentID, key, draw }
   hasOlder: false, // there are messages before the first one loaded
   hasNewer: false, // and after the last: the reader went back to an old message
   target: "", // the message the address names, shown and marked
@@ -67,9 +69,33 @@ export const otherThanMe = (c) => (isMine(c.a) ? c.b : isMine(c.b) ? c.a : null)
 
 // hireDMHref is the direct-message address for a hire the signed-in viewer can message right now.
 export function hireDMHref(hire) {
-  if (!me.user || !hire?.can_message || !hire.running) return "";
+  if (!me.user || !hire?.can_message || hire.console === false || !hire.running) return "";
   const conv = hire.dm || chat.conversations?.find((c) => otherThanMe(c)?.id === hire.agent)?.id;
   return conv ? chatHref(conv) : "";
+}
+
+// agentDMHref is the direct-message address for a live coding agent (interactive if messageable, read-only trace otherwise).
+export function agentDMHref(agent) {
+  if (!me.user || !agent || agent.status === "offline" || hireOf(agent.id)) return "";
+  const conv = state?.agent_dms?.[agent.id] || chat.conversations?.find((c) => otherThanMe(c)?.id === agent.id)?.id;
+  return conv ? chatHref(conv) : "";
+}
+
+// canMessageAgent reports whether the signed-in viewer can message a live coding agent right now.
+export function canMessageAgent(agent) {
+  if (!me.user || !agent || agent.role !== "main" || agent.status === "offline" || hireOf(agent.id)) return false;
+  const machine = state?.machines?.find((m) => m.name === (agent.machine || machineOf(agent.id)));
+  return !!machine?.online && (!machine.accept || machine.accept === "org" || (machine.accept === "mine" && machine.added_by_id === me.user.id));
+}
+
+// isCodingAgent reports whether a conversation member is a coding agent (not a hire or person).
+export const isCodingAgent = (member) => !!member && isAgent(member) && !hireOf(member.id);
+
+// isLiveCodingAgent reports whether a conversation member is a live coding agent whose raw trace can be read.
+export function isLiveCodingAgent(member) {
+  if (!isCodingAgent(member)) return false;
+  const now = known(member.id);
+  return !!now && now.status !== "offline";
 }
 
 // What this browser keeps for the reader: whether the details are open beside the conversation, where there is room.

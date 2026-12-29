@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -274,10 +275,14 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	defer cancel()
 	var failed, gone []string
 	queued := 0
+	delivered := 0
 	for i, id := range agents {
 		perr := results[i].err
-		if perr == nil && results[i].queued && !hireAgent(id) {
-			queued++
+		if perr == nil && results[i].queued {
+			delivered++
+			if !hireAgent(id) {
+				queued++
+			}
 		}
 		switch {
 		case perr == nil:
@@ -300,6 +305,9 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	}
 	if handed.Load() && queued == 0 {
 		react(ctx, "remove", reactDelivered)
+	}
+	if delivered > 0 {
+		e.startTyping(ctx, org, "", cl, ev.Channel, cmp.Or(ev.ThreadTS, ev.TS), "is typing…")
 	}
 }
 
@@ -402,6 +410,10 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 				react("add", reactRead)
 			}
 		case sdk.ReceiptSlow:
+			if r.Status == pool.StatusOffline || r.Status == pool.StatusIdle {
+				_, thread, _ := unwatched(r.Conversation)
+				e.clearTyping(ctx, org, app, s.cl, channel, cmp.Or(thread, ts), false)
+			}
 			if r.Conversation == "" {
 				continue // said to nobody, as a message an agent overheard: there is no one to tell
 			}
@@ -411,6 +423,8 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 			slow[r.Conversation] = append(slow[r.Conversation], r)
 			continue
 		case sdk.ReceiptEnded:
+			_, endThread, _ := unwatched(r.Conversation)
+			e.clearTyping(ctx, org, app, s.cl, channel, cmp.Or(endThread, ts), false)
 			if r.Conversation == "" {
 				break // the same: no route to drop and no one to tell
 			}

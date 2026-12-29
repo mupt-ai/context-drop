@@ -39,6 +39,8 @@ type fakeSlack struct {
 	missing string
 	// iconError is what apps.icon.set answers, when it refuses.
 	iconError string
+	// typingError is what assistant.threads.setStatus answers, when it refuses.
+	typingError string
 	// avatar is what Slack's file host gives for a bot's picture; nil gives bytes that name it.
 	avatar     []byte
 	avatarGate <-chan struct{}
@@ -186,6 +188,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if method == "apps.icon.set" && iconError != "" {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": iconError})
+		return
+	}
+	if method == "assistant.threads.setStatus" && f.typingError != "" {
+		errCode := f.typingError
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": errCode})
 		return
 	}
 	if (strings.HasPrefix(method, "apps.manifest.") || method == "apps.icon.set") && revoked != "" && r.Header.Get("Authorization") == "Bearer "+revoked {
