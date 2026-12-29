@@ -285,7 +285,10 @@ func (c *hire) finish(j job, res turnResult) error {
 	if res.confirmedSender && res.failed == "" {
 		c.recordPaidHistory(*input)
 	}
+	before := len(c.Pending)
 	c.settle(j.ID, res.steered)
+	summary := activitySummary{At: time.Now().UTC(), Messages: 1 + before - len(c.Pending), Failed: res.failed != ""}
+	c.Recent = append([]activitySummary{summary}, c.Recent[:min(len(c.Recent), 4)]...)
 	if res.confirmedSender && c.Unsettled == j.ID {
 		c.Unsettled, c.UnsettledScope = "", ""
 	}

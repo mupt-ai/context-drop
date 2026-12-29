@@ -95,7 +95,7 @@ async function webChat(browser) {
   const hire = { id: "agent-ops/pi-00000001", name: "ops", kind: "pi", role: "main", status: "idle" };
   const coding = { ...agents[0], machine: "desk", status: "idle", role: "main", name: "Lead" };
   const state = { ...base.state, keeps_agents: true, agents: [hire, coding, { ...coding, id: agents[1].id, status: "offline" }] };
-  const roster = { agents: [{ name: "ops", agent: hire.id, sources: [], can_message: true, running: true, tools: [], machines: [], waiting: 2 }], providers: [], tools: [] };
+  const roster = { agents: [{ name: "ops", agent: hire.id, sources: [], can_message: true, running: true, tools: [], machines: [], waiting: 2, recent: [{ at: "2026-12-26T12:00:00Z", messages: 3 }] }], providers: [], tools: [] };
   const messages = [said("1", "ops", ada, hire, "Hello"), { ...said("2", "ops", hire, ada, "Here you go"), files: [{ name: "reply.txt", type: "text/plain", size: 5 }] }];
   const sends = [], reads = [];
   const page = await open(browser, (path, query, body) => {
@@ -116,6 +116,7 @@ async function webChat(browser) {
   });
   await page.goto("https://console.invalid/?org=demo#hires/ops");
   await page.locator("#hire-detail").getByText("2 messages").waitFor();
+  await page.locator("#hire-detail").getByText("Handled 3 messages").waitFor();
   assert.equal(await page.locator("#hire-detail textarea").count(), 0);
   await page.locator('a.nav-item[href="#messages"]').click();
   await page.locator("#chat-thread").getByText("reply.txt").click();

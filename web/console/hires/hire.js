@@ -47,6 +47,7 @@ export function drawHire(hire, wanted) {
   const tabs = tabsOf(hire), tab = tabs.includes(wanted) ? wanted : "activity";
   const { head, body } = drawFrame(hire.name, tabs, tab);
   body.inert = false;
+  body.dataset.tab = hire.name + "/" + tab;
   drawPictureNote(hire.name);
   fillOnce(head, keyOf(hire), () => heading(hire));
   // The viewer's plans name a subscription's models, and may come after the rest.

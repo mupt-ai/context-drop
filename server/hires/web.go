@@ -20,6 +20,7 @@ import (
 
 // webAgent is a hire as the console shows it.
 type webAgent struct {
+	Recent []activitySummary `json:"recent,omitempty"`
 	hireapi.Status
 	// CanEdit is whether whoever is looking may change it and remove it, and CanMessage whether they may message it.
 	CanEdit    bool `json:"can_edit"`
@@ -127,7 +128,7 @@ func mayEdit(c sdk.WebCaller) bool { return c.UserID != "" && c.Owner }
 func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, tools toolCatalog) webAgent {
 	sources := e.host.Sources(r.Context(), c.Org, a.id(c.Org))
 	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, func() []sdk.AgentSource { return sources }))
-	return webAgent{Status: status, CanEdit: mayEdit(c), CanMessage: c.UserID != "",
+	return webAgent{Status: status, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "",
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 

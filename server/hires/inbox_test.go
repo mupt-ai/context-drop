@@ -364,3 +364,21 @@ func TestSteerHandoffAndParkedScope(t *testing.T) {
 		t.Fatalf("legacy parked archive failed: %+v", leg)
 	}
 }
+
+func TestRecentActivityCountsOnlyCompletedMessages(t *testing.T) {
+	var c hire
+	for i := range 7 {
+		c.Turn = "active"
+		c.Pending = []job{{ID: c.Turn}, {ID: "joined", Steer: c.Turn}, {ID: "waiting", Steer: c.Turn}}
+		res := turnResult{steered: []string{"joined"}}
+		if i == 6 {
+			res.failed = "model error details"
+		}
+		if err := c.finish(c.Pending[0], res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(c.Recent) != 5 || !c.Recent[0].Failed || c.Recent[1].Failed || c.Recent[0].Messages != 2 || c.Recent[0].At.IsZero() {
+		t.Fatalf("recent activity: %+v", c.Recent)
+	}
+}

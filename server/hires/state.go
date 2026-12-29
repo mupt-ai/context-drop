@@ -111,6 +111,8 @@ type hire struct {
 	// Convos are the Slack conversations people reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`
+	// Recent holds only counts and outcomes. No sender, message, tool or error text.
+	Recent []activitySummary `json:"recent,omitempty"`
 	// Failed is why its model could not answer the last message it had, if it could not.
 	Failed string `json:"failed,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
@@ -119,6 +121,12 @@ type hire struct {
 	// Turn is the message it is working on now, by its ID: an app's message (see app.go) is answered only
 	// while it is.
 	Turn string `json:"turn,omitempty"`
+}
+
+type activitySummary struct {
+	At       time.Time `json:"at"`
+	Messages int       `json:"messages"`
+	Failed   bool      `json:"failed,omitempty"`
 }
 
 // maxConvos is how many conversations a hire remembers being reached in.
