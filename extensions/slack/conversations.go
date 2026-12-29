@@ -422,7 +422,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	e.clearTyping(ctx, c.Org, "", cl, conv.channel, conv.thread, true)
+	e.clearTyping(ctx, c.Org, "", cl, conv.channel, conv.thread, conv.dm, true)
 	root := cmp.Or(conv.thread, at.TS)
 	if replyTo != "" {
 		if err := e.route(c.Org, at.Channel, root, replyTo); err != nil {

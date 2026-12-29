@@ -58,6 +58,19 @@ type OrgApp struct {
 	CreatedAt           time.Time `json:"created_at"`
 }
 
+// Typing records an in-flight Slack native thread status indicator so any server replica can clear it
+// on reply or receipt end, and so fast replies race-safely supersede a pending startTyping call.
+type Typing struct {
+	ID        string    `json:"id"`
+	App       string    `json:"app,omitempty"`
+	Channel   string    `json:"channel"`
+	Thread    string    `json:"thread"`
+	MessageTS string    `json:"message_ts,omitempty"`
+	TopLevel  bool      `json:"top_level,omitempty"`
+	Active    bool      `json:"active,omitempty"`
+	At        time.Time `json:"at"`
+}
+
 // state is what the extension saves for an org.
 type state struct {
 	Parents  []parentPost `json:"parents,omitempty"`
@@ -72,6 +85,8 @@ type state struct {
 	// Policy is who reaches agents and how, kept from an install whose app Slack deleted, until the org
 	// installs again: bots still deliver, and the policy must hold meanwhile.
 	Policy *Policy `json:"policy,omitempty"`
+	// Typing holds active/pending native thread status indicators for cross-server cleanup.
+	Typing []Typing `json:"typing,omitempty"`
 }
 
 // Policy is the part of an install that says who may reach agents, and what their messages become.

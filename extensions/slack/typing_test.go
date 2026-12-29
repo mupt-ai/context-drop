@@ -62,13 +62,28 @@ func TestSlackNativeThreadTypingLifecycle(t *testing.T) {
 		return len(sc) > beforeReply && sc[len(sc)-1]["channel_id"] == "D0000ALX" && sc[len(sc)-1]["status"] == ""
 	})
 
-	// 4. ReceiptEnded clears active status explicitly.
+	// 4. Slow idle receipt does NOT clear active typing, nor does a top-level post in the same channel.
+	// Only ReceiptEnded / offline / reply in that thread clears it.
 	ext.TypingTTL = 5 * time.Second
 	beforeEnd := len(fs.called("assistant.threads.setStatus"))
 	o.slackEvent(t, "ev-thread-2", threadEvent("U0000ALX", "C0000DEP", rootTS, "still there?", "1700000030.000000"))
-	waitFor(t, "typing set before ReceiptEnded", func() bool {
+	waitFor(t, "typing set before slow/top-level checks", func() bool {
 		return len(fs.called("assistant.threads.setStatus")) > beforeEnd
 	})
+	afterSet := len(fs.called("assistant.threads.setStatus"))
+	ext.Receipts(context.Background(), "acme", []sdk.Receipt{{
+		Watch:  sdk.Watch{Message: "C0000DEP/1700000030.000000", Conversation: "C0000DEP/" + rootTS},
+		Agent:  "laptop/cc-00000001",
+		State:  sdk.ReceiptSlow,
+		Status: pool.StatusIdle,
+	}})
+	if _, err := c.Send(t.Context(), pool.SendRequest{To: "#deploys", Text: "unrelated top-level update", Agent: "cc-00000001"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.called("assistant.threads.setStatus")) != afterSet {
+		t.Fatalf("idle slow receipt or top-level channel post cleared unrelated thread typing: %+v", fs.called("assistant.threads.setStatus")[afterSet:])
+	}
+
 	beforeClear := len(fs.called("assistant.threads.setStatus"))
 	ext.Receipts(context.Background(), "acme", []sdk.Receipt{{
 		Watch: sdk.Watch{Message: "C0000DEP/1700000030.000000", Conversation: "C0000DEP/" + rootTS},

@@ -241,6 +241,8 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		queued bool
 		err    *pool.Error
 	}
+	typingThread := cmp.Or(ev.ThreadTS, ev.TS)
+	typingID := e.beginTyping(org, "", ev.Channel, typingThread, ev.TS, dm && !threaded)
 	results := make([]reached, len(agents))
 	var wg sync.WaitGroup
 	for i, id := range agents {
@@ -307,7 +309,9 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		react(ctx, "remove", reactDelivered)
 	}
 	if delivered > 0 {
-		e.startTyping(ctx, org, "", cl, ev.Channel, cmp.Or(ev.ThreadTS, ev.TS), "is typing…")
+		e.startTyping(ctx, org, "", cl, ev.Channel, typingThread, typingID, "is typing…")
+	} else {
+		e.cancelTyping(org, typingID)
 	}
 }
 
@@ -410,9 +414,9 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 				react("add", reactRead)
 			}
 		case sdk.ReceiptSlow:
-			if r.Status == pool.StatusOffline || r.Status == pool.StatusIdle {
+			if r.Status == pool.StatusOffline {
 				_, thread, _ := unwatched(r.Conversation)
-				e.clearTyping(ctx, org, app, s.cl, channel, cmp.Or(thread, ts), false)
+				e.clearTyping(ctx, org, app, s.cl, channel, cmp.Or(thread, ts), false, false)
 			}
 			if r.Conversation == "" {
 				continue // said to nobody, as a message an agent overheard: there is no one to tell
@@ -424,7 +428,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 			continue
 		case sdk.ReceiptEnded:
 			_, endThread, _ := unwatched(r.Conversation)
-			e.clearTyping(ctx, org, app, s.cl, channel, cmp.Or(endThread, ts), false)
+			e.clearTyping(ctx, org, app, s.cl, channel, cmp.Or(endThread, ts), false, false)
 			if r.Conversation == "" {
 				break // the same: no route to drop and no one to tell
 			}
