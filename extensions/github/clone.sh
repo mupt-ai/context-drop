@@ -38,11 +38,16 @@ clone() {
 	fi
 }
 
-# Each in a shell of its own, so one that fails stops neither the others nor set -e within it.
+# Each in a shell of its own, so one that fails stops neither the others nor set -e within it. It is in
+# the foreground, so whatever stops the script stops it too.
 failed=0 n=0
+set +e
 for repo in $REPOS; do
 	n=$((n + 1))
-	clone "$repo" "$n" &
-	wait $! || failed=1
+	(
+		set -e
+		clone "$repo" "$n"
+	)
+	[ $? -eq 0 ] || failed=1
 done
 exit $failed
