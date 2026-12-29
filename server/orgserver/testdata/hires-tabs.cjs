@@ -437,10 +437,53 @@ async function checkReview(browser, mobile) {
   await page.close();
 }
 
+async function checkActivity(browser) {
+  const hire = { name: "atlas", agent: "agent-atlas", by: "Ada", sources: [], running: true, can_message: true };
+  const a = { id: user.id, name: user.name, kind: "person" }, b = { id: hire.agent, name: hire.name, kind: "hire" };
+  const last = { id: "1", from: a, to: b, text: "Check the release", at: "2026-01-02T12:00:00Z", conv: "atlas-thread" };
+  const conversation = { id: last.conv, a, b, last };
+  const server = { writes: [], answer: () => ({ agents: [hire], providers: [] }) };
+  const page = await open(browser, {}, server);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const entries = [
+    { type: "user", from: "Ada", text: last.text },
+    { type: "tool", name: "read", input: "CHANGELOG.md", result: "Release notes" },
+    { type: "assistant", text: "The release notes are ready." },
+  ];
+  await page.route("**/api/read?*", route => {
+    assert.deepEqual(route.request().postDataJSON(), { id: hire.agent, last: 50 });
+    return route.fulfill({ json: { entries } });
+  });
+  await page.route("**/api/conversations?*", route => route.fulfill({ json: { conversations: [conversation] } }));
+  await page.route("**/api/messages?*", route => route.fulfill({ json: { conversation, messages: [last] } }));
+  const url = "https://console.invalid/#hires/atlas/activity";
+  await page.goto(url);
+  const log = page.getByRole("log", { name: "What atlas has been doing" });
+  await log.getByText(entries[2].text).waitFor();
+  assert.match(await log.innerText(), /Check the release/);
+  assert.match(await log.locator(".tool-line").getAttribute("title"), /Release notes/);
+  assert.equal(await page.locator("#hire-detail textarea, #hire-detail form").count(), 0);
+  const chat = page.getByRole("button", { name: "Chat", exact: true });
+  assert.deepEqual(server.writes, []);
+  await chat.click();
+  await page.waitForURL("**#messages/atlas-thread");
+  await page.locator("#chat-thread").getByText(last.text).waitFor();
+  hire.can_message = false;
+  await page.goto(url);
+  await page.reload();
+  await log.getByText(entries[2].text).waitFor();
+  assert.equal(await chat.count(), 0);
+  assert.deepEqual(server.writes, []);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 (async () => {
   for (const engine of [webkit, chromium]) {
     const browser = await engine.launch();
     try {
+      await checkActivity(browser);
       await check(browser, engine === webkit);
       await checkNoSignIn(browser);
       await checkReview(browser, engine === webkit);

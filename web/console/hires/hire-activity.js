@@ -1,17 +1,42 @@
-// A summary from the roster. Never request a transcript to draw Activity.
-import { dayTime, plural } from "../format.js";
-import { state } from "../session.js";
-import { card, cardOnce, row } from "./cards.js";
+// Activity shows the transcript the server permits this viewer to read.
+import { el } from "../../shared/dom.js";
+import { atEnd, readTranscript } from "../components/transcript.js";
+import { cardOnce, drawnCard } from "./cards.js";
 
-export function activityTab(hire) {
-  const active = state.agents.find((a) => a.id === hire.agent)?.last_active;
-  return [cardOnce(hire, "activity", [hire.running, hire.waiting, !!hire.failed, hire.at, active, hire.recent], () =>
-    card("Activity", {},
-      row("Current activity", hire.failed ? "Couldn’t answer the last message" : !hire.running ? "Not running" : hire.waiting ? "Working through messages" : "Ready for messages"),
-      row("Unfinished", plural(hire.waiting || 0, "message")),
-      active && row("Last active", dayTime(active)),
-      hire.at && row("Created", dayTime(hire.at)))),
-    hire.recent?.length && cardOnce(hire, "recent", hire.recent, () =>
-      card("Recent activity", {}, hire.recent.map((event) =>
-        row((event.failed ? "Couldn’t finish " : "Handled ") + plural(event.messages, "message"), dayTime(event.at)))))];
+export const activityTab = (hire) => [
+  hire.failed && cardOnce(hire, "failed", hire.failed, () => el("div", { class: "notice error", role: "alert" }, "Its model could not answer the last message: " + hire.failed)),
+  cardOnce(hire, "log", hire.agent, () => el("div", { class: "entries hire-log", tabindex: "0", role: "log", "aria-label": "What " + hire.name + " has been doing" }, loadingLog()))];
+
+// loadingLog stands in the log until its first read comes back: the shapes of a prompt, an answer and a run of
+// tool calls, on the log's own rail, which the conversation then takes the place of.
+export function loadingLog() {
+  const bar = (size) => el("span", { class: "hire-sk-bar hire-sk-" + size });
+  const row = (kind, meta, ...body) => el("div", { class: "entry hire-sk" + kind, "aria-hidden": "true" },
+    el("div", { class: "entry-meta" }, bar(meta)), el("div", { class: "entry-body" }, body));
+  const call = (size, came) => el("div", { class: "tool-line" }, el("span", { class: "tool-time" }, bar("time")),
+    el("span", { class: "tool-text" }, bar(size)), el("span", { class: "tool-text" }, bar(came)));
+  return [el("span", { class: "sr-only", role: "status" }, "Loading…"),
+    row(" user", "meta", bar("ask")),
+    row("", "meta", bar("full"), bar("most"), bar("half")),
+    row(" tool", "meta-wide", call("most", "half"), call("half", "most"), call("full", "half")),
+    row("", "meta", bar("full"), bar("most"))];
+}
+
+// Share an in-flight read across redraws and leave a scrolled-up reader in place.
+const reading = new WeakSet();
+
+export async function readActivity(hire) {
+  const log = drawnCard(hire, "log");
+  if (reading.has(log)) return;
+  reading.add(log);
+  try {
+    const { key, draw } = await readTranscript(hire.agent, 50, "Nothing yet.");
+    if (!log.isConnected || log.dataset.key === key) return;
+    const end = !log.dataset.key || atEnd(log);
+    log.dataset.key = key;
+    log.replaceChildren(...draw());
+    if (end) log.scrollTop = log.scrollHeight;
+  } finally {
+    reading.delete(log);
+  }
 }

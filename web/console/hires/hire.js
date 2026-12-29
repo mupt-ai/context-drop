@@ -4,16 +4,17 @@
 import { copyText } from "../../shared/copy.js";
 import { $, el, icon, sync } from "../../shared/dom.js";
 import { api } from "../api.js";
-import { actions, errorBox, fail, field, fillOnce, showError, slug, submitButton, textInput, working } from "../components/controls.js";
+import { actions, button, errorBox, fail, field, fillOnce, showError, slug, submitButton, textInput, working } from "../components/controls.js";
 import { cancelButton, closeDialog, confirmDo, dialogText, openDialog } from "../components/dialog.js";
 import { bone, loadingWords } from "../components/loading.js";
 import { menuButton } from "../components/menu.js";
 import { day } from "../format.js";
+import { newMessage } from "../messages/compose.js";
 import { me, noSignIn, orgName } from "../session.js";
 import { messagingTab } from "./bots.js";
 import { card, cardOnce, chip, keyOf, row } from "./cards.js";
 import { answersAs, modelLabel, standing } from "./catalog.js";
-import { activityTab } from "./hire-activity.js";
+import { activityTab, loadingLog, readActivity } from "./hire-activity.js";
 import { keysTab, leaveKeys, loadingKeys } from "./hire-keys.js";
 import { modelTab } from "./model.js";
 import { permissionsTab } from "./permissions.js";
@@ -49,12 +50,14 @@ export function drawHire(hire, wanted) {
   body.inert = false;
   body.dataset.tab = hire.name + "/" + tab;
   drawPictureNote(hire.name);
-  fillOnce(head, keyOf(hire), () => heading(hire));
+  const activity = tab === "activity";
+  fillOnce(head, keyOf([hire, activity]), () => heading(hire, activity));
   // The viewer's plans name a subscription's models, and may come after the rest.
   const model = head.querySelector(".hire-model-label");
   if (model) model.textContent = modelLabel(hire);
   leaveKeys(tab === "api" && hire.name);
   sync(body, [!["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire), ...TABS[tab][1](hire)].filter(Boolean));
+  if (activity) readActivity(hire);
 }
 
 // loadingHire keeps the real tabs and cards on screen before the first list comes: we know the address,
@@ -75,7 +78,7 @@ function loadingTab(tab) {
   const control = (width) => bone(width, 36);
   const line = (width) => el("div", { class: "hire-row" }, bone(width), bone(56));
   const cards = {
-    activity: () => [card("Activity", {}, line(108), line(86), line(72))],
+    activity: () => [el("div", { class: "entries hire-log" }, loadingLog())],
     prompt: () => [card("Prompt", { side: bone(72) }, el("div", { class: "hire-prompt-input" }, [88, 94, 60, 78, 40].map((w) => bone(w + "%"))))],
     model: () => [card("Model", { side: control(68) },
       row("Provider", bone(72)), row("Model", bone(96)), row("Price per Million Tokens", bone(116)), row("API Key", bone(96)))],
@@ -129,7 +132,7 @@ function revealTab(nav) {
   else if (tab.right > row.right) nav.scrollLeft += Math.ceil(tab.right - row.right);
 }
 
-function heading(hire) {
+function heading(hire, activity) {
   const made = hire.at && "Made " + day(hire.at) + (hire.by ? " by " + hire.by : "");
   const items = [{ icon: "copy", label: "Copy Agent ID", run: (from) => copyText("agent-" + hire.name, from, () => {}) },
     ...(hire.can_edit ? [{ icon: "pencil", label: "Rename…", run: () => renameHire(hire) }] : []),
@@ -142,7 +145,9 @@ function heading(hire) {
       hire.model && el("span", { class: "chip hire-model-label" }),
       hire.sender_plan ? chip("Sender’s choice") : hire.sources.map((source) => chip(icon(source.kind, "conn-logo"), answersAs(source))),
       hire.waiting > 0 && chip(hire.waiting + " Waiting"))),
-  el("div", { class: "page-actions" }, menuButton("more", "More for " + hire.name, () => items, {}, made))];
+  el("div", { class: "page-actions" },
+    activity && hire.can_message && hire.running && button("outline sm", "Chat", () => newMessage(hire.agent)),
+    menuButton("more", "More for " + hire.name, () => items, {}, made))];
 }
 
 // readOnly says who changes a hire, to someone who doesn't.
