@@ -136,19 +136,25 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	server := func(path string, body, out any) error { return e.server(ctx, auth, org, path, body, out) }
 	// What it sends names it by its session; the server puts its machine in front.
 	me := ch.session(org)
+	j := ch.turnJob()
+	updateTurn := func(ctx context.Context, fn func(*hire, job) error) error {
+		return e.updateInbox(ctx, org, ch.Name, func(c *hire) error {
+			now := c.turnJob()
+			if now == nil || now.ID != j.ID || now.Scope != j.Scope || !c.turnScopeValid(*now) || !c.hosts(auth) {
+				return errNoAgent
+			}
+			return fn(c, c.delegationInput(*now, in.Seen))
+		})
+	}
 
 	switch in.Tool {
 	case requestMachineAccess:
 		return e.toolMachineAccess(ctx, org, ch, in)
 	case "members", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
-		if j := ch.turnJob(); in.Tool == "start_agent" && j != nil && j.Direct && j.Address != "" {
+		if in.Tool == "start_agent" && j != nil && j.Direct && j.Address != "" {
 			ctx = context.WithValue(ctx, corehost.StartedAgentKey{}, corehost.StartedAgent(func(agent, source string) error {
-				return e.updateInbox(context.Background(), org, ch.Name, func(c *hire) error {
-					now := c.turnJob()
-					if now == nil || now.ID != j.ID || now.Scope != j.Scope || !c.turnScopeValid(*now) || !c.hosts(auth) {
-						return errNoAgent
-					}
-					c.delegate(*now, agent, source)
+				return updateTurn(context.Background(), func(c *hire, now job) error {
+					c.delegate(now, agent, source)
 					return nil
 				})
 			}))
@@ -169,6 +175,20 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		caller := e.toolCaller(org, ch)
 		caller.Sends = e.sendsTo(ctx, org, ch)
+		if j != nil {
+			ctx = context.WithValue(ctx, corehost.AgentReplyKey{}, corehost.AgentReply(func(agent string) (string, error) {
+				var route string
+				err := updateTurn(ctx, func(c *hire, now job) error {
+					var err error
+					route, err = c.followUp(now, agent)
+					if err == nil && route == "" {
+						return errNoChange
+					}
+					return err
+				})
+				return route, err
+			}))
+		}
 		return e.host.CallTool(ctx, org, caller, sendTool, in.Args)
 	case appTool:
 		return e.appReply(ctx, auth, org, ch, a.Text)

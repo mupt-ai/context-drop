@@ -256,7 +256,7 @@ func handoffNeeded(st hire, active job, offered []string) bool {
 			continue
 		}
 		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope) ||
-			(active.Direct && next.Direct && (active.Sender != next.Sender || active.Callback != next.Callback))
+			(active.Direct && next.Direct && !sameSource(active, next))
 	}
 	return false
 }

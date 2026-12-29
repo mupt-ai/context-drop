@@ -124,6 +124,7 @@ type hire struct {
 	Failed string `json:"failed,omitempty"`
 	// Delegates bind confirmed child sessions to the private turn that started them.
 	Delegates []delegation `json:"delegates,omitempty"`
+	Reports   []delegation `json:"reports,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
 	// middle of one leaves it for the next to pick up.
 	Pending []job `json:"pending,omitempty"`
@@ -155,6 +156,7 @@ type job struct {
 	WebMessage    string       `json:"web_message,omitempty"`
 	Callback      string       `json:"callback,omitempty"`
 	CallbackScope string       `json:"callback_scope,omitempty"`
+	ReportRoute   string       `json:"report_route,omitempty"`
 	ReplyAgent    string       `json:"reply_agent,omitempty"`
 	Direct        bool         `json:"direct,omitempty"`
 	Address       string       `json:"address,omitempty"`

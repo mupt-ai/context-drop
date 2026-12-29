@@ -14,6 +14,7 @@ import (
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // Every message a member, a machine, or a mod sends goes through here, whatever it was sent with, so what its
@@ -30,7 +31,8 @@ type author struct {
 	// human is set for a person's own words, and for nothing sent on their behalf.
 	human bool
 	// replyTo is what an answer is sent to: an agent's ID or a person's handle. Empty for a machine or a mod.
-	replyTo string
+	replyTo     string
+	reportRoute string // opaque return route for a delegated report
 	// only is the one hire an app's key reaches, by its full ID; empty for any other author.
 	only string
 	// caller is the author as an extension that carries the message, or limits who may send one, sees them.
@@ -288,6 +290,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		}
 		m.To, id = describe(full), full
 		origin := a.origin(machine)
+		origin.ReportRoute = a.reportRoute
 		if a.human && pool.IsAgentMachine(machine) {
 			source := "web"
 			if origin.APIKey != "" {
@@ -302,6 +305,15 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			origin.App = &pool.App{Thread: m.Thread, Message: m.ID}
 		}
 		in := pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
+		if reply, ok := ctx.Value(corehost.AgentReplyKey{}).(corehost.AgentReply); ok && !pool.IsAgentMachine(machine) {
+			route, err := reply(full)
+			if err != nil {
+				return pool.SendResult{ID: full, Error: pool.AsError(err)}
+			}
+			if route != "" {
+				in.ReplyTo = "report:" + a.replyTo + ":" + route
+			}
+		}
 		codingWeb := m.web && !pool.IsAgentMachine(machine)
 		wasWorking := false
 		if m.web {

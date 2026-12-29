@@ -187,6 +187,8 @@ Existing CLI grants continue working unless explicitly replaced or revoked for t
 
 ## Starting Agents
 
+When a hire reuses a coding agent across private conversations, the agent should use the exact `cdrop send` command in the heading of the request it is answering. A `report:` address sends progress and final results back to the hire for that request. The hire’s bare ID still refers to the conversation that started the agent.
+
 `start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
 
 ```sh
