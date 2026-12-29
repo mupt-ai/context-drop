@@ -15,7 +15,9 @@ import { drawHires, loadingHires, preloadHires, watchHires } from "./hires/hires
 import { maybeIntro } from "./intro.js";
 import { drawMachines } from "./machines.js";
 import { loadReader } from "./messages/chat.js";
-import { drawHistory, leaveHistory } from "./messages/history.js";
+import { loadReader as loadAgentReader } from "./agent-chat/chat.js";
+import { drawBadge as drawAgentBadge } from "./agent-chat/list.js";
+import * as agentsChat from "./agent-chat/messages.js";
 import { drawBadge } from "./messages/list.js";
 import { drawMessages, leaveMessages, loadingMessages, watchMessages } from "./messages/messages.js";
 import { drawMods, loadMods } from "./mods/mods.js";
@@ -43,8 +45,8 @@ import { trackView } from "./telemetry.js";
 const VIEWS = {
   agents: { draw: drawAgents, loading: loadingAgents },
   hires: { draw: drawHires, loading: loadingHires, leave: leaveKeys },
-  messages: { draw: drawMessages, loading: loadingMessages, leave: leaveMessages },
-  "agent-history": { draw: drawHistory, leave: leaveHistory },
+  messages: { draw: agentsChat.drawMessages, loading: agentsChat.loadingMessages, leave: agentsChat.leaveMessages },
+  inbox: { draw: drawMessages, loading: loadingMessages, leave: leaveMessages },
   machines: { draw: drawMachines, loading: () => tableBones($("machines-rows")) },
   people: { draw: drawPeople, loading: () => tableBones($("people-rows")) },
   connections: { draw: drawConnections, loading: loadingConnections },
@@ -66,7 +68,7 @@ function showPage() {
   left?.leave?.();
   markPage(id);
   // Messages fills the window and scrolls inside itself.
-  $("content").classList.toggle("fill", id === "messages");
+  $("content").classList.toggle("fill", id === "messages" || id === "inbox");
   if (!state) {
     startLoading(PAGES[id]);
     nameEveryPage();
@@ -75,7 +77,8 @@ function showPage() {
   trackView(id);
   document.title = PAGES[id] + " · " + state.org + " · context-drop";
   VIEWS[id].draw();
-  drawBadge();
+  drawAgentBadge();
+  if (me.user) drawBadge();
   if (left) scrollTo(0, 0); // a new page starts at its top
 }
 
@@ -168,12 +171,14 @@ async function start() {
     return unreachable(e);
   }
   loadLayout();
-  loadReader();
+  loadAgentReader();
+  if (me.user) loadReader();
   preloadHires();
   await refresh();
   if (!state) return;
   watchHires();
-  watchMessages();
+  agentsChat.watchMessages();
+  if (me.user) watchMessages();
   if (refused) refused();
   maybeIntro();
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);

@@ -1,5 +1,5 @@
 // Messages shows a signed-in viewer their web threads.
-// The address is #messages, #messages/CONVERSATION, or #messages/CONVERSATION/MESSAGE.
+// The address is #inbox, #inbox/CONVERSATION, or #inbox/CONVERSATION/MESSAGE.
 
 import { $, el, show } from "../../shared/dom.js";
 import { fillOnce } from "../components/controls.js";
@@ -44,7 +44,7 @@ export function leaveMessages() {
 }
 
 export function loadingMessages() {
-  $("v-messages").classList.toggle("reading", !!routeParts()[0]);
+  $("v-inbox").classList.toggle("reading", !!routeParts()[0]);
   pending($("chat-rows"), "conversations", [120, 104, 136, 86, 96, 108].map((w) =>
     el("div", { class: "chat-row" }, bone(32, 32), el("div", { class: "chat-row-text" }, bone(w), bone("76%")))));
   loadingThread();
@@ -53,7 +53,7 @@ export function loadingMessages() {
 // drawFrame chooses between the page and what it says when there is nothing to show.
 function drawFrame() {
   const none = !chat.conversations.length;
-  $("v-messages").classList.toggle("none", none);
+  $("v-inbox").classList.toggle("none", none);
   show("chat-none", none);
   for (const id of ["chat-new", "chat-new-first"]) show(id, !!me.user);
   if (none) fillOnce($("chat-empty"), "none", () => [el("h3", {}, "No Messages Yet"),
@@ -66,7 +66,7 @@ function drawFrame() {
 // poll asks what changed. On the page it runs every two seconds; off it, now and then, for the count
 // beside the page's name.
 async function poll() {
-  if (reading || document.hidden) return;
+  if (!me.user || reading || document.hidden) return;
   reading = true;
   try {
     const answer = await readChat("conversations", { since: chat.version });
@@ -95,7 +95,7 @@ async function poll() {
     // says it until drawFrame recovers.
     $("chat-rows").replaceChildren();
     $("chat-thread").replaceChildren();
-    $("v-messages").classList.add("none");
+    $("v-inbox").classList.add("none");
     show("chat-none", true);
     fillOnce($("chat-empty"), why, () => [el("p", { role: "alert" }, why)]);
   } finally {
@@ -125,7 +125,7 @@ addEventListener("keydown", (e) => {
   const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
   if ((e.key === "/" && !command && !typing) || (e.key === "k" && command)) {
     e.preventDefault();
-    if (phone.matches && chat.openID) location.hash = "#messages";
+    if (phone.matches && chat.openID) location.hash = "#inbox";
     box.focus();
     return box.select();
   }
@@ -145,7 +145,7 @@ addEventListener("keydown", (e) => {
   else if (e.key === "End" || e.key === "G") jump();
   else if (e.key === "?") shortcuts();
   else if (e.key === "Escape" && chat.detailsOver) toggleSide();
-  else if (e.key === "Escape" && phone.matches && chat.openID && !drawerOpen()) location.hash = "#messages";
+  else if (e.key === "Escape" && phone.matches && chat.openID && !drawerOpen()) location.hash = "#inbox";
 });
 
 function leaveSearch() {

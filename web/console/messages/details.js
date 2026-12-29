@@ -95,7 +95,7 @@ sideSearch.addEventListener("input", () => {
 export function drawSide() {
   const side = $("chat-side-agents"), opened = conversation(), on = sideOn() && !!opened;
   show("chat-side", on);
-  $("v-messages").classList.toggle("with-side", on);
+  $("v-inbox").classList.toggle("with-side", on);
   if (!on) return;
   const members = [opened.a, opened.b].filter((member) => !isMine(member));
   // An agent's facts stay open, and the one in use keeps the focus, while the same conversation is drawn again.

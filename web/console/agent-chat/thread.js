@@ -1,0 +1,183 @@
+// The open conversation: its messages by day, and where the reader is in it.
+
+import { $, calm, el, icon, show, sync } from "../../shared/dom.js";
+import { bone, pending } from "../components/loading.js";
+import { plural } from "../format.js";
+import { state } from "../session.js";
+import { answerRow, dots, messageRow } from "./bubbles.js";
+import { ALL, chat, conversation, doingNow, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
+import { dayName, sameDay } from "../messages/time.js";
+
+// Messages one agent sends another within a few minutes are drawn under one name.
+const RUN = 5 * 60e3;
+
+// threadItems lays the open conversation out: a line for each day, the line above what is new, each
+// message, and each question's answer after it. An item says its kind, and has a key of its own.
+function threadItems() {
+  const items = [];
+  const all = chat.openID === ALL, opened = conversation();
+  // Whoever spoke first is on the left. In the feed of every conversation, everyone is.
+  const sideOf = (agent) => (all || !opened || agent.id === opened.a.id ? "left" : "right");
+  const batches = new Map(); // a message sent to several agents → its item
+  let before = null;
+  for (const m of chat.messages) {
+    // One message to several agents is one row in the feed of every conversation.
+    if (all && batches.has(m.batch)) {
+      batches.get(m.batch).others.push(m);
+      continue;
+    }
+    const newDay = !before || !sameDay(before.at, m.at), isNew = m.id === chat.firstNew;
+    if (newDay) items.push({ kind: "day", key: "day:" + new Date(m.at).toDateString(), at: m.at });
+    if (isNew) items.push({ kind: "new", key: "new" });
+    const sameSender = !newDay && before.from.id === m.from.id;
+    const continues = sameSender && !isNew && before.kind !== "ask" && before.to.id === m.to.id
+      && m.at - before.at <= RUN && !(all && (m.batch || before.batch));
+    const item = { kind: "message", key: m.id, m, side: sideOf(m.from), first: !continues, all, others: [] };
+    items.push(item);
+    if (all && m.batch) batches.set(m.batch, item);
+    if (m.kind === "ask") items.push({ kind: "answer", key: m.id + ":answer", m, side: sideOf(m.to) });
+    before = m;
+  }
+  return items;
+}
+
+threadChanged.on(drawThread);
+
+// searchedFor is what the reader is looking for, in this conversation or in every one.
+export const searchedFor = () => $("agent-chat-side-search").value.trim() || chat.query.trim();
+
+export const loadingThread = () => pending($("agent-chat-thread"), "conversation", [58, 76, 42, 64].map((w) =>
+  el("div", { class: "chat-row" }, bone(30, 30), el("div", { class: "chat-row-text" }, bone(92), bone(w + "%")))));
+
+const DRAW = {
+  day: ({ at }) => el("div", { class: "day", role: "separator" }, el("span", {}, dayName(at))),
+  new: () => el("div", { class: "new-line", role: "separator" }, el("span", {}, "New")),
+  message: messageRow,
+  answer: answerRow,
+};
+
+// itemRow draws an item, or keeps the row it has while that would show the same.
+function itemRow(item, query) {
+  const { m } = item, newest = !!m && m === lastMessage() && !chat.hasNewer;
+  const sig = JSON.stringify([item, query, newest, item.kind === "day" && dayName(item.at),
+    m && [chat.expanded.has(m.id), chat.wholeTexts.has(m.id), nameOf(m.from), nameOf(m.to)]]);
+  const was = chat.nodes.get(item.key);
+  if (was?.sig === sig) return was;
+  const row = Object.assign(DRAW[item.kind](item, query, newest), { sig });
+  if (was?.classList.contains("flash")) row.classList.add("flash");
+  chat.nodes.set(item.key, row);
+  return row;
+}
+
+// startNote is what the thread says above its first message.
+function startNote() {
+  if (chat.hasOlder) return "Loading earlier messages…";
+  if (!chat.messages.length) return "No messages here.";
+  return (chat.openID === ALL ? "The first message between agents in " + state.org : "The start of this conversation")
+    + (kept() && ". Messages are " + kept()) + ".";
+}
+
+export function drawThread() {
+  if (!chat.onScreen) return;
+  if (chat.openID && chat.loadedID !== chat.openID) return; // loadingThread stands in for it
+  if (chat.openID) {
+    const query = searchedFor();
+    const rows = threadItems().map((item) => itemRow(item, query));
+    const drawn = new Set(rows);
+    for (const [key, row] of chat.nodes) if (!drawn.has(row)) chat.nodes.delete(key);
+    note.textContent = startNote();
+    sync($("agent-chat-thread"), [note, ...rows, live]);
+    drawLive();
+  } else {
+    chat.nodes.clear();
+    $("agent-chat-thread").replaceChildren();
+  }
+  drawDay();
+}
+
+const note = el("p", { class: "chat-note" });
+// live is the last row of a conversation: what the agent whose turn it is is doing right now.
+const live = el("div", { class: "msg live", hidden: "" });
+
+// drawLive keeps the turn at the end of the open conversation up to date.
+export function drawLive() {
+  if (!chat.onScreen) return;
+  const opened = conversation(), last = lastMessage();
+  const side = opened && last?.to.id === opened.a.id ? "left" : "right";
+  let sig = "";
+  // After a message is delivered it is the other agent's turn: show it working, or stuck.
+  if (opened && last && chat.loadedID === chat.openID && !chat.hasNewer && !last.error && last.kind !== "ask" && Date.now() - last.at < 3600e3) {
+    const s = doingNow(last.to.id);
+    if (s === "working" || s === "blocked") sig = [last.to.id, side, s, nameOf(last.to)].join(" ");
+    if (sig && live.sig !== sig) {
+      live.className = "msg live first " + side;
+      live.replaceChildren(s === "working"
+        ? el("div", { class: "bubble typing", role: "status" }, dots(), el("span", {}, plainName(last.to) + " is working"))
+        : el("span", { class: "msg-state warn", role: "status" }, icon("alert"), plainName(last.to) + " is blocked, waiting for its user"));
+    }
+  }
+  const stuck = sig && live.hidden && atBottom();
+  live.hidden = !sig;
+  live.sig = sig;
+  if (stuck) toBottom(true);
+}
+
+// ———— Where the reader is ————
+
+export const fromBottom = () => {
+  const box = $("agent-chat-scroll");
+  return box.scrollHeight - box.scrollTop - box.clientHeight;
+};
+
+export const atBottom = () => fromBottom() < 80;
+
+// toBottom goes to the newest message: gliding when it is near, at once from far up the conversation.
+export function toBottom(smooth) {
+  const box = $("agent-chat-scroll");
+  box.scrollTo({ top: box.scrollHeight, behavior: smooth && !calm.matches && fromBottom() < 2000 ? "smooth" : "instant" });
+}
+
+export function drawJump() {
+  const away = chat.hasNewer || fromBottom() > 480;
+  show("agent-chat-jump", !!chat.openID && chat.loadedID === chat.openID && (away || chat.unseen > 0));
+  $("agent-chat-jump").classList.toggle("fresh", chat.unseen > 0);
+  $("agent-chat-jump-text").textContent = chat.unseen ? plural(chat.unseen, "New Message") : "Latest";
+}
+
+// The day being read is named in the middle of the band over the conversation: the day of the
+// message at the top of what shows. It is never part one day and part the next: the name changes in
+// one step as the next day's first message comes up to the top, and back as it goes down again.
+const dayNow = el("span", { class: "chat-day-name" });
+const dayWas = el("span", { class: "chat-day-name was" });
+$("agent-chat-day").replaceChildren(dayWas, dayNow);
+let dayShown = "";
+
+export function drawDay() {
+  const days = chat.loadedID === chat.openID ? [...$("agent-chat-thread").querySelectorAll(".day")] : [];
+  $("agent-chat-day").hidden = !days.length;
+  if (!days.length) return void (dayShown = "");
+  const top = $("agent-chat-scroll").getBoundingClientRect().top;
+  let current = days[0];
+  for (const day of days.slice(1)) {
+    if (day.getBoundingClientRect().top > top) break;
+    current = day;
+  }
+  showDay(current.textContent);
+}
+
+// showDay puts a day's name in the band: at once when there was none, when the reader wants no
+// motion, or when a change comes before the last one has finished (scrolling fast through several
+// days, each can then be read); else the old name fades out and the new one in after it, so the two
+// are never read over each other. Only opacity changes.
+function showDay(name) {
+  if (name === dayShown) return;
+  const was = dayShown;
+  const hurried = dayNow.getAnimations().length > 0;
+  for (const node of [dayNow, dayWas]) for (const a of node.getAnimations()) a.cancel();
+  dayShown = name;
+  dayNow.textContent = name;
+  if (!was || calm.matches || hurried) return;
+  dayWas.textContent = was;
+  dayWas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: "ease-out" });
+  dayNow.animate([{ opacity: 0 }, { opacity: 0, offset: 0.25 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+}
