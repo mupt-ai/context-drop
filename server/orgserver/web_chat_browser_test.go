@@ -18,6 +18,9 @@ func runConsoleBrowser(t *testing.T, script string) {
 		t.Skip("set CHAT_PLAYWRIGHT to a Playwright module with Chromium installed")
 	}
 	l, _, _, _, _ := staffedLab(t)
+	if script == "cloud" {
+		l.server.devin = &mockCloud{}
+	}
 	ops := hireOf(t, l.ada, "ops").Agent
 	var sent pool.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "first message"}, &sent, 200)

@@ -206,6 +206,9 @@ func (s *Store) SyncGrants(u User, want map[string]string, only bool) ([]Event, 
 			}
 		}
 		for _, org := range leave {
+			if err := clearCloud(tx, org, u.ID, ""); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ?`, org, u.ID); err != nil {
 				return err
 			}

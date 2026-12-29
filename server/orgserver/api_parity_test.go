@@ -172,6 +172,7 @@ var apiCallFor = map[string]string{
 // noAPICall are the routes with no call in the API, by why.
 var noAPICall = map[string][]string{
 	"only a person signed in does it themselves, or what holds a key could give itself more": {
+		"GET /api/cloud-accounts", "POST /api/cloud-accounts", "DELETE /api/cloud-accounts",
 		"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "POST /api/reached/{token}",
 		"GET /api/approval", "POST /api/approval", "GET /api/device", "POST /api/device",
 		"GET /api/agent-machine-access/{id}", "POST /api/agent-machine-access/{id}/confirm",

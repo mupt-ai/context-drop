@@ -851,6 +851,20 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	}
 	if c.user != nil {
 		dms := map[string]string{}
+		if c.key == nil {
+			cloud, err := s.store.cloudAgents(cloudAccess{org: org, user: c.user.ID}, "")
+			if err != nil {
+				storeError(w, err)
+				return
+			}
+			for _, a := range cloud {
+				out.Agents = append(out.Agents, a.Agent)
+				if s.keepsMessages() && cloudActive(a.Status) {
+					dms[a.ID] = conversationID(c.user.ID, a.ID)
+				}
+			}
+		}
+
 		for _, a := range agents {
 			if a.Status == pool.StatusOffline || pool.IsAgentMachine(a.Machine) {
 				continue
@@ -920,6 +934,19 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		Activity bool   `json:"activity"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if cloudID(in.ID) {
+		if c.user == nil || c.key != nil {
+			writeError(w, 403, "forbidden", "sign in to read cloud agents")
+			return
+		}
+		out, err := s.cloudAction(r.Context(), cloudAccess{org: org, user: c.user.ID}, in.ID, "read", "")
+		if err != nil {
+			writeError(w, 403, "forbidden", err.Error())
+			return
+		}
+		writeJSON(w, 200, out)
 		return
 	}
 	full, machine, session, err := s.resolveAgent(org, in.ID)

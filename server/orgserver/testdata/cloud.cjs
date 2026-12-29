@@ -11,26 +11,11 @@ const assert = require("node:assert/strict");
     await page.context().addCookies([{ name, value, url }]);
     const errors = [];
     page.on("pageerror", (err) => errors.push(err.message));
-    const devin = { cloud: "devin", billing: "subscription", detail: "Plan limits and overages apply.", connected: false };
-    const accounts = [{ cloud: "claude", billing: "unavailable", detail: "Subscription sign-in is unavailable." },
-      { cloud: "codex", billing: "unavailable", detail: "No supported subscription connection." }, devin];
     const writes = [];
-    await page.route("**/api/cloud-accounts*", async (route) => {
-      const req = route.request();
-      assert.equal(new URL(req.url()).searchParams.get("org"), "lab");
-      if (req.method() === "POST") {
-        const { token, ...settings } = req.postDataJSON();
-        writes.push(settings);
-        if (token === "rejected") return route.fulfill({ status: 400, json: { error: { message: token } } });
-        assert.equal(token, "synthetic");
-        Object.assign(devin, settings, { connected: true });
-      }
-      if (req.method() === "DELETE") {
-        assert.equal(new URL(req.url()).searchParams.get("cloud"), "devin");
-        devin.connected = false;
-        devin.billing = "api"; // Exercise the other billing label with a synthetic response.
-      }
-      return route.fulfill({ json: { accounts } });
+    page.on("request", (req) => {
+      if (!req.url().includes("/api/cloud-accounts") || req.method() !== "POST") return;
+      const { token, ...settings } = req.postDataJSON();
+      writes.push(settings);
     });
     const button = (name) => page.getByRole("button", { name, exact: true });
     const fits = async (selector) => assert.deepEqual(await page.locator(selector).evaluateAll((nodes) =>
@@ -66,12 +51,12 @@ const assert = require("node:assert/strict");
     await page.getByText(/Couldn’t save/).waitFor();
     assert.equal(await token.inputValue(), "");
     assert.ok(!(await page.locator("#dialog").innerText()).includes("rejected"));
-    await token.fill("synthetic");
+    await token.fill("private-test-token");
     await button("Connect").click();
     await button("Manage").click();
     assert.equal(await token.inputValue(), "");
     assert.equal(await repos.inputValue(), "owner/one\nowner/two");
-    await token.fill("synthetic");
+    await token.fill("private-test-token");
     await repos.fill("owner/one");
     await page.getByText("Advanced settings").click();
     await page.getByLabel(/Platform or outpost/).fill("pool");
@@ -90,7 +75,7 @@ const assert = require("node:assert/strict");
       state.agent_dms = { [a.id]: "dm-test" };
       return [before, canMessageAgent(a), agentDMHref(a), whatIs(a), canMessageAgent({ ...a, status: "completed" })];
     }), [false, true, "#inbox/dm-test", "Devin", false]);
-    await page.getByText("Not connected · Separate API billing").waitFor();
+    await page.getByText("Not connected · Subscription").waitFor();
     await page.route("**/api/state?*", async (route) => {
       const res = await route.fetch();
       const state = await res.json();

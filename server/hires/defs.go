@@ -23,6 +23,25 @@ func object(required []string, props map[string]any) map[string]any {
 	return s
 }
 
+func startSchema(local map[string]any) map[string]any {
+	remote := object([]string{"cloud", "repo", "name", "prompt"}, map[string]any{
+		"cloud": map[string]any{"type": "string", "enum": []string{"claude", "codex", "devin"}},
+		"repo":  text("Repository as owner/repo"), "name": text("Short task name"), "prompt": text("Full briefing"),
+		"ref": text("Git ref, only where supported"), "environment": text("Provider environment or pool"),
+	})
+	local["additionalProperties"] = false
+	remote["additionalProperties"] = false
+	// Keep the top level a plain object for providers that disallow
+	// top-level oneOf. The server enforces the same union on every call.
+	props := map[string]any{}
+	for _, arm := range []map[string]any{remote, local} {
+		for k, v := range arm["properties"].(map[string]any) {
+			props[k] = v
+		}
+	}
+	return map[string]any{"type": "object", "properties": props, "required": []string{"name", "prompt"}, "additionalProperties": false, "if": map[string]any{"required": []string{"cloud"}}, "then": remote, "else": local}
+}
+
 func text(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 func words(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
@@ -66,7 +85,7 @@ var toolDefs = map[string]toolSpec{
 			"all_folders": map[string]any{"type": "boolean", "description": "Allow starts in any folder; use only when explicitly requested, instead of folders"},
 			"args":        map[string]any{"type": "boolean", "description": "Allow launch arguments which may escape the folder restriction; use only if explicitly requested"},
 		})})},
-	"start_agent": {Name: "start_agent", Description: "Start a new coding agent on one of the machines you were given, for work no running agent has. " +
+	"start_agent": {Name: "start_agent", Description: "For an explicitly requested cloud task, use cloud, repo, name and prompt alone with optional environment or supported ref. Only connected Devin accounts currently support this. Devin cannot pin a ref. Cloud usage may incur charges. Otherwise start a new coding agent on one of the machines you were given, for work no running agent has. " +
 		"It works only on a machine whose owner let you start agents there, and only in the folders they gave you; a machine that refuses says why, and how its owner changes that. " +
 		"On a machine owned by someone other than the person you are working for, it first asks the owner to approve the start, and gives you a link to send them; once they approve, it starts by itself and you hear what came of it. " +
 		"The new agent knows only what its prompt says, so brief it fully: the goal, where the work is, what done looks like, and to message you when it is done. " +
@@ -76,7 +95,7 @@ var toolDefs = map[string]toolSpec{
 		"To keep its model on that machine, start it through dari with launcher_args [\"--private\"]: `dari pi --private` runs it on the machine's local model alone until private mode is left, which Dari asks a person at its terminal to agree to (an agent with a shell can still leave by itself, so never tell it to). " +
 		"[\"--local\"] starts it on the local model but leaves Dari's hosted models a switch away. Either way its prompt, the messages you send it, and what read_agent shows pass through Context Drop and reach you, so they are not kept on the machine; ask_agent refuses such an agent. " +
 		"A machine without dari refuses the start before anything runs: it never starts the agent another way.",
-		Schema: object([]string{"machine", "harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, as members names it"),
+		Schema: startSchema(object([]string{"machine", "harness", "name", "prompt"}, map[string]any{"machine": text("The machine to start it on, as members names it"),
 			"worktree": map[string]any{"type": "object", "additionalProperties": false, "description": "Start in an isolated git checkout of the granted repository, preserving the cwd subdirectory. Give branch (and optionally base) OR detach.", "properties": map[string]any{"branch": text("Existing local or origin branch to check out; with base, the new branch to create"), "base": text("Commit or ref for a new branch"), "detach": text("Commit or ref to check out with detached HEAD")}},
 			"harness":  text("claude, codex, pi, opencode, or agy"), "prompt": text("Its first message: the whole briefing"),
 			"cwd": text("An absolute folder on that machine to start it in, one you were given there or below one (default: the first you were given)"),
@@ -86,7 +105,7 @@ var toolDefs = map[string]toolSpec{
 			"launcher": map[string]any{"type": "string", "enum": []string{"dari"}, "description": "A launcher to start it through, in place of the machine's own way: dari runs `dari <harness> <launcher_args...> <args...>`"},
 			"launcher_args": words("The launcher's flags, straight after the harness, each one word as written: [\"--private\"] or [\"--local\"], optionally followed by a local model's name. " +
 				"A start on a local model takes no other arguments. Any other words require the machine owner to allow launch arguments"),
-			"args": words("Arguments for the harness itself, each one word as written (nothing is split or expanded). The machine refuses them unless its owner allowed launch arguments")})},
+			"args": words("Arguments for the harness itself, each one word as written (nothing is split or expanded). The machine refuses them unless its owner allowed launch arguments")}))},
 	"list_sessions": {Name: "list_sessions", Description: "List the sessions of a machine's terminal multiplexer (Rex or tmux sessions, herdr workspaces): the places start_agent can open a new agent in, to name one as its session. " +
 		"These are not agents; members lists those. It answers only on a machine that lets you start agents there.",
 		Schema: object([]string{"machine"}, map[string]any{"machine": text("The machine, as members names it")})},

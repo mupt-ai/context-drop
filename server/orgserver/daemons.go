@@ -128,7 +128,7 @@ func (s *Server) keepAlive(ctx context.Context, conn *websocket.Conn) {
 func (s *Server) report(k key, conn string, list []pool.Agent) {
 	kept := make([]pool.Agent, 0, len(list))
 	for _, a := range list {
-		if machine, _, ok := pool.SplitID(a.ID); !ok || machine != k.name {
+		if machine, _, ok := pool.SplitID(a.ID); !ok || machine != k.name || cloudID(a.ID) {
 			continue
 		}
 		a.Machine = k.name

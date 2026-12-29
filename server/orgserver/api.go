@@ -21,6 +21,9 @@ import (
 // console's own routes, reached with a key (consoleRoutes).
 
 func (s *Server) registerAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/cloud-accounts", s.webAPI(person, s.handleCloudAccounts))
+	mux.HandleFunc("POST /api/cloud-accounts", s.webAPI(person, s.handleCloudAccounts))
+	mux.HandleFunc("DELETE /api/cloud-accounts", s.webAPI(person, s.handleCloudAccounts))
 	mux.HandleFunc("GET /api/keys", s.webAPI(signedIn, s.handleWebKeys))
 	mux.HandleFunc("POST /api/keys", s.webAPI(signedIn, s.handleWebMakeKey))
 	mux.HandleFunc("DELETE /api/keys/{id}", s.webAPI(signedIn, s.handleWebRevokeKey))

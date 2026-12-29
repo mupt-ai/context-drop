@@ -37,3 +37,20 @@ func (e *Ext) AgentRepoScope(org, machine, host, directTool string) ([]string, e
 	}
 	return c.Repos, nil
 }
+
+// CloudRepos binds access to a live human turn. A machine's owner, a
+// delegated report or a scheduled job is not consent to spend on an account.
+func (e *Ext) CloudRepos(org, id, turn, user, tool string) []string {
+	c, err := e.byID(org, id)
+	if err != nil || c.id(org) != id || !c.has("start_agent") || !c.has(tool) {
+		return nil
+	}
+	j := c.turnJob()
+	if j == nil || j.ID != turn || !j.Human || j.Requester != user || j.Grant != nil || j.App != nil || !c.turnScopeValid(*j) {
+		return nil
+	}
+	if ok, err := e.currentMember(org, *j); err != nil || !ok {
+		return nil
+	}
+	return c.Repos
+}

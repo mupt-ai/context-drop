@@ -187,7 +187,25 @@ Existing CLI grants continue working unless explicitly replaced or revoked for t
 
 ## Starting Agents
 
-`start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
+### Cloud agents
+
+Open **Connections → Cloud agents** in the console. Connect Devin with a [personal access token](https://docs.devin.ai/api-reference/personal-access-tokens), the intended Devin organization ID and an explicit list of repositories. Context Drop verifies the token and organization without starting a job. The server needs `CONTEXT_DROP_TOKEN_KEY` to encrypt the connection. Only the signed-in member can manage it in that org.
+
+Ask a hire with `start_agent` and access to the repository to start a cloud task. The server uses the requesting person's connection directly, without a local machine or CLI. [Devin usage](https://docs.devin.ai/admin/billing) can incur charges. The repository lists restrict the selection sent to Devin. Limit access in Devin itself as well, since selecting a repository does not isolate the remote environment.
+
+```json
+{"cloud":"devin","repo":"team/app","name":"Review Login","prompt":"Review the login tests and summarize gaps."}
+```
+
+Cloud starts take only `cloud`, `repo`, `name`, `prompt` and optionally `ref` and `environment`. Devin accepts a platform or outpost pool as the environment and rejects pinned refs. Claude and Codex are reserved provider names. Subscription linking is unavailable for both. Context Drop collects no credentials for them.
+
+The hire can list its sessions with `members`, refresh status and replies with `read_agent`, send text with `send` and terminate with `stop_agent` using the returned ID, for example `cloud/cs-1234abcd`. Each operation requires the corresponding tool permission and current repository access. The account owner can read sessions and send text from the console when message retention is enabled. Check the transcript for replies.
+
+Identical starts in one hire turn share a single launch. If creation is unconfirmed, check Devin before asking again in another turn. Replacing or disconnecting the account removes access to existing sessions in Context Drop. Stop running jobs first to avoid ongoing charges.
+
+### Local agents
+
+On a machine, `start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
 
 ```sh
 cdrop hire start-here ops                      # allow ops to start and stop agents here, in this folder

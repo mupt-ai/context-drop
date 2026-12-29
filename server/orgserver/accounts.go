@@ -286,6 +286,9 @@ func (s *Store) RemovePerson(org, userID string) error {
 		} else if role != roleMember {
 			return fmt.Errorf("member %w in org %s", ErrNotFound, org)
 		}
+		if err := clearCloud(tx, org, userID, ""); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ?`, org, userID); err != nil {
 			return err
 		}
@@ -394,6 +397,9 @@ func (s *Store) LeaveOrg(org, userID string) error {
 				return &refusedError{"you are the only owner of " + org + "; make someone else an owner before you leave"}
 			}
 		}
+		if err := clearCloud(tx, org, userID, ""); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM org_members WHERE org = ? AND user_id = ?`, org, userID); err != nil {
 			return err
 		}
@@ -431,7 +437,7 @@ func (s *Store) Owners(org string) ([]string, error) {
 // orgTables are the tables that keep an org's state under its name, the org's own row aside.
 var orgTables = []string{"machines", "machine_owners", "org_members", "invites", "web_tokens", "device_codes", "approvals",
 	"presence", "relay", "extension_state", "org_mcp_servers", "extension_keys", "extension_log", "audit", "web_typing", "web_send_keys", "web_messages", "messages", "message_receipts", "names", "group_members", "links", "machine_photos", "org_photos", "agent_photos", "org_names", "org_styles", "drop_policies",
-	"trends", "agent_starters", "pending_starts", "keys", "api_agents", "sent_once"}
+	"trends", "agent_starters", "pending_starts", "keys", "api_agents", "sent_once", "cloud_sessions", "cloud_accounts"}
 
 // DeleteOrg removes an org and everything kept under its name, its activity log included: the name is
 // free again, and whoever takes it next starts from nothing. also deletes, in the same transaction, what

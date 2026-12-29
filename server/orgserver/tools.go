@@ -260,6 +260,17 @@ func (s *Server) toolMembers(c Caller, args json.RawMessage) (string, error) {
 		return "", err
 	}
 	agents := listAgents(c.Org, snapshot, in.Selector, given, f, s.ownerOf(c.Org))
+	if in.StartedBy == "" || in.StartedBy == c.ReplyTo {
+		cloud, err := s.store.cloudAgents(s.hireCloud(c, "members"), "")
+		if err != nil {
+			return "", err
+		}
+		for _, a := range cloud {
+			if in.Matches(a.Agent) {
+				agents += fmt.Sprintf("\n%s · %s · %s · %s · %s", a.ID, a.Kind, a.Status, a.Cwd, a.Name)
+			}
+		}
+	}
 	if people == "" {
 		return agents, nil
 	}
@@ -295,6 +306,13 @@ func (s *Server) toolReadAgent(ctx context.Context, c Caller, args json.RawMessa
 		After string  `json:"after"`
 	}
 	_ = json.Unmarshal(args, &in)
+	if cloudID(in.ID) {
+		out, err := s.cloudAction(ctx, s.hireCloud(c, "read_agent"), in.ID, "read", "")
+		if err != nil {
+			return "", err
+		}
+		return transcript(out), nil
+	}
 	_, machine, session, err := s.readable(c, in.ID)
 	if err != nil {
 		return "", err
@@ -488,6 +506,16 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 		return "", errors.New("name who or where the message is for")
 	}
 
+	if cloudID(in.To) && (app == "" || app == sendAppConsole) {
+		if len(in.Files) > 0 || !slices.Contains(c.Sends, hireapi.SendAgents) {
+			return "", errCloudDenied
+		}
+		_, err := s.cloudAction(ctx, s.hireCloud(c, hireapi.SendsTo+hireapi.SendAgents), in.To, "send", in.Text)
+		if err != nil {
+			return "", err
+		}
+		return "Delivered to " + in.To + ". Use read_agent for replies.", nil
+	}
 	m := Message{Text: in.Text}
 	var may, refused []string
 	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
@@ -729,6 +757,14 @@ func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessag
 }
 
 func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	cloud, err := startFields(args)
+	if err != nil {
+		return "", err
+	}
+	if cloud != nil {
+		return s.startCloud(ctx, c, cloud)
+	}
+
 	var in struct {
 		Machine  string             `json:"machine"`
 		Harness  string             `json:"harness"`
@@ -747,7 +783,7 @@ func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMess
 		return "", fmt.Errorf("start_agent: %v", err)
 	}
 	p := s.hirePolicy(c, in.Machine)
-	err := s.mayStart(c, in.Machine, s.given(c), p)
+	err = s.mayStart(c, in.Machine, s.given(c), p)
 	switch {
 	case err != nil:
 		return "", err
@@ -784,6 +820,16 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", fmt.Errorf("stop_agent: %w", err)
+	}
+	if cloudID(in.ID) {
+		if !c.Starts || in.RemoveWorktree {
+			return "", errCloudDenied
+		}
+		_, err := s.cloudAction(ctx, s.hireCloud(c, "stop_agent"), in.ID, "stop", "")
+		if err != nil {
+			return "", err
+		}
+		return "Stopped " + in.ID + ".", nil
 	}
 	machine, _, err := splitAgent(in.ID)
 	if err != nil {

@@ -25,6 +25,7 @@ import (
 // Server serves the org endpoints.
 type Server struct {
 	store      *Store
+	devin      cloudProvider
 	adminToken string
 	log        *slog.Logger
 	// CallTimeout bounds one relayed call to a machine (default 60s).

@@ -278,6 +278,17 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		}
 		m.To = describe(id)
 		res = s.sendToPerson(ctx, a, m)
+	case cloudID(id):
+		if !a.human || !m.web || a.Kind != kindPerson || len(m.uploads) > 0 || !s.keepsMessages() {
+			return pool.SendResult{ID: id, Error: pool.Errorf("forbidden", "send text from your signed-in console")}
+		}
+		out, err := s.cloudAction(ctx, cloudAccess{org: a.org, user: a.ID}, id, "send", m.Text)
+		if err != nil {
+			return pool.SendResult{ID: id, Error: pool.Errorf("timeout", "%s", err)}
+		}
+		m.To = Member{ID: id, Name: out.Agent.Name, Kind: kindAgent}
+		res = pool.SendResult{ID: id, Delivered: true, Via: "cloud"}
+		res.Message = s.keepSent(a.org, m, m.Text, res, "", sdk.Watch{})
 	case isAgent(id):
 		full, machine, session, err := s.resolveAgent(a.org, id)
 		if err != nil {
