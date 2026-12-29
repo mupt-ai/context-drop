@@ -126,8 +126,15 @@ async function webChat(browser) {
   });
   await page.goto("https://console.invalid/?org=demo#hires");
   await page.getByRole("button", { name: "Message kobe" }).waitFor();
-  for (const width of [390, 1200]) {
+  const cards = page.locator("#hire-panel > li");
+  assert.equal(await cards.count(), 4);
+  assert.equal(await cards.locator(".avatar svg").count(), 4);
+  assert.equal(await page.locator("#hire-new").isVisible(), false);
+  for (const width of [320, 390, 1200]) {
     await page.setViewportSize({ width, height: 800 });
+    const columns = await cards.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().left)).size);
+    assert.equal(columns, width < 400 ? 1 : 2);
+    assert.ok(await cards.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth)));
     const boxes = await page.locator(".hire-identity").evaluateAll(rows => rows.map(row =>
       [".avatar", ".clip", ".message-action", ".message-action svg"].map(selector => {
         const { x, y, width, height } = row.querySelector(selector).getBoundingClientRect();
