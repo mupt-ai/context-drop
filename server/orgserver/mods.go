@@ -212,11 +212,6 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		modError(w, err)
 		return
 	}
-	ownerCap, _ := s.capabilityRequiresOwner(c.org, meta.Can)
-	// An owner approves this mod by name, and this source: another file under the same name asks again.
-	if !s.approveChange(w, r, c.org, c.machine, change{actModDeploy, meta.Name, hash(in.Source)}, ownerCap) {
-		return
-	}
 	author := c.machine
 	if in.Agent != "" {
 		author = c.machine + "/" + in.Agent
@@ -227,6 +222,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	s.invalidateModsCache(c.org)
+	s.record(r, c.org, Event{Event: evModDeployed, Actor: author, Target: meta.Name})
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -247,7 +243,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	case c.mod != nil:
 		who = mods.Caller{Kind: "mod", Mod: c.mod.Mod, OriginHost: c.mod.OriginHost, OriginMachine: c.mod.OriginMachine}
 		depth = c.mod.Depth + 1
-		// A mod must not gain, through one it calls, a capability that takes an owner to give.
+		// A mod must not gain, through one it calls, an owner-gated capability it does not have.
 		s.syncOrgExtensions(c.org)
 		for _, spec := range s.registry().Capabilities(c.org) {
 			if spec.RequiresOwner && !c.mod.Can[spec.Name] {

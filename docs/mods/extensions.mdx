@@ -47,7 +47,7 @@ A call returns the tool's structured content, else its text. A failed tool throw
 
 ## Owner-Gated Capabilities
 
-Some capabilities need an org owner, such as `github:write` and every MCP `<name>:write`. Claim org ownership before deploying such a mod; an owner then approves its source.
+A mod can't use `github:write` or an MCP `<name>:write` through a mod it calls unless it lists that capability itself. Deploying it needs no approval.
 
 ## Versions and Types
 

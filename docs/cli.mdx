@@ -239,10 +239,9 @@ Once an org has an owner, these changes from a machine need an owner's approval:
 - Adding or removing an extension or MCP server, or opening an MCP server to machines.
 - Making, editing, or removing hires that use the org's resources.
 - Saving or removing the org's credentials for hires. Your own need no approval.
-- Deploying a mod.
 - Removing a machine set to `--accept mine` or `none` that is not its owner's.
 
-The command opens a link with a code to check, and waits up to 10 minutes for an owner. One approval covers that one change, from that machine. Different code for the same mod asks again. An approval stands only while whoever gave it is still an owner.
+The command opens a link with a code to check, and waits up to 10 minutes for an owner. One approval covers that one change, from that machine. An approval stands only while whoever gave it is still an owner.
 
 Owners make these changes in the console without asking. An org with no owner needs no approvals.
 
@@ -264,7 +263,7 @@ List the org's mods with their capabilities, author, and [stored data](/mods/wri
 cdrop mods deploy FILE
 ```
 
-Make a mod live for the whole org. It replaces a mod of the same name and keeps its stored data. [An owner approves each deploy](#changes-an-owner-approves).
+Make a mod live for the whole org. It replaces a mod of the same name and keeps its stored data. It needs no approval.
 
 #### `cdrop call`
 

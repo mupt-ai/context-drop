@@ -85,9 +85,8 @@ export default mod({name:"writer",description:"comment",can:["github:write"],asy
 	const delegate = `import {mod} from "@contextdrop/mod"
 export default mod({name:"delegate",description:"delegate",can:["call","github:read"],async run(_,cd){return cd.call("writer",{})}})`
 	for _, src := range []string{writer, delegate, strings.NewReplacer(`name:"delegate"`, `name:"chain"`, `"github:read"`, `"github:write"`).Replace(delegate)} {
-		ask, done := orgtest.Asking(t, laptop, func(c pool.Client) error { _, err := orgtest.Deploy(t, c, src); return err })
-		orgtest.Decide(l.Ada, ask, true)
-		requiretest.NoError(t, orgtest.Finished(t, "deploy", done))
+		_, err := orgtest.Deploy(t, laptop, src)
+		requiretest.NoError(t, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -127,9 +126,6 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	}
 	_, err = orgtest.Call(agent, "writer", nil)
 	check(err, "agent GitHub tool")
-	o := orgtest.WithMods(t, &github.Ext{})
-	_, err = orgtest.Deploy(t, o.Join(&orgtest.FakeMachine{Name: "desk"}), writer)
-	check(err, "claim ownership")
 }
 
 // TestPreMoveBundledGitHubStateUnchanged writes a pre-move bundled SQLite row into extension_state

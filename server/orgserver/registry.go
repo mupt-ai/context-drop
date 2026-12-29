@@ -864,17 +864,3 @@ func (s *Server) modCapabilitiesFor(org string) []string {
 	}
 	return out
 }
-
-// capabilityRequiresOwner reports whether any capability requested by a mod requires the org
-// to have an owner (e.g. github:write).
-func (s *Server) capabilityRequiresOwner(org string, requested []string) (string, bool) {
-	specs := s.registry().Capabilities(org)
-	for _, capName := range requested {
-		for _, spec := range specs {
-			if spec.Name == capName && spec.RequiresOwner {
-				return capName, true
-			}
-		}
-	}
-	return "", false
-}

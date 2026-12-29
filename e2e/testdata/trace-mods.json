@@ -1,6 +1,6 @@
 {
   "scenario": "mods-service",
-  "description": "Mods-as-a-service end-to-end: owner-approved deploy, CLI/MCP/HTTP execution, concurrent lock CAS on context-drop-mods, cdx_ token isolation, outage degradation & recovery, and extension requires gating.",
+  "description": "Mods-as-a-service end-to-end: deploy, CLI/MCP/HTTP execution, concurrent lock CAS on context-drop-mods, cdx_ token isolation, outage degradation & recovery, and extension requires gating.",
   "services": [
     "cdrop",
     "context-drop-server",
