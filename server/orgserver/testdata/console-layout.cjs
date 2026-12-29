@@ -79,6 +79,30 @@ const apiFixtures = {
     events: [{ id: "e1", at: "2026-12-29T18:55:00Z", kind: "login", actor: "ada", target: "acme", ip: "198.51.100.1" }],
     next: "",
   },
+  read: {
+    entries: [
+      {
+        type: "user",
+        from: "ada",
+        time: "2026-12-29T18:50:00Z",
+        text: "Review the full-width layout for https://console.example.invalid/orgs/acme/hires/kobe/activity?token=123456789012345678901234567890",
+      },
+      {
+        type: "tool",
+        from: "kobe",
+        time: "2026-12-29T18:51:00Z",
+        name: "read",
+        input: "web/console/hires/hires.css",
+        result: "Checked hire detail width rules",
+      },
+      {
+        type: "assistant",
+        from: "kobe",
+        time: "2026-12-29T18:52:00Z",
+        text: "Confirmed that the hire detail header, tabs, and activity timeline now span the full console page column between the standard gutters on desktop and mobile without introducing horizontal overflow.",
+      },
+    ],
+  },
   "billing/assertion": { url: "https://billing.invalid", assertion: "tok" },
 };
 
@@ -167,6 +191,7 @@ async function check(browser, label, width, height) {
         subGap: subr ? Math.round(subr.top - h1r.bottom) : null,
         headBottomGap: Math.round(cr.top - hr.bottom),
         contentLeft: Math.round(cr.left),
+        contentWidth: Math.round(cr.width),
         overflow: document.documentElement.scrollWidth > window.innerWidth,
       };
     }, r);
@@ -193,11 +218,39 @@ async function check(browser, label, width, height) {
     await page.waitForFunction(() => document.querySelector("#sidebar").contains(document.activeElement));
   }
 
-  // Hire detail aligns to the same left gutter.
-  await page.evaluate(() => { location.hash = "#hires/kobe"; });
-  await page.locator("#hire-detail:not([hidden]) h1").waitFor({ state: "visible" });
-  const hireLeft = await page.locator("#hire-detail").evaluate((n) => Math.round(n.getBoundingClientRect().left));
-  assert.equal(hireLeft, base.h1Left, `${label}/hire-detail: left=${hireLeft} != ${base.h1Left}`);
+  // Hire detail Activity spans the full console page column between the standard gutters without overflow.
+  await page.evaluate(() => { location.hash = "#hires/kobe/activity"; });
+  await page.locator("#hire-detail:not([hidden]) .entries.hire-log .entry:not(.hire-sk)").first().waitFor({ state: "visible" });
+  const hire = await page.evaluate(() => {
+    const detail = document.querySelector("#hire-detail").getBoundingClientRect();
+    const head = document.querySelector("#hire-detail .page-head").getBoundingClientRect();
+    const tabs = document.querySelector("#hire-detail .hire-tabs").getBoundingClientRect();
+    const logEl = document.querySelector("#hire-detail .entries.hire-log");
+    const log = logEl.getBoundingClientRect();
+    const logStyle = getComputedStyle(logEl);
+    const logInnerWidth = Math.round(logEl.clientWidth - parseFloat(logStyle.paddingLeft) - parseFloat(logStyle.paddingRight));
+    const assistantBody = document.querySelector("#hire-detail .entries.hire-log .entry:not(.user):not(.tool) .entry-body").getBoundingClientRect();
+    const toolBody = document.querySelector("#hire-detail .entries.hire-log .entry.tool .entry-body").getBoundingClientRect();
+    return {
+      left: Math.round(detail.left),
+      width: Math.round(detail.width),
+      headWidth: Math.round(head.width),
+      tabsWidth: Math.round(tabs.width),
+      logWidth: Math.round(log.width),
+      logInnerWidth,
+      assistantBodyWidth: Math.round(assistantBody.width),
+      toolBodyWidth: Math.round(toolBody.width),
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
+  assert.equal(hire.overflow, false, `${label}/hire-detail: horizontal overflow`);
+  assert.equal(hire.left, base.h1Left, `${label}/hire-detail: left=${hire.left} != ${base.h1Left}`);
+  assert.equal(hire.width, base.contentWidth, `${label}/hire-detail: width=${hire.width} != ${base.contentWidth}`);
+  assert.equal(hire.headWidth, base.contentWidth, `${label}/hire-detail: headWidth=${hire.headWidth} != ${base.contentWidth}`);
+  assert.equal(hire.tabsWidth, base.contentWidth, `${label}/hire-detail: tabsWidth=${hire.tabsWidth} != ${base.contentWidth}`);
+  assert.equal(hire.logWidth, base.contentWidth, `${label}/hire-detail: logWidth=${hire.logWidth} != ${base.contentWidth}`);
+  assert.equal(hire.assistantBodyWidth, hire.logInnerWidth, `${label}/hire-detail: assistantBodyWidth=${hire.assistantBodyWidth} != ${hire.logInnerWidth}`);
+  assert.equal(hire.toolBodyWidth, hire.logInnerWidth, `${label}/hire-detail: toolBodyWidth=${hire.toolBodyWidth} != ${hire.logInnerWidth}`);
 
   assert.deepEqual(errors, [], `${label}: page errors: ${errors.join("\n")}`);
   await page.close();
