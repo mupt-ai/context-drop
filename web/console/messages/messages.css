@@ -376,6 +376,11 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .chat-side { width: 100%; box-shadow: none; }
 }
 
+.new-outgoing { max-height: 40vh; overflow: auto; }
+.new-outgoing:empty { display: none; }
+.msg-state.checks .icon { width: 18px; height: 18px; margin: 0; }
+.msg-state.checks.read { color: #1685ed; }
+
 /* The original read-only Messages layout shares the thread styles above. */
 #v-messages .chat-search { flex: initial; margin: 12px 12px 8px; }
 .unread-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--brand)); }
