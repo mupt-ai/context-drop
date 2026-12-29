@@ -1,13 +1,41 @@
-/* Hires: the org's in a list, and a page for each: a column of square cards under its tabs. */
-.hire-table td { font-size: 13px; }
-.hire-identity { display: flex; align-items: center; gap: 4px; width: clamp(190px, 24vw, 300px); }
+/* Hires roster */
+#hire-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
+.hire-tile {
+  min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 14px;
+  padding: 20px; border: 1px solid hsl(var(--border)); background: hsl(var(--card));
+}
+.hire-tile:has(.hire-name) { cursor: pointer; }
+.hire-tile:is(:hover, :focus-within) { border-color: hsl(var(--faint)); }
+.hire-identity { display: flex; align-items: center; gap: 4px; width: 100%; }
 .hire-identity .message-action { margin-left: 0; }
-.hire-name { min-width: 0; display: inline-flex; align-items: center; gap: 10px; color: inherit; font-size: 14px; font-weight: 550; text-decoration: none; }
-.hire-name:hover { text-decoration: underline; text-underline-offset: 3px; }
-.hire-sources { display: flex; flex-wrap: wrap; gap: 6px 16px; }
-.hire-source { display: inline-flex; align-items: center; gap: 8px; color: hsl(var(--muted-foreground)); }
+.hire-name {
+  min-width: 0; display: inline-flex; align-items: center; gap: 14px; color: inherit;
+  font-size: 20px; letter-spacing: -.025em; font-weight: 550; text-decoration: none;
+}
+.hire-name:focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 3px; }
+.hire-name .avatar { width: 56px; height: 56px; border-radius: 16px; }
+.hire-name .avatar svg { width: 100%; }
+.hire-tile .status {
+  padding: 4px 9px; border-radius: 20px; font-size: 12px; font-weight: 550;
+  background: hsl(var(--foreground) / .06);
+}
+.hire-tile .st-online { color: hsl(var(--brand)); background: hsl(var(--brand) / .09); }
+.hire-tile .st-blocked { background: hsl(var(--warning) / .1); }
+.hire-tile .st-offline { color: hsl(var(--muted-foreground)); }
+.hire-tile .st-offline .dot { background: hsl(var(--faint)); }
+.hire-tile dl {
+  width: 100%; margin: 0; padding-top: 14px; border-top: 1px solid hsl(var(--border));
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; font-size: 13px;
+}
+.hire-tile dt { color: hsl(var(--muted-foreground)); }
+.hire-tile dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.hire-sources, .hire-source { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; }
 .hire-source .conn-logo { width: 14px; height: 14px; }
 .hire-source .chip { margin: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .hire-name .avatar { transition: transform .18s ease-out; }
+  .hire-tile:is(:hover, :focus-within) .avatar { transform: rotate(-6deg) scale(1.06); }
+}
 
 /* An agent's page is its own column: its name and how it is doing, its tabs, and the open tab's cards. */
 #hire-detail { max-width: 760px; margin: 0 auto; }

@@ -3,7 +3,7 @@
 
 import { $, el, icon, show } from "../../shared/dom.js";
 import { button, fail, fillOnce, messageButton } from "../components/controls.js";
-import { bone, loadingTable } from "../components/loading.js";
+import { bone, loadingWords } from "../components/loading.js";
 import { routeParts } from "../router.js";
 import { state } from "../session.js";
 import { chip, forgetCards, keyOf } from "./cards.js";
@@ -12,7 +12,7 @@ import { drawCredentials, loadingCredentials } from "./credentials.js";
 import { newMessage } from "../messages/compose.js";
 import { drawHire, loadingHire } from "./hire.js";
 import { newHire } from "./new-hire.js";
-import { hirePicture } from "./picture.js";
+import { hirePicture, robot } from "./picture.js";
 import { creds, hireHref, hireNamed, hiresChanged, hiresLoaded, loadCredentials, loadRoster, needsCredentials, onCredentials, onHires, roster, rosterError } from "./store.js";
 
 // drawHires draws the page, or Credentials, and reads the list again.
@@ -66,7 +66,11 @@ export function loadingHires() {
   show("hire-list", !name);
   show("hire-detail", !!name);
   if (name) return loadingHire(name, tab);
-  loadingTable("hire", "hires");
+  show("hire-panel", true);
+  const panel = $("hire-panel");
+  delete panel.dataset.key;
+  if (!panel.querySelector(".bone")) panel.replaceChildren(...Array.from({ length: 6 }, (_, i) =>
+    el("li", { class: "hire-tile" }, i === 0 && loadingWords("hires"), bone(56, 56), bone("70%"), bone("45%"))));
   const actions = $("hire-list").querySelector(".page-actions");
   if (!actions.querySelector(".bone")) actions.append(bone(98, 32));
 }
@@ -89,23 +93,27 @@ function drawList() {
     ? [el("h3", {}, "This Server Runs No Hires"), el("p", {}, "Whoever runs it sets CONTEXT_DROP_AGENTS_WORKER to a worker's address.")]
     : [el("h3", {}, "No Hires Yet"), el("p", {}, "Create an agent, then grant access to the machines it needs."),
       roster.can_make && button("primary sm", [icon("plus"), "New Hire"], newHire)]));
-  const body = $("hire-rows");
+  const body = $("hire-panel");
   const focused = body.contains(document.activeElement) && document.activeElement.getAttribute("href");
-  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.can_message, hire.running, hire.failed, hire.by, modelName(hire), hire.sources, hire.photo])), () => roster.agents.map(hireRow));
+  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.can_message, hire.running, hire.failed, hire.by, modelName(hire), hire.sources, hire.photo])), () => roster.agents.map(hireTile));
   if (focused && !body.contains(document.activeElement)) [...body.querySelectorAll(".hire-name")].find((link) => link.getAttribute("href") === focused)?.focus({ preventScroll: true });
 }
 
-function hireRow(hire) {
+function hireTile(hire) {
   const href = hireHref(hire.name);
-  return el("tr", { class: "mod-row", onclick: () => { location.hash = href; } },
-    el("td", {}, el("div", { class: "hire-identity" },
-      el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() }, hirePicture(hire), el("span", { class: "clip" }, hire.name)),
-      hire.can_message && hire.running && messageButton(hire.name, () => newMessage(hire.agent)))),
-    el("td", {}, standing(hire)),
-    el("td", {}, hire.by || "—"),
-    el("td", { class: "muted" }, modelName(hire)),
-    el("td", {}, el("div", { class: "hire-sources" }, hire.sources.map((source) => el("span", { class: "hire-source" }, icon(source.kind, "conn-logo"), answersAs(source),
-      source.apps[0] && !source.apps[0].installed && chip("Not Installed"))))));
+  const field = (label, value) => [el("dt", {}, label), el("dd", {}, value)];
+  const sources = hire.sources.map((source) => el("span", { class: "hire-source" },
+    icon(source.kind, "conn-logo"), answersAs(source), source.apps[0] && !source.apps[0].installed && chip("Not Installed")));
+  return el("li", { class: "hire-tile", onclick: () => { location.hash = href; } },
+    el("div", { class: "hire-identity" },
+      el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() },
+        hirePicture(hire, "", robot(hire.name)), el("span", { class: "clip", title: hire.name }, hire.name)),
+      hire.can_message && hire.running && messageButton(hire.name, () => newMessage(hire.agent))),
+    standing(hire),
+    el("dl", {},
+      field("Model", modelName(hire)),
+      field("Created by", hire.by || "—"),
+      field("Reached on", sources.length ? el("div", { class: "hire-sources" }, sources) : "—")));
 }
 
 $("hire-new").addEventListener("click", newHire);
