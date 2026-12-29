@@ -60,15 +60,17 @@ type accessRequestSnapshot struct {
 }
 
 type accessRowSnapshot struct {
-	ID          string                  `json:"id"`
-	Name        string                  `json:"name"`
-	CanManage   bool                    `json:"can_manage"`
-	CanRequest  bool                    `json:"can_request"`
-	CanRevoke   bool                    `json:"can_revoke"`
-	LegacyGiven bool                    `json:"legacy_given"`
-	Revoked     bool                    `json:"revoked"`
-	Grant       json.RawMessage         `json:"grant"`
-	Pending     []accessRequestSnapshot `json:"pending"`
+	ID           string                  `json:"id"`
+	Name         string                  `json:"name"`
+	OwnerName    string                  `json:"owner_name"`
+	CanManage    bool                    `json:"can_manage"`
+	CanRequest   bool                    `json:"can_request"`
+	CanRevoke    bool                    `json:"can_revoke"`
+	LegacyGiven  bool                    `json:"legacy_given"`
+	LegacyTarget string                  `json:"legacy_target"`
+	Revoked      bool                    `json:"revoked"`
+	Grant        json.RawMessage         `json:"grant"`
+	Pending      []accessRequestSnapshot `json:"pending"`
 }
 
 const accessCollection = "agents/scout/machine-access"
@@ -212,4 +214,104 @@ func TestHireMachineAccessRequestsAreBoundToCurrentPeopleAndInstances(t *testing
 	if status, _ := f.decide(f.bob, fresh.ID, true); status != 404 {
 		t.Fatal(status)
 	}
+}
+
+func TestHireSingleMachineAccessPathCoversUnjoinedAndFutureLegacyGrants(t *testing.T) {
+	f := newAccessFixture(t)
+	allRows := func(b *browser) []accessRowSnapshot {
+		t.Helper()
+		var out struct {
+			Machines []accessRowSnapshot `json:"machines"`
+		}
+		requiretest.Equal(t, b.call("GET", accessCollection+"?org=lab", true, nil, &out), 200)
+		return out.Machines
+	}
+	rowByID := func(rows []accessRowSnapshot, id string) (accessRowSnapshot, bool) {
+		for _, r := range rows {
+			if r.ID == id {
+				return r, true
+			}
+		}
+		return accessRowSnapshot{}, false
+	}
+	rowByName := func(rows []accessRowSnapshot, name string) (accessRowSnapshot, bool) {
+		for _, r := range rows {
+			if r.Name == name {
+				return r, true
+			}
+		}
+		return accessRowSnapshot{}, false
+	}
+
+	// Give scout wildcard legacy access ("*") to simulate a pre-existing hire.
+	changeAgentsState(t, f.lab, func(st map[string]any) {
+		st["agents"].(map[string]any)["scout"].(map[string]any)["machines"] = []string{hireapi.All}
+	})
+
+	// Org owner sees both joined machines plus the wildcard future-machines row; non-owner sees only their machine.
+	adaRows := allRows(f.ada)
+	futureRow, ok := rowByID(adaRows, "legacy:all")
+	requiretest.That(t, ok && futureRow.LegacyGiven && futureRow.LegacyTarget == "future" && futureRow.CanRevoke && !futureRow.CanRequest, "future row: %+v", adaRows)
+	deskRow, ok := rowByName(adaRows, f.machine.name)
+	requiretest.That(t, ok && deskRow.LegacyGiven, "desk row: %+v", deskRow)
+	laptopRow, ok := rowByName(adaRows, "fixture-laptop")
+	requiretest.That(t, ok && laptopRow.LegacyGiven, "laptop row: %+v", laptopRow)
+
+	bobRows := allRows(f.bob)
+	_, bobSeesFuture := rowByID(bobRows, "legacy:all")
+	requiretest.That(t, !bobSeesFuture && len(bobRows) == 1 && bobRows[0].Name == f.machine.name, "bob rows: %+v", bobRows)
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/legacy%3Aall?org=lab&agent="+f.hire.Agent, true, nil, nil), 403)
+
+	// Revoke fixture-laptop first, then revoke legacy:all: fixture-desk must keep its existing access (no silent drop).
+	requiretest.Equal(t, f.ada.call("DELETE", accessCollection+"/"+laptopRow.ID+"?org=lab&agent="+f.hire.Agent, true, nil, nil), 204)
+	requiretest.Equal(t, f.ada.call("DELETE", accessCollection+"/legacy%3Aall?org=lab&agent="+f.hire.Agent, true, nil, nil), 204)
+
+	adaRows = allRows(f.ada)
+	_, stillHasFuture := rowByID(adaRows, "legacy:all")
+	requiretest.That(t, !stillHasFuture, "legacy:all still listed after revoke: %+v", adaRows)
+	deskRow, _ = rowByName(adaRows, f.machine.name)
+	laptopRow, _ = rowByName(adaRows, "fixture-laptop")
+	requiretest.That(t, deskRow.LegacyGiven && !deskRow.Revoked, "fixture-desk silently lost access: %+v", deskRow)
+	requiretest.That(t, !laptopRow.LegacyGiven && laptopRow.Revoked, "fixture-laptop did not stay revoked: %+v", laptopRow)
+	requiretest.Contains(t, f.chat(f.bob, `call members {"machine":"fixture-desk"}`, "members", 1), "fixture-desk/cc-00000001")
+
+	// A brand-new machine joining after legacy:all is revoked gets no access.
+	_ = f.add(f.invite(f.ada), &fakeMachine{name: "fixture-new", agents: []pool.Agent{
+		agent("fixture-new", "cc-00000002", f.folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
+	}}, pool.AcceptOrg)
+	waitFor(t, "fixture-new joined", func() bool {
+		_, found := rowByName(allRows(f.ada), "fixture-new")
+		return found
+	})
+	newRow, _ := rowByName(allRows(f.ada), "fixture-new")
+	requiretest.That(t, !newRow.LegacyGiven && string(newRow.Grant) == "null", "fixture-new got unexpected access: %+v", newRow)
+	if got := f.chat(f.ada, `call members {"machine":"fixture-new"}`, "members", 2); strings.Contains(got, "fixture-new/cc-00000002") {
+		t.Fatalf("fixture-new agents leaked after legacy:all revoke: %s", got)
+	}
+
+	// Unjoined named legacy machines remain visible and revokable through the same endpoint,
+	// even if "*" is also stored alongside them.
+	changeAgentsState(t, f.lab, func(st map[string]any) {
+		st["agents"].(map[string]any)["scout"].(map[string]any)["machines"] = []string{hireapi.All, f.machine.name, "offline-workstation"}
+	})
+	adaRows = allRows(f.ada)
+	unjoinedRow, ok := rowByID(adaRows, "legacy:machine:offline-workstation")
+	requiretest.That(t, ok && unjoinedRow.Name == "offline-workstation" && unjoinedRow.LegacyGiven && unjoinedRow.LegacyTarget == "unjoined" && unjoinedRow.CanRevoke && !unjoinedRow.CanRequest, "unjoined row: %+v", adaRows)
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/legacy%3Amachine%3Aoffline-workstation?org=lab&agent="+f.hire.Agent, true, nil, nil), 403)
+	requiretest.Equal(t, f.ada.call("DELETE", accessCollection+"/legacy%3Amachine%3Aoffline-workstation?org=lab&agent="+f.hire.Agent, true, nil, nil), 204)
+
+	adaRows = allRows(f.ada)
+	_, stillHasUnjoined := rowByID(adaRows, "legacy:machine:offline-workstation")
+	requiretest.That(t, !stillHasUnjoined, "offline-workstation still listed: %+v", adaRows)
+	deskRow, _ = rowByName(adaRows, f.machine.name)
+	requiretest.That(t, deskRow.LegacyGiven, "fixture-desk affected by unjoined revoke: %+v", deskRow)
+
+	// Joining offline-workstation later does not grant access, even while "*" remains active.
+	_ = f.add(f.invite(f.ada), &fakeMachine{name: "offline-workstation"}, pool.AcceptOrg)
+	waitFor(t, "offline-workstation joined", func() bool {
+		_, found := rowByName(allRows(f.ada), "offline-workstation")
+		return found
+	})
+	rejoined, _ := rowByName(allRows(f.ada), "offline-workstation")
+	requiretest.That(t, !rejoined.LegacyGiven && rejoined.Revoked && string(rejoined.Grant) == "null", "rejoined machine got legacy access: %+v", rejoined)
 }

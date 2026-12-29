@@ -187,10 +187,13 @@
 
 /* Machines: the org's machines as an agent reaches them and starts agents on them. */
 .hire-machine-search .input { flex: 1 1 200px; min-width: 0; height: 32px; font-size: 13px; }
-.hire-machine-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr) auto; align-items: start; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
+.hire-machine-rows { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr) auto; column-gap: 12px; }
+.hire-machine-rows > .hire-none { grid-column: 1 / -1; }
+.hire-machine-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid hsl(var(--border)); font-size: 13px; }
 .hire-machine-identity { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .hire-machine-identity strong { font-weight: 550; }
 .hire-machine-scope, .hire-machine-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.hire-machine-actions { justify-content: flex-end; }
 .hire-machine-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex-basis: 100%; }
 .hire-machine-notice { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
 .hire-machine-notice p { padding: 0; border: 0; }
@@ -233,6 +236,7 @@
 #machine-access-body { display: grid; gap: 16px; }
 #machine-access-body .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 600px) {
+  .hire-machine-rows { display: block; }
   .hire-machine-row { grid-template-columns: minmax(0, 1fr) auto; }
   .hire-machine-scope { grid-column: 1 / -1; }
   .hire-machine-actions { grid-column: 2; grid-row: 1; justify-content: end; }

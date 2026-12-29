@@ -7,14 +7,14 @@ import { cancelButton, closeDialog, dialogOpen, dialogOpener, openDialog, return
 import { card, cardOnce, chip, choice, keyBox, none } from "./cards.js";
 import { access, accessPath, given, legacy, readAccess, readInto, reviewLink, stale } from "./machine-access.js";
 import { requestMachine } from "./machine-request.js";
-import { hireHref, hirePath, hiresChanged, loadHires, sameHire } from "./store.js";
+import { hireHref, hirePath, hiresChanged, loadHires } from "./store.js";
 
 const PAGE = 6; // how many machines show at once
 
 export function machinesCard(hire) {
   if (stale(access.get(hire.agent))) readAccess(hire);
   const { answer, error, loading } = access.get(hire.agent);
-  if (answer?.machines.some((machine) => machine.legacy_given && !machine.grant && !machine.revoked) && stale(legacy.get(hire.agent))) readInto(legacy, hire, hirePath(hire, "/machines"));
+  if (answer?.machines.some((machine) => machine.legacy_given && !machine.grant && !machine.revoked && !machine.legacy_target) && stale(legacy.get(hire.agent))) readInto(legacy, hire, hirePath(hire, "/machines"));
   const node = cardOnce(hire, "machines", hire.agent, machineEditor);
   const folders = new Map((legacy.get(hire.agent)?.answer || []).map((machine) => [machine.name, machine.lets ? machine.folders : null]));
   node.show(hire, (answer?.machines || []).map((machine) => ({ ...machine, starts: folders.get(machine.name) })), answer ? "" : loading ? "loading" : error);
@@ -42,9 +42,7 @@ function machineEditor() {
   const previous = turn("chevron-left", "Previous page", -1), next = turn("chevron", "Next page", 1);
   const pager = el("div", { class: "hire-row" }, range, el("div", { class: "hire-pages" }, previous, next));
   const searching = el("div", { class: "hire-row hire-machine-search" }, search, filter.node);
-  const rows = el("div");
-  const legacyRow = el("div", { class: "hire-row" }, el("span", { class: "hire-faint" }, "Legacy access can include machines not listed here."),
-    button("outline sm", "Remove legacy access", () => removeLegacy(hire), { "aria-haspopup": "dialog" }));
+  const rows = el("div", { class: "hire-machine-rows" });
 
   function draw() {
     const query = search.value.trim().toLowerCase();
@@ -60,19 +58,19 @@ function machineEditor() {
       ...(machines.length && !matches.length ? [none("No matching machines.")] : [])));
   }
   const node = card("Machines", { side: count, tip: "The machine owner approves exact scope. Access here never overrides the machine’s own sharing rules or enables tools that are off." },
-    searching, el("div", { class: "hire-machine-notice" }, notice, retry), rows, pager, legacyRow);
+    searching, el("div", { class: "hire-machine-notice" }, notice, retry), rows, pager);
+  const rank = (m) => (m.legacy_target === "future" ? 0 : m.legacy_target === "unjoined" ? 1 : 2);
   node.show = (now, list, problem) => {
     hire = now;
-    const key = JSON.stringify([list, problem, hire.machines, hire.can_edit, hire.tools.includes("start_agent")]);
+    const key = JSON.stringify([list, problem, hire.can_edit, hire.tools.includes("start_agent")]);
     if (key === drawnFrom) return;
     drawnFrom = key;
-    machines = list.toSorted((x, y) => x.name.localeCompare(y.name));
+    machines = list.toSorted((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
     const loading = problem === "loading";
     notice.textContent = loading ? "Loading machine access…" : problem ? "Couldn’t load machine access: " + problem : machines.length ? "" : "No machines in the organization yet.";
     notice.parentElement.hidden = !notice.textContent;
     retry.hidden = !problem || loading;
     searching.hidden = !machines.length;
-    legacyRow.hidden = !!problem || !hire.can_edit || !hire.machines?.length;
     draw();
   };
   return node;
@@ -134,7 +132,12 @@ function confirmAccess(hire, title, text, yes, call) {
   openDialog(title, "", note(text), error, actions(cancelButton(), go));
 }
 
-const revokeMachine = (hire, machine) => confirmAccess(hire, "Revoke Machine Access?", "Remove all access for " + hire.name + " on " + machine.name + " and cancel pending requests for this machine.",
-  "Revoke access", () => api("DELETE", accessPath(hire, machine.id)));
-const removeLegacy = (hire) => confirmAccess(hire, "Remove All Legacy Access?", "Remove this hire’s legacy machine access, including on future machines. Owner-approved grants are not removed here.",
-  "Remove legacy access", () => api("PUT", sameHire(hire), { machines: [] }));
+const revokeMachine = (hire, machine) => {
+  const title = machine.legacy_target === "future" ? "Revoke Future Machine Access?" : "Revoke Machine Access?";
+  const text = machine.legacy_target === "future"
+    ? "Stop granting legacy access to future machines for " + hire.name + ". Access already granted to joined machines stays unchanged."
+    : machine.legacy_target === "unjoined"
+      ? "Remove legacy access for " + hire.name + " on " + machine.name + ". If a machine joins with this name later, it will have no access."
+      : "Remove all access for " + hire.name + " on " + machine.name + " and cancel pending requests for this machine.";
+  return confirmAccess(hire, title, text, "Revoke access", () => api("DELETE", accessPath(hire, machine.id)));
+};

@@ -35,7 +35,7 @@ async function open(browser, options, server) {
   return page;
 }
 
-// machineServer has a hire that may use some of 520 machines.
+// machineServer has a hire that may use some of 520 machines plus an unjoined legacy entry.
 function machineServer() {
   const machines = Array.from({ length: 520 }, (_, i) => ({
     id: `joined-${i + 1}`, name: `desk-${String(i + 1).padStart(3, "0")}`,
@@ -44,7 +44,10 @@ function machineServer() {
   }));
   machines[1].grant = { read: true, start: true, folders: ["/work/demo"], all_folders: false, args: false };
   machines[2].grant = { read: false, start: true, folders: [], all_folders: true, args: true };
-  let legacy = ["offline-workstation"];
+  machines.push({
+    id: "legacy:machine:offline-workstation", name: "offline-workstation", owner_name: "Not joined",
+    legacy_given: true, legacy_target: "unjoined", can_request: false, can_manage: false, can_revoke: true, pending: [],
+  });
   return { writes: [], answer(method, file, body) {
     if (file.endsWith("/machines")) return [{ name: "desk-001", given: true, lets: true, folders: ["/legacy"] }];
     if (file.includes("/machine-access")) {
@@ -53,12 +56,16 @@ function machineServer() {
         target.pending = [{ id: "fake-request", status: "pending" }];
         return target.pending[0];
       }
-      if (method === "DELETE") Object.assign(machines.find(m => file.endsWith("/" + m.id)), { grant: null, legacy_given: false, revoked: true, pending: [] });
+      if (method === "DELETE") {
+        const id = decodeURIComponent(file.slice(file.lastIndexOf("/") + 1));
+        const idx = machines.findIndex(m => m.id === id);
+        if (machines[idx]?.legacy_target) machines.splice(idx, 1);
+        else Object.assign(machines[idx], { grant: null, legacy_given: false, revoked: true, pending: [] });
+      }
       return { machines };
     }
-    if (method === "PUT") legacy = body.machines;
     return { providers: [], tools: [], sandbox_tools: [], agents: [{
-      name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, tools: ["start_agent"], machines: legacy, denied: [],
+      name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, tools: ["start_agent"], machines: [], denied: [],
       sources: [{ kind: "chat", title: "Chat", apps: [] }],
     }] };
   } };
@@ -183,13 +190,13 @@ async function checkMachines(page, server) {
   const search = card.getByRole("searchbox");
   const dialog = page.getByRole("dialog");
   const writes = () => server.writes;
-  await card.getByText("250 of 520 granted").waitFor();
+  await card.getByText("251 of 521 granted").waitFor();
   assert.equal(await card.locator(".hire-machine-row").count(), 6);
   await card.getByText("/legacy", { exact: true }).waitFor();
   await card.getByText("Granted", { exact: true }).click();
   const next = card.getByRole("button", { name: "Next page" });
   await next.click();
-  await card.getByText("desk-007", { exact: true }).waitFor();
+  await card.getByText("desk-006", { exact: true }).waitFor();
   await card.getByRole("button", { name: "Previous page" }).click();
   const change = card.getByRole("button", { name: "Change access on desk-002" });
   await change.focus();
@@ -275,11 +282,12 @@ async function checkMachines(page, server) {
       body: { machine: "joined-520", scope: { read: false, start: true, folders: ["/work/demo", long], all_folders: false, args: false } } },
     { method: "DELETE", path: "/agents/atlas/machine-access/joined-520", org: "studio", hire: "agent-atlas/pi-test", body: undefined },
   ]);
-  const remove = card.getByRole("button", { name: "Remove legacy access" });
-  await remove.click();
-  await dialog.getByRole("button", { name: "Remove legacy access" }).click();
-  await remove.waitFor({ state: "hidden" });
-  assert.deepEqual(writes().at(-1), { method: "PUT", path: "/agents/atlas", org: "studio", hire: "agent-atlas/pi-test", body: { machines: [] } });
+  assert.equal(await card.getByRole("button", { name: "Remove legacy access" }).count(), 0);
+  await search.fill("offline-workstation");
+  await card.getByRole("button", { name: "Revoke access on offline-workstation" }).click();
+  await dialog.getByRole("button", { name: "Revoke access", exact: true }).click();
+  await card.getByText("No matching machines.").waitFor();
+  assert.deepEqual(writes().at(-1), { method: "DELETE", path: "/agents/atlas/machine-access/legacy%3Amachine%3Aoffline-workstation", org: "studio", hire: "agent-atlas/pi-test", body: undefined });
   await search.fill("desk-002");
   await card.getByText("/work/demo", { exact: true }).waitFor();
   assert.ok(await card.evaluate(n => n.scrollWidth <= n.clientWidth));

@@ -22,10 +22,14 @@ type AccessMember struct {
 // The target can be absent (zero value); a nonmember is omitted from the returned map.
 type CheckMachineAccess func(machine string, people ...string) (MachineAccessTarget, map[string]AccessMember, error)
 
+// CheckLegacyMachineAccess locks the given memberships and every currently joined non-agent machine until the update ends.
+type CheckLegacyMachineAccess func(people ...string) ([]MachineAccessTarget, map[string]AccessMember, error)
+
 // MachineAccessHost is private to the server and built-in hires.
 type MachineAccessHost interface {
 	MachineAccessTargets(org string) ([]MachineAccessTarget, error)
 	UpdateMachineAccess(ctx context.Context, name, org string, v any, fn func(CheckMachineAccess) error) error
+	UpdateLegacyMachineAccess(ctx context.Context, name, org string, v any, fn func(CheckLegacyMachineAccess) error) error
 	ConsoleBase() string
 }
 

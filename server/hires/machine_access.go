@@ -18,8 +18,12 @@ import (
 	"contextdrop.dev/context-drop/server/corehost"
 )
 
-const machineAccessTTL = 30 * time.Minute
-const requestMachineAccess = "request_machine_access"
+const (
+	machineAccessTTL      = 30 * time.Minute
+	requestMachineAccess  = "request_machine_access"
+	legacyAllID           = "legacy:all"
+	legacyMachineIDPrefix = "legacy:machine:"
+)
 
 type machineScope struct {
 	Read  bool `json:"read"`
@@ -123,16 +127,17 @@ func accessView(base, org string, c hire, t corehost.MachineAccessTarget, req ma
 }
 
 type machineAccessRow struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	OwnerName   string              `json:"owner_name"`
-	CanRequest  bool                `json:"can_request"`
-	CanManage   bool                `json:"can_manage"`
-	CanRevoke   bool                `json:"can_revoke"`
-	LegacyGiven bool                `json:"legacy_given"`
-	Revoked     bool                `json:"revoked"`
-	Grant       *machineScope       `json:"grant"`
-	Pending     []machineAccessView `json:"pending"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	OwnerName    string              `json:"owner_name"`
+	CanRequest   bool                `json:"can_request"`
+	CanManage    bool                `json:"can_manage"`
+	CanRevoke    bool                `json:"can_revoke"`
+	LegacyGiven  bool                `json:"legacy_given"`
+	LegacyTarget string              `json:"legacy_target,omitempty"`
+	Revoked      bool                `json:"revoked"`
+	Grant        *machineScope       `json:"grant"`
+	Pending      []machineAccessView `json:"pending"`
 }
 
 type machineAccessInput struct {
@@ -188,7 +193,9 @@ func (e *Ext) webMachineAccess(w http.ResponseWriter, r *http.Request, viewer sd
 	}
 	rows := []machineAccessRow{}
 	edits := mayEdit(viewer)
+	joined := make(map[string]bool, len(targets))
 	for _, t := range targets {
+		joined[t.Name] = true
 		owns := viewer.UserID != "" && viewer.UserID == t.Owner
 		if !edits && !owns {
 			continue
@@ -202,6 +209,25 @@ func (e *Ext) webMachineAccess(w http.ResponseWriter, r *http.Request, viewer sd
 			row.Pending = append(row.Pending, accessView(e.accessBase(r), viewer.Org, c, t, *req, viewer.UserID))
 		}
 		rows = append(rows, row)
+	}
+	if edits {
+		if slices.Contains(c.Machines, hireapi.All) {
+			rows = append(rows, machineAccessRow{
+				ID: legacyAllID, Name: "Future machines", OwnerName: "Any machine that joins",
+				CanRevoke: true, LegacyGiven: true, LegacyTarget: "future", Pending: []machineAccessView{},
+			})
+		}
+		seen := map[string]bool{}
+		for _, name := range c.Machines {
+			if name == hireapi.All || joined[name] || seen[name] || c.MachineAccess[name].Generation != "" {
+				continue
+			}
+			seen[name] = true
+			rows = append(rows, machineAccessRow{
+				ID: legacyMachineIDPrefix + name, Name: name, OwnerName: "Not joined",
+				CanRevoke: true, LegacyGiven: true, LegacyTarget: "unjoined", Pending: []machineAccessView{},
+			})
+		}
 	}
 	sdk.WriteJSON(w, 200, map[string]any{"machines": rows})
 }
@@ -396,6 +422,7 @@ func (e *Ext) webDecideMachineAccess(w http.ResponseWriter, r *http.Request, vie
 			}
 			req.Status = "approved"
 			p.Generation, p.Grant, p.Owner, p.OwnerSince = req.ID, &req.Scope, t.Owner, t.OwnerSince
+			cur.Machines = withoutMachine(cur.Machines, t.Name)
 		} else {
 			req.Status = "denied"
 		}
@@ -417,13 +444,19 @@ func (e *Ext) webRevokeMachineAccess(w http.ResponseWriter, r *http.Request, vie
 	if !ok {
 		return
 	}
-	t, err := e.accessTarget(viewer.Org, r.PathValue("machine"), false)
+	target := r.PathValue("machine")
+	if target == legacyAllID || strings.HasPrefix(target, legacyMachineIDPrefix) {
+		e.revokeLegacyAccess(w, r, viewer, c, target)
+		return
+	}
+	t, err := e.accessTarget(viewer.Org, target, false)
 	if err == nil {
 		err = e.updateAccess(r.Context(), viewer.Org, c, t, viewer.UserID, nil, func(cur *hire, m corehost.AccessMember, _ map[string]corehost.AccessMember) error {
 			if viewer.UserID != t.Owner && !m.Owner {
 				return errAccessForbidden
 			}
 			cur.MachineAccess[t.Name] = machineAccessPolicy{Target: t.ID, Generation: newID()}
+			cur.Machines = withoutMachine(cur.Machines, t.Name)
 			return nil
 		})
 	}
@@ -433,6 +466,92 @@ func (e *Ext) webRevokeMachineAccess(w http.ResponseWriter, r *http.Request, vie
 	}
 	e.host.Changed(r, viewer.Org, viewer.Name, "revoked machine access for "+c.preferred()+" on "+t.Name)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (e *Ext) revokeLegacyAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller, cur hire, target string) {
+	if viewer.UserID == "" {
+		accessError(w, errAccessForbidden)
+		return
+	}
+	future := target == legacyAllID
+	name, _ := strings.CutPrefix(target, legacyMachineIDPrefix)
+	if !future && (name == "" || name == hireapi.All) {
+		accessError(w, errAccessGone)
+		return
+	}
+	var st orgState
+	err := e.host.UpdateLegacyMachineAccess(r.Context(), Name, viewer.Org, &st, func(check corehost.CheckLegacyMachineAccess) error {
+		c := st.Agents[cur.Name]
+		if c == nil || c.id(viewer.Org) != cur.id(viewer.Org) {
+			return errAccessGone
+		}
+		joined, members, err := check(viewer.UserID)
+		if err != nil {
+			return err
+		}
+		me := members[viewer.UserID]
+		if me.Since == "" || !me.Owner {
+			return errAccessForbidden
+		}
+		if c.MachineAccess == nil {
+			c.MachineAccess = map[string]machineAccessPolicy{}
+		}
+		if future {
+			if !slices.Contains(c.Machines, hireapi.All) {
+				return nil
+			}
+			// Preserve every currently joined machine that relied on "*" so revoking future-machine
+			// legacy access never silently drops an existing machine's permissions.
+			next := []string{}
+			for _, existing := range c.Machines {
+				if existing != hireapi.All && c.MachineAccess[existing].Generation == "" {
+					next = append(next, existing)
+				}
+			}
+			for _, t := range joined {
+				if c.MachineAccess[t.Name].Generation == "" {
+					next = append(next, t.Name)
+				}
+			}
+			slices.Sort(next)
+			c.Machines = slices.Compact(next)
+			return nil
+		}
+		if !slices.Contains(c.Machines, name) {
+			return errAccessGone
+		}
+		c.Machines = withoutMachine(c.Machines, name)
+		var targetID string
+		if liveIdx := slices.IndexFunc(joined, func(t corehost.MachineAccessTarget) bool { return t.Name == name }); liveIdx >= 0 {
+			targetID = joined[liveIdx].ID
+		}
+		// Record a denial generation even when unjoined so a concurrent "*" wildcard cannot grant access on later join.
+		c.MachineAccess[name] = machineAccessPolicy{Target: targetID, Generation: newID()}
+		return nil
+	})
+	if err != nil {
+		accessError(w, err)
+		return
+	}
+	if future {
+		e.host.Changed(r, viewer.Org, viewer.Name, "revoked legacy future-machine access for "+cur.preferred())
+	} else {
+		e.host.Changed(r, viewer.Org, viewer.Name, "revoked legacy machine access for "+cur.preferred()+" on "+name)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func withoutMachine(machines []string, name string) []string {
+	if !slices.Contains(machines, name) {
+		return machines
+	}
+	next := make([]string, 0, len(machines))
+	for _, m := range machines {
+		if m != name {
+			next = append(next, m)
+		}
+	}
+	return next
 }
 
 func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool) (string, error) {
