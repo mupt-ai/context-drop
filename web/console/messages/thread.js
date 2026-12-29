@@ -4,7 +4,7 @@ import { $, calm, el, icon, show, sync } from "../../shared/dom.js";
 import { bone, pending } from "../components/loading.js";
 import { plural } from "../format.js";
 import { answerRow, dots, messageRow } from "./bubbles.js";
-import { ALL, chat, conversation, doingNow, isMine, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
+import { ALL, chat, conversation, doingNow, face, isMine, kept, lastMessage, nameOf, plainName, threadChanged } from "./chat.js";
 import { dayName, sameDay } from "./time.js";
 
 // Messages one agent sends another within a few minutes are drawn under one name.
@@ -65,7 +65,7 @@ const DRAW = {
 function itemRow(item, query) {
   const { m } = item, newest = !!m && m === lastMessage() && !chat.hasNewer;
   const sig = JSON.stringify([item, query, newest, item.kind === "day" && dayName(item.at),
-    m && [chat.expanded.has(m.id), chat.wholeTexts.has(m.id), nameOf(m.from), nameOf(m.to)]]);
+    m && [chat.expanded.has(m.id), chat.wholeTexts.has(m.id), nameOf(m.from), nameOf(m.to), !isMine(m.from) && face(m.from)]]);
   const was = chat.nodes.get(item.key);
   if (was?.sig === sig) return was;
   const row = Object.assign(DRAW[item.kind](item, query, newest), { sig });

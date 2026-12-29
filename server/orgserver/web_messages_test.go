@@ -56,6 +56,14 @@ func TestWebHireThread(t *testing.T) {
 		labCall(t, viewer, "GET", "messages?scope=agents&conv="+conv, nil, &history, 200)
 		requiretest.Equal(t, len(history.Messages), 0)
 	}
+	var sidebar conversationsPage
+	labCall(t, l.ada, "GET", "conversations", nil, &sidebar, 200)
+	requiretest.Equal(t, len(sidebar.Conversations), 1)
+	last := sidebar.Conversations[0].Last
+	requiretest.Equal(t, last.ID, id)
+	requiretest.Equal(t, last.Text, "check this")
+	requiretest.Equal(t, last.Files[0].Name, "hello.txt")
+	requiretest.Equal(t, len(last.Files[0].Data), 0)
 	var unchanged conversationsPage
 	labCall(t, l.ada, "GET", "conversations?since="+list.Seen, nil, &unchanged, 200)
 	requiretest.That(t, unchanged.Unchanged, "other messages changed web cursor: %+v", unchanged)

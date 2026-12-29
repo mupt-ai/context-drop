@@ -6,7 +6,7 @@ import { fillOnce } from "../components/controls.js";
 import { copyIcon } from "../components/copy-row.js";
 import { age, dayTime, millis, shortPath } from "../format.js";
 import { state } from "../session.js";
-import { chat, chatHref, conversation, doingNow, doingWord, faces, flipSide, isAgent, isMine, known, machineOf, memberPicture, plainName, readChat, sideOn, threadChanged } from "./chat.js";
+import { chat, chatHref, conversation, doingNow, doingWord, face, flipSide, isAgent, isMine, known, machineOf, memberPicture, plainName, readChat, sideOn, threadChanged } from "./chat.js";
 import { snippet, unmarked } from "./markdown.js";
 
 export function drawHead() {
@@ -102,7 +102,7 @@ export function drawSide() {
   const unfolded = side.dataset.conv === opened.id ? [...side.querySelectorAll("details[open]")].map((d) => d.dataset.agent) : [];
   const focused = document.activeElement?.closest("summary")?.parentElement.dataset.agent;
   side.dataset.conv = opened.id;
-  fillOnce(side, JSON.stringify([opened, members.map(({ id }) => [doingNow(id), known(id)]), faces()]), () => [
+  fillOnce(side, JSON.stringify([opened, members.map(({ id }) => [doingNow(id), known(id)]), members.map(face)]), () => [
     el("section", { class: "side-part" },
       el("dl", { class: "facts" },
         fact("Messages", opened.count.toLocaleString()),

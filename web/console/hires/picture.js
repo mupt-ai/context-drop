@@ -33,11 +33,12 @@ export function robot(name) {
   return face;
 }
 
+export const hirePhoto = (hire) => hire.photo || hire.sources?.flatMap((source) => source.apps || []).find((app) => app.icon)?.icon;
+
 // hirePicture is the picture a hire shows: its own, or else the one its bot shows people somewhere, or
 // the initials of its name.
 export function hirePicture(hire, cls = "", fallback) {
-  const photo = hire.photo || hire.sources.flatMap((source) => source.apps).find((app) => app.icon)?.icon;
-  return fillAvatar(el("span", { class: ("avatar agent-avatar " + cls).trim(), "aria-hidden": "true" }), photo, fallback || initials(hire.name.replace(/[-_.]+/g, " ")), !cls);
+  return fillAvatar(el("span", { class: ("avatar agent-avatar " + cls).trim(), "aria-hidden": "true" }), hirePhoto(hire), fallback || initials(hire.name.replace(/[-_.]+/g, " ")), !cls);
 }
 
 // photoPath names the hire as this page has it, by when it was made: one removed and made again since is
