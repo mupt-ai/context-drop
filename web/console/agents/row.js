@@ -7,10 +7,33 @@ import { personAvatar } from "../components/avatar.js";
 import { button } from "../components/controls.js";
 import { atEnd, readTranscript } from "../components/transcript.js";
 import { age, millis, shortPath } from "../format.js";
-import { state } from "../session.js";
-import { agentPerson, agentsChanged, openRows, personNamed, startedFrom, startedHere } from "./roster.js";
+import { api } from "../api.js";
+import { composer } from "../messages/composer.js";
+import { inOrg, me, state } from "../session.js";
+import { agentMachine, agentPerson, agentsChanged, openRows, personNamed, startedFrom, startedHere } from "./roster.js";
 
 export const agentToggle = (id) => document.querySelector(`#agents-panel [data-agent="${CSS.escape(id)}"]`);
+
+function canMessage(agent) {
+  const machine = state.machines.find((m) => m.name === agentMachine(agent));
+  return me.user && agent.role === "main" && agent.status !== "offline" && machine?.online &&
+    (!machine.accept || machine.accept === "org" || (machine.accept === "mine" && machine.added_by_id === me.user.id));
+}
+
+function messageAgent(agent) {
+  const id = agent.id;
+  if (!openRows.has(id)) toggleAgent(id);
+  const details = openRows.get(id).querySelector(".agent-details");
+  if (!details.querySelector("form")) {
+    details.append(composer("Message " + (agent.name || id), async (body) => {
+      await api("POST", inOrg("messages"), { to: id, ...body });
+      if (openRows.has(id)) loadMessages(id);
+    }));
+  }
+  const box = details.querySelector("textarea");
+  box.focus();
+  box.scrollIntoView({ block: "nearest" });
+}
 
 // agentRow is an agent's row. A subagent's has an elbow where a main agent's has the chevron: it hangs from
 // the agent that started it, above.
@@ -29,7 +52,8 @@ export function agentRow(agent, depth) {
       if (sel.isCollapsed || !e.currentTarget.contains(sel.anchorNode)) toggleAgent(agent.id);
     },
   },
-    el("td", { title: kindName(agent.kind) + " · " + agent.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, kindName(agent.kind)), copyCell(agent.id + " id", agent.id, shownID(agent), "id"), fromMark(agent))),
+    el("td", { title: kindName(agent.kind) + " · " + agent.id }, el("div", { class: "agent-id" }, toggle, harness, el("span", { class: "sr-only" }, kindName(agent.kind)), copyCell(agent.id + " id", agent.id, shownID(agent), "id"), fromMark(agent),
+      canMessage(agent) && button("outline sm", "Message", (e) => { e.stopPropagation(); messageAgent(agent); }))),
     el("td", {}, status(statusOf(agent))),
     el("td", { class: "muted agent-active" }, age(millis(agent.last_active))),
     ownerCell(agent),
@@ -206,8 +230,11 @@ function entriesGlide(box, from, to) {
 
 export async function loadMessages(id) {
   const row = openRows.get(id);
+  const agent = state.agents.find((a) => a.id === id);
+  if (!agent || !canMessage(agent)) row.querySelector(".chat-composer")?.remove();
+  const request = row.reading = {};
   const { key, draw } = await readTranscript(id, 20, "No messages yet.");
-  if (openRows.get(id) !== row || row.seen === key) return;
+  if (openRows.get(id) !== row || row.reading !== request || row.seen === key) return;
   const details = row.querySelector(".agent-details");
   const box = row.querySelector(".entries");
   const follow = row.seen === undefined || atEnd(box);

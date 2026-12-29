@@ -100,31 +100,7 @@
 .hire-facts .chip { gap: 5px; margin: 0; }
 .hire-facts .conn-logo { width: 12px; height: 12px; }
 
-/* Activity: the conversation on the page itself, and the box to message it under. */
-.entries.hire-log { max-height: max(320px, calc(100vh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
-/* Until the log's first read: bars where its entries' lines will be, a line's height each, on the same rail. */
-.hire-sk::before, .hire-sk.user::before { background: hsl(var(--border)); }
-.hire-sk-bar {
-  display: block; max-width: 100%; height: 8px; margin: 6px 0; border-radius: 4px;
-  background: hsl(var(--foreground) / 0.08); animation: hire-sk-pulse 1.6s ease-in-out infinite;
-}
-.hire-sk .entry-meta .hire-sk-bar { margin: 5px 0; }
-.hire-sk .tool-text + .tool-text .hire-sk-bar { background: hsl(var(--foreground) / 0.05); }
-.hire-sk-meta { width: 128px; }
-.hire-sk-meta-wide { width: 168px; }
-.hire-sk-ask { width: 260px; }
-.hire-sk-time { width: 40px; }
-.hire-sk-full { width: 100%; }
-.hire-sk-most { width: 84%; }
-.hire-sk-half { width: 52%; }
-@keyframes hire-sk-pulse { 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) { .hire-sk-bar { animation: none; } }
-.hire-say { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
-.hire-payment { display: grid; gap: 6px; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
-.hire-payment .hire-check { margin-top: 0; }
-.hire-payment .select { min-width: 0; max-width: 100%; }
-.hire-say-row { display: flex; align-items: flex-end; gap: 8px; }
-.hire-say .btn { height: 36px; flex-shrink: 0; }
+.hire-name + .btn { margin-left: 12px; }
 
 /* A provider's models to pick from, a row each with what it costs. The chosen one is marked. */
 .hire-card-head { flex-wrap: wrap; }

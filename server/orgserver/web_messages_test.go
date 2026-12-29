@@ -1,0 +1,150 @@
+package orgserver
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/sdk"
+)
+
+func TestWebHireThread(t *testing.T) {
+	l, _, _, _, _ := staffedLab(t)
+	ops := hireOf(t, l.ada, "ops").Agent
+	ada := l.ada.me().User.ID
+	var sent pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]any{"to": ops, "text": "check this", "files": []webFile{{Name: "hello.txt", Data: []byte("from Ada")}}}, &sent, 200)
+	id := sent.Results[0].Message
+	requiretest.That(t, id != "", "missing message")
+	waitFor(t, "the worker to receive the web address and attachment", func() bool {
+		for _, e := range scopedEntries(t, l.org, "lab", ops) {
+			if strings.Contains(e.Text, webPrefix+id) && strings.Contains(e.Text, "from Ada") {
+				return true
+			}
+		}
+		return false
+	})
+	var list conversationsPage
+	waitFor(t, "the read receipt before taking the cursor", func() bool {
+		labCall(t, l.ada, "GET", "conversations", nil, &list, 200)
+		return len(list.Conversations) == 1 && list.Conversations[0].Last.Receipt == receiptRead
+	})
+	// The cursor is sampled before the list. A receipt can arrive between the two reads.
+	labCall(t, l.ada, "GET", "conversations", nil, &list, 200)
+	requiretest.Equal(t, list.Total, 1)
+	requiretest.Equal(t, list.Status[ops], "online")
+	conv := list.Conversations[0].ID
+	var files []webFile
+	labCall(t, l.ada, "GET", "messages/files/"+id, nil, &files, 200)
+	requiretest.Equal(t, string(files[0].Data), "from Ada")
+	// Same pair, different source. It must not advance the web cursor.
+	describe := l.server.members("lab")
+	hidden, err := l.server.keepMessage("lab", Message{From: describe(ada), To: describe(ops), Human: true, Kind: kindSend, Text: "private elsewhere"})
+	requiretest.NoError(t, err)
+	labCall(t, l.bob, "POST", "messages", map[string]string{"to": ops, "text": "private to Bob"}, nil, 200)
+	var unchanged conversationsPage
+	labCall(t, l.ada, "GET", "conversations?since="+list.Seen, nil, &unchanged, 200)
+	requiretest.That(t, unchanged.Unchanged, "other messages changed web cursor: %+v", unchanged)
+	call := func(who, agent, source string, grants []string) error {
+		args, _ := json.Marshal(map[string]any{"to": webPrefix + source, "text": "ready", "files": []webFile{{Name: "answer.txt", Text: "from ops"}}})
+		_, err := l.server.CallTool(t.Context(), Caller{"lab", sdk.ToolCaller{Name: "ops", ReplyTo: agent, Requester: who, Sends: grants}}, "send", args)
+		return err
+	}
+	people := []string{hireapi.SendPeople}
+	for _, err := range []error{call(ada, ops, id, nil), call(ada, ops, hidden, people), call(l.bob.me().User.ID, ops, id, people), call(ada, hireOf(t, l.ada, "robbie").Agent, id, people)} {
+		requiretest.That(t, err != nil, "unauthorized web reply")
+	}
+	// Drive a second turn through the worker's authenticated tool endpoint.
+	args, _ := json.Marshal(map[string]any{"to": webPrefix + id, "text": "ready", "files": []webFile{{Name: "answer.txt", Text: "from ops"}}})
+	var second pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "call send " + string(args)}, &second, 200)
+	var page messagesPage
+	waitFor(t, "the worker's reply", func() bool {
+		labCall(t, l.ada, "GET", "messages?conv="+conv+"&after="+second.Results[0].Message, nil, &page, 200)
+		return len(page.Messages) == 1
+	})
+	reply := page.Messages[0]
+	requiretest.Equal(t, reply.ReplyTo, id)
+	requiretest.Equal(t, reply.Text, "ready")
+	requiretest.Equal(t, reply.Files[0].Name, "answer.txt")
+	labCall(t, l.ada, "GET", "messages/files/"+reply.ID, nil, &files, 200)
+	requiretest.Equal(t, string(files[0].Data), "from ops")
+	for _, msg := range []string{id, reply.ID} {
+		labCall(t, l.bob, "GET", "messages/files/"+msg, nil, nil, 404)
+		labCall(t, l.bob, "GET", "messages/"+msg, nil, nil, 404)
+	}
+	for _, path := range []string{"messages?conv=" + conv, "messages/search?q=ready"} {
+		var other messagesPage
+		labCall(t, l.bob, "GET", path, nil, &other, 200)
+		requiretest.Equal(t, len(other.Messages), 0)
+	}
+	requiretest.NoError(t, l.server.store.sweepMessages(time.Nanosecond))
+	_, err = l.server.store.webFiles("lab", id)
+	requiretest.That(t, err != nil, "attachment outlived message")
+}
+
+func TestWebMessageGoesDirectlyToCodingTrace(t *testing.T) {
+	l := newLab(t)
+	desk := &fakeMachine{name: "desk", answers: "session reply", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")}}
+	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
+	waitFor(t, "the agent", func() bool { a, _ := c.List(t.Context(), pool.Selector{}); return len(a) == 1 })
+	var res pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": "desk/cc-00000001", "text": "continue"}, &res, 200)
+	got := desk.sent[0]
+	requiretest.That(t, got.ID == "cc-00000001" && got.Text == "continue" && got.Origin.Human && got.AsPerson && got.ReplyTo == "" && res.Results[0].Message == "", "wrong session delivery %+v", got)
+	var trace pool.ReadResult
+	labCall(t, l.ada, "POST", "read", map[string]string{"id": "desk/cc-00000001"}, &trace, 200)
+	requiretest.Equal(t, len(trace.Entries), 2)
+	requiretest.Equal(t, trace.Entries[1].Text, "session reply")
+	var list conversationsPage
+	labCall(t, l.ada, "GET", "conversations", nil, &list, 200)
+	requiretest.Equal(t, list.Total, 0)
+}
+
+func TestWebPlanRequiresCurrentConsent(t *testing.T) {
+	ext, w := steeringAgents(t)
+	ext.SenderPlans = true
+	s := newFakeSubs()
+	w.subs = s
+	l := newLab(t, ext)
+	made := makeHire(t, l.ada, hireapi.Settings{Name: "team", SenderPlan: true})
+	signIn(t, l.ada, s)
+	p := pool.WebPlan{Agent: made.Agent, Provider: subChatGPT, Model: subAstra}
+	body := map[string]any{"to": made.Agent, "text": "check this", "plan": &p}
+	labCall(t, l.ada, "POST", "messages", body, nil, 403)
+	p.At = item(*credentials(t, l.ada).Mine, subChatGPT).At
+	labCall(t, l.bob, "POST", "messages", body, nil, 403)
+	labCall(t, l.ada, "POST", "messages", body, nil, 200)
+	m, key := givenKey(t, w, 0)
+	requiretest.That(t, m.Model == subAstra && key == "at-1", "did not use the confirmed plan")
+}
+
+// A poll racing handoff must see the final status even if no other message follows.
+func TestWebHandoffAdvancesCursor(t *testing.T) {
+	l := newLab(t)
+	describe := l.server.members("lab")
+	for _, result := range []pool.SendResult{{Error: pool.Errorf("offline", "not available")}, {Delivered: true, Via: "agents"}} {
+		m := Message{web: true, Kind: kindSend, Human: true, From: describe(l.ada.me().User.ID), To: describe("agent-ops/pi-00000001"), Text: "hello", Receipt: receiptSending}
+		var err error
+		m.ID, err = l.server.keepMessage("lab", m)
+		requiretest.NoError(t, err)
+		var before, after conversationsPage
+		labCall(t, l.ada, "GET", "conversations", nil, &before, 200)
+		requiretest.Equal(t, before.Conversations[0].Last.Receipt, receiptSending)
+		requiretest.NoError(t, l.server.store.exec("UPDATE messages SET at = at - ? WHERE org = ? AND id = ?", handoffShown.Milliseconds(), "lab", m.ID))
+		var expired conversationsPage
+		labCall(t, l.ada, "GET", "conversations?since="+before.Seen, nil, &expired, 200)
+		requiretest.That(t, !expired.Unchanged && expired.Conversations[0].Last.Receipt == "unconfirmed", "missed interrupted handoff: %+v", expired)
+		requiretest.That(t, l.server.webReply("lab", m.To.ID, m.From.ID, m.ID) == nil, "unconfirmed handoff blocked reply")
+		before = expired
+		l.server.keepSent("lab", m, m.Text, result, "", sdk.Watch{})
+		labCall(t, l.ada, "GET", "conversations?since="+before.Seen, nil, &after, 200)
+		requiretest.That(t, !after.Unchanged && len(after.Conversations) == 1, "missed handoff: %+v", after)
+		got := after.Conversations[0].Last
+		requiretest.That(t, got.ID == m.ID && got.Receipt == "" && got.Via == result.Via && (got.Error == nil) == (result.Error == nil), "wrong delivery state: %+v", got)
+	}
+}

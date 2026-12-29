@@ -1,5 +1,4 @@
-// The Messages page: the person's own conversations, and what the org's agents said to each other. It is where
-// someone writes to a member, and what they fall back on when nothing else reached them.
+// Messages shows a signed-in viewer their web threads.
 // The address is #messages, #messages/CONVERSATION, or #messages/CONVERSATION/MESSAGE.
 
 import { $, el, show } from "../../shared/dom.js";
@@ -12,7 +11,7 @@ import { drawerOpen } from "../shell.js";
 import { ALL, chat, chatFail, chatHref, listed, phone, readChat, roomy, sent } from "./chat.js";
 import { drawReply } from "./compose.js";
 import { catchUp, jump, openAt, readToEnd } from "./conversation.js";
-import { drawHead, drawSide, peek, toggleSide } from "./details.js";
+import { drawHead, drawSide, toggleSide } from "./details.js";
 import { drawBadge, drawList, markResult, openNext, openResult, search } from "./list.js";
 import { drawDay, drawLive, loadingThread } from "./thread.js";
 
@@ -59,7 +58,7 @@ function drawFrame() {
   for (const id of ["chat-new", "chat-new-first"]) show(id, !!me.user);
   if (none) fillOnce($("chat-empty"), "none", () => [el("h3", {}, "No Messages Yet"),
     // What agents say to each other is not kept here, so waiting for it would show nothing.
-    !state.message_days && el("p", {}, "To read what agents say to each other here, set CONTEXT_DROP_MESSAGE_DAYS on the server.")]);
+    !me.user && !state.message_days && el("p", {}, "To read what agents say to each other here, set CONTEXT_DROP_MESSAGE_DAYS on the server.")]);
 }
 
 // ———— Reading ————
@@ -113,7 +112,6 @@ export function watchMessages() {
   setInterval(() => {
     ticks++;
     if (chat.onScreen || ticks % 5 === 0) poll();
-    if (chat.onScreen && ticks % 4 === 0) peek(false);
   }, 2000);
 }
 

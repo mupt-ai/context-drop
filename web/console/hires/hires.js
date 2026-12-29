@@ -9,7 +9,7 @@ import { state } from "../session.js";
 import { chip, forgetCards, keyOf } from "./cards.js";
 import { answersAs, modelName, standing } from "./catalog.js";
 import { drawCredentials, loadingCredentials } from "./credentials.js";
-import { readActivity } from "./hire-activity.js";
+import { newMessage } from "../messages/compose.js";
 import { drawHire, loadingHire } from "./hire.js";
 import { newHire } from "./new-hire.js";
 import { hirePicture } from "./picture.js";
@@ -28,7 +28,6 @@ hiresChanged.on(() => { if (roster) draw(); });
 hiresLoaded.on(() => {
   if (!state?.keeps_agents) return; // the org's own answer comes first
   draw();
-  readActivity();
 });
 
 // preloadHires starts the list alongside the org's state on a direct link, and watchHires reads it once on
@@ -92,14 +91,15 @@ function drawList() {
       roster.can_make && button("primary sm", [icon("plus"), "New Hire"], newHire)]));
   const body = $("hire-rows");
   const focused = body.contains(document.activeElement) && document.activeElement.getAttribute("href");
-  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.name, hire.running, hire.failed, hire.by, modelName(hire), hire.sources, hire.photo])), () => roster.agents.map(hireRow));
+  fillOnce(body, keyOf(roster.agents.map((hire) => [hire.agent, hire.name, hire.can_message, hire.running, hire.failed, hire.by, modelName(hire), hire.sources, hire.photo])), () => roster.agents.map(hireRow));
   if (focused && !body.contains(document.activeElement)) [...body.querySelectorAll(".hire-name")].find((link) => link.getAttribute("href") === focused)?.focus({ preventScroll: true });
 }
 
 function hireRow(hire) {
   const href = hireHref(hire.name);
   return el("tr", { class: "mod-row", onclick: () => { location.hash = href; } },
-    el("td", {}, el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() }, hirePicture(hire), hire.name)),
+    el("td", {}, el("a", { class: "hire-name", href, onclick: (e) => e.stopPropagation() }, hirePicture(hire), hire.name),
+      hire.can_message && hire.running && button("outline sm", "Message", (e) => { e.stopPropagation(); newMessage(hire.agent); })),
     el("td", {}, standing(hire)),
     el("td", {}, hire.by || "—"),
     el("td", { class: "muted" }, modelName(hire)),

@@ -10,8 +10,7 @@ import { agentLabel, chat, chatFail, chatHref, isAgent, isMine, kindAndID, membe
 import { highlight, prose } from "./markdown.js";
 import { duration, exactTime, isoTime, minute } from "./time.js";
 
-// speaker is who a run of messages is from. The thread shows no pictures: the side and the name say
-// who is speaking, and what a picture would show is kept in words, for a screen reader and on hover.
+// speaker labels a run of messages.
 const speaker = (agent) => [agentLabel(agent), el("span", { class: "sr-only" }, " (" + whatIs(agent) + ")")];
 const sentTime = (t) => el("time", { datetime: isoTime(t), title: exactTime(t) }, clock(t));
 const otherMembers = (m) => plural(m.batch_size - 1, "other member");
@@ -21,8 +20,9 @@ export function messageRow({ m, side, first, wait, all, others }, query, newest)
   const ask = m.kind === "ask", sent = [m, ...others], failed = !ask && sent.every((x) => x.error);
   const bubble = el("div", { class: "bubble" },
     ask && el("div", { class: "bubble-tag" }, icon("help"), "Asked of a copy of " + plainName(m.to)),
-    messageBody(m, textOf(m), query));
+    messageBody(m, textOf(m), query), (m.files || []).map((file, i) => fileCard(m.id, file, i)));
   const head = first && el("div", { class: "msg-head" },
+    !all && !isMine(m.from) && memberPicture(m.from),
     all
       ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open this conversation" }, speaker(m.from), icon("to", "icon between"),
         others.length ? el("span", { class: "clip" }, sent.length + " members") : agentLabel(m.to))
@@ -68,6 +68,8 @@ export const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, e
 // read here even when nothing told them of it.
 function arrival(m) {
   const by = m.via ? " by " + m.via : "", person = m.to.kind === "person";
+  if (m.receipt === "unconfirmed") return el("span", { class: "msg-state warn", role: "status" }, "Delivery unconfirmed");
+  if (m.receipt === "sending") return el("span", { class: "msg-state", role: "status" }, "Sending…");
   if (person && isMine(m.to)) return null;
   if (m.receipt === "read") {
     const after = m.read_at - m.at;
@@ -211,4 +213,30 @@ async function batchInfo(m) {
         x.error
           ? el("span", { class: "msg-state " + (x.error.code === "forbidden" ? "warn" : "bad"), title: x.error.message }, icon("alert"), x.error.code === "forbidden" ? "Refused" : "Not Delivered")
           : arrival({ ...x, via: "" })))));
+}
+
+// Fetch bytes only on demand. Preview plain text as text and only raster images as images.
+function fileCard(id, file, index) {
+  const image = ["image/png", "image/jpeg"].includes(file.type), preview = image || file.type === "text/plain";
+  async function open(download) {
+    try {
+      const files = await readChat("messages/files/" + id);
+      const bytes = Uint8Array.from(atob(files[index].data), (ch) => ch.charCodeAt(0));
+      if (!download && !image) return openDialog(file.name, "", el("pre", { class: "file-preview" }, new TextDecoder().decode(bytes)));
+      const url = URL.createObjectURL(new Blob([bytes], { type: download ? "application/octet-stream" : file.type }));
+      if (download) {
+        el("a", { href: url, download: file.name }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      } else {
+        const release = () => URL.revokeObjectURL(url);
+        openDialog(file.name, "", el("img", { class: "file-preview", alt: file.name, src: url, onload: release, onerror: release }));
+      }
+    } catch (e) {
+      chatFail("Couldn’t open " + file.name + ". " + e.message);
+    }
+  }
+  return el("div", { class: "file-card" }, icon(image ? "image" : "file"),
+    el(preview ? "button" : "span", { class: "file-name", ...(preview ? { type: "button", onclick: () => open(false) } : {}) },
+      file.name, el("small", {}, Math.ceil(file.size / 1024) + " KB" + (preview ? " · Preview" : ""))),
+    el("button", { class: "icon-btn", type: "button", "aria-label": "Download " + file.name, onclick: () => open(true) }, icon("download")));
 }

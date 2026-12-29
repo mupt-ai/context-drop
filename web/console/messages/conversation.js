@@ -4,7 +4,7 @@ import { $, el, flash } from "../../shared/dom.js";
 import { page, replaceAddress, routeParts } from "../router.js";
 import { openWhole } from "./bubbles.js";
 import { ALL, chat, chatHref, isMine, lastMessage, listChanged, listed, phone, readChat } from "./chat.js";
-import { drawHead, drawSide, peekSoon, resetSideSearch } from "./details.js";
+import { drawHead, drawSide, resetSideSearch } from "./details.js";
 import { drawList } from "./list.js";
 import { atBottom, drawDay, drawJump, drawThread, fromBottom, loadingThread, searchedFor, toBottom } from "./thread.js";
 
@@ -86,7 +86,6 @@ export async function openAt() {
   if (searched) openWhole(target).then(showTarget);
   readToEnd();
   drawJump();
-  peekSoon();
 }
 
 // showTarget scrolls to the message the address names and marks it for a moment.
@@ -129,7 +128,7 @@ export async function catchUp() {
   // A reader back among old messages gets only the answers: scrolling down reads on from there.
   const following = !chat.hasNewer;
   let from = chat.messages.length ? justBefore(lastMessage().id) : "";
-  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "waiting" || (m.to.kind === "person" && !isMine(m.to) && !m.read_at)) && (!following || m.id < from)).slice(-8);
+  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "sending" || m.receipt === "unconfirmed" || m.receipt === "waiting" || (m.to.kind === "person" && !isMine(m.to) && !m.read_at)) && (!following || m.id < from)).slice(-8);
   const answers = Promise.all(waiting.map((m) => readChat("messages/" + m.id).catch(() => null)));
   // A page at a time, each on from the end of the one before: a burst can be longer than a page, and
   // so can the moment that is read again.

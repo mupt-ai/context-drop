@@ -235,12 +235,23 @@ type LocalRead struct {
 	Origin *Origin `json:"origin,omitempty"`
 }
 
+// WebPlan identifies a personal subscription consented to for one website message.
+// It carries no credentials and is verified again by the receiving hire.
+type WebPlan struct {
+	Agent      string    `json:"agent"`
+	Provider   string    `json:"provider"`
+	Model      string    `json:"model"`
+	Credential string    `json:"credential,omitempty"`
+	At         time.Time `json:"at"`
+}
+
 // LocalSend is the input of a "send" call to a daemon.
 type LocalSend struct {
-	ID      string `json:"id"`
-	Text    string `json:"text"`
-	From    string `json:"from,omitempty"`
-	ReplyTo string `json:"reply_to,omitempty"` // what `cdrop send` takes to answer: an agent's org ID, or a person's name
+	WebPlan *WebPlan `json:"web_plan,omitempty"`
+	ID      string   `json:"id"`
+	Text    string   `json:"text"`
+	From    string   `json:"from,omitempty"`
+	ReplyTo string   `json:"reply_to,omitempty"` // what `cdrop send` takes to answer: an agent's org ID, or a person's name
 	// Origin is who sent it, which the daemon accepts or refuses.
 	Origin *Origin `json:"origin,omitempty"`
 	// AsPerson is set when the text is a person's own words for their own machine's agent.

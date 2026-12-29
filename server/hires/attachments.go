@@ -50,6 +50,8 @@ func (e *Ext) attached(ctx context.Context, org, agent string, j job) (images []
 		switch {
 		case err != nil:
 			failed(err.Error())
+		case a.Source == "website" && f.Type == "text/plain" && len(f.Data) <= maxAttachmentBytes:
+			notes = append(notes, fmt.Sprintf("[Attachment %q]\n%s", name, f.Data))
 		case !slices.Contains(imageTypes, f.Type):
 			failed("only PNG and JPEG images are opened")
 		case len(f.Data) > maxAttachmentBytes:
@@ -76,7 +78,7 @@ func withNotes(text string, notes []string) string {
 // through the server, and no more than it fetches. The extension that took the message gives no more, and tells
 // the agent of the rest in the message's text.
 func attachments(in pool.LocalSend) []pool.Attachment {
-	if in.Origin == nil || strings.TrimSpace(in.ReplyTo) != "" || len(in.Attachments) == 0 {
+	if in.Origin == nil || (strings.TrimSpace(in.ReplyTo) != "" && !(in.Origin.Human && strings.HasPrefix(in.ReplyTo, "web:"))) || len(in.Attachments) == 0 {
 		return nil
 	}
 	return in.Attachments[:min(len(in.Attachments), maxAttachments)]

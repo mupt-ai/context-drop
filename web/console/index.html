@@ -71,6 +71,8 @@
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
   <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
   <symbol id="i-folder-out" viewBox="0 0 24 24"><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-send-up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
   <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
   <symbol id="i-remove" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11h-6"/></symbol>
@@ -258,8 +260,8 @@
       <div class="sb-group">
         <div class="sb-label">Work</div>
         <ul>
-          <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
           <li hidden><a class="nav-item" href="#hires" data-view="hires"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span>Hires</span><span class="count" id="n-hires"></span></a></li>
+          <li><a class="nav-item" href="#agents" data-view="agents"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span>Agents</span><span class="count" id="n-agents"></span></a></li>
           <li><a class="nav-item" href="#messages" data-view="messages"><svg class="icon" aria-hidden="true"><use href="#i-messages"/></svg><span>Messages</span><span class="count" id="n-messages"></span></a></li>
           <li><a class="nav-item" href="#activity" data-view="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a></li>
         </ul>
@@ -381,11 +383,7 @@
         </div>
         <div class="chat-foot">
           <button type="button" class="chat-jump" id="chat-jump" hidden><svg class="icon" aria-hidden="true"><use href="#i-latest"/></svg><span id="chat-jump-text"></span></button>
-          <form id="chat-reply" hidden>
-            <div id="chat-reply-error" class="notice error" role="alert" hidden></div>
-            <textarea id="chat-reply-text" class="input growing" rows="1" aria-label="Message"></textarea>
-            <button type="submit" class="btn primary" id="chat-reply-send">Send</button>
-          </form>
+          <div id="chat-reply" hidden></div>
         </div>
       </div>
       <button type="button" class="icon-btn chat-details-toggle" id="chat-details-toggle" aria-label="Show Details" aria-expanded="false" aria-controls="chat-side" hidden><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg></button>

@@ -3,6 +3,7 @@ package orgserver
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -16,17 +17,19 @@ func (s *Server) registerMessages(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/conversations", s.webAPI(signedIn, s.handleWebConversations))
 	mux.HandleFunc("GET /api/messages", s.webAPI(signedIn, s.handleWebMessages))
 	mux.HandleFunc("POST /api/messages", s.webAPI(person, s.handleWebSend))
+	mux.HandleFunc("GET /api/messages/files/{id}", s.webAPI(person, s.handleWebFiles))
 	mux.HandleFunc("GET /api/messages/{id}", s.webAPI(signedIn, s.handleWebMessage))
 	mux.HandleFunc("GET /api/messages/search", s.webAPI(signedIn, s.handleWebSearch))
 	mux.HandleFunc("GET /api/messages/batches/{id}", s.webAPI(signedIn, s.handleWebBatch))
 }
 
-// reader is whose messages a console session reads: its person's, and for a machine's nobody's in particular.
+// Signed-in people see their web threads. Standalone machine consoles retain
+// their existing view of public agent traffic and cannot open anyone’s files.
 func (c webCaller) reader() string {
 	if c.user == nil {
 		return ""
 	}
-	return c.user.ID
+	return webPrefix + c.user.ID
 }
 
 // handleRecordMessages keeps messages a machine's agents sent each other on that machine. Those are
@@ -110,6 +113,13 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 	}
 	status := make(map[string]string, len(agents))
 	for _, a := range agents {
+		if c.user != nil {
+			// Working and blocked describe the entire hire, including other people's turns.
+			if pool.IsAgentMachine(a.Machine) && a.Status != pool.StatusOffline {
+				status[a.ID] = "online"
+			}
+			continue
+		}
 		status[a.ID] = a.Status
 	}
 	unread, err := s.store.Unread(org, c.reader())
@@ -147,7 +157,7 @@ func (s *Server) handleWebMessages(w http.ResponseWriter, r *http.Request, c web
 		return
 	}
 	if conv != "" && c.user != nil && len(msgs) > 0 {
-		if err := s.store.MarkRead(org, c.user.ID, conv, msgs[0].ID, msgs[len(msgs)-1].ID); err != nil {
+		if err := s.store.MarkRead(org, c.reader(), conv, msgs[0].ID, msgs[len(msgs)-1].ID); err != nil {
 			storeError(w, err)
 			return
 		}
@@ -217,9 +227,11 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	var in struct {
-		To      string `json:"to"`
-		Text    string `json:"text"`
-		ReplyTo string `json:"reply_to"`
+		To      string        `json:"to"`
+		Text    string        `json:"text"`
+		ReplyTo string        `json:"reply_to"`
+		Plan    *pool.WebPlan `json:"plan"`
+		Files   []webFile     `json:"files"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -229,7 +241,26 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 		storeError(w, err)
 		return
 	}
-	sent, perr := s.sendTo(r.Context(), a, in.To, Message{Text: in.Text, ReplyTo: in.ReplyTo}, "")
+	m, perr := webMessage(in.Text, in.Files)
+	if perr != nil {
+		fail(w, perr)
+		return
+	}
+	if in.Plan != nil {
+		if in.Plan.Agent != in.To || !pool.IsAgentMachine(strings.SplitN(in.To, "/", 2)[0]) {
+			writeError(w, 400, "bad_request", "confirm the hire for this subscription")
+			return
+		}
+		m.plan = in.Plan
+	}
+	if in.ReplyTo != "" {
+		if _, err := s.store.Message(org, c.reader(), in.ReplyTo); err != nil {
+			storeError(w, err)
+			return
+		}
+		m.ReplyTo = in.ReplyTo
+	}
+	sent, perr := s.sendTo(r.Context(), a, in.To, m, "")
 	if perr != nil {
 		fail(w, perr)
 		return

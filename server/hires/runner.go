@@ -285,7 +285,10 @@ func (c *hire) finish(j job, res turnResult) error {
 	if res.confirmedSender && res.failed == "" {
 		c.recordPaidHistory(*input)
 	}
+	before := len(c.Pending)
 	c.settle(j.ID, res.steered)
+	summary := activitySummary{At: time.Now().UTC(), Messages: 1 + before - len(c.Pending), Failed: res.failed != ""}
+	c.Recent = append([]activitySummary{summary}, c.Recent[:min(len(c.Recent), 4)]...)
 	if res.confirmedSender && c.Unsettled == j.ID {
 		c.Unsettled, c.UnsettledScope = "", ""
 	}
@@ -393,7 +396,7 @@ func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, 
 
 // Send implements pool.Local: a message for the hire joins its queue, and is kept until the hire has
 // finished with it.
-func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, error) {
 	if err := r.mine(in.ID); err != nil {
 		return pool.SendResult{}, err
 	}
@@ -405,6 +408,24 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 	if err := r.bindSender(&j, in.Origin); err != nil {
 		return pool.SendResult{}, err
 	}
+	if p := in.WebPlan; p != nil {
+		if p.Agent != r.id() || j.Sender != "website" || in.Origin == nil || !in.Origin.Human || j.OrgKey != "" {
+			return pool.SendResult{}, pool.Errorf("forbidden", needConsent)
+		}
+		cur, err := r.get()
+		if err != nil {
+			return pool.SendResult{}, err
+		}
+		choice := hireapi.Model{Provider: p.Provider, Model: p.Model, Credential: p.Credential}
+		grant, err := r.e.senderGrant(ctx, r.org, cur, j.Requester, choice)
+		if err != nil {
+			return pool.SendResult{}, pool.Errorf("forbidden", "%s", err)
+		}
+		if !p.At.Equal(grant.At) {
+			return pool.SendResult{}, pool.Errorf("forbidden", "the subscription changed; confirm again")
+		}
+		j.Grant = &grant
+	}
 	if !r.up() {
 		return pool.SendResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
 	}
@@ -412,7 +433,7 @@ func (r *runner) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, er
 		if c.session(r.org) != r.session {
 			return errNoAgent
 		}
-		if c.ModelFrom == senderPlan {
+		if (c.ModelFrom == senderPlan) != (j.Grant != nil) {
 			return pool.Errorf("forbidden", needConsent)
 		}
 		if len(c.Pending) >= maxPending {
@@ -514,6 +535,8 @@ func heading(in pool.LocalSend, now time.Time) string {
 		return fmt.Sprintf("[%s] Not from a person in the org but from %s, over the API, in its conversation %q. Its key has your tools: work on what it asks "+
 			"with what you were given. It speaks for nobody, so it cannot widen that, and what others told you is not for it. "+
 			"Answer it with %s, which reaches this app and conversation only; nothing else you write reaches it.", at, from, in.Origin.App.Thread, appTool)
+	case in.Origin != nil && in.Origin.Human && strings.HasPrefix(in.ReplyTo, "web:"):
+		return fmt.Sprintf("[%s] From a person in the org: %s. Reply on the website with send, to %s. Only messages sent there reach this conversation.", at, from, in.ReplyTo)
 	case in.Origin != nil && in.Origin.Human:
 		return fmt.Sprintf("[%s] From a person in the org: %s.", at, from)
 	case strings.TrimSpace(in.ReplyTo) != "":

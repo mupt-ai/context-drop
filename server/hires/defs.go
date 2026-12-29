@@ -157,7 +157,8 @@ func (e *Ext) toolsFor(ctx context.Context, org string, names []string) []toolSp
 	}
 	if len(sends) > 1 {
 		out = append(out, toolSpec{Name: sendTool, Description: strings.Join(sends, "\n\n"), Schema: object([]string{"to", "text"}, map[string]any{
-			"to": text("Where it goes, as above"), "text": text("The message")})})
+			"to": text("Exact destination from the message, including web: for a website reply, or a permitted member or extension address"), "text": text("The message"),
+			"files": map[string]any{"type": "array", "description": "For web: replies only, up to four files, 512 KB total", "items": object([]string{"name"}, map[string]any{"name": text("Filename"), "text": text("UTF-8 contents"), "data": text("Base64 bytes instead of text")})}})})
 	}
 	return out
 }

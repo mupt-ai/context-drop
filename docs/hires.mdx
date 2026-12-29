@@ -269,11 +269,15 @@ cdrop hire remove NAME
 
 ## In the Console
 
+Use **Messages** for your website conversation with a hire. Only messages sent there and explicit replies appear, including files. Older messages without a recorded source stay out. Attach up to four files (512 KB total). Hires can read plain text, PNG and JPEG. In its single `send` tool, the hire uses the exact `web:` address from your message and can include `files` with a name and text or base64 data. Website replies require `send_to_people`. They stay on the site. Other destinations keep their own grants.
+
+For a coding agent, choose **Message** in **Agents**. Your message goes into its existing session, visible to whoever can read that trace. Attachments there are text only.
+
 **Hires** lists agents. Everyone in the org sees each hire and its grants, and messages it; owners make them with **New Hire**, change and remove them.
 
 | Tab | Holds | CLI |
 | --- | --- | --- |
-| Activity | Conversation and message box | `read`, `send` |
+| Activity | Current status, unfinished message count and five recent outcomes | `hire list` |
 | Prompt | Instructions | `--prompt`, `--prompt-file` |
 | Model | Provider, model (with prices), API key | `--provider`, `--model`, `--base-url`, `--key` |
 | Computer | E2B account; switching discards the computer and files | `--e2b-key` |

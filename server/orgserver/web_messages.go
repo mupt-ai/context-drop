@@ -1,0 +1,141 @@
+package orgserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/db"
+)
+
+// Only the console and replies to its server-issued addresses create these rows.
+// Keep bytes out of list, search, and live refresh queries.
+const webMessageSchema = `CREATE TABLE IF NOT EXISTS web_messages (
+ message_id TEXT PRIMARY KEY, org TEXT NOT NULL, metadata TEXT NOT NULL, payload TEXT NOT NULL
+)`
+const webPrefix = "web:"
+
+// Until handoff finishes the worker needs an address, but delivery is unconfirmed.
+const receiptSending = "sending"
+
+type webFile struct {
+	Name string `json:"name"`
+	Data []byte `json:"data,omitempty"`
+	Text string `json:"text,omitempty"`
+	Type string `json:"type,omitempty"`
+	Size int    `json:"size,omitempty"`
+}
+
+func webMessage(text string, files []webFile) (Message, *pool.Error) {
+	m := Message{Text: text, web: true, uploads: files}
+	names := map[string]bool{}
+	total := 0
+	for i := range files {
+		f := &files[i]
+		if f.Text != "" && f.Data == nil {
+			f.Data = []byte(f.Text)
+			f.Text = ""
+		}
+		total += len(f.Data)
+		if names[f.Name] || len(files) > 4 || total > 512<<10 || len(f.Data) == 0 || f.Text != "" || len(f.Name) > 200 || strings.TrimSpace(f.Name) == "" || strings.ContainsAny(f.Name, "/\\\r\n\x00") {
+			return Message{}, pool.Errorf("bad_request", "attach up to four nonempty files with simple names, 512 KB total")
+		}
+		names[f.Name] = true
+		f.Type = http.DetectContentType(f.Data)
+		if utf8.Valid(f.Data) && !strings.ContainsRune(string(f.Data), 0) {
+			f.Type = "text/plain"
+		}
+		f.Size = len(f.Data)
+		m.Files = append(m.Files, webFile{Name: f.Name, Type: f.Type, Size: f.Size})
+	}
+	if len(files) > 0 && strings.TrimSpace(text) == "" {
+		m.Text = files[0].Name
+	}
+	return m, checkText(m.Text)
+}
+
+func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id string, err error) {
+	meta, _ := json.Marshal(m.Files)
+	data, _ := json.Marshal(m.uploads)
+	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		var e error
+		id, e = insertMessage(tx, org, m, reader, other)
+		if e != nil {
+			return e
+		}
+		_, e = tx.Exec("INSERT INTO web_messages (message_id, org, metadata, payload) VALUES (?, ?, ?, ?)", id, org, string(meta), string(data))
+		return e
+	})
+	return
+}
+
+// webReply resolves only a web message addressed to this exact agent session.
+func (s *Server) webReply(org, agent, user, id string) *pool.Error {
+	if pool.IsPersonID(user) && messageIDShape.MatchString(id) {
+		m, err := s.store.Message(org, webPrefix+user, id)
+		if err == nil && m.From.ID == user && m.To.ID == agent && m.Human && m.Error == nil {
+			return nil
+		}
+	}
+	return pool.Errorf("not_found", "no web message to answer here")
+}
+
+func (s *Store) webFiles(org, id string) ([]webFile, error) {
+	var raw string
+	if err := s.db.QueryRow("SELECT payload FROM web_messages WHERE org = ? AND message_id = ?", org, id).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var files []webFile
+	err := json.Unmarshal([]byte(raw), &files)
+	return files, err
+}
+
+func (s *Server) handleWebFiles(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	m, err := s.store.Message(org, c.reader(), r.PathValue("id"))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	files, err := s.store.webFiles(org, m.ID)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, files)
+}
+
+func (s *Server) webAttachment(org, agent string, a pool.Attachment) (sdk.File, error) {
+	user, id, _ := strings.Cut(a.Ref, "/")
+	if err := s.webReply(org, agent, user, id); err != nil {
+		return sdk.File{}, err
+	}
+	files, err := s.store.webFiles(org, id)
+	if err != nil {
+		return sdk.File{}, err
+	}
+	for _, f := range files {
+		if f.Name == a.Name {
+			return sdk.File{Data: f.Data, Type: f.Type}, nil
+		}
+	}
+	return sdk.File{}, errors.New("attachment unavailable")
+}
+
+func (m Message) deliverWeb(in *pool.LocalSend) {
+	in.Origin.Sender = "website"
+	in.WebPlan = m.plan
+	in.ReplyTo = webPrefix + m.ID
+	for _, f := range m.uploads {
+		in.Attachments = append(in.Attachments, pool.Attachment{Source: "website", Ref: m.From.ID + "/" + m.ID, Name: f.Name, Type: f.Type, Size: int64(f.Size)})
+	}
+}
