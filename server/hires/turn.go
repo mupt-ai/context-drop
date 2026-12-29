@@ -52,7 +52,7 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 	if st.Sandbox {
 		a.request.Computer, a.hold = r.computer(ctx, st, j, tools)
 	}
-	a.request.System = systemPrompt(r.org, st, a.request.Computer != nil && a.request.Computer.Repos != nil)
+	a.request.System = systemPrompt(r.org, st, a.request.Computer != nil && a.request.Computer.Setup != nil)
 
 	// Holding the computer's time and cloning repositories can take a while: whoever the message is for is checked
 	// again, and a hold it no longer needs is let go.
@@ -123,8 +123,8 @@ func (r *runner) computer(ctx context.Context, st hire, j job, tools []string) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if spec.Repos, err = r.e.host.RepoClone(ctx, r.org, st.workerKey()+"/scope/"+j.Scope, st.Repos); err != nil {
-		spec.Repos = nil
+	if spec.Setup, err = r.e.host.RepoSetup(ctx, r.org, st.workerKey()+"/scope/"+j.Scope, st.Repos); err != nil {
+		spec.Setup = nil
 		r.log().Warn("repository clone unavailable", "err", err)
 	}
 	return spec, hold

@@ -363,19 +363,20 @@ type Reach struct {
 	Member bool
 }
 
-// RepoClone is a scoped repository clone credential minted for a hire's sandbox.
-type RepoClone struct {
-	Repos []string `json:"repos"`
-	Token string   `json:"token"`
+// Setup is a script to run on a hire's computer before it works, with any secrets it needs: what to
+// install or download there.
+type Setup struct {
+	Script string            `json:"script"`
+	Env    map[string]string `json:"env,omitempty"`
 }
 
-// RepoProvider is an extension that provides repository-scoped git access and read-only clone
-// credentials for hires.
+// RepoProvider is an extension that provides repository-scoped git access and what a hire's
+// computer needs to work on them.
 type RepoProvider interface {
 	// Connected reports whether org currently has a repository connection (and whether it supports clones).
 	Connected(org string) (connected, supportsClone bool)
-	// Clone mints read-only clone credentials for agent over the granted repository scope.
-	Clone(ctx context.Context, org, agent string, scope []string) ([]RepoClone, error)
+	// Setup puts read-only copies of for agent over the granted repository scope.
+	Setup(ctx context.Context, org, agent string, scope []string) ([]Setup, error)
 	// ForgetAgent invalidates cached repository credentials for agent in org.
 	ForgetAgent(org, agent string)
 	// NormalizeRepo validates and normalizes a repository identifier (such as "owner/repo").
@@ -650,7 +651,7 @@ type Host interface {
 	// Repository provider & scoping hooks (implemented generically across registered RepoProvider/RepoScoper extensions).
 	AgentRepoScope(org, machine, host, directTool string) ([]string, error)
 	RepoConnected(org string) (connected, supportsClone bool)
-	RepoClone(ctx context.Context, org, agent string, scope []string) ([]RepoClone, error)
+	RepoSetup(ctx context.Context, org, agent string, scope []string) ([]Setup, error)
 	ForgetRepoAgent(org, agent string)
 	NormalizeRepo(raw string) (string, error)
 	// Style is how the org's owners said agents write to people; empty when they haven't.

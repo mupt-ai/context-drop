@@ -318,9 +318,9 @@ func (h host) RepoConnected(org string) (bool, bool) {
 	return false, false
 }
 
-func (h host) RepoClone(ctx context.Context, org, agent string, scope []string) ([]sdk.RepoClone, error) {
+func (h host) RepoSetup(ctx context.Context, org, agent string, scope []string) ([]sdk.Setup, error) {
 	if rp := h.repoProvider(); rp != nil {
-		return rp.Clone(ctx, org, agent, scope)
+		return rp.Setup(ctx, org, agent, scope)
 	}
 	return nil, nil
 }

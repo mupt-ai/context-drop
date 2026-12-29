@@ -6,6 +6,12 @@ export type Who = Agent & Computer;
 
 export const keyOf = (who: Who) => createHash("sha256").update(`${who.key}\0${who.org}\0${who.agent}`).digest("hex");
 
+/** A script to run on the computer before it is used, with any secrets it needs. */
+export interface Setup {
+	script: string;
+	env?: Record<string, string>;
+}
+
 export interface FileInfo {
 	name: string;
 	path: string;

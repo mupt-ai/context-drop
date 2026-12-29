@@ -72,10 +72,10 @@ type turnRequest struct {
 // computerSpec is the E2B account a hire's computer is in, and the template it is made from (empty for
 // E2B's base image), or why the server has no key for it.
 type computerSpec struct {
-	Repos    []sdk.RepoClone `json:"github,omitempty"`
-	Key      string          `json:"key,omitempty"`
-	Template string          `json:"template,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Setup    []sdk.Setup `json:"setup,omitempty"`
+	Key      string      `json:"key,omitempty"`
+	Template string      `json:"template,omitempty"`
+	Error    string      `json:"error,omitempty"`
 	// Metered has the worker pause the computer at the end of the message, and say how long it ran.
 	Metered bool `json:"metered,omitempty"`
 }

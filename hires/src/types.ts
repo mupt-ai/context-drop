@@ -1,6 +1,8 @@
 // Worker protocol types shared with server/hires/worker.go.
 import type { Schema } from "@earendil-works/pi-schema";
 
+import type { Setup } from "./sandbox/types.ts";
+
 export interface Model {
 	provider: string;
 	model: string;
@@ -19,6 +21,7 @@ export interface Computer {
 	template?: string;
 	error?: string;
 	metered?: boolean;
+	setup?: Setup[];
 }
 
 export interface Agent {

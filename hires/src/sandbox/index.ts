@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { type BinaryReader, err, type ExecutionEnv, ExecutionError, FileError, type FileInfo, LineScanner, ok, type Result } from "@earendil-works/pi-durable/env";
 import { exclusive, messageOf } from "../util.ts";
+import { prepare } from "./setup.ts";
 import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "./types.ts";
 
 // Only the process entrypoint may install a provider; never fall back to the host.
@@ -27,6 +28,7 @@ function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
 		if (use) use.tried = true;
 		const box = await configured().open(who, aliveMs);
 		if (use) use.since ??= asked;
+		if (who.setup) await prepare(box, who.setup);
 		return box;
 	});
 }

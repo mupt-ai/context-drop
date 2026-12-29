@@ -1,7 +1,0 @@
-{
-  "name": "context-drop-managed-sandbox",
-  "private": true,
-  "license": "MIT",
-  "type": "module",
-  "dependencies": { "e2b": "2.63.0" }
-}

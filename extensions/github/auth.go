@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -239,9 +240,12 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 	return out.Token, nil
 }
 
-type Clone = sdk.RepoClone
+// cloneScript puts repositories on a hire's computer.
+//
+//go:embed clone.sh
+var cloneScript string
 
-func (e *Ext) Clone(ctx context.Context, org, agent string, scope []string) ([]Clone, error) {
+func (e *Ext) Setup(ctx context.Context, org, agent string, scope []string) ([]sdk.Setup, error) {
 	i, err := e.load(org)
 	if agent == "" {
 		return nil, errors.New("missing agent identity for GitHub clone")
@@ -262,13 +266,13 @@ func (e *Ext) Clone(ctx context.Context, org, agent string, scope []string) ([]C
 	}
 	// GitHub accepts up to 500 names per installation token. Keep every token
 	// explicitly scoped, including for installations larger than one request.
-	var grants []Clone
+	var setup []sdk.Setup
 	for batch := range slices.Chunk(names, 500) {
 		token, err := e.mint(ctx, org, i, agent, batch, "clone")
 		if err != nil {
 			return nil, err
 		}
-		grants = append(grants, Clone{Repos: batch, Token: token})
+		setup = append(setup, sdk.Setup{Script: cloneScript, Env: map[string]string{"BASE": "https://github.com", "REPOS": strings.Join(batch, " "), "TOKEN": token}})
 	}
-	return grants, nil
+	return setup, nil
 }

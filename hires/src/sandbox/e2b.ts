@@ -2,9 +2,8 @@
 // its metadata and found by them again, so any instance reaches it, and E2B pauses it when it sits idle (its files
 // and memory kept) and resumes it when it is connected to.
 import { CommandExitError, Sandbox as Box, NotFoundError, type SandboxInfo, TimeoutError } from "e2b";
-import { prepareRepos, type Checkout } from "./github.ts";
-import { messageOf } from "../../hires/src/util.ts";
-import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "../../hires/src/sandbox/types.ts";
+import { messageOf } from "../util.ts";
+import { keyOf, NotFound, type Provider, type Sandbox, TimedOut, type Who } from "./types.ts";
 
 // IDLE is how long a sandbox runs with nothing to do before E2B pauses it.
 const IDLE = 10 * 60_000;
@@ -97,10 +96,7 @@ export const e2b: Provider = {
 	},
 	open: async (who, aliveMs) => {
 		const box = await connect(who, aliveMs);
-		const sandbox = wrap(box);
-		const { github } = who as Who & { github?: Checkout };
-		if (github) await prepareRepos(sandbox, box.sandboxId, github);
-		return sandbox;
+		return wrap(box);
 	},
 	// Every one of the agent's that is running: those E2B lists as running, and the one this instance last used,
 	// which E2B may not list yet. One that is gone, or paused already, is left as it is. Each is tried whatever
