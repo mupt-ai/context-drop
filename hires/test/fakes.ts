@@ -92,6 +92,7 @@ export async function orgServer(
 	opts: { pageSize?: number; scoped?: { authorized: Map<string, string>; onCommit?: (data: string) => Promise<void> } } = {},
 ) {
 	const log: { seq: number; id: string; data: string }[] = [], logs = new Map<string, typeof log>();
+	const placed = new Set<string>();
 	const requests: { path: string; turn: string; scope: string }[] = [], calls: Body[] = [], opens: Body[] = [];
 	const pageSize = opts.pageSize ?? 2;
 	let hidden = false;
@@ -115,6 +116,7 @@ export async function orgServer(
 		}
 		if (path.endsWith("/agents/log/commit")) {
 			if (body.seq !== (active.at(-1)?.seq ?? 0) + 1) return send(409, { error: { message: "written" } });
+			for (const id of body.placed ?? []) placed.add(id);
 			active.push({ seq: body.seq, id: body.id, data: body.data });
 			await opts.scoped?.onCommit?.(body.data);
 			return send(200, {});
@@ -126,7 +128,7 @@ export async function orgServer(
 		}
 		send(404, {});
 	}, t);
-	return { url, log, logs, requests, calls, opens, hideFromOpen: () => { hidden = true; }, holds: (text: string, scope?: string) => (scope ? logs.get(scope) ?? [] : log).some((e) => e.data.includes(text)) };
+	return { url, log, logs, placed, requests, calls, opens, hideFromOpen: () => { hidden = true; }, holds: (text: string, scope?: string) => (scope ? logs.get(scope) ?? [] : log).some((e) => e.data.includes(text)) };
 }
 
 export async function scopedOrg(t: TestContext, onCommit?: (data: string) => Promise<void>) {

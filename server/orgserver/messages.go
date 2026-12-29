@@ -112,11 +112,13 @@ type Member struct {
 
 // Message is one message as the console shows it.
 type Message struct {
-	plan    *pool.WebPlan
-	web     bool
-	uploads []webFile
-	Files   []webFile `json:"files,omitempty"`
-	ID      string    `json:"id"`
+	plan     *pool.WebPlan
+	web      bool
+	after    string
+	ClientID string `json:"client_id,omitempty"`
+	uploads  []webFile
+	Files    []webFile `json:"files,omitempty"`
+	ID       string    `json:"id"`
 	// Conv is the conversation it belongs to: the two members, whichever sent it.
 	Conv string `json:"conv"`
 	At   int64  `json:"at"` // Unix milliseconds
@@ -276,7 +278,13 @@ func (s *Server) keepSent(org string, m Message, text string, res pool.SendResul
 		if m.Error != nil {
 			code, reason = m.Error.Code, m.Error.Message
 		}
-		err = s.store.exec("UPDATE messages SET via = ?, receipt = ?, error_code = ?, error = ? WHERE org = ? AND id = ?", m.Via, m.Receipt, code, reason, org, id)
+		// A fast worker can commit the input before handoff returns. Only
+		// that commit proves a web hire read it, never an offer or queue removal.
+		machine, _, _ := pool.SplitID(m.To.ID)
+		if pool.IsAgentMachine(machine) {
+			watched = false
+		}
+		err = s.store.exec("UPDATE messages SET via = ?, receipt = CASE WHEN read_at > 0 THEN receipt ELSE ? END, error_code = ?, error = ? WHERE org = ? AND id = ?", m.Via, m.Receipt, code, reason, org, id)
 	} else {
 		id, err = s.keepMessage(org, m)
 	}
@@ -310,6 +318,9 @@ func (s *Server) answerMessage(org, id, answer string, perr *pool.Error) {
 // read, which it holds for DefaultMessagesKept at most.
 func (s *Store) sweepMessages(kept time.Duration) error {
 	if err := s.deleteExpired(kept); err != nil {
+		return err
+	}
+	if err := s.exec("DELETE FROM web_send_keys WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = message_id)"); err != nil {
 		return err
 	}
 	return s.exec("DELETE FROM web_messages WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = message_id)")

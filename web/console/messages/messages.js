@@ -84,7 +84,7 @@ async function poll() {
     chat.statuses = answer.status || {};
     chat.inbox = answer.unread || 0;
     if (!answer.unchanged) {
-      chat.version = answer.seen;
+      if (!chat.onScreen) chat.version = answer.seen;
       chat.conversations = answer.conversations || [];
       chat.unlisted = listed(chat.openID) || chat.unlisted; // as the list last had it, should it leave the list
     }
@@ -95,6 +95,7 @@ async function poll() {
     if (!answer.unchanged) {
       drawFrame();
       await catchUp();
+      chat.version = answer.seen;
     }
     await openAt();
     drawOpen();

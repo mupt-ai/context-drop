@@ -125,11 +125,12 @@ async function runFlow(browser, mobile) {
       }
       if (file === "messages" && method === "POST") {
         sends.push(body);
+        const msgID = String(10 + freshMsgs.length).padStart(40, "0");
         if (body.to === freshMember.id) {
-          freshMsgs.push(said(String(10 + freshMsgs.length), dmFresh, ada, freshMember, body.text));
+          freshMsgs.push({ ...said(String(10 + freshMsgs.length), dmFresh, ada, freshMember, body.text), client_id: body.client_id });
           version++;
         }
-        return { results: [{ id: body.to, message: "0".repeat(40) }] };
+        return { results: [{ id: body.to, message: msgID, delivered: true }] };
       }
       if (file === "messages") {
         const conv = query.get("conv");
@@ -207,14 +208,17 @@ async function runFlow(browser, mobile) {
   }
   await assertGearLayout(page, mobile ? "mobile-empty-dm" : "desktop-empty-dm");
   if (shotDir && !mobile) await page.screenshot({ path: path.join(shotDir, "hire-empty-dm-desktop.png") });
+  const sentFresh = page.waitForResponse((res) => res.request().method() === "POST" && res.url().includes("/api/messages"));
   page.once("dialog", (d) => d.accept());
   const reply = page.locator("#chat-reply-text");
   await reply.fill("Hello fresh");
   await reply.press("Enter");
   await page.locator("#chat-thread").getByText("Hello fresh").waitFor();
+  await sentFresh;
   assert.equal(sends.length, 1);
   assert.equal(sends[0].to, freshMember.id);
   assert.equal(sends[0].plan.agent, freshMember.id);
+  assert.equal(await page.locator("#chat-thread .bubble").filter({ hasText: "Hello fresh" }).count(), 1);
 
   // 7. Older unlisted thread opens directly with composer and Settings gear.
   await page.evaluate((id) => { location.hash = "#inbox/" + id; }, dmArchive);
