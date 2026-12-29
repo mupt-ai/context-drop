@@ -242,11 +242,13 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	var in struct {
-		To      string        `json:"to"`
-		Text    string        `json:"text"`
-		ReplyTo string        `json:"reply_to"`
-		Plan    *pool.WebPlan `json:"plan"`
-		Files   []webFile     `json:"files"`
+		ClientID string        `json:"client_id"`
+		After    string        `json:"after"`
+		To       string        `json:"to"`
+		Text     string        `json:"text"`
+		ReplyTo  string        `json:"reply_to"`
+		Plan     *pool.WebPlan `json:"plan"`
+		Files    []webFile     `json:"files"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -274,6 +276,13 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 			return
 		}
 		m.ReplyTo = in.ReplyTo
+	}
+	if in.ClientID != "" {
+		if !webKey.MatchString(in.ClientID) || in.After != "" && (!webKey.MatchString(in.After) || in.After == in.ClientID) {
+			writeError(w, 400, "bad_request", "invalid message key")
+			return
+		}
+		m.ClientID, m.after = in.ClientID, in.After
 	}
 	sent, perr := s.sendTo(r.Context(), a, in.To, m, "")
 	if perr != nil {

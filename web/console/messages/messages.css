@@ -368,3 +368,8 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .history-entry header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
 .history-entry header .muted { margin-left: auto; font-size: 12px; }
 .history-entry p { margin-top: 8px; white-space: pre-wrap; }
+
+.new-outgoing { max-height: 40vh; overflow: auto; }
+.new-outgoing:empty { display: none; }
+.msg-state.checks .icon { width: 18px; height: 18px; margin: 0; }
+.msg-state.checks.read { color: #1685ed; }

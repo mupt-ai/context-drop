@@ -37,7 +37,7 @@ export function logClient(req: Server & { scope?: string; reader?: string; reade
 	};
 }
 
-export interface Entry { seq: number; id: string; data: string }
+export interface Entry { placed?: string[]; seq: number; id: string; data: string }
 type Opened = { reset?: boolean; entries?: Entry[]; more?: boolean };
 export type Log = Pick<ReturnType<typeof logClient>, "open" | "commit">;
 export interface At { seq: number; id: string }

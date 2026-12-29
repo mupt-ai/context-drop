@@ -128,7 +128,7 @@ export async function catchUp() {
   // A reader back among old messages gets only the answers: scrolling down reads on from there.
   const following = !chat.hasNewer;
   let from = chat.messages.length ? justBefore(lastMessage().id) : "";
-  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "sending" || m.receipt === "unconfirmed" || m.receipt === "waiting" || (m.to.kind === "person" && !isMine(m.to) && !m.read_at)) && (!following || m.id < from)).slice(-8);
+  const waiting = chat.messages.filter((m) => (m.pending || m.receipt === "sending" || m.receipt === "unconfirmed" || m.receipt === "waiting" || (m.to.kind === "person" && !isMine(m.to) && !m.read_at)) && (!following || m.id < from));
   const answers = Promise.all(waiting.map((m) => readChat("messages/" + m.id).catch(() => null)));
   // A page at a time, each on from the end of the one before: a burst can be longer than a page, and
   // so can the moment that is read again.
@@ -150,7 +150,7 @@ export async function catchUp() {
   if (behind && wasAtEnd) return startOver();
   const added = merge(got);
   if (behind) chat.hasNewer = true;
-  for (const m of added) chat.arrived.add(m.id);
+  for (const m of added) if (!m.client_id || !isMine(m.from)) chat.arrived.add(m.id);
   drawThread();
   if (!added.length) return wasAtEnd && toBottom(false); // an answer made the last row taller
   if (wasAtEnd && !document.hidden) return toBottom(true);

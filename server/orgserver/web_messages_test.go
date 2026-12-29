@@ -153,3 +153,39 @@ func TestWebHandoffAdvancesCursor(t *testing.T) {
 		requiretest.That(t, got.ID == m.ID && got.Receipt == "" && got.Via == result.Via && (got.Error == nil) == (result.Error == nil), "wrong delivery state: %+v", got)
 	}
 }
+
+func TestWebSendWhileBusy(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+	first, second := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	body := map[string]string{"to": ops, "text": "stall once", "client_id": first}
+	var a, b, replay pool.SendResponse
+	// Send the second request first to exercise ordering across concurrent POSTs.
+	done := make(chan int, 1)
+	go func() {
+		done <- l.ada.call("POST", "messages?org=lab", true, map[string]string{"to": ops, "text": "follow up", "client_id": second, "after": first}, &b)
+	}()
+	stalledOn(t, w, func() { labCall(t, l.ada, "POST", "messages", body, &a, 200) })
+	requiretest.Equal(t, <-done, 200)
+	tookSteer(t, w, "follow up")
+	labCall(t, l.ada, "POST", "messages", body, &replay, 200)
+	requiretest.That(t, replay.Duplicate && replay.Results[0].Message == a.Results[0].Message, "lost response resent the message")
+	body["text"] = "different"
+	labCall(t, l.ada, "POST", "messages", body, nil, 409)
+	var page messagesPage
+	labCall(t, l.ada, "GET", "messages", nil, &page, 200)
+	requiretest.Equal(t, len(page.Messages), 2)
+	requiretest.Equal(t, page.Messages[0].ClientID, first)
+	requiretest.Equal(t, page.Messages[0].Receipt, receiptRead)
+	requiretest.Equal(t, page.Messages[1].ClientID, second)
+	requiretest.Equal(t, page.Messages[1].Receipt, receiptWaiting)
+	requiretest.Equal(t, page.Messages[1].ReadAt, int64(0))
+	labCall(t, l.bob, "GET", "messages/"+b.Results[0].Message, nil, nil, 404)
+	close(w.Resume)
+	waitFor(t, "the offered input to enter the transcript", func() bool {
+		var m Message
+		labCall(t, l.ada, "GET", "messages/"+b.Results[0].Message, nil, &m, 200)
+		return m.Receipt == receiptRead && m.ReadAt > 0
+	})
+}

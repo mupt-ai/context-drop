@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/core/pool"
@@ -22,6 +24,37 @@ const webPrefix = "web:"
 
 // Until handoff finishes the worker needs an address, but delivery is unconfirmed.
 const receiptSending = "sending"
+
+var webKey = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+type webMetadata struct {
+	ClientID string    `json:"client_id"`
+	Files    []webFile `json:"files"`
+}
+
+// Concurrent POSTs can reach different replicas in reverse order. Only overlapping
+// sends carry a predecessor. Wait for queue admission, never for a turn or reply.
+func (s *Store) awaitWebSend(ctx context.Context, key string) *pool.Error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	wake, stop := s.signals.watch("web/" + key)
+	defer stop()
+	for {
+		var done bool
+		err := s.db.QueryRow("SELECT delivered FROM sent_once WHERE id = ?", key).Scan(&done)
+		if err == nil && done {
+			return nil
+		}
+		if err != nil && !db.NoRows(err) {
+			return pool.Errorf("unavailable", "could not check the earlier message")
+		}
+		select {
+		case <-ctx.Done():
+			return pool.Errorf("busy", "Earlier message not confirmed. Retry in order.")
+		case <-wake:
+		}
+	}
+}
 
 type webFile struct {
 	Name string `json:"name"`
@@ -61,6 +94,9 @@ func webMessage(text string, files []webFile) (Message, *pool.Error) {
 
 func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id string, err error) {
 	meta, _ := json.Marshal(m.Files)
+	if m.ClientID != "" {
+		meta, _ = json.Marshal(webMetadata{m.ClientID, m.Files})
+	}
 	data, _ := json.Marshal(m.uploads)
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
 		var e error

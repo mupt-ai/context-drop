@@ -62,6 +62,7 @@ test("fast tool push, offer dedup, withdrawal on failure, and multi-offer orderi
 	const m0 = await scriptedModel(t, [async () => { await offer(c0, "job-2", "during tools"); return { call: ["list_agents", {}] }; }, { say: "done" }]);
 	const r0 = await runSteered(t, "boundary-single", org0, m0, c0);
 	assert.deepEqual([r0.res?.result, m0.seen.length, m0.seen[1].messages.slice(-2).map((m: Body) => m.role)], [{ failed: "", accepted: ["job-2"] }, 2, ["tool", "user"]]);
+	assert.ok(org0.placed.has("job-2"));
 	assert.match(JSON.stringify(m0.seen[1].messages.at(-1)), /during tools/);
 
 	// 2. Steered offer accepted during model run is idempotent if sent standalone later
@@ -82,8 +83,10 @@ test("fast tool push, offer dedup, withdrawal on failure, and multi-offer orderi
 	}]);
 	const r2 = await runSteered(t, "steer-failed", org2, m2, c2);
 	assert.ok(/invalid x-api-key|401/.test(r2.res?.result?.failed ?? "") && r2.res?.result?.accepted.length === 0);
+	assert.ok(!org2.placed.has("job-2"));
 	failing = false;
 	const own = await w.turn(w.req(org2, m2, { org: "steer-failed", scope: "alpha", id: "job-2", text: "and the deploy?" }), t);
+	assert.ok(org2.placed.has("job-2"));
 	assert.deepEqual([own.body, userTexts(m2.seen.at(-1)!).filter((u) => u.includes("and the deploy?")).length], [{ failed: "", accepted: [] }, 1]);
 
 	// 4. Two follow-ups preserve order and receipts across a cold retry

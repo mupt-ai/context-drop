@@ -81,7 +81,13 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 	if err := row.Scan(dest...); err != nil {
 		return m, err
 	}
-	if err := json.Unmarshal([]byte(files), &m.Files); err != nil {
+	if strings.HasPrefix(files, "{") {
+		var meta webMetadata
+		if err := json.Unmarshal([]byte(files), &meta); err != nil {
+			return m, err
+		}
+		m.ClientID, m.Files = meta.ClientID, meta.Files
+	} else if err := json.Unmarshal([]byte(files), &m.Files); err != nil {
 		return m, err
 	}
 	m.Cut = cutText+cutAnswer > 0

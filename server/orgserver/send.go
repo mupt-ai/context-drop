@@ -145,12 +145,28 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 	if perr != nil {
 		return sent, perr
 	}
+	content := m.Thread + "\x00" + m.Text
+	if m.web && m.ClientID != "" {
+		if len(ids) != 1 || ids[0] != typed || (!pool.IsPersonID(typed) && !isAgent(typed)) {
+			return sent, pool.Errorf("bad_request", "choose one member by ID")
+		}
+		recipient := s.fullID(a.org, typed)
+		key := func(id string) string { return "web\x00" + a.ID + "\x00" + id }
+		if m.after != "" {
+			if err := s.store.awaitWebSend(ctx, hash(a.org+"\x00"+key(m.after)+"\x00"+recipient)); err != nil {
+				return sent, err
+			}
+		}
+		once = key(m.ClientID)
+		data, _ := json.Marshal([]any{m.Text, m.ReplyTo, m.uploads, m.plan})
+		content = string(data)
+	}
 	if once != "" {
 		if len(ids) == 1 {
 			ids[0] = s.fullID(a.org, ids[0]) // the message is one to the agent, however it was named
 		}
 		once = hash(a.org + "\x00" + once + "\x00" + strings.Join(ids, " "))
-		if send, message, perr := s.claimOnce(once, a.org, m.Thread+"\x00"+m.Text); perr != nil {
+		if send, message, perr := s.claimOnce(once, a.org, content); perr != nil {
 			return sent, perr
 		} else if !send {
 			for _, id := range ids {
@@ -171,6 +187,13 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		}
 	}
 	s.settleOnce(once, sent.Results, perr)
+	if m.web && m.ClientID != "" && perr == nil {
+		topic := "web/" + once
+		s.store.signals.wake(topic)
+		if s.store.db.PG {
+			_, _ = s.store.db.Exec("SELECT pg_notify(?, ?)", relayChannel, "signal|"+topic)
+		}
+	}
 	if len(sent.Results) > 1 {
 		return sent, nil // each result says how it went
 	}

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
@@ -419,6 +420,11 @@ func (h host) WatchSignal(topic string) (<-chan struct{}, func()) {
 type held struct {
 	tx  *db.Tx
 	org string
+}
+
+func (h held) ReadWeb(agent, message string) error {
+	_, err := h.tx.Exec(`UPDATE messages SET receipt = ?, read_at = ? WHERE org = ? AND id = ? AND recipient = ? AND read_at = 0 AND id IN (SELECT message_id FROM web_messages WHERE org = ?)`, receiptRead, time.Now().UnixMilli(), h.org, message, agent, h.org)
+	return err
 }
 
 func (h held) Current(userID, since, keyID string) (bool, error) {
