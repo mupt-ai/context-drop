@@ -145,12 +145,21 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 	if perr != nil {
 		return sent, perr
 	}
+	content := m.Thread + "\x00" + m.Text
+	if m.web && m.ClientID != "" {
+		if len(ids) != 1 || ids[0] != typed || (!pool.IsPersonID(typed) && !isAgent(typed)) {
+			return sent, pool.Errorf("bad_request", "choose one member by ID")
+		}
+		once = webOnce(a.ID, m.ClientID)
+		data, _ := json.Marshal([]any{m.Text, m.ReplyTo, m.uploads, m.plan})
+		content = string(data)
+	}
 	if once != "" {
 		if len(ids) == 1 {
 			ids[0] = s.fullID(a.org, ids[0]) // the message is one to the agent, however it was named
 		}
 		once = hash(a.org + "\x00" + once + "\x00" + strings.Join(ids, " "))
-		if send, message, perr := s.claimOnce(once, a.org, m.Thread+"\x00"+m.Text); perr != nil {
+		if send, message, perr := s.claimOnce(once, a.org, content); perr != nil {
 			return sent, perr
 		} else if !send {
 			for _, id := range ids {
@@ -158,6 +167,13 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 			}
 			sent.Duplicate = true
 			return sent, nil
+		}
+	}
+	// A replay returns above, even if a newer handoff is in progress.
+	if m.web && m.ClientID != "" {
+		if err := s.store.orderWebSend(ctx, a.org, a.ID, ids[0], m); err != nil {
+			s.settleOnce(once, nil, err) // no delivery was attempted
+			return sent, err
 		}
 	}
 	sent.Results = s.sendEach(ctx, a, ids, m)
@@ -171,6 +187,9 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 		}
 	}
 	s.settleOnce(once, sent.Results, perr)
+	if m.web && m.ClientID != "" && (perr == nil || perr.Code == "timeout") {
+		s.store.finishWebSend(once, perr != nil)
+	}
 	if len(sent.Results) > 1 {
 		return sent, nil // each result says how it went
 	}

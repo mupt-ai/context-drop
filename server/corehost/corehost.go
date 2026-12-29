@@ -67,6 +67,8 @@ type Movable interface {
 
 // Held is what a server may check and do in the transaction that changes the state of a machine it hosts.
 type Held interface {
+	// ReadWeb marks a web input placed into the agent transcript in this transaction.
+	ReadWeb(agent, message string) error
 	// Current reports whether userID's membership of the org, or keyID's authority to speak for them, is still the one
 	// it was since, and keeps it so until the transaction ends.
 	Current(userID, since, keyID string) (bool, error)
