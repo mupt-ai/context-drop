@@ -10,6 +10,8 @@ import (
 type SendOptions struct {
 	// AsPerson is set when the text is its receiver's own person's words, to arrive as if they typed them.
 	AsPerson bool
+	// RequireDirect forbids falling back to a peer message for an owner's website DM.
+	RequireDirect bool
 	// Human is set when a person in the org wrote it, as the server vouches (pool.Origin.Human).
 	Human bool
 	// From names a sender that is not an agent, such as a person or a machine.

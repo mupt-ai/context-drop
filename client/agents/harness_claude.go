@@ -217,6 +217,9 @@ func (p claudeProvider) Send(ctx context.Context, env *Env, s Session, text stri
 		if reason == "" {
 			return delivery(pool.DeliveryClaudeTerminal, "", err)
 		}
+		if opts.RequireDirect {
+			return Delivery{}, fmt.Errorf("cannot send directly to Claude Code (%s): use plain text with an idle session and an empty input box", reason)
+		}
 		fallback = reason
 	}
 	return delivery(pool.DeliveryClaudePeerSocket, fallback, sendClaudePeer(ctx, env, s, text, opts))

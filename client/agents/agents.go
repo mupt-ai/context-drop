@@ -181,6 +181,13 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 		sent, err := delivery(pool.DeliveryT3Prompt, "", sendT3(ctx, env, s, text))
 		return s, sent, err
 	}
+	// A raw web prompt can become a command or an empty Enter when pasted
+	// into a terminal. Claude checks its own multiline paste in typeClaude.
+	if opts.RequireDirect && (s.Agent == pool.Antigravity || s.Agent == pool.Pi && s.socket == "") {
+		if line := pasteLine(text); line == "" || pool.RunsCommand(line) {
+			return s, Delivery{}, fmt.Errorf("cannot type this message safely into %s", s.ID)
+		}
+	}
 	if s.Subagent && s.Agent == pool.Claude {
 		parent, ok := idx.Parent(s)
 		if !ok {

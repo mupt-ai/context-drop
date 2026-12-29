@@ -343,7 +343,8 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			}
 			m.deliverWeb(&in)
 			if codingWeb {
-				// Deliver with sender + web:<id> reply line so the coding agent replies to this DM.
+				// The daemon selects direct input from the verified website origin.
+				// AsPerson alone would allow older daemons to fall back to peer delivery.
 				in.AsPerson = false
 				in.Attachments = nil
 			}

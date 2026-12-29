@@ -333,9 +333,38 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 		t.Fatal("a fallback or teammate's message was submitted into the terminal")
 	}
 
+	// The website uses the same daemon, but an owner's DM must never become
+	// a peer message, even when the session cannot take direct input.
+	web := func(b *browser, text string) (int, pool.SendResponse) {
+		t.Helper()
+		var out pool.SendResponse
+		code := b.call("POST", "messages?org=lab", true, map[string]string{"to": id, "text": text}, &out)
+		return code, out
+	}
+	refuse := func(text string) {
+		t.Helper()
+		before := enters.Load()
+		if code, _ := web(l.ada, text); code < 400 || enters.Load() != before {
+			t.Fatalf("unsafe website input %q: HTTP %d, enters %d", text, code, enters.Load())
+		}
+	}
+	refuse("/synthetic-command")
+	input.Store("❯ draft")
+	refuse("leave my draft alone")
+	input.Store("❯ ")
+	code, dm := web(l.ada, "owner DM")
+	if code != 200 || len(dm.Results) != 1 || dm.Results[0].DeliveryMethod != pool.DeliveryClaudeTerminal || enters.Load() != 2 || pasted.Load() != "owner DM" {
+		t.Fatalf("owner DM: HTTP %d, %+v, pasted %q", code, dm, pasted.Load())
+	}
+	code, dm = web(l.bob, "guest DM")
+	if code != 200 || len(dm.Results) != 1 || dm.Results[0].DeliveryMethod != pool.DeliveryClaudePeerSocket || enters.Load() != 2 {
+		t.Fatalf("guest DM: HTTP %d, %+v", code, dm)
+	}
+	expectPeer(agents.SenderLine(agents.SendOptions{Human: true, From: "Bob", ReplyTo: webPrefix + dm.Results[0].Message}) + "\n\nguest DM")
+
 	failSubmit.Store(true)
 	status, out = send(owner, "failed terminal submit")
-	if status < 400 || out["results"] != nil || enters.Load() != 2 {
+	if status < 400 || out["results"] != nil || enters.Load() != 3 {
 		t.Fatalf("failed terminal submit: HTTP %d, %v", status, out)
 	}
 	// A submit failure is not retried by socket, since the text may already be in the pane.
@@ -350,6 +379,7 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	status, out = send(owner, "busy recipient prompt")
 	expect("Agent not idle", status, out, http.StatusOK, "claude_peer_socket", "claude_not_idle")
 	expectPeer("busy recipient prompt")
+	refuse("busy owner DM")
 }
 
 func TestAPIDeliveryFiltersUnrecognizedMetadata(t *testing.T) {
