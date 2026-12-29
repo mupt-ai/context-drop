@@ -68,19 +68,50 @@ func (e *Ext) beginTyping(org, app, channel, threadTS, messageTS string, topLeve
 }
 
 // cancelTyping removes a reserved typing entry when delivery did not occur or Slack refused setStatus.
-func (e *Ext) cancelTyping(org, id string) {
+// If the entry had inherited ownership of an active Slack status (promoted from an earlier turn) and
+// no other active entry remains for that thread, it clears the status in Slack as well.
+func (e *Ext) cancelTyping(ctx context.Context, org, id string, cl Client) {
 	if id == "" {
 		return
 	}
 	e.stopTypingTimer(id)
+	var removed Typing
+	var hadActive, covered bool
+	var promotedID string
 	_ = e.update(org, func(s *state) error {
-		n := len(s.Typing)
-		s.Typing = slices.DeleteFunc(s.Typing, func(t Typing) bool { return t.ID == id })
-		if len(s.Typing) == n {
+		removed, hadActive, covered, promotedID = Typing{}, false, false, ""
+		found := -1
+		for i, t := range s.Typing {
+			if t.ID == id {
+				found = i
+				removed = t
+				hadActive = t.Active
+				break
+			}
+		}
+		if found < 0 {
 			return errNoChange
+		}
+		s.Typing = slices.Delete(s.Typing, found, found+1)
+		if hadActive {
+			promotedID, covered = handOffActive(s.Typing, removed.App, removed.Channel, removed.Thread)
 		}
 		return nil
 	})
+	if !hadActive {
+		return
+	}
+	if promotedID != "" {
+		e.scheduleTypingTimer(org, promotedID, removed.App, removed.Channel, removed.Thread, cl)
+		return
+	}
+	if !covered && cl.Token != "" {
+		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+			"channel_id": removed.Channel,
+			"thread_ts":  removed.Thread,
+			"status":     "",
+		})
+	}
 }
 
 func (e *Ext) stopTypingTimer(id string) {
@@ -90,6 +121,47 @@ func (e *Ext) stopTypingTimer(id string) {
 		delete(e.typing.timers, id)
 	}
 	e.typing.mu.Unlock()
+}
+
+func (e *Ext) scheduleTypingTimer(org, id, app, channel, threadTS string, cl Client) {
+	e.typing.mu.Lock()
+	if e.typing.timers == nil {
+		e.typing.timers = map[string]*typingTimer{}
+	}
+	if prev := e.typing.timers[id]; prev != nil {
+		prev.timer.Stop()
+	}
+	entry := &typingTimer{id: id, cl: cl}
+	entry.timer = time.AfterFunc(e.typingTTL(), func() {
+		e.expireTyping(org, id, app, channel, threadTS, cl)
+	})
+	e.typing.timers[id] = entry
+	e.typing.mu.Unlock()
+}
+
+// handOffActive checks whether another entry covers (app, channel, threadTS). If an active entry already
+// exists, it returns ("", true). If only a pending entry exists, it promotes that pending entry to Active
+// so ownership of the live Slack status (and cleanup on cancel/clear/expiry) is never lost, returning
+// (promotedID, true). Otherwise it returns ("", false), meaning the caller should clear Slack.
+func handOffActive(list []Typing, app, channel, threadTS string) (promotedID string, covered bool) {
+	pendingIdx := -1
+	for i := range list {
+		t := &list[i]
+		if t.App != app || t.Channel != channel || t.Thread != threadTS {
+			continue
+		}
+		if t.Active {
+			return "", true
+		}
+		if pendingIdx < 0 {
+			pendingIdx = i
+		}
+	}
+	if pendingIdx >= 0 {
+		list[pendingIdx].Active = true
+		return list[pendingIdx].ID, true
+	}
+	return "", false
 }
 
 // startTyping sets Slack's native thread status indicator where supported using the existing chat:write scope.
@@ -109,12 +181,13 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 		"status":     status,
 	})
 	if err != nil {
-		e.cancelTyping(org, id)
+		e.cancelTyping(ctx, org, id, cl)
 		return
 	}
-	var stillPending, stillCovered bool
+	var stillPending, covered bool
+	var promotedID string
 	_ = e.update(org, func(s *state) error {
-		stillPending, stillCovered = false, false
+		stillPending, covered, promotedID = false, false, ""
 		for i := range s.Typing {
 			if s.Typing[i].ID == id {
 				s.Typing[i].Active = true
@@ -122,14 +195,17 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 				return nil
 			}
 		}
-		stillCovered = slices.ContainsFunc(s.Typing, func(t Typing) bool {
-			return t.App == app && t.Channel == channel && t.Thread == threadTS
-		})
+		promotedID, covered = handOffActive(s.Typing, app, channel, threadTS)
+		if promotedID != "" {
+			return nil
+		}
 		return errNoChange
 	})
 	if !stillPending {
-		if !stillCovered {
-			// Cleared while assistant.threads.setStatus was in flight and no newer turn is active/pending: undo immediately.
+		if promotedID != "" {
+			e.scheduleTypingTimer(org, promotedID, app, channel, threadTS, cl)
+		} else if !covered {
+			// Cleared while assistant.threads.setStatus was in flight and no newer turn exists: undo immediately.
 			_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
 				"channel_id": channel,
 				"thread_ts":  threadTS,
@@ -138,23 +214,15 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 		}
 		return
 	}
-	e.typing.mu.Lock()
-	if e.typing.timers == nil {
-		e.typing.timers = map[string]*typingTimer{}
-	}
-	entry := &typingTimer{id: id, cl: cl}
-	entry.timer = time.AfterFunc(e.typingTTL(), func() {
-		e.expireTyping(org, id, app, channel, threadTS, cl)
-	})
-	e.typing.timers[id] = entry
-	e.typing.mu.Unlock()
+	e.scheduleTypingTimer(org, id, app, channel, threadTS, cl)
 }
 
 func (e *Ext) expireTyping(org, id, app, channel, threadTS string, cl Client) {
 	e.stopTypingTimer(id)
-	var wasActive, stillCovered bool
+	var wasActive, covered bool
+	var promotedID string
 	_ = e.update(org, func(s *state) error {
-		wasActive, stillCovered = false, false
+		wasActive, covered, promotedID = false, false, ""
 		found := -1
 		for i, t := range s.Typing {
 			if t.ID == id {
@@ -167,12 +235,19 @@ func (e *Ext) expireTyping(org, id, app, channel, threadTS string, cl Client) {
 			return errNoChange
 		}
 		s.Typing = slices.Delete(s.Typing, found, found+1)
-		stillCovered = slices.ContainsFunc(s.Typing, func(t Typing) bool {
-			return t.App == app && t.Channel == channel && t.Thread == threadTS
-		})
+		if wasActive {
+			promotedID, covered = handOffActive(s.Typing, app, channel, threadTS)
+		}
 		return nil
 	})
-	if !wasActive || stillCovered {
+	if !wasActive {
+		return
+	}
+	if promotedID != "" {
+		e.scheduleTypingTimer(org, promotedID, app, channel, threadTS, cl)
+		return
+	}
+	if covered {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

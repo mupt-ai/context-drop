@@ -203,7 +203,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	typingID := e.beginTyping(org, appID, ev.Channel, root, ev.TS, dm && !threaded)
 	if perr := e.host.DeliverWatched(e.asWriter(ctx, org, appID, appID, b.Agent, who, env.TeamID, ev), org, b.Agent, msg, who.Name+" on Slack", watch, files...); perr != nil {
-		e.cancelTyping(org, typingID)
+		e.cancelTyping(ctx, org, typingID, cl)
 		if !hire {
 			_, _ = cl.Call(ctx, "reactions.remove", map[string]any{"channel": ev.Channel, "timestamp": ev.TS, "name": reactDelivered})
 		}
