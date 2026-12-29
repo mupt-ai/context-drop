@@ -83,20 +83,30 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 		out = append(out, own...)
 	}
 	consoleHuman := origin.Human && origin.APIKey == "" && origin.Machine == ""
-	if activity && consoleHuman {
-		for _, scope := range st.activityScopes(reader) {
-			if seen[scope] {
-				continue
-			}
-			seen[scope] = true
-			more, err := r.transcriptOf(ctx, st, token, reader, scope, true, transcriptEntries)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, more...)
-		}
-	}
 	if consoleHuman {
+		if activity {
+			for _, scope := range st.activityScopes(reader) {
+				if seen[scope] {
+					continue
+				}
+				seen[scope] = true
+				more, err := r.transcriptOf(ctx, st, token, reader, scope, true, transcriptEntries)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, more...)
+			}
+		} else {
+			direct := job{Direct: true, Requester: reader.Requester, MemberSince: reader.MemberSince}
+			if scope := st.inputScope(direct); reader.Requester != "" && !seen[scope] && slices.Contains(st.Scopes, scope) {
+				seen[scope] = true
+				own, err := r.transcriptOf(ctx, st, token, direct, scope, false, transcriptEntries)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, own...)
+			}
+		}
 		for _, scope := range st.paidScopes(reader.Requester, reader.MemberSince) {
 			if seen[scope] {
 				continue
@@ -172,6 +182,11 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 	defer func() { <-r.reading }()
 	name := st.scopedLog(scope)
 	key := fmt.Sprintf("%s/%s/%d", name, hostOf(token), limit)
+	cacheKey := scope
+	if reader.Direct {
+		key += "/direct"
+		cacheKey += "/direct"
+	}
 	// The place is taken before the worker reads: it reads at least that far, so a transcript is never kept as
 	// newer than it is. A place that could not be taken keeps nothing, and the worker is asked.
 	head, headErr := r.e.host.Head(name, r.org)
@@ -179,7 +194,7 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 	if scope == "" {
 		cached = r.heard
 	} else if r.heardScopes != nil {
-		cached = r.heardScopes[scope]
+		cached = r.heardScopes[cacheKey]
 	}
 	if headErr == nil && cached != nil && cached.key == key && cached.seq == head {
 		return cached.msgs, nil
@@ -197,7 +212,7 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 			if r.heardScopes == nil || len(r.heardScopes) >= maxCachedScopes {
 				r.heardScopes = map[string]*heard{}
 			}
-			r.heardScopes[scope] = h
+			r.heardScopes[cacheKey] = h
 		}
 	}
 	return msgs, err
@@ -230,7 +245,9 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 	if explicitScope != "" {
 		req["scope"] = explicitScope
 	}
-	if reader.OrgKey != "" {
+	if reader.Direct {
+		req["reader"], req["reader_since"], req["reader_source"], req["console_only"] = reader.Requester, reader.MemberSince, "direct", true
+	} else if reader.OrgKey != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.KeyOwner, reader.MemberSince, orgKeySource+reader.OrgKey
 	} else if reader.Requester != "" || reader.Sender != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.Requester, reader.MemberSince, reader.Sender
@@ -241,14 +258,15 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}
-	// The provider envelope belongs to model input, never the activity log or live events.
+	if reader.Direct {
+		res.Entries = consoleOnly(res.Entries)
+	}
+	// The provider or callback envelope belongs to model input, never the activity log or live events.
 	source := ""
 	for i, m := range res.Entries {
 		if m.Role == "user" {
 			source = ""
-		}
-		if m.Role == "user" && strings.HasPrefix(m.Text, "<message ") {
-			if head, body, ok := strings.Cut(m.Text, "</message>\n"); ok {
+			if head, body, ok := strings.Cut(m.Text, "</message>\n"); ok && strings.HasPrefix(m.Text, "<message ") {
 				var d sdk.MessageDetails
 				if xml.Unmarshal([]byte(head+"</message>"), &d) == nil {
 					source = d.Source
@@ -257,6 +275,8 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 					}
 				}
 				res.Entries[i].Text = body
+			} else {
+				res.Entries[i].Text = stripEnvelope(m.Text)
 			}
 		}
 		res.Entries[i].source = source

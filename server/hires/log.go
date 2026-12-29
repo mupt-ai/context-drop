@@ -112,6 +112,18 @@ func (c hire) readerLog(a logAccess, member func(user, since, key string) error)
 	if a.Turn != "" || (a.Reader == "") != (a.ReaderSince == "") {
 		return "", errLogAuthority
 	}
+	if a.Reader != "" && (a.ReaderSource == "direct" || strings.HasPrefix(a.ReaderSource, "previous/")) {
+		if err := member(a.Reader, a.ReaderSince, ""); err != nil {
+			return "", err
+		}
+		if a.ReaderSource == "direct" && a.Scope == "" {
+			return c.scopedLog(c.inputScope(job{Direct: true, Requester: a.Reader, MemberSince: a.ReaderSince})), nil
+		}
+		if j := c.turnJob(); j != nil && j.Requester == a.Reader && j.MemberSince == a.ReaderSince && a.ReaderSource == "previous/"+j.ID && slices.Contains(c.previous(*j), a.Scope) {
+			return c.scopedLog(a.Scope), nil
+		}
+		return "", errLogAuthority
+	}
 	key, byKey := strings.CutPrefix(a.ReaderSource, orgKeySource)
 	if !byKey {
 		key = ""

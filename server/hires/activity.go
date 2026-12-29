@@ -43,10 +43,13 @@ func (c hire) activityScopes(reader job) []string {
 			}
 		}
 	}
-	// Console and website conversations may predate the activity index or have been archived.
+	// Direct, console, and website conversations may predate the activity index or have been archived.
 	// Reconstruct only this exact membership's known scopes; never guess who owns opaque extension hashes.
-	for _, sender := range []string{"", "website"} {
-		probe := job{Requester: reader.Requester, MemberSince: reader.MemberSince, Sender: sender}
+	for _, probe := range []job{
+		{Direct: true, Requester: reader.Requester, MemberSince: reader.MemberSince},
+		{Requester: reader.Requester, MemberSince: reader.MemberSince, Sender: ""},
+		{Requester: reader.Requester, MemberSince: reader.MemberSince, Sender: "website"},
+	} {
 		scope := c.baseInputScope(probe)
 		for step := 0; step <= len(c.ScopeGeneration); step++ {
 			if slices.Contains(c.Scopes, scope) && !slices.Contains(scopes, scope) {

@@ -26,7 +26,7 @@ func steerable(turn, waiting job) bool {
 	return turn.Grant == nil && waiting.Grant == nil && turn.App == nil && waiting.App == nil &&
 		waiting.OrgKey == turn.OrgKey && waiting.KeyOwner == turn.KeyOwner &&
 		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince &&
-		waiting.Sender == turn.Sender && waiting.Tries == 0 &&
+		waiting.Callback == turn.Callback && waiting.Direct == turn.Direct && waiting.Sender == turn.Sender && waiting.Tries == 0 &&
 		(turn.OrgKey != "" || turn.Requester != "" || turn.Sender != "")
 }
 

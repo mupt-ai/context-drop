@@ -1,6 +1,7 @@
 package slack_test
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/extensions/slack"
 )
 
 func (o *staffed) people(t *testing.T) pool.Client {
@@ -244,4 +246,57 @@ func TestHireThreadParentWithoutSlackHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
+	fs := &fakeSlack{}
+	ext := &slack.Ext{API: newFakeSlackServer(t, fs)}
+	agents := newAgents(t, "")
+	l := newLab(t, ext, agents)
+	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
+	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), Key: "sk-ant-right", Machines: []string{hireapi.All}})
+	connect(t, l.Org, ext, "lab")
+	adaID := l.Ada.Me().User.ID
+	_, err := l.Server.Store().DB().Exec(
+		`INSERT INTO links (id, org, user_id, channel, address, label, verified, created) VALUES ('link_ada', 'lab', ?, 'slack', '@U0000ALX', 'Ada', 1, 1)`,
+		adaID,
+	)
+	requiretest.NoError(t, err)
+	w := fakeWorkerOf(t, agents)
+	o := &org{l.Org}
+	sendSlack := func(id string, ev map[string]any) {
+		requiretest.Equal(t, o.slackEventTo(t, "/v1/slack/events/lab", "signing", id, ev), http.StatusOK)
+	}
+
+	// Linked Slack DM -> Console "hello from console" -> Slack DM recall shares one direct scope.
+	sendSlack("C1", msgEvent("U0000ALX", "D0000ALX", "hello from slack dm", "1700000100.000000"))
+	dmTurn := turnOf(t, w, "ts: 1700000100.000000")
+
+	requiretest.Equal(t, l.Ada.Call("POST", "agents/ops/messages?org=lab", true, map[string]string{"text": "hello from console"}, nil), http.StatusAccepted)
+	consoleTurn := turnOf(t, w, "hello from console")
+	requiretest.Equal(t, consoleTurn.Scope, dmTurn.Scope)
+
+	before := len(fs.called("chat.postMessage"))
+	sendSlack("C2", msgEvent("U0000ALX", "D0000ALX", "recall", "1700000101.000000"))
+	waitFor(t, "Slack DM recall post", func() bool { return len(fs.called("chat.postMessage")) > before })
+	posts := fs.called("chat.postMessage")
+	dmRecall := posts[len(posts)-1]
+	requiretest.Equal(t, dmRecall["channel"], "D0000ALX")
+	requiretest.Contains(t, dmRecall["text"].(string), "hello from slack dm")
+	requiretest.Contains(t, dmRecall["text"].(string), "hello from console")
+
+	// Public channel mention from the same linked user stays out of the private direct scope.
+	before = len(fs.called("chat.postMessage"))
+	sendSlack("C3", msgEvent("U0000ALX", "C0000DEP", "<@U0000BOT> recall", "1700000102.000000"))
+	waitFor(t, "Slack channel recall post", func() bool { return len(fs.called("chat.postMessage")) > before })
+	chanTurn := turnOf(t, w, "ts: 1700000102.000000")
+	posts = fs.called("chat.postMessage")
+	chanReply := posts[len(posts)-1]["text"].(string)
+	requiretest.That(t, chanTurn.Scope != dmTurn.Scope, "channel mention shared direct scope")
+	requiretest.That(t, !strings.Contains(chanReply, "hello from console") && !strings.Contains(chanReply, "hello from slack dm"), "direct history leaked to channel: %s", chanReply)
+
+	// Unlinked Slack user DM stays isolated from every linked member's direct scope.
+	sendSlack("C4", msgEvent("U0000NEW", "D0000NEW", "recall", "1700000103.000000"))
+	unlinkedTurn := turnOf(t, w, "ts: 1700000103.000000")
+	requiretest.That(t, unlinkedTurn.Scope != dmTurn.Scope && !strings.Contains(unlinkedTurn.Said, "hello from"), "unlinked DM leaked direct history: %+v", unlinkedTurn)
 }

@@ -14,6 +14,10 @@ import (
 // message. Deliver passes it to the hosting server alongside the requester.
 type ConsoleMembership struct{}
 
+// StartedAgentKey carries a hook for a confirmed child session on a joined machine.
+type StartedAgentKey struct{}
+type StartedAgent func(agent, source string) error
+
 // AgentMachine is one of the org's machines as a hire has it.
 type AgentMachine struct {
 	Name    string `json:"name"`

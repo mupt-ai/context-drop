@@ -22,7 +22,7 @@ const (
 // last, once all else stands.
 func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string) (a inputAttempt, refused string, err error) {
 	a.job, a.with = j, st.thinking()
-	if j.Scope == "" || st.inputScope(j) != j.Scope {
+	if j.Scope == "" || st.inputScope(j) != j.Scope || (j.Callback != "" && j.CallbackScope != j.Scope) {
 		return a, "the input’s authorization context changed", nil
 	}
 	if ok, err := r.e.currentMember(r.org, j); err != nil {
@@ -48,6 +48,10 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 	a.request = turnRequest{
 		inputSpec: r.input(ctx, j), Scope: j.Scope, SenderPlan: sender, Org: r.org, Agent: st.workerKey(),
 		API: r.e.api(), Token: token, Model: workerModel(model), Key: key, Tools: r.e.toolsFor(ctx, r.org, tools),
+	}
+	a.request.Text, a.imported, err = r.withHistory(ctx, st, token, j, a.request.Text)
+	if err != nil {
+		return a, "", err
 	}
 	if st.Sandbox {
 		a.request.Computer, a.hold = r.computer(ctx, st, j, tools)

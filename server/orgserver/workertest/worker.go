@@ -514,6 +514,19 @@ func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools 
 		name, args = "list_sessions", map[string]any{"machine": listRE.FindStringSubmatch(said)[1]}
 	case said == "list agents":
 		name = "members"
+	case said == "recall":
+		var prior []string
+		for _, e := range log.entries[:at] {
+			if e.Role == "user" {
+				prior = append(prior, e.Text)
+			}
+		}
+		reply := "recall: " + strings.Join(prior, " | ")
+		if m := channelRE.FindStringSubmatch(text); m != nil {
+			name, args = "send", map[string]any{"to": m[1], "text": reply}
+		} else {
+			return done(Entry{Role: "assistant", Text: reply})
+		}
 	case tellRE.MatchString(said):
 		m := tellRE.FindStringSubmatch(said)
 		name, args = "send", map[string]any{"to": m[1], "text": m[2]}

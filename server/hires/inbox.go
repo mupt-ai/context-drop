@@ -29,10 +29,11 @@ type inputSpec struct {
 
 // inputAttempt is one start of a turn on a message.
 type inputAttempt struct {
-	job     job
-	request turnRequest
-	with    thinking // what the hire thinks with for it
-	hold    string   // the hold on its computer's time, where the org is billed for it
+	job      job
+	request  turnRequest
+	with     thinking // what the hire thinks with for it
+	hold     string   // the hold on its computer's time, where the org is billed for it
+	imported []string // legacy scopes actually imported into request.Text
 }
 
 // workerInputFrame is the worker's receipt for a turn.
@@ -184,7 +185,7 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 	if a.request.SenderPlan && failed != "" {
 		failed = senderTurnFailed
 	}
-	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered})
+	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered, imported: a.imported})
 	r.busyNow(true)
 	return nil
 }
@@ -246,14 +247,16 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 	}
 }
 
-// handoffNeeded reports whether the next message waiting is for another scope: the turn is then to end after its
-// current tools, rather than keep that one waiting.
+// handoffNeeded reports whether the next message waiting cannot join the active turn (another scope, or another
+// source/callback in the same shared scope): the turn is then to end after its current tools, rather than keep that
+// one waiting.
 func handoffNeeded(st hire, active job, offered []string) bool {
 	for _, next := range st.runnable() {
 		if next.ID == active.ID || slices.Contains(offered, next.ID) {
 			continue
 		}
-		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope)
+		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope) ||
+			(active.Direct && next.Direct && (active.Sender != next.Sender || active.Callback != next.Callback))
 	}
 	return false
 }

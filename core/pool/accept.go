@@ -51,7 +51,12 @@ type Origin struct {
 	Human bool `json:"human,omitempty"`
 
 	// The rest is for a hire, which keeps apart what it hears from each sender.
-	Message *sdk.MessageDetails `json:"message,omitempty"`
+	// Direct marks private deliveries verified by the org server.
+	Direct bool `json:"direct,omitempty"`
+	// StarterRecorded is true when Requester came from an explicit recorded agent start,
+	// not a fallback to machine ownership.
+	StarterRecorded bool                `json:"starter_recorded,omitempty"`
+	Message         *sdk.MessageDetails `json:"message,omitempty"`
 
 	// Requester is the ID of the person in the org the message is from, or on whose behalf an agent sends
 	// it. A hire binds it to the turn the message starts, and starts agents on another person's machine only
