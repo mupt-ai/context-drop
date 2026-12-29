@@ -168,9 +168,13 @@ func (m Machine) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 		return pool.SendResult{}, err
 	}
 	env, providers, idx := sc.env, sc.providers, sc.idx
+	// Only the owner's signed-in website DM requires native input. Keep the
+	// reply address on the envelope, including when direct input is unavailable.
+	o := in.Origin
+	ownerDM := o != nil && o.Direct && o.Sender == "website" && o.Human && o.SameOwner && o.Machine == "" && o.Owner != ""
 	at := time.Now() // before it is sent: a harness may record it before Send returns
 	got, sent, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo,
-		AsPerson: in.AsPerson, Human: in.Origin != nil && in.Origin.Human})
+		AsPerson: in.AsPerson || ownerDM, RequireDirect: ownerDM, Human: o != nil && o.Human})
 	if err != nil {
 		return pool.SendResult{}, err
 	}

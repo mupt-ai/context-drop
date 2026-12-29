@@ -137,3 +137,16 @@ func TestLauncherKindTellsALaunchFromAnotherCommand(t *testing.T) {
 		t.Fatalf("isAskRun: under a launch through a program %v, under `cdrop mcp` %v", isAskRun(procs, 11), isAskRun(procs, 21))
 	}
 }
+
+func TestOwnerDMRefusesUnsafeTerminalInput(t *testing.T) {
+	for _, kind := range []string{pool.Pi, pool.Antigravity} {
+		for _, text := range []string{"\x01/command", "!shell", "\x01"} {
+			h := newFakeHost(t)
+			s := Session{ID: "session", Agent: kind, Status: pool.StatusIdle, Location: &Location{Mux: pool.MuxTmux, Pane: "%1"}}
+			_, _, err := Send(t.Context(), h.env(), Providers(), Index{}, s, text, SendOptions{AsPerson: true, RequireDirect: true})
+			if err == nil || err.Error() != "cannot type this message safely into session" {
+				t.Fatalf("%s accepted unsafe input %q or failed unexpectedly: %v", kind, text, err)
+			}
+		}
+	}
+}

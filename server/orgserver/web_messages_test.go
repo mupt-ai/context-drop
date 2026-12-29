@@ -180,7 +180,9 @@ func TestWebCodingAgentDMLifecycleAndIsolation(t *testing.T) {
 	msgID := res.Results[0].Message
 	requiretest.That(t, msgID != "", "expected saved DM message ID")
 	got := desk.sent[0]
-	requiretest.That(t, got.ID == "cc-00000001" && got.Origin.Human && !got.AsPerson && got.ReplyTo == webPrefix+msgID && strings.Contains(got.Text, "check tests") && strings.Contains(got.Text, "details"), "wrong coding DM delivery: %+v", got)
+	requiretest.That(t, got.ID == "cc-00000001" && got.Origin.Human && got.Origin.SameOwner && got.Origin.Owner == adaID &&
+		got.Origin.Direct && got.Origin.Sender == "website" && got.ReplyTo == webPrefix+msgID &&
+		got.Text == "check tests\n\n[Attachment note.txt]\ndetails" && len(got.Attachments) == 0, "wrong coding DM delivery: %+v", got)
 
 	// Idle agent stays in DM list and reports idle status.
 	var adaList conversationsPage
