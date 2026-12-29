@@ -94,6 +94,16 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 			s.handleConsole(w, r)
 			return
 		}
+		// The CLI knows the join host. Forward only its selectors to the configured console.
+		if q := r.URL.Query(); q.Get("hire_access") != "" && q.Get("org") != "" {
+			target := url.Values{"org": {q.Get("org")}, "hire_access": {q.Get("hire_access")}}
+			if hire := q.Get("hire"); hire != "" {
+				target.Set("hire", hire)
+			}
+			// An explicit empty fragment prevents the browser inheriting a login fragment.
+			http.Redirect(w, r, s.consoleBase()+"/?"+target.Encode()+"#", http.StatusFound)
+			return
+		}
 		s.handleHome(w, r)
 	})
 	// One page serves every view; its script reads the address.

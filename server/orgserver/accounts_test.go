@@ -631,6 +631,18 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 		!strings.Contains(home, "curl -fsSL "+base+"/install.sh | bash") {
 		t.Fatalf("home page: %d\n%s", code, home)
 	}
+	// A joined machine knows the public host, even when the console lives elsewhere.
+	for _, selectors := range []string{"hire_access=dev+box&org=lab", "hire=ops%26test&hire_access=desk&org=lab"} {
+		client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Get(base + "/?" + selectors + "&next=https://other.invalid&machine_access_request=unrelated")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Location"); resp.StatusCode != http.StatusFound || got != console+"/?"+selectors+"#" {
+			t.Fatalf("machine permissions redirect: %d %q", resp.StatusCode, got)
+		}
+	}
 	// What the home page has an agent read names this server in every command, and leaves nothing unfilled.
 	if code, guide := get(base + "/agents.md"); code != http.StatusOK || !strings.Contains(guide, "curl -fsSL "+base+"/install.sh | bash") ||
 		!strings.Contains(guide, "cdrop setup --server "+base+" --join --yes") || strings.Contains(guide, "{{") {

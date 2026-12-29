@@ -4,17 +4,18 @@ const { chromium } = require(process.env.CHAT_PLAYWRIGHT);
 
 (async () => {
   const browser = await chromium.launch();
-  const url = process.argv[2];
+  const [, , url, consoleURL] = process.argv;
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const shot = name => process.env.OWNER_SHOTS && page.screenshot({ path: process.env.OWNER_SHOTS + "/" + name + ".png" });
   try {
     page.setDefaultTimeout(8000);
     page.on("pageerror", err => { throw err; });
-    const link = url + "/?org=lab&hire_access=fixture-desk";
+    const link = url + "/?hire_access=fixture-desk&org=lab";
     await page.goto(link);
-    assert.equal(new URL(await page.locator("#login-github").evaluate(n => n.href)).searchParams.get("next"), "/?org=lab&hire_access=fixture-desk");
+    assert.equal(new URL(await page.locator("#login-github").evaluate(n => n.href)).searchParams.get("next"), "/?hire_access=fixture-desk&org=lab");
     const [name, value] = process.env.OWNER_COOKIE.split("=");
-    await page.context().addCookies([{ name, value, url }]);
+    assert.equal(new URL(page.url()).origin, consoleURL);
+    await page.context().addCookies([{ name, value, url: consoleURL }]);
     await page.goto(link);
     await page.getByText("Go On Without", { exact: true }).click();
     await page.locator("#dialog-close").click();
