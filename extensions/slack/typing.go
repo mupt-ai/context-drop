@@ -112,9 +112,9 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 		e.cancelTyping(org, id)
 		return
 	}
-	var stillPending bool
+	var stillPending, stillCovered bool
 	_ = e.update(org, func(s *state) error {
-		stillPending = false
+		stillPending, stillCovered = false, false
 		for i := range s.Typing {
 			if s.Typing[i].ID == id {
 				s.Typing[i].Active = true
@@ -122,15 +122,20 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 				return nil
 			}
 		}
+		stillCovered = slices.ContainsFunc(s.Typing, func(t Typing) bool {
+			return t.App == app && t.Channel == channel && t.Thread == threadTS
+		})
 		return errNoChange
 	})
 	if !stillPending {
-		// Cleared while assistant.threads.setStatus was in flight: undo immediately.
-		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
-			"channel_id": channel,
-			"thread_ts":  threadTS,
-			"status":     "",
-		})
+		if !stillCovered {
+			// Cleared while assistant.threads.setStatus was in flight and no newer turn is active/pending: undo immediately.
+			_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+				"channel_id": channel,
+				"thread_ts":  threadTS,
+				"status":     "",
+			})
+		}
 		return
 	}
 	e.typing.mu.Lock()
@@ -163,7 +168,7 @@ func (e *Ext) expireTyping(org, id, app, channel, threadTS string, cl Client) {
 		}
 		s.Typing = slices.Delete(s.Typing, found, found+1)
 		stillCovered = slices.ContainsFunc(s.Typing, func(t Typing) bool {
-			return t.Active && t.App == app && t.Channel == channel && t.Thread == threadTS
+			return t.App == app && t.Channel == channel && t.Thread == threadTS
 		})
 		return nil
 	})
