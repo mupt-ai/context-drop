@@ -24,9 +24,13 @@ func newTypingID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func pruneExpiredTyping(list []Typing, now time.Time) []Typing {
+// pruneAncientTyping garbage-collects entries well past their expiry so state.Typing stays bounded
+// without ever removing another thread's recently expired lease before its own sweepTyping runs.
+func (e *Ext) pruneAncientTyping(list []Typing, now time.Time) []Typing {
+	grace := max(10*time.Minute, 5*e.typingTTL())
+	cutoff := now.Add(-grace)
 	return slices.DeleteFunc(list, func(t Typing) bool {
-		return !t.ExpiresAt.After(now)
+		return t.ExpiresAt.Before(cutoff)
 	})
 }
 
@@ -77,7 +81,7 @@ func (e *Ext) beginTyping(org, app, channel, threadTS, messageTS string, topLeve
 	id := newTypingID()
 	now := time.Now().UTC()
 	_ = e.update(org, func(s *state) error {
-		s.Typing = pruneExpiredTyping(s.Typing, now)
+		s.Typing = e.pruneAncientTyping(s.Typing, now)
 		s.Typing = append(s.Typing, Typing{
 			ID:        id,
 			App:       app,
@@ -108,14 +112,15 @@ func (e *Ext) cancelTyping(org, id string) {
 	})
 }
 
-// startTyping sets Slack's native thread status indicator where supported using the existing chat:write scope.
-// It degrades silently on workspaces/threads where Slack does not support assistant.threads.setStatus, and
-// never posts placeholder messages.
+// startTyping marks the lease Started before calling Slack's native assistant.threads.setStatus (using the
+// existing chat:write scope), so concurrent sweeps or earlier turns never see an in-flight setStatus as
+// unstarted. It degrades silently when Slack refuses setStatus and never posts placeholder messages.
 func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, channel, threadTS, id, status string, delivered []string) {
 	if channel == "" || threadTS == "" || status == "" || id == "" || len(delivered) == 0 {
 		e.cancelTyping(org, id)
 		return
 	}
+	ttl := e.typingTTL()
 	now := time.Now().UTC()
 	var remaining bool
 	uerr := e.update(org, func(s *state) error {
@@ -130,7 +135,8 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 				return nil
 			}
 			s.Typing[i].Agents = next
-			s.Typing[i].ExpiresAt = now.Add(e.typingTTL())
+			s.Typing[i].Started = true
+			s.Typing[i].ExpiresAt = now.Add(ttl)
 			remaining = true
 			return nil
 		}
@@ -151,58 +157,38 @@ func (e *Ext) startTyping(ctx context.Context, org, app string, cl Client, chann
 		e.cancelTyping(org, id)
 		return
 	}
-	ttl := e.typingTTL()
-	after := time.Now().UTC()
-	var stillPresent, stillLive bool
-	uerr = e.update(org, func(s *state) error {
-		stillPresent, stillLive = false, false
-		for i := range s.Typing {
-			if s.Typing[i].ID == id {
-				s.Typing[i].Started = true
-				s.Typing[i].ExpiresAt = after.Add(ttl)
-				stillPresent = true
-				return nil
-			}
-		}
-		stillLive = hasStartedThreadTyping(s.Typing, app, channel, threadTS, after)
-		return errNoChange
-	})
-	if uerr != nil && !errors.Is(uerr, errNoChange) {
-		// Persistence failed, but the lease still expires at its deadline; schedule a sweep so it cannot stick.
-		time.AfterFunc(ttl+5*time.Millisecond, func() { e.sweepTyping(org, app, channel, threadTS, cl) })
+	if st, gerr := e.get(org); gerr == nil && !hasStartedThreadTyping(st.Typing, app, channel, threadTS, time.Now().UTC()) {
+		// Cleared while assistant.threads.setStatus was in flight and no newer started turn covers the thread.
+		_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
+			"channel_id": channel,
+			"thread_ts":  threadTS,
+			"status":     "",
+		})
 		return
 	}
-	if !stillPresent {
-		if !stillLive {
-			// Cleared while assistant.threads.setStatus was in flight and no newer turn covers the thread.
-			_, _ = cl.Call(ctx, "assistant.threads.setStatus", map[string]any{
-				"channel_id": channel,
-				"thread_ts":  threadTS,
-				"status":     "",
-			})
-		}
-		return
-	}
-	time.AfterFunc(ttl+5*time.Millisecond, func() { e.sweepTyping(org, app, channel, threadTS, cl) })
+	time.AfterFunc(ttl+5*time.Millisecond, func() { e.sweepTyping(org, app, channel, threadTS, cl, 0) })
 }
 
-// sweepTyping prunes expired leases and clears Slack status only when at least one lease for
-// (app, channel, threadTS) just expired and no live lease remains for that thread.
-func (e *Ext) sweepTyping(org, app, channel, threadTS string, cl Client) {
+// sweepTyping prunes expired leases for (app, channel, threadTS) only—leaving other threads' leases
+// for their own sweeps—and clears Slack status when at least one lease for this thread expired and no
+// live started lease remains. Retries up to 3 times on transient state update errors.
+func (e *Ext) sweepTyping(org, app, channel, threadTS string, cl Client, attempt int) {
 	now := time.Now().UTC()
 	var expiredAny, stillLive bool
 	uerr := e.update(org, func(s *state) error {
 		expiredAny, stillLive = false, false
 		kept := make([]Typing, 0, len(s.Typing))
 		for _, t := range s.Typing {
-			if !t.ExpiresAt.After(now) {
-				if t.App == app && t.Channel == channel && t.Thread == threadTS {
-					expiredAny = true
+			if t.App == app && t.Channel == channel && t.Thread == threadTS {
+				if !t.ExpiresAt.After(now) {
+					if t.Started {
+						expiredAny = true
+					}
+					continue
 				}
-				continue
-			}
-			if t.Started && t.App == app && t.Channel == channel && t.Thread == threadTS {
-				stillLive = true
+				if t.Started {
+					stillLive = true
+				}
 			}
 			kept = append(kept, t)
 		}
@@ -213,6 +199,10 @@ func (e *Ext) sweepTyping(org, app, channel, threadTS string, cl Client) {
 		return nil
 	})
 	if uerr != nil && !errors.Is(uerr, errNoChange) {
+		if attempt < 3 {
+			retry := min(5*time.Second, e.typingTTL())
+			time.AfterFunc(retry, func() { e.sweepTyping(org, app, channel, threadTS, cl, attempt+1) })
+		}
 		return
 	}
 	if expiredAny && !stillLive {
@@ -269,23 +259,20 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 		}
 		if !hasStarted && oldestPending < 0 {
 			if threadTS != "" {
-				reassertThread = slices.ContainsFunc(s.Typing, func(t Typing) bool {
-					return t.ExpiresAt.After(now) && t.Started && t.App == app && t.Channel == channel && t.Thread == threadTS
-				})
+				reassertThread = hasStartedThreadTyping(s.Typing, app, channel, threadTS, now)
 			}
 			return errNoChange
 		}
 		kept := make([]Typing, 0, len(s.Typing))
 		var clearedThreads []string
 		for i, t := range s.Typing {
-			if !t.ExpiresAt.After(now) {
-				continue
-			}
 			shouldClear := false
-			if hasStarted {
-				shouldClear = t.Started && inScope(t) && agentMatches(t)
-			} else {
-				shouldClear = i == oldestPending
+			if t.ExpiresAt.After(now) {
+				if hasStarted {
+					shouldClear = t.Started && inScope(t) && agentMatches(t)
+				} else {
+					shouldClear = i == oldestPending
+				}
 			}
 			if !shouldClear {
 				kept = append(kept, t)
@@ -303,9 +290,7 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 		}
 		s.Typing = kept
 		if threadTS != "" {
-			reassertThread = slices.ContainsFunc(s.Typing, func(t Typing) bool {
-				return t.ExpiresAt.After(now) && t.Started && t.App == app && t.Channel == channel && t.Thread == threadTS
-			})
+			reassertThread = hasStartedThreadTyping(s.Typing, app, channel, threadTS, now)
 		}
 		seen := map[string]bool{}
 		for _, th := range clearedThreads {
@@ -344,7 +329,7 @@ func (e *Ext) clearTypingSend(ctx context.Context, org, app string, cl Client, c
 }
 
 // clearTypingReceipt removes an offline or ended agent from every matching lease in the thread
-// (or top-level DM when threadTS is empty), clearing Slack only when no live lease remains.
+// (or top-level DM when threadTS is empty), clearing Slack only when no live started lease remains.
 func (e *Ext) clearTypingReceipt(ctx context.Context, org, app string, cl Client, channel, threadTS, messageTS, agent string) {
 	if channel == "" || (threadTS == "" && messageTS == "") {
 		return
@@ -370,11 +355,7 @@ func (e *Ext) clearTypingReceipt(ctx context.Context, org, app string, cl Client
 		kept := make([]Typing, 0, len(s.Typing))
 		var clearedThreads []string
 		for _, t := range s.Typing {
-			if !t.ExpiresAt.After(now) {
-				changed = true
-				continue
-			}
-			if !matches(t) {
+			if !t.ExpiresAt.After(now) || !matches(t) {
 				kept = append(kept, t)
 				continue
 			}
