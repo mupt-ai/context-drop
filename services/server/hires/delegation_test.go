@@ -30,6 +30,7 @@ func TestFollowUpRoutesStayWithTheirChildAndThread(t *testing.T) {
 	c.resume(&b, child)
 	c.resume(&a, child)
 	requiretest.Equal(t, a.Address, "chat:D1/100.001")
+	requiretest.Equal(t, a.Prefix, `<agent_report agent="mini/cx-12345678" report_to="chat:D1/100.001"></agent_report>`+"\n")
 	requiretest.Equal(t, b.Address, "chat:D1/100.002")
 	a.Scope = c.inputScope(a)
 	c.Pending = []job{b}

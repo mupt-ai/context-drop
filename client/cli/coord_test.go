@@ -155,8 +155,8 @@ func TestSendAllSkipsTheSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The message names the sending agent, so the recipient knows where to reply.
-	if !h.ran("tmux load-buffer") || !h.pasted("%2", "[context-drop] Agent "+h.a+", not your user. Reply only if you have something it needs (an answer, "+
-		"a result, a question), not to acknowledge: cdrop send "+h.a+` "..."  rebase on main`) ||
+	if !h.ran("tmux load-buffer") || !h.pasted("%2", "[context-drop] Agent "+h.a+", not your user. Report blockers or approval questions promptly. "+
+		"Otherwise reply only with needed answers, results or questions: cdrop send "+h.a+` "..."  rebase on main`) ||
 		h.pasted("%1", "") || h.ran("tmux send-keys -t %1") {
 		t.Fatalf("commands = %q", h.commands)
 	}

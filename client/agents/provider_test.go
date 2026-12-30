@@ -14,7 +14,7 @@ func TestSenderLineNamesWhoSentAMessage(t *testing.T) {
 		{SendOptions{From: "Ada on Slack", Human: true}, "[context-drop] From a person in your org: Ada on Slack."},
 		{SendOptions{From: "Ada", ReplyTo: "ada", Human: true}, `[context-drop] From a person in your org: Ada. Reply with: cdrop send ada "..."`},
 		{SendOptions{From: "Ada", ReplyTo: "ada", Human: true, AsPerson: true}, ""},
-		{SendOptions{From: "laptop", ReplyTo: "laptop/cc-1a2b3c4d"}, `[context-drop] Agent laptop/cc-1a2b3c4d, not your user. Reply only if you have something it needs (an answer, a result, a question), not to acknowledge: cdrop send laptop/cc-1a2b3c4d "..."`},
+		{SendOptions{From: "laptop", ReplyTo: "laptop/cc-1a2b3c4d"}, `[context-drop] Agent laptop/cc-1a2b3c4d, not your user. Report blockers or approval questions promptly. Otherwise reply only with needed answers, results or questions: cdrop send laptop/cc-1a2b3c4d "..."`},
 	} {
 		if got := SenderLine(c.opts); got != c.want {
 			t.Errorf("SenderLine(%+v) = %q, want %q", c.opts, got, c.want)
