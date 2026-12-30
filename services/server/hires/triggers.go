@@ -39,6 +39,7 @@ func (c hire) subscribed(key string, read sdk.ToolSpec) bool {
 	return c.ModelFrom != senderPlan && slices.Contains(c.Triggers, key) && (read.Name == "" || c.permitsExtension(read))
 }
 
+// TriggerRecipients returns a non-nil map on success, even with no subscribers.
 func (e *Ext) TriggerRecipients(org, key string, read sdk.ToolSpec) map[string][]string {
 	if !e.ready {
 		return nil

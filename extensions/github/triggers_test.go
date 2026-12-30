@@ -12,8 +12,9 @@ import (
 
 type triggerHost struct {
 	memoryHost
-	state  redState
-	events []string
+	state       redState
+	unavailable bool
+	events      []string
 }
 
 func (h *triggerHost) Each(_ string, fn func(string, json.RawMessage) error) error {
@@ -36,8 +37,11 @@ func (h *triggerHost) Update(_ context.Context, _, _ string, v any, fn func() er
 	h.state = *st
 	return nil
 }
-func (h *triggerHost) TriggerScopes(context.Context, string, string) []string {
-	return []string{"octo/docs"}
+func (h *triggerHost) TriggerScopes(context.Context, string, string) ([]string, error) {
+	if h.unavailable {
+		return nil, fmt.Errorf("temporarily unavailable")
+	}
+	return []string{"octo/docs"}, nil
 }
 func (h *triggerHost) PublishTrigger(_ context.Context, org, name, resource, id, text string) error {
 	h.events = append(h.events, strings.Join([]string{org, name, resource, id, text}, " "))
@@ -70,6 +74,14 @@ func TestRedTransition(t *testing.T) {
 	e := &Ext{host: h, base: srv.URL}
 	for i, s := range []string{"FAILURE", "SUCCESS", "FAILURE", "ERROR", "PENDING", "ERROR"} {
 		state = s
+		if i == 2 {
+			h.unavailable = true
+			e.scanTriggers(t.Context())
+			if h.state.Revision != 2 || len(h.state.Repos) != 1 {
+				t.Fatal("lost baseline during lookup failure")
+			}
+			h.unavailable = false
+		}
 		e.scanTriggers(t.Context())
 		if len(h.events) != []int{0, 0, 1, 1, 1, 2}[i] {
 			t.Fatalf("poll %d: %v", i, h.events)

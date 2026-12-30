@@ -63,7 +63,10 @@ func (e *Ext) scanTriggers(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		scopes := h.TriggerScopes(ctx, org, redTrigger)
+		scopes, err := h.TriggerScopes(ctx, org, redTrigger)
+		if err != nil {
+			continue
+		}
 		e.checkOrg(ctx, h, org, scopes)
 	}
 }

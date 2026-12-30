@@ -11,6 +11,8 @@ import (
 
 type triggerKey struct{}
 
+var errTriggerUnavailable = errors.New("trigger subscriptions unavailable")
+
 func (h host) ExtensionTriggers(ctx context.Context, org string) map[string][]sdk.TriggerSpec {
 	out := map[string][]sdk.TriggerSpec{}
 	for _, binding := range h.s.registry().All(org) {
@@ -51,14 +53,17 @@ func (h host) recipients(ctx context.Context, org, name string) (map[string][]st
 	return nil, read
 }
 
-func (h host) TriggerScopes(ctx context.Context, org, name string) []string {
+func (h host) TriggerScopes(ctx context.Context, org, name string) ([]string, error) {
 	recipients, _ := h.recipients(ctx, org, name)
+	if recipients == nil {
+		return nil, errTriggerUnavailable
+	}
 	var scopes []string
 	for _, r := range recipients {
 		scopes = append(scopes, r...)
 	}
 	slices.Sort(scopes)
-	return slices.Compact(scopes)
+	return slices.Compact(scopes), nil
 }
 
 func (h host) PublishTrigger(ctx context.Context, org, name, resource, id, text string) error {
@@ -66,6 +71,9 @@ func (h host) PublishTrigger(ctx context.Context, org, name, resource, id, text 
 		return errors.New("invalid trigger message")
 	}
 	recipients, read := h.recipients(ctx, org, name)
+	if recipients == nil {
+		return errTriggerUnavailable
+	}
 	if read.RequiresRepos && (resource == "" || resource == "*") {
 		return errors.New("missing trigger repository")
 	}

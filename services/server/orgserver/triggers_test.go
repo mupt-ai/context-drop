@@ -26,7 +26,13 @@ func TestTriggerUsesExtensionInbox(t *testing.T) {
 	ops := hireOf(t, l.ada, "ops").Agent
 	h := ext.host.(sdk.TriggerHost)
 	ctx := sdk.WithRequester(t.Context(), l.ada.me().User.ID)
-	scopes := func() int { return len(h.TriggerScopes(ctx, "lab", "error")) }
+	scopes := func() int {
+		s, err := h.TriggerScopes(ctx, "lab", "error")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(s)
+	}
 	if scopes() != 0 {
 		t.Fatal("default subscription")
 	}
@@ -35,7 +41,9 @@ func TestTriggerUsesExtensionInbox(t *testing.T) {
 	}
 	edit(l.bob, true, 403)
 	edit(l.ada, true, 200)
-	if scopes() != 1 || len(h.TriggerScopes(ctx, "other", "error")) != 0 || len(h.TriggerScopes(ctx, "lab", "unknown")) != 0 {
+	_, other := h.TriggerScopes(ctx, "other", "error")
+	_, unknown := h.TriggerScopes(ctx, "lab", "unknown")
+	if scopes() != 1 || other == nil || unknown == nil {
 		t.Fatal("incorrect trigger scope")
 	}
 	w := workerOf(t, l.org)

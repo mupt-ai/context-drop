@@ -14,6 +14,7 @@ type TriggerSpec struct {
 // and derive org from the connection before publishing. No recipient,
 // requester, reply grant or source can be supplied by the event.
 type TriggerHost interface {
-	TriggerScopes(ctx context.Context, org, name string) []string
+	// An empty scope list confirms no listeners. On error preserve the last observation.
+	TriggerScopes(ctx context.Context, org, name string) ([]string, error)
 	PublishTrigger(ctx context.Context, org, name, resource, eventID, text string) error
 }
