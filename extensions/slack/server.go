@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -148,18 +148,18 @@ func (e *Ext) remember(org, kind, key, value string) {
 func (e *Ext) seenEvent(id string) bool { return !e.host.Once(Name, id) }
 
 // client is the org's Web API client.
-func (e *Ext) client(org string) (Client, Workspace, *pool.Error) {
+func (e *Ext) client(org string) (Client, Workspace, *agentapi.Error) {
 	in, tok, err := e.workspace(org)
 	if errors.Is(err, ErrNotInstalled) {
-		return Client{}, in, pool.Errorf("not_found", "%v", err)
+		return Client{}, in, agentapi.Errorf("not_found", "%v", err)
 	}
 	if err != nil {
-		return Client{}, in, pool.Errorf("internal", "%v", err)
+		return Client{}, in, agentapi.Errorf("internal", "%v", err)
 	}
 	return Client{Token: tok, Base: e.API}, in, nil
 }
 
-func asPoolError(err error) *pool.Error {
+func asPoolError(err error) *agentapi.Error {
 	var se *Error
 	if errors.As(err, &se) {
 		code := "bad_request"
@@ -169,11 +169,11 @@ func asPoolError(err error) *pool.Error {
 		case "not_in_channel", "missing_scope", "not_allowed_token_type", "restricted_action":
 			code = "forbidden"
 		}
-		return pool.Errorf(code, "%v", err)
+		return agentapi.Errorf(code, "%v", err)
 	}
-	var pe *pool.Error
+	var pe *agentapi.Error
 	if errors.As(err, &pe) {
 		return pe
 	}
-	return pool.Errorf("internal", "%v", err)
+	return agentapi.Errorf("internal", "%v", err)
 }

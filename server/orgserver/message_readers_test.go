@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -17,13 +17,13 @@ import (
 func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 	l := newLab(t, &hiresExt{fakeExt: newFakeExt("hires", "Hires")})
 	ctx := context.Background()
-	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", ""), agent("desk", "cx-00000002", "/app", pool.RoleMain, "", "")}}
-	c := l.add(l.invite(l.bob), desk, pool.AcceptOrg)
-	waitFor(t, "the agents", func() bool { a, _ := c.List(ctx, pool.Selector{}); return len(a) == 2 })
+	desk := &fakeMachine{name: "desk", agents: []agentapi.Agent{agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", ""), agent("desk", "cx-00000002", "/app", agentapi.RoleMain, "", "")}}
+	c := l.add(l.invite(l.bob), desk, agentapi.AcceptOrg)
+	waitFor(t, "the agents", func() bool { a, _ := c.List(ctx, agentapi.Selector{}); return len(a) == 2 })
 	bob := l.bob.me().User.ID
 	send := func(to, text string) {
 		t.Helper()
-		if _, err := c.Send(ctx, pool.SendRequest{To: to, Text: text, Agent: "cc-00000001"}); err != nil {
+		if _, err := c.Send(ctx, agentapi.SendRequest{To: to, Text: text, Agent: "cc-00000001"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,8 +140,8 @@ func TestAMessageIsReadOnlyByWhoItIsFor(t *testing.T) {
 		return out
 	}
 	mine, others := graph(l.makeKey(l.bob, "graph").Key), graph(l.makeKey(l.ada, "graph").Key)
-	var machine pool.ConversationsResult
-	if err := c.Post(ctx, "conversations", pool.ConversationsRequest{}, &machine); err != nil || len(others.Conversations) != 1 || len(machine.Conversations) != 1 || len(mine.Conversations) != 1 {
+	var machine agentapi.ConversationsResult
+	if err := c.Post(ctx, "conversations", agentapi.ConversationsRequest{}, &machine); err != nil || len(others.Conversations) != 1 || len(machine.Conversations) != 1 || len(mine.Conversations) != 1 {
 		t.Errorf("conversations: Bob's key %+v, Ada's %+v, a machine %+v, %v", mine, others, machine, err)
 	}
 
@@ -176,7 +176,7 @@ func TestAMachinesConsoleReadsNobodysMessages(t *testing.T) {
 	if _, err := o.server.store.db.Exec(`INSERT INTO users VALUES ('u_someone', 'some@one.dev', 'Some One', '')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := laptop.Send(context.Background(), pool.SendRequest{To: "u_someone", Text: "secret", Agent: "cc-00000001"}); err != nil {
+	if _, err := laptop.Send(context.Background(), agentapi.SendRequest{To: "u_someone", Text: "secret", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	var list conversationsPage
@@ -191,11 +191,11 @@ func TestAPersonReadsAndAnswersWithTheirKey(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	l.server.MessagesKept = 0 // a server that keeps none still keeps what someone has yet to read
-	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")}}
-	c := l.add(l.invite(l.bob), desk, pool.AcceptOrg)
-	waitFor(t, "the agent", func() bool { a, _ := c.List(ctx, pool.Selector{}); return len(a) == 1 })
+	desk := &fakeMachine{name: "desk", agents: []agentapi.Agent{agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", "")}}
+	c := l.add(l.invite(l.bob), desk, agentapi.AcceptOrg)
+	waitFor(t, "the agent", func() bool { a, _ := c.List(ctx, agentapi.Selector{}); return len(a) == 1 })
 	for _, text := range []string{"one", "two"} {
-		res, err := c.Send(ctx, pool.SendRequest{To: "ada", Text: text, Agent: "cc-00000001"})
+		res, err := c.Send(ctx, agentapi.SendRequest{To: "ada", Text: text, Agent: "cc-00000001"})
 		if err != nil || res.Results[0].Delivered || res.Results[0].Reason != "Ada Lovelace has not set up notifications" || res.Results[0].Message == "" {
 			t.Fatalf("send to someone notified nowhere: %+v, %v", res, err)
 		}
@@ -244,9 +244,9 @@ func TestAPersonReadsAndAnswersWithTheirKey(t *testing.T) {
 func TestOnlyAPersonIsHuman(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
-	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", ""), agent("desk", "cc-00000002", "/app", pool.RoleMain, "", "")}}
-	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
-	waitFor(t, "the agents", func() bool { a, _ := c.List(ctx, pool.Selector{}); return len(a) == 2 })
+	desk := &fakeMachine{name: "desk", agents: []agentapi.Agent{agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", ""), agent("desk", "cc-00000002", "/app", agentapi.RoleMain, "", "")}}
+	c := l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
+	waitFor(t, "the agents", func() bool { a, _ := c.List(ctx, agentapi.Selector{}); return len(a) == 2 })
 	const to = "desk/cc-00000001"
 	human := func(what string, want bool) {
 		t.Helper()
@@ -254,7 +254,7 @@ func TestOnlyAPersonIsHuman(t *testing.T) {
 			t.Errorf("%s: human is %t: %+v", what, got.Origin.Human, got)
 		}
 	}
-	for what, req := range map[string]pool.SendRequest{"a machine": {To: to, Text: "hi", From: "Ada Lovelace"}, "an agent": {To: to, Text: "hi", Agent: "cc-00000002"}} {
+	for what, req := range map[string]agentapi.SendRequest{"a machine": {To: to, Text: "hi", From: "Ada Lovelace"}, "an agent": {To: to, Text: "hi", Agent: "cc-00000002"}} {
 		if _, err := c.Send(ctx, req); err != nil {
 			t.Fatal(err)
 		}

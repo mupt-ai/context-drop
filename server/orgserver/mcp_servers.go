@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/mcpremote"
@@ -81,8 +81,8 @@ func (b *mcpBinding) Remote() bool             { return true }
 func (b *mcpBinding) URL() string              { return b.row.URL }
 func (b *mcpBinding) InProcess() sdk.Extension { return nil }
 func (b *mcpBinding) Owns(string) bool         { return false }
-func (b *mcpBinding) unsupported(what string) *pool.Error {
-	return pool.Errorf("unsupported", "%s is an MCP server, which has no %s", b.row.Title, what)
+func (b *mcpBinding) unsupported(what string) *agentapi.Error {
+	return agentapi.Errorf("unsupported", "%s is an MCP server, which has no %s", b.row.Title, what)
 }
 
 func (b *mcpBinding) Send(context.Context, sdk.Caller, string, string, string, string) (sdk.SendResult, *sdk.Error) {
@@ -159,7 +159,7 @@ func connectionID(b sdk.Binding) string {
 // call runs one of the server's tools for c, and puts it in the org's activity log.
 func (b *mcpBinding) call(ctx context.Context, c sdk.Caller, t mcpTool, args json.RawMessage) (mcpremote.Result, error) {
 	if !b.row.Connected {
-		return mcpremote.Result{}, pool.Errorf("unavailable", "%s is not connected; an owner of the org connects it in the console", b.row.Title)
+		return mcpremote.Result{}, agentapi.Errorf("unavailable", "%s is not connected; an owner of the org connects it in the console", b.row.Title)
 	}
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
@@ -197,7 +197,7 @@ func (b *mcpBinding) tool(is func(mcpTool) bool) (mcpTool, bool) {
 func (b *mcpBinding) CallTool(ctx context.Context, c sdk.Caller, name string, args json.RawMessage) (string, error) {
 	t, ok := b.tool(func(t mcpTool) bool { return t.as == name })
 	if !ok {
-		return "", pool.Errorf("not_found", "%s has no tool %s", b.row.Title, name)
+		return "", agentapi.Errorf("not_found", "%s has no tool %s", b.row.Title, name)
 	}
 	res, err := b.call(ctx, c, t, args)
 	if err != nil {
@@ -246,7 +246,7 @@ func (b *mcpBinding) CallMethod(w http.ResponseWriter, r *http.Request, c sdk.Ca
 func (b *mcpBinding) RunCommand(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
 	t, ok := b.tool(func(t mcpTool) bool { return slices.Equal(t.command, req.Command) })
 	if !ok {
-		return sdk.CommandResponse{}, pool.Errorf("not_found", "%s has no command %q", b.row.Name, strings.Join(req.Command, " "))
+		return sdk.CommandResponse{}, agentapi.Errorf("not_found", "%s has no command %q", b.row.Name, strings.Join(req.Command, " "))
 	}
 	args, err := t.mcpInput(req.Args, req.Flags)
 	if err != nil {
@@ -286,7 +286,7 @@ func mayCall(w http.ResponseWriter, b sdk.Binding, c caller) bool {
 	if !ok || c.mod != nil {
 		return true
 	}
-	if c.host != "" || pool.IsAgentMachine(c.machine) {
+	if c.host != "" || agentapi.IsAgentMachine(c.machine) {
 		writeError(w, http.StatusForbidden, "forbidden", "a hire calls "+m.row.Title+" with the tools it was given")
 		return false
 	}
@@ -341,14 +341,14 @@ func (s *Server) asMCP(ctx context.Context, row mcpRow, fn func(mcpremote.Auth) 
 	}); err != nil {
 		s.log.Warn("mcp server not marked", "org", row.Org, "server", row.Name, "err", err)
 	}
-	return pool.Errorf("unavailable", "the server refused its credential; an owner of the org connects it again")
+	return agentapi.Errorf("unavailable", "the server refused its credential; an owner of the org connects it again")
 }
 
 // moreScope keeps the scopes a refused call asked for, so connecting it again asks for them too.
 func (s *Server) moreScope(ctx context.Context, row mcpRow, se *mcpremote.StatusError) error {
 	scopes := se.Scopes()
 	if row.AuthKind != mcpOAuth || len(scopes) == 0 {
-		return pool.Errorf("forbidden", "the server does not let this connection do that")
+		return agentapi.Errorf("forbidden", "the server does not let this connection do that")
 	}
 	if err := s.changeMCP(ctx, row.Org, row.Name, func(_ *mcpRow, a *mcpAuth) (*[]mcpremote.Tool, error) {
 		a.OAuth.Scopes = append(a.OAuth.Scopes, scopes...)
@@ -358,7 +358,7 @@ func (s *Server) moreScope(ctx context.Context, row mcpRow, se *mcpremote.Status
 	}); err != nil {
 		return err
 	}
-	return pool.Errorf("forbidden", "the connection was not given %s; an owner of the org connects it again to give it", strings.Join(scopes, ", "))
+	return agentapi.Errorf("forbidden", "the connection was not given %s; an owner of the org connects it again to give it", strings.Join(scopes, ", "))
 }
 
 // mcpAuthFor returns the server's credential, refreshing a token that is about to end or is stale, one
@@ -402,7 +402,7 @@ func (s *Server) mcpAuthFor(ctx context.Context, row mcpRow, stale string) (auth
 		return auth, "", err
 	}
 	if ended {
-		return auth, "", pool.Errorf("unavailable", "the sign-in has ended; an owner of the org connects it again")
+		return auth, "", agentapi.Errorf("unavailable", "the sign-in has ended; an owner of the org connects it again")
 	}
 	return mcpremote.Bearer(token), token, nil
 }
@@ -542,11 +542,11 @@ func (b *mcpBinding) names() []string {
 func (s *Server) relistMCP(ctx context.Context, org, name string) error {
 	at, ok := s.registry().Server(org, name)
 	if !ok {
-		return pool.Errorf("not_found", "%s has no MCP server named %q", org, name)
+		return agentapi.Errorf("not_found", "%s has no MCP server named %q", org, name)
 	}
 	b := at.(*mcpBinding)
 	if b.row.AuthKind == mcpOAuth && !b.row.Connected {
-		return pool.Errorf("unavailable", "%s is not connected", b.row.Title)
+		return agentapi.Errorf("unavailable", "%s is not connected", b.row.Title)
 	}
 	var list mcpremote.Listing
 	if err := s.asMCP(ctx, b.row, func(auth mcpremote.Auth) (err error) {
@@ -707,10 +707,10 @@ var errNotMCP = errors.New("not an MCP server")
 // is added first and connected after.
 func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP, error) {
 	bad := func(format string, args ...any) (newMCP, error) {
-		return newMCP{}, pool.Errorf("bad_request", format, args...)
+		return newMCP{}, agentapi.Errorf("bad_request", format, args...)
 	}
 	named := func(format string, args ...any) (newMCP, error) {
-		return newMCP{}, pool.Errorf(needsName, format, args...)
+		return newMCP{}, agentapi.Errorf(needsName, format, args...)
 	}
 	in.URL = strings.TrimSpace(in.URL)
 	if err := mcpremote.CheckURL(in.URL); err != nil {
@@ -762,7 +762,7 @@ func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP,
 		n.tools, n.row.ListedAt, n.row.Connected, n.row.ConnectedAt = list.Tools, now, true, now
 		return n, nil
 	case refused && in.Header != "":
-		return newMCP{}, pool.Errorf(needsKey, "the server refused that key (it answered %d)", se.Code)
+		return newMCP{}, agentapi.Errorf(needsKey, "the server refused that key (it answered %d)", se.Code)
 	case refused && (in.ClientID != "" || s.mcp().SignsIn(ctx, in.URL, se.Challenge)):
 		if _, err := s.store.sealMCP(n.row, mcpAuth{Header: mcpremote.Bearer("x")}); err != nil {
 			return newMCP{}, err // nowhere to keep the sign-in
@@ -773,7 +773,7 @@ func (s *Server) tryMCP(ctx context.Context, org, by string, in mcpAdd) (newMCP,
 		}
 		return n, nil
 	case refused:
-		return newMCP{}, pool.Errorf(needsKey, "the server wants a key (it answered %d and does not say how to sign in)", se.Code)
+		return newMCP{}, agentapi.Errorf(needsKey, "the server wants a key (it answered %d and does not say how to sign in)", se.Code)
 	}
 	return newMCP{}, fmt.Errorf("%w: %w", errNotMCP, err)
 }
@@ -789,34 +789,34 @@ func mcpTitle(name string) string {
 }
 
 // putMCP adds a server tryMCP made ready, and returns what the CLI and the console are told of it.
-func (s *Server) putMCP(r *http.Request, n newMCP) (pool.MCPServer, error) {
+func (s *Server) putMCP(r *http.Request, n newMCP) (agentapi.MCPServer, error) {
 	var names []string
 	for _, t := range mcpTools(n.row.Name, n.tools, s.toolsTaken(n.row.Org)) {
 		names = append(names, t.as)
 	}
 	// No hire has them yet, whatever it was given by the same names before.
 	if err := s.dropGrants(r.Context(), n.row.Org, names); err != nil {
-		return pool.MCPServer{}, err
+		return agentapi.MCPServer{}, err
 	}
 	ok, err := s.store.AddMCP(n.row, n.auth, n.tools)
 	if err != nil {
-		return pool.MCPServer{}, err
+		return agentapi.MCPServer{}, err
 	}
 	if !ok {
-		return pool.MCPServer{}, pool.Errorf("refused", "%s has an MCP server named %s already", n.row.Org, n.row.Name)
+		return agentapi.MCPServer{}, agentapi.Errorf("refused", "%s has an MCP server named %s already", n.row.Org, n.row.Name)
 	}
 	s.syncOrgExtensions(n.row.Org)
 	at, ok := s.registry().Server(n.row.Org, n.row.Name)
 	if !ok {
-		return pool.MCPServer{}, errors.New("the server was added but could not be loaded")
+		return agentapi.MCPServer{}, errors.New("the server was added but could not be loaded")
 	}
 	return s.added(r, at.(*mcpBinding)), nil
 }
 
-func (s *Server) added(r *http.Request, b *mcpBinding) pool.MCPServer {
-	out := pool.MCPServer{Kind: "mcp", ID: b.id(), Name: b.row.Name, Title: b.row.Title, URL: b.row.URL, Connected: b.row.Connected, Machines: b.row.Machines, Tools: []pool.MCPTool{}}
+func (s *Server) added(r *http.Request, b *mcpBinding) agentapi.MCPServer {
+	out := agentapi.MCPServer{Kind: "mcp", ID: b.id(), Name: b.row.Name, Title: b.row.Title, URL: b.row.URL, Connected: b.row.Connected, Machines: b.row.Machines, Tools: []agentapi.MCPTool{}}
 	for _, t := range b.tools {
-		out.Tools = append(out.Tools, pool.MCPTool{Name: t.as, ReadOnly: t.ReadOnly})
+		out.Tools = append(out.Tools, agentapi.MCPTool{Name: t.as, ReadOnly: t.ReadOnly})
 	}
 	if b.row.AuthKind == mcpOAuth && !b.row.Connected {
 		out.ConnectURL = s.consoleOrigin(r) + "/?org=" + url.QueryEscape(b.row.Org) + "#connections/" + url.PathEscape(b.id())

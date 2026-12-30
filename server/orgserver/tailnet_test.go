@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/tailnet"
 )
@@ -159,16 +159,16 @@ func (f *fakeTailnet) post(c *http.Client, path, credential string, in, out any)
 		return resp.StatusCode, ""
 	}
 	var e struct {
-		Error pool.Error `json:"error"`
+		Error agentapi.Error `json:"error"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&e)
 	return resp.StatusCode, e.Error.Code
 }
 
 // start has a person start an org from a device, as `cdrop init` does.
-func (f *fakeTailnet) start(id tailnet.Identity, org, machine string) pool.JoinResponse {
+func (f *fakeTailnet) start(id tailnet.Identity, org, machine string) agentapi.JoinResponse {
 	f.t.Helper()
-	var m pool.JoinResponse
+	var m agentapi.JoinResponse
 	if code, why := f.post(onDevice(id), "/v1/signup", "", map[string]string{"org": org, "machine": machine}, &m); code != http.StatusCreated {
 		f.t.Fatalf("%s starting %s: %d %s", id.Node, org, code, why)
 	}
@@ -176,17 +176,17 @@ func (f *fakeTailnet) start(id tailnet.Identity, org, machine string) pool.JoinR
 }
 
 // joinFrom has the machine on a device join, as `cdrop join` does.
-func (f *fakeTailnet) joinFrom(id tailnet.Identity, in pool.TailnetJoin) (pool.JoinResponse, int, string) {
+func (f *fakeTailnet) joinFrom(id tailnet.Identity, in agentapi.TailnetJoin) (agentapi.JoinResponse, int, string) {
 	f.t.Helper()
-	var m pool.JoinResponse
+	var m agentapi.JoinResponse
 	code, why := f.post(onDevice(id), "/v1/tailnet/join", "", in, &m)
 	return m, code, why
 }
 
 // lists reports whether a machine's credential is taken from a device: it asks for the org's agents.
-func (f *fakeTailnet) lists(c *http.Client, m pool.JoinResponse) int {
+func (f *fakeTailnet) lists(c *http.Client, m agentapi.JoinResponse) int {
 	f.t.Helper()
-	code, _ := f.post(c, "/v1/"+m.Org+"/list", m.Credential, pool.Selector{}, nil)
+	code, _ := f.post(c, "/v1/"+m.Org+"/list", m.Credential, agentapi.Selector{}, nil)
 	return code
 }
 
@@ -272,7 +272,7 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 	laptop := f.start(adaLaptop, "lab", "laptop")
 
 	// The CLI asks who the server sees, to know it is on a tailnet and which orgs it could join.
-	var who pool.TailnetWho
+	var who agentapi.TailnetWho
 	resp, err := onDevice(adaDevbox).Get(f.srv.URL + "/v1/tailnet/whoami")
 	if err != nil {
 		t.Fatal(err)
@@ -280,11 +280,11 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 	json.NewDecoder(resp.Body).Decode(&who)
 	resp.Body.Close()
 	if who.Login != "ada@example.com" || who.Node != "ada-devbox" || !who.CanCreate || who.Server != f.srv.URL ||
-		len(who.Orgs) != 1 || who.Orgs[0] != (pool.TailnetOrg{ID: "lab", Role: roleOwner}) {
+		len(who.Orgs) != 1 || who.Orgs[0] != (agentapi.TailnetOrg{ID: "lab", Role: roleOwner}) {
 		t.Fatalf("whoami from Ada's devbox: %+v", who)
 	}
 
-	devbox, code, why := f.joinFrom(adaDevbox, pool.TailnetJoin{Machine: "devbox"})
+	devbox, code, why := f.joinFrom(adaDevbox, agentapi.TailnetJoin{Machine: "devbox"})
 	if code != http.StatusCreated || devbox.Org != "lab" || devbox.Machine != "devbox" {
 		t.Fatalf("Ada's devbox joining: %d %s %+v", code, why, devbox)
 	}
@@ -296,7 +296,7 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 		t.Fatal("Ada's two machines do not count as one person's")
 	}
 	// A machine that lets Ada start agents on it knows a start is hers by her ID.
-	if owner := f.server.store.Owner("lab", "devbox"); !pool.IsPersonID(owner) || owner != f.server.store.Owner("lab", "laptop") {
+	if owner := f.server.store.Owner("lab", "devbox"); !agentapi.IsPersonID(owner) || owner != f.server.store.Owner("lab", "laptop") {
 		t.Fatalf("the devbox's owner is %q", owner)
 	}
 	if !f.logged(f.console(adaLaptop), "lab", evMachineJoined, "Ada Lovelace", "devbox") {
@@ -305,21 +305,21 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 
 	// A name is its device's: another device, even its person's, cannot take it. A person in no org is
 	// told to start one; nobody joins an org they are not in.
-	if _, code, why := f.joinFrom(adaLaptop, pool.TailnetJoin{Machine: "devbox"}); code != http.StatusConflict || why != "exists" {
+	if _, code, why := f.joinFrom(adaLaptop, agentapi.TailnetJoin{Machine: "devbox"}); code != http.StatusConflict || why != "exists" {
 		t.Fatalf("Ada's laptop joining as devbox: %d %s", code, why)
 	}
-	if _, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob"}); code != http.StatusNotFound || why != "no_org" {
+	if _, code, why := f.joinFrom(bobLaptop, agentapi.TailnetJoin{Machine: "bob"}); code != http.StatusNotFound || why != "no_org" {
 		t.Fatalf("Bob joining with no org: %d %s", code, why)
 	}
-	if _, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob", Org: "lab"}); code != http.StatusForbidden || why != "forbidden" {
+	if _, code, why := f.joinFrom(bobLaptop, agentapi.TailnetJoin{Machine: "bob", Org: "lab"}); code != http.StatusForbidden || why != "forbidden" {
 		t.Fatalf("Bob joining Ada's org: %d %s", code, why)
 	}
 	// With two orgs to choose from, the machine has to say which.
 	f.start(adaLaptop, "side", "laptop")
-	if _, code, why := f.joinFrom(adaDevbox, pool.TailnetJoin{Machine: "second"}); code != http.StatusConflict || why != "choose_org" {
+	if _, code, why := f.joinFrom(adaDevbox, agentapi.TailnetJoin{Machine: "second"}); code != http.StatusConflict || why != "choose_org" {
 		t.Fatalf("joining with two orgs and none named: %d %s", code, why)
 	}
-	if m, code, why := f.joinFrom(adaDevbox, pool.TailnetJoin{Machine: "second", Org: "side"}); code != http.StatusCreated || m.Org != "side" {
+	if m, code, why := f.joinFrom(adaDevbox, agentapi.TailnetJoin{Machine: "second", Org: "side"}); code != http.StatusCreated || m.Org != "side" {
 		t.Fatalf("joining the org named: %d %s %+v", code, why, m)
 	}
 
@@ -328,7 +328,7 @@ func TestAMachineJoinsFromItsPersonsDeviceWithNoInvite(t *testing.T) {
 	if code, why := f.post(onDevice(adaLaptop), "/v1/lab/invite", laptop.Credential, struct{}{}, nil); code != http.StatusBadRequest || why != "unsupported" {
 		t.Fatalf("making an invite: %d %s", code, why)
 	}
-	if code, why := f.post(nil, "/v1/tailnet/join", "", pool.TailnetJoin{Machine: "stranger", Org: "lab"}, nil); code != http.StatusForbidden || why != "not_tailnet" {
+	if code, why := f.post(nil, "/v1/tailnet/join", "", agentapi.TailnetJoin{Machine: "stranger", Org: "lab"}, nil); code != http.StatusForbidden || why != "not_tailnet" {
 		t.Fatalf("joining from outside the tailnet: %d %s", code, why)
 	}
 	if code, _ := f.post(nil, "/v1/signup", "", map[string]string{"org": "outside", "machine": "stranger"}, nil); code != http.StatusUnauthorized {
@@ -392,7 +392,7 @@ func TestNoMachineCredentialWorksFromOffTheTailnet(t *testing.T) {
 		return out
 	}
 	token := admin("/v1/orgs", map[string]string{"name": "old"})["join_token"]
-	var m pool.JoinResponse
+	var m agentapi.JoinResponse
 	if code, why := f.post(nil, "/v1/join", "", map[string]string{"token": token, "machine": "server-room"}, &m); code != http.StatusCreated {
 		t.Fatalf("joining with the org's join token: %d %s", code, why)
 	}
@@ -419,7 +419,7 @@ func TestAMachinesCredentialWorksOnlyFromItsDeviceWhileItsPersonIsInTheOrg(t *te
 	if code := b.call("POST", "join/"+link.URL[strings.LastIndex(link.URL, "/")+1:], true, nil, nil); code != http.StatusOK {
 		t.Fatalf("Bob using the link: %d", code)
 	}
-	bob, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob"})
+	bob, code, why := f.joinFrom(bobLaptop, agentapi.TailnetJoin{Machine: "bob"})
 	if code != http.StatusCreated {
 		t.Fatalf("Bob's laptop joining: %d %s", code, why)
 	}
@@ -468,7 +468,7 @@ func TestTheTailnetPolicyPutsPeopleInOrgs(t *testing.T) {
 	if !f.logged(a, "acme", evOrgCreated, policyActor, "") || !f.logged(a, "acme", evPersonJoined, "Bob", policyActor) {
 		t.Fatal("the activity log does not say the policy made the org and put Bob in it")
 	}
-	bob, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob"})
+	bob, code, why := f.joinFrom(bobLaptop, agentapi.TailnetJoin{Machine: "bob"})
 	if code != http.StatusCreated {
 		t.Fatalf("Bob's laptop joining the org the policy put him in: %d %s", code, why)
 	}
@@ -506,7 +506,7 @@ func TestTheTailnetPolicyPutsPeopleInOrgs(t *testing.T) {
 	// When the policy lets him back in, his laptop takes its machine back under a new credential:
 	// the old one, cut off while he was out, stays dead.
 	f.set(granted(bobLaptop, tailnet.Grant{Org: "acme"}))
-	back, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob"})
+	back, code, why := f.joinFrom(bobLaptop, agentapi.TailnetJoin{Machine: "bob"})
 	if code != http.StatusCreated {
 		t.Fatalf("Bob's laptop taking its machine back: %d %s", code, why)
 	}
@@ -518,7 +518,7 @@ func TestTheTailnetPolicyPutsPeopleInOrgs(t *testing.T) {
 	}
 	// Another device cannot take it.
 	f.set(granted(adaDevbox, tailnet.Grant{Org: "acme"}))
-	if _, code, why := f.joinFrom(adaDevbox, pool.TailnetJoin{Machine: "bob", Org: "acme"}); code != http.StatusConflict || why != "exists" {
+	if _, code, why := f.joinFrom(adaDevbox, agentapi.TailnetJoin{Machine: "bob", Org: "acme"}); code != http.StatusConflict || why != "exists" {
 		t.Fatalf("Ada's devbox taking Bob's machine name: %d %s", code, why)
 	}
 	f.set(bobLaptop)
@@ -570,7 +570,7 @@ func TestAServerCanTakeItsPeopleOnlyFromThePolicy(t *testing.T) {
 	if code := a.call("POST", "people/invite?org=acme", true, nil, nil); code != http.StatusForbidden {
 		t.Fatalf("Ada inviting someone the policy does not name: %d", code)
 	}
-	var who pool.TailnetWho
+	var who agentapi.TailnetWho
 	resp, err := onDevice(bobLaptop).Get(f.srv.URL + "/v1/tailnet/whoami")
 	if err != nil {
 		t.Fatal(err)
@@ -587,7 +587,7 @@ func TestATaggedDeviceJoinsOnlyTheOrgsThePolicyGrantsIt(t *testing.T) {
 	f.start(adaLaptop, "lab", "laptop")
 
 	// A tagged device belongs to no person, so without a grant it has no way in.
-	if _, code, why := f.joinFrom(ciRunner, pool.TailnetJoin{Machine: "ci", Org: "lab"}); code != http.StatusForbidden || why != "forbidden" {
+	if _, code, why := f.joinFrom(ciRunner, agentapi.TailnetJoin{Machine: "ci", Org: "lab"}); code != http.StatusForbidden || why != "forbidden" {
 		t.Fatalf("a tagged device joining with no grant: %d %s", code, why)
 	}
 	if code, why := f.post(onDevice(ciRunner), "/v1/signup", "", map[string]string{"org": "ci", "machine": "ci"}, nil); code != http.StatusForbidden || why != "forbidden" {
@@ -595,12 +595,12 @@ func TestATaggedDeviceJoinsOnlyTheOrgsThePolicyGrantsIt(t *testing.T) {
 	}
 	// A grant for an org nobody started lets it into nothing.
 	f.set(granted(ciRunner, tailnet.Grant{Org: "ghost"}))
-	if _, code, why := f.joinFrom(ciRunner, pool.TailnetJoin{Machine: "ci"}); code != http.StatusNotFound || why != "no_org" {
+	if _, code, why := f.joinFrom(ciRunner, agentapi.TailnetJoin{Machine: "ci"}); code != http.StatusNotFound || why != "no_org" {
 		t.Fatalf("a tagged device granted an org that does not exist: %d %s", code, why)
 	}
 
 	f.set(granted(ciRunner, tailnet.Grant{Org: "lab"}))
-	ci, code, why := f.joinFrom(ciRunner, pool.TailnetJoin{Machine: "ci"})
+	ci, code, why := f.joinFrom(ciRunner, agentapi.TailnetJoin{Machine: "ci"})
 	if code != http.StatusCreated || ci.Org != "lab" {
 		t.Fatalf("a tagged device joining the org it is granted: %d %s %+v", code, why, ci)
 	}
@@ -628,7 +628,7 @@ func TestAStandingConnectionEndsWhenItsDeviceLosesItsPlace(t *testing.T) {
 			f := newTailnet(t)
 			f.server.BoundCheck = 20 * time.Millisecond
 			f.set(granted(bobLaptop, tailnet.Grant{Org: "acme"}))
-			bob, code, why := f.joinFrom(bobLaptop, pool.TailnetJoin{Machine: "bob"})
+			bob, code, why := f.joinFrom(bobLaptop, agentapi.TailnetJoin{Machine: "bob"})
 			if code != http.StatusCreated {
 				t.Fatalf("Bob's laptop joining: %d %s", code, why)
 			}
@@ -667,7 +667,7 @@ func TestAStandingConnectionEndsWhenItsDeviceLosesItsPlace(t *testing.T) {
 
 			lose(f)
 			var closed websocket.CloseError
-			if err := <-read; !errors.As(err, &closed) || closed.Code != pool.CloseRemoved {
+			if err := <-read; !errors.As(err, &closed) || closed.Code != agentapi.CloseRemoved {
 				t.Fatalf("the connection after Bob lost his place: %v", err)
 			}
 		})
@@ -679,18 +679,18 @@ func TestAMachineApprovedOnATailnetIsBoundToItsDevice(t *testing.T) {
 	f.start(adaLaptop, "lab", "laptop")
 	ctx := context.Background()
 
-	req, err := pool.StartDevice(ctx, onDevice(adaDevbox), f.srv.URL, pool.DeviceAsk{Machine: "devbox"})
+	req, err := agentapi.StartDevice(ctx, onDevice(adaDevbox), f.srv.URL, agentapi.DeviceAsk{Machine: "devbox"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if code := f.console(adaLaptop).call("POST", "device", true, map[string]any{"code": req.Code, "org": "lab", "approve": true}, nil); code != http.StatusOK {
 		t.Fatalf("Ada approving her devbox: %d", code)
 	}
-	m, ok, err := pool.PollDevice(ctx, onDevice(adaDevbox), f.srv.URL, req.Poll)
+	m, ok, err := agentapi.PollDevice(ctx, onDevice(adaDevbox), f.srv.URL, req.Poll)
 	if err != nil || !ok {
 		t.Fatalf("the devbox collecting its credential: %v %v", ok, err)
 	}
-	devbox := pool.JoinResponse{Org: m.Org, Machine: m.Machine, Credential: m.Credential}
+	devbox := agentapi.JoinResponse{Org: m.Org, Machine: m.Machine, Credential: m.Credential}
 	if code := f.lists(onDevice(adaDevbox), devbox); code != http.StatusOK {
 		t.Fatalf("the devbox's credential from the devbox: %d", code)
 	}

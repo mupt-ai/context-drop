@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // What a machine or a mod does with the org's agents: list, read, ask, start, stop and message them.
 
 // agents returns every agent in the org, from every server; a disconnected machine's agents are offline.
-func (s *Server) agents(org string) []pool.Agent {
+func (s *Server) agents(org string) []agentapi.Agent {
 	list, err := s.store.Agents(org)
 	if err != nil {
 		s.log.Warn("presence", "err", err)
@@ -30,13 +30,13 @@ func (s *Server) agents(org string) []pool.Agent {
 
 // byLastActive orders agents most recently active first, each main agent
 // followed by the agents running inside it.
-func byLastActive(list []pool.Agent) []pool.Agent {
+func byLastActive(list []agentapi.Agent) []agentapi.Agent {
 	present := map[string]bool{}
 	for _, a := range list {
 		present[a.ID] = true
 	}
-	var roots []pool.Agent
-	children := map[string][]pool.Agent{}
+	var roots []agentapi.Agent
+	children := map[string][]agentapi.Agent{}
 	for _, a := range list {
 		if a.Root != "" && present[a.Root] {
 			children[a.Root] = append(children[a.Root], a)
@@ -44,14 +44,14 @@ func byLastActive(list []pool.Agent) []pool.Agent {
 			roots = append(roots, a)
 		}
 	}
-	latest := func(a pool.Agent) string {
+	latest := func(a agentapi.Agent) string {
 		t := a.LastActive
 		for _, c := range children[a.ID] {
 			t = max(t, c.LastActive)
 		}
 		return t
 	}
-	newest := func(xs []pool.Agent, at func(pool.Agent) string) {
+	newest := func(xs []agentapi.Agent, at func(agentapi.Agent) string) {
 		sort.SliceStable(xs, func(i, j int) bool {
 			if at(xs[i]) != at(xs[j]) {
 				return at(xs[i]) > at(xs[j])
@@ -60,11 +60,11 @@ func byLastActive(list []pool.Agent) []pool.Agent {
 		})
 	}
 	newest(roots, latest)
-	out := make([]pool.Agent, 0, len(list))
+	out := make([]agentapi.Agent, 0, len(list))
 	for _, r := range roots {
 		out = append(out, r)
 		kids := children[r.ID]
-		newest(kids, func(a pool.Agent) string { return a.LastActive })
+		newest(kids, func(a agentapi.Agent) string { return a.LastActive })
 		out = append(out, kids...)
 	}
 	return out
@@ -74,15 +74,15 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !allowed(w, c, "list") {
 		return
 	}
-	var sel pool.Selector
+	var sel agentapi.Selector
 	if !decode(w, r, &sel) {
 		return
 	}
-	out := []pool.Listed{}
+	out := []agentapi.Listed{}
 	owner := s.ownerOf(c.org)
 	for _, a := range s.agents(c.org) {
 		if sel.Matches(a) {
-			out = append(out, pool.Listed{Agent: a, Owner: owner(a)})
+			out = append(out, agentapi.Listed{Agent: a, Owner: owner(a)})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -94,7 +94,7 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 	if !allowed(w, c, "list") {
 		return
 	}
-	var q pool.ListQuery
+	var q agentapi.ListQuery
 	// A machine with many sessions sends them all, so this takes more than other calls.
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&q); err != nil && !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
@@ -118,7 +118,7 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 	}
 	if q.Owner != "" {
 		ids, perr := s.resolve(c.org, asker, q.Owner)
-		if perr != nil || len(ids) != 1 || !pool.IsPersonID(ids[0]) {
+		if perr != nil || len(ids) != 1 || !agentapi.IsPersonID(ids[0]) {
 			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("nobody in %s is called %q", c.org, q.Owner))
 			return
 		}
@@ -131,11 +131,11 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 	}
 	sel := q.Selector
 	sel.ID = ""
-	kept = slices.DeleteFunc(kept, func(m pool.Listed) bool {
+	kept = slices.DeleteFunc(kept, func(m agentapi.Listed) bool {
 		return f.members != nil || len(q.Statuses) > 0 || !sel.Matches(m.Agent)
 	})
 	owner := s.ownerOf(c.org)
-	for _, row := range pool.WithHere(pool.Listing(snapshot), sel, c.machine, q.Here) {
+	for _, row := range agentapi.WithHere(agentapi.Listing(snapshot), sel, c.machine, q.Here) {
 		if f.members == nil || f.members[row.ID] {
 			row.StartedBy, row.Owner = f.direct[row.ID], owner(row.Agent)
 			kept = append(kept, row)
@@ -143,7 +143,7 @@ func (s *Server) handleListView(w http.ResponseWriter, r *http.Request, c caller
 	}
 	if one != "" {
 		q.View.All = true
-		kept = slices.DeleteFunc(kept, func(m pool.Listed) bool { return m.TypedAs() != one && m.ID != one && !(one == "me" && m.You) })
+		kept = slices.DeleteFunc(kept, func(m agentapi.Listed) bool { return m.TypedAs() != one && m.ID != one && !(one == "me" && m.You) })
 	}
 	writeJSON(w, http.StatusOK, q.Page(kept))
 }
@@ -165,7 +165,7 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	var in struct {
 		ID string `json:"id"`
-		pool.ReadOptions
+		agentapi.ReadOptions
 	}
 	if !decode(w, r, &in) {
 		return
@@ -176,11 +176,11 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	// A mod reads as nobody in particular.
-	origin := &pool.Origin{}
+	origin := &agentapi.Origin{}
 	if c.mod == nil {
-		origin = &pool.Origin{Machine: c.machine, Sender: c.machineSource(), Owner: s.store.Owner(c.org, c.machine)}
+		origin = &agentapi.Origin{Machine: c.machine, Sender: c.machineSource(), Owner: s.store.Owner(c.org, c.machine)}
 	}
-	out, perr := s.call(r.Context(), c.org, machine, "read", pool.LocalRead{ID: session, ReadOptions: in.ReadOptions, Origin: origin})
+	out, perr := s.call(r.Context(), c.org, machine, "read", agentapi.LocalRead{ID: session, ReadOptions: in.ReadOptions, Origin: origin})
 	if perr != nil {
 		fail(w, perr)
 		return
@@ -195,7 +195,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 	if !allowed(w, c, "read") {
 		return
 	}
-	var in pool.AskRequest
+	var in agentapi.AskRequest
 	if !decode(w, r, &in) {
 		return
 	}
@@ -208,30 +208,30 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
 		writeAgentError(w, err)
 		return
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pool.AskWait + time.Minute))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(agentapi.AskWait + time.Minute))
 	a := s.author(r, c, in.From, in.Agent)
 	answer, perr := s.ask(r.Context(), c.org, machine, Message{From: a.Member, To: s.members(c.org)(id), Text: in.Question},
-		pool.LocalAsk{ID: session, Question: in.Question, From: a.from, ReplyTo: a.replyTo, Origin: a.origin(machine)})
+		agentapi.LocalAsk{ID: session, Question: in.Question, From: a.from, ReplyTo: a.replyTo, Origin: a.origin(machine)})
 	s.recordMessage(r, c.org, a.logged(), id, "ask", perr)
 	if perr != nil {
 		fail(w, perr)
 		return
 	}
-	writeJSON(w, http.StatusOK, pool.AskResult{ID: id, Answer: answer})
+	writeJSON(w, http.StatusOK, agentapi.AskResult{ID: id, Answer: answer})
 }
 
 // ask has a copy of an agent answer a question. m is the question as it is kept, which shows in the console while
 // it is being answered, then with its answer.
-func (s *Server) ask(ctx context.Context, org, machine string, m Message, in pool.LocalAsk) (answer string, perr *pool.Error) {
+func (s *Server) ask(ctx context.Context, org, machine string, m Message, in agentapi.LocalAsk) (answer string, perr *agentapi.Error) {
 	m.Kind = kindAsk
 	kept, err := s.keepMessage(org, m)
 	if err != nil {
 		s.log.Warn("keeping a question", "org", org, "err", err)
 	}
-	raw, perr := s.callFor(ctx, pool.AskWait, org, machine, "ask", in)
-	var res pool.AskResult
+	raw, perr := s.callFor(ctx, agentapi.AskWait, org, machine, "ask", in)
+	var res agentapi.AskResult
 	if perr == nil && json.Unmarshal(raw, &res) != nil {
-		perr = pool.Errorf("bad_reply", "the machine's answer could not be read")
+		perr = agentapi.Errorf("bad_reply", "the machine's answer could not be read")
 	}
 	s.answerMessage(org, kept, res.Answer, perr)
 	return res.Answer, perr
@@ -243,11 +243,11 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 	if !machinesOnly(w, c) {
 		return
 	}
-	var in pool.StartRequest
+	var in agentapi.StartRequest
 	if !decode(w, r, &in) {
 		return
 	}
-	if !pool.ValidMachineName(in.Machine) {
+	if !agentapi.ValidMachineName(in.Machine) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not a machine name", in.Machine))
 		return
 	}
@@ -256,11 +256,11 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	replyTo := c.session(in.Agent)
-	if t := in.AppearWithin(); t < 0 || t > pool.MaxStartTimeout {
-		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to appear must be between 0 and %s", pool.MaxStartTimeout))
+	if t := in.AppearWithin(); t < 0 || t > agentapi.MaxStartTimeout {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to appear must be between 0 and %s", agentapi.MaxStartTimeout))
 		return
 	}
-	wait := pool.StartWaitFor(in.AppearWithin())
+	wait := agentapi.StartWaitFor(in.AppearWithin())
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
 	out, perr := s.startOn(r.Context(), c.org, c.machine, replyTo, "", s.originOn(c, in.Machine), in, nil)
 	s.recordMessage(r, c.org, c.actor(replyTo), in.Machine, "start", perr)
@@ -276,17 +276,17 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // asks, and returns the machine's answer. origin is who the machine is told asks; scope is the owner's standing approval the start runs under, if one does. It
 // records who started the agent, for the starts that agent asks for in turn: requester when the server
 // knows whose request it is (a hire's turn), else the person behind the asking agent.
-func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest, scope *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error) {
-	method := pool.CallStart
+func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *agentapi.Origin, in agentapi.StartRequest, scope *agentapi.AuthorizedHireStart) (json.RawMessage, *agentapi.Error) {
+	method := agentapi.CallStart
 	var repos []string
-	if in.Worktree != nil && pool.IsAgentMachine(asker) {
+	if in.Worktree != nil && agentapi.IsAgentMachine(asker) {
 		for _, ext := range s.Extensions {
 			if p, ok := ext.(interface {
 				AgentRepos(string, string) ([]string, error)
 			}); ok {
 				allowed, err := p.AgentRepos(org, asker)
 				if err != nil {
-					return nil, pool.Errorf("forbidden", "the hire repository scope is unavailable")
+					return nil, agentapi.Errorf("forbidden", "the hire repository scope is unavailable")
 				}
 				if len(allowed) > 0 && !slices.Contains(allowed, "*") {
 					repos = allowed
@@ -296,10 +296,10 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 		}
 	}
 	if scope != nil {
-		method = pool.CallHireStart
+		method = agentapi.CallHireStart
 	}
 	began := time.Now()
-	out, perr := s.callFor(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
+	out, perr := s.callFor(ctx, agentapi.StartWaitFor(in.AppearWithin()), org, in.Machine, method, agentapi.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
 		ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, HireScope: scope, StartOptions: in.StartOptions,
 	})
@@ -307,11 +307,11 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 	if perr != nil {
 		// The agent may have been opened all the same, to show up later.
 		if perr.Pane != "" {
-			s.noteStarter(org, asker, replyTo, requester, in.Machine, began, pool.StartResult{Mux: perr.Mux, Pane: perr.Pane})
+			s.noteStarter(org, asker, replyTo, requester, in.Machine, began, agentapi.StartResult{Mux: perr.Mux, Pane: perr.Pane})
 		}
 		return nil, perr
 	}
-	var res pool.StartResult
+	var res agentapi.StartResult
 	if json.Unmarshal(out, &res) == nil {
 		s.noteStarter(org, asker, replyTo, requester, in.Machine, began, res)
 	}
@@ -321,7 +321,7 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 // explainUnowned adds to a refused start or stop how to fix the usual reason for it on a server where
 // people sign in: the machine lets its owner's machines in (--allow-start mine), but nobody has added it,
 // so no machine counts as its owner's. Signing in from `cdrop web` on it makes it the person's.
-func (s *Server) explainUnowned(org, machine string, perr *pool.Error) {
+func (s *Server) explainUnowned(org, machine string, perr *agentapi.Error) {
 	if perr == nil || perr.Code != "forbidden" || len(s.Logins) == 0 || s.Tailnet || s.store.Owner(org, machine) != "" {
 		return
 	}
@@ -330,7 +330,7 @@ func (s *Server) explainUnowned(org, machine string, perr *pool.Error) {
 		return
 	}
 	for _, m := range list {
-		if m.Name == machine && slices.Contains(m.AllowStart, pool.StartMine) {
+		if m.Name == machine && slices.Contains(m.AllowStart, agentapi.StartMine) {
 			perr.Message += fmt.Sprintf("; it lets its owner's machines in, but nobody has added %s as theirs: run `cdrop web` on it and sign in to make it yours", machine)
 			return
 		}
@@ -343,16 +343,16 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 	if !machinesOnly(w, c) {
 		return
 	}
-	var in pool.StopRequest
+	var in agentapi.StopRequest
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Timeout != nil && (*in.Timeout < 0 || *in.Timeout > pool.MaxStopTimeout) {
-		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to end must be between 0 and %s", pool.MaxStopTimeout))
+	if in.Timeout != nil && (*in.Timeout < 0 || *in.Timeout > agentapi.MaxStopTimeout) {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the time for an agent to end must be between 0 and %s", agentapi.MaxStopTimeout))
 		return
 	}
 	replyTo := c.session(in.Agent)
-	if in.Target.ID == "" && !pool.ValidMachineName(in.Target.Machine) {
+	if in.Target.ID == "" && !agentapi.ValidMachineName(in.Target.Machine) {
 		writeError(w, http.StatusBadRequest, "bad_request", "name an agent ID, or the machine whose agents to stop")
 		return
 	}
@@ -360,9 +360,9 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 	if !ok {
 		return
 	}
-	wait := pool.StopWaitFor(in.Timeout)
+	wait := agentapi.StopWaitFor(in.Timeout)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + time.Minute))
-	results := make([]pool.StopResult, len(targets))
+	results := make([]agentapi.StopResult, len(targets))
 	var wg sync.WaitGroup
 	for i, id := range targets {
 		wg.Add(1)
@@ -370,14 +370,14 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 			defer wg.Done()
 			full, machine, session, err := s.resolveAgent(c.org, id)
 			if err != nil {
-				results[i] = pool.StopResult{ID: id, Error: pool.AsError(err)}
+				results[i] = agentapi.StopResult{ID: id, Error: agentapi.AsError(err)}
 				return
 			}
 			id := full
-			raw, perr := s.callFor(r.Context(), wait, c.org, machine, pool.CallStop, pool.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Timeout: in.Timeout, Origin: s.originOn(c, machine)})
+			raw, perr := s.callFor(r.Context(), wait, c.org, machine, agentapi.CallStop, agentapi.LocalStop{ID: session, RemoveWorktree: in.RemoveWorktree, Force: in.Force, Timeout: in.Timeout, Origin: s.originOn(c, machine)})
 			s.recordMessage(r, c.org, c.actor(replyTo), id, "stop", perr)
 			s.explainUnowned(c.org, machine, perr)
-			var res pool.StopResult
+			var res agentapi.StopResult
 			if perr == nil {
 				_ = json.Unmarshal(raw, &res)
 			}
@@ -388,18 +388,18 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 	wg.Wait()
 	if in.Target.ID == "" {
 		// The list of a machine's agents is as old as its last report: one that ended since was not asked for.
-		results = slices.DeleteFunc(results, func(r pool.StopResult) bool { return r.Error != nil && r.Error.Code == "not_found" })
+		results = slices.DeleteFunc(results, func(r agentapi.StopResult) bool { return r.Error != nil && r.Error.Code == "not_found" })
 		if len(results) == 0 {
 			writeError(w, http.StatusNotFound, "not_found", "no connected agent matches")
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, pool.StopResponse{Results: results})
+	writeJSON(w, http.StatusOK, agentapi.StopResponse{Results: results})
 }
 
 // agentName is what people see an agent called: its session's name, or else its harness and session ID.
 func (s *Server) agentName(org, id string) string {
-	_, session, _ := pool.SplitID(id)
+	_, session, _ := agentapi.SplitID(id)
 	list, err := s.store.Agents(org)
 	if err != nil {
 		s.log.Warn("presence", "err", err)
@@ -438,7 +438,7 @@ func sender(label, machine string) string {
 // handleSend sends a machine's or a mod's message: to whoever one word names, or to every connected main agent a
 // filter matches.
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
-	var in pool.SendRequest
+	var in agentapi.SendRequest
 	if !decode(w, r, &in) {
 		return
 	}
@@ -462,9 +462,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		m := Message{Text: in.Text}
 		if dest, ok := strings.CutPrefix(to, "report:"); ok {
 			hire, route, _ := strings.Cut(dest, ":")
-			machine, _, valid := pool.SplitID(hire)
-			if !valid || !pool.IsAgentMachine(machine) || route == "" || a.replyTo == "" || c.mod != nil {
-				fail(w, pool.Errorf("bad_request", "invalid report address"))
+			machine, _, valid := agentapi.SplitID(hire)
+			if !valid || !agentapi.IsAgentMachine(machine) || route == "" || a.replyTo == "" || c.mod != nil {
+				fail(w, agentapi.Errorf("bad_request", "invalid report address"))
 				return
 			}
 			a.reportRoute = route
@@ -475,7 +475,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		if strings.HasPrefix(to, webPrefix) {
 			if c.mod != nil || a.replyTo == "" {
-				fail(w, pool.Errorf("not_found", "no web message to answer here"))
+				fail(w, agentapi.Errorf("not_found", "no web message to answer here"))
 				return
 			}
 			id := strings.TrimPrefix(to, webPrefix)
@@ -483,7 +483,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 				fail(w, perr)
 				return
 			}
-			var perr *pool.Error
+			var perr *agentapi.Error
 			m, perr = webMessage(in.Text, nil)
 			if perr != nil {
 				fail(w, perr)
@@ -508,13 +508,13 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if ids, ok := s.targets(w, c.org, in.Target, a.replyTo); ok {
-		writeJSON(w, http.StatusOK, pool.SendResponse{Results: s.sendEach(r.Context(), a, ids, Message{Text: in.Text})})
+		writeJSON(w, http.StatusOK, agentapi.SendResponse{Results: s.sendEach(r.Context(), a, ids, Message{Text: in.Text})})
 	}
 }
 
 // targets are the agents a request names: one by its ID, or the connected main agents that match, except
 // the one that asks. Subagents hear, and end, through theirs. When not ok, it has answered the request.
-func (s *Server) targets(w http.ResponseWriter, org string, target pool.Selector, asker string) (ids []string, ok bool) {
+func (s *Server) targets(w http.ResponseWriter, org string, target agentapi.Selector, asker string) (ids []string, ok bool) {
 	if target.ID != "" {
 		if _, _, err := splitAgent(target.ID); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -523,7 +523,7 @@ func (s *Server) targets(w http.ResponseWriter, org string, target pool.Selector
 		return []string{target.ID}, true
 	}
 	for _, a := range s.agents(org) {
-		if a.Role == pool.RoleMain && a.Status != pool.StatusOffline && a.ID != asker && target.Matches(a) {
+		if a.Role == agentapi.RoleMain && a.Status != agentapi.StatusOffline && a.ID != asker && target.Matches(a) {
 			ids = append(ids, a.ID)
 		}
 	}

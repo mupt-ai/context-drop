@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -29,7 +29,7 @@ const (
 type machineScope struct {
 	Read  bool `json:"read"`
 	Start bool `json:"start"`
-	pool.HireStartScope
+	agentapi.HireStartScope
 }
 
 func (s *machineScope) validate() error {
@@ -199,7 +199,7 @@ func (c hire) turnMachineAccessFor(snap *turnMachineAccess, t corehost.MachineAc
 		scope := oldActive.HireStartScope
 		scope.StopOwn = scope.StopOwn && liveActive.StopOwn
 		scope.Folders = slices.Clone(scope.Folders)
-		out.Start = &pool.AuthorizedHireStart{HireStartScope: scope, TargetCredentialHash: t.CredentialHash}
+		out.Start = &agentapi.AuthorizedHireStart{HireStartScope: scope, TargetCredentialHash: t.CredentialHash}
 	}
 	return out
 }
@@ -212,11 +212,11 @@ func (e *Ext) MachineAccess(org, id, turn string, t corehost.MachineAccessTarget
 	if !e.ready {
 		return corehost.MachineAccess{}, errNoAgent
 	}
-	m, _, ok := pool.SplitID(id)
-	if !ok || !pool.IsAgentMachine(m) {
+	m, _, ok := agentapi.SplitID(id)
+	if !ok || !agentapi.IsAgentMachine(m) {
 		return corehost.MachineAccess{}, errNoAgent
 	}
-	c, err := e.get(org, strings.TrimPrefix(m, pool.AgentPrefix))
+	c, err := e.get(org, strings.TrimPrefix(m, agentapi.AgentPrefix))
 	if err != nil || c.id(org) != id {
 		return corehost.MachineAccess{}, errNoAgent
 	}
@@ -234,7 +234,7 @@ func (e *Ext) MachineAccess(org, id, turn string, t corehost.MachineAccessTarget
 	if g := p.active(t); g != nil {
 		out.Read = g.Read
 		if g.Start && c.has("start_agent") {
-			out.Start = &pool.AuthorizedHireStart{HireStartScope: g.HireStartScope, TargetCredentialHash: t.CredentialHash}
+			out.Start = &agentapi.AuthorizedHireStart{HireStartScope: g.HireStartScope, TargetCredentialHash: t.CredentialHash}
 		}
 	}
 	return out, nil
@@ -288,14 +288,14 @@ type machineAccessInput struct {
 }
 
 var (
-	errAccessForbidden = pool.Errorf("forbidden", "only the machine owner or an org owner can request access. Only the signed-in machine owner can confirm")
-	errAccessGone      = pool.Errorf("not_found", "that hire, joined machine, or request is no longer available")
-	errAccessDecided   = pool.Errorf("gone", "the request already ended; nothing changed")
-	errAccessTarget    = pool.Errorf("bad_request", "choose one exact joined machine with a signed-in owner; a cloud hire cannot infer which computer you mean")
+	errAccessForbidden = agentapi.Errorf("forbidden", "only the machine owner or an org owner can request access. Only the signed-in machine owner can confirm")
+	errAccessGone      = agentapi.Errorf("not_found", "that hire, joined machine, or request is no longer available")
+	errAccessDecided   = agentapi.Errorf("gone", "the request already ended; nothing changed")
+	errAccessTarget    = agentapi.Errorf("bad_request", "choose one exact joined machine with a signed-in owner; a cloud hire cannot infer which computer you mean")
 )
 
 func accessError(w http.ResponseWriter, err error) {
-	var perr *pool.Error
+	var perr *agentapi.Error
 	if !errors.As(err, &perr) {
 		sdk.WriteError(w, http.StatusInternalServerError, "failed", "could not update machine access")
 		return
@@ -438,7 +438,7 @@ func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t co
 		return req, errAccessTarget
 	}
 	if err := scope.validate(); err != nil {
-		return req, pool.Errorf("bad_request", "%v", err)
+		return req, agentapi.Errorf("bad_request", "%v", err)
 	}
 	err = e.updateAccess(ctx, org, cur, t, actor, nil, func(c *hire, m corehost.AccessMember, _ map[string]corehost.AccessMember) error {
 		if !canRequestAccess(actor, m.Owner, t) || (since != "" && since != m.Since) {
@@ -612,11 +612,11 @@ func (e *Ext) webDecideMachineAccess(w http.ResponseWriter, r *http.Request, vie
 		if *in.Approve {
 			// A pending request may predate the restriction on custom arguments.
 			if err := req.Scope.validate(); err != nil {
-				return pool.Errorf("bad_request", "%v", err)
+				return agentapi.Errorf("bad_request", "%v", err)
 			}
 			// Older consoles cannot show this permission. Never let one approve it silently.
 			if in.StopOwn != req.Scope.StopOwn {
-				return pool.Errorf("bad_request", "reload to review the stop permission before approving")
+				return agentapi.Errorf("bad_request", "reload to review the stop permission before approving")
 			}
 			maker := people[req.Requester]
 			if maker.Since == "" || maker.Since != req.RequesterSince || !canRequestAccess(req.Requester, maker.Owner, t) {

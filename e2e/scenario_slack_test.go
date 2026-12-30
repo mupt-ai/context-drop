@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
 
@@ -33,7 +33,7 @@ func runScenarioSlack(t *testing.T, s *e2eStack) {
 	}
 	client := laptop.poolClient
 	approved := false
-	client.AskOwner = func(_ string, a pool.Approval) {
+	client.AskOwner = func(_ string, a agentapi.Approval) {
 		approved = true
 		go owner.approveCode(a.Code)
 	}
@@ -74,7 +74,7 @@ func runScenarioSlack(t *testing.T, s *e2eStack) {
 	}
 
 	// 4. Agent posts to #deploys -> routed through in-process Slack -> fakeSlackAPI chat.postMessage.
-	sendRes, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{
+	sendRes, err := laptop.poolClient.Send(context.Background(), agentapi.SendRequest{
 		To: "#deploys", Text: "Ready to cut v2?", Agent: "cc-44444444",
 	})
 	if err != nil || len(sendRes.Results) != 1 || !strings.HasPrefix(sendRes.Results[0].ID, "slack:C0123DEPLOYS/") {

@@ -5,7 +5,7 @@ import (
 	"context"
 	"net/http"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -21,14 +21,14 @@ const accountItem = "account"
 // ConnectItem implements sdk.ItemConnecter: it is where a person signs in with Slack.
 func (e *Ext) ConnectItem(_ context.Context, c sdk.WebCaller, item, state string) (string, error) {
 	if item != accountItem {
-		return "", pool.Errorf("not_found", "Slack links accounts only")
+		return "", agentapi.Errorf("not_found", "Slack links accounts only")
 	}
 	if _, _, err := e.workspace(c.Org); err != nil {
-		return "", pool.Errorf("not_found", "%v", err)
+		return "", agentapi.Errorf("not_found", "%v", err)
 	}
 	app, err := e.appFor(c.Org)
 	if err != nil {
-		return "", pool.Errorf("not_found", "%v", err)
+		return "", agentapi.Errorf("not_found", "%v", err)
 	}
 	return UserAuthorizeURL(app.ClientID, e.redirect(), state), nil
 }

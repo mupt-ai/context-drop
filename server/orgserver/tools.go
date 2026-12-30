@@ -11,15 +11,15 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // The org's tools are what a hire does in an org: list its agents, read one, ask about one, message one,
 // start or stop one, and read what agents said to each other. A message hands an agent its next prompt, so
-// the machine that runs the agent still decides whether to take it (pool.AcceptMine).
+// the machine that runs the agent still decides whether to take it (agentapi.AcceptMine).
 
 // Caller is the hire that calls the org's tools.
 type Caller struct {
@@ -32,7 +32,7 @@ func (c Caller) onlyMessages() bool { return c.Keyed && c.Requester == "" }
 
 // hire is the machine of the hire.
 func (c Caller) hire() string {
-	machine, _, _ := pool.SplitID(c.ReplyTo)
+	machine, _, _ := agentapi.SplitID(c.ReplyTo)
 	return machine
 }
 
@@ -71,14 +71,14 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 	given := s.given(c)
 	var wg sync.WaitGroup
 	for _, m := range machines {
-		if pool.IsAgentMachine(m.Name) {
+		if agentapi.IsAgentMachine(m.Name) {
 			continue
 		}
 		p := s.hirePolicy(c, m.Name)
 		origin := startOrigin(c)
-		method, lets := pool.CallStartsIn, pool.MayStart(m.AllowStart, m.Name, origin)
+		method, lets := agentapi.CallStartsIn, agentapi.MayStart(m.AllowStart, m.Name, origin)
 		if p.ID != "" {
-			method, lets = pool.CallHireStartsIn, p.Start != nil
+			method, lets = agentapi.CallHireStartsIn, p.Start != nil
 		}
 		lets = lets && (console || c.Starts)
 		if !console && !given(m.Name) && (p.ID == "" || !lets) {
@@ -90,8 +90,8 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 			continue
 		}
 		wg.Go(func() {
-			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, method, pool.LocalStartsIn{Origin: origin, Details: !console, HireScope: p.Start})
-			var place pool.StartPlace
+			raw, perr := s.callFor(ctx, startsInWait, c.Org, at.Name, method, agentapi.LocalStartsIn{Origin: origin, Details: !console, HireScope: p.Start})
+			var place agentapi.StartPlace
 			switch {
 			case perr != nil && perr.Code == "forbidden":
 				at.Lets = false
@@ -112,9 +112,9 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 
 // originOf is who the receiving machine is told a hire's message comes from, for it to accept or refuse: the hire's
 // own machine.
-func originOf(c Caller, machine string) *pool.Origin {
-	o := &pool.Origin{Machine: c.hire()}
-	if pool.IsAgentMachine(machine) {
+func originOf(c Caller, machine string) *agentapi.Origin {
+	o := &agentapi.Origin{Machine: c.hire()}
+	if agentapi.IsAgentMachine(machine) {
 		// A hire binds whoever the caller acts for to the turn the message starts.
 		o.Requester = c.Requester
 	}
@@ -126,7 +126,7 @@ func (s *Server) mayControl(c Caller, machine string, given func(string) bool) e
 	switch {
 	case !c.Starts:
 		return fmt.Errorf("%s cannot start or stop agents", c.Name)
-	case !pool.ValidMachineName(machine):
+	case !agentapi.ValidMachineName(machine):
 		return fmt.Errorf("%q is not a machine name; members shows the machines' names", machine)
 	case !given(machine):
 		return fmt.Errorf("%s was not given machine %s; request access in Hire Settings", c.Name, machine)
@@ -146,12 +146,12 @@ func (s *Server) mayHandle(c Caller, machine string) error {
 }
 
 // startOrigin is who a machine is told asks to start or stop an agent on it: the hire.
-func startOrigin(c Caller) *pool.Origin {
-	return &pool.Origin{Machine: c.hire(), Agent: c.ReplyTo, ByName: c.ByName}
+func startOrigin(c Caller) *agentapi.Origin {
+	return &agentapi.Origin{Machine: c.hire(), Agent: c.ReplyTo, ByName: c.ByName}
 }
 
 // startRefused adds to a machine's refusal how its owner lets the caller in, which the caller can pass on.
-func startRefused(perr *pool.Error, machine string) error {
+func startRefused(perr *agentapi.Error, machine string) error {
 	if perr.Code != "forbidden" {
 		return perr
 	}
@@ -159,7 +159,7 @@ func startRefused(perr *pool.Error, machine string) error {
 }
 
 // logMessage records a caller's message or question in the activity log.
-func (s *Server) logMessage(c Caller, to, kind string, perr *pool.Error) {
+func (s *Server) logMessage(c Caller, to, kind string, perr *agentapi.Error) {
 	s.recordMessage(nil, c.Org, c.from(), to, kind, perr)
 }
 
@@ -222,7 +222,7 @@ func (s *Server) readable(c Caller, id string) (full, machine, session string, e
 // toolMembers lists who is in the org: its people and groups, and the agents on the machines the hire was given.
 func (s *Server) toolMembers(c Caller, args json.RawMessage) (string, error) {
 	var in struct {
-		pool.Selector
+		agentapi.Selector
 		StartedBy string `json:"started_by"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
@@ -239,7 +239,7 @@ func (s *Server) toolMembers(c Caller, args json.RawMessage) (string, error) {
 			continue
 		}
 		line := m.ID + " · " + m.Kind
-		if m.Kind == pool.KindPerson { // who is in a group may be an agent the hire was not given
+		if m.Kind == agentapi.KindPerson { // who is in a group may be an agent the hire was not given
 			line += " · " + m.Name + " · " + m.Owner.Email
 		}
 		if m.You {
@@ -248,7 +248,7 @@ func (s *Server) toolMembers(c Caller, args json.RawMessage) (string, error) {
 		lines = append(lines, line)
 	}
 	people := strings.Join(lines, "\n")
-	if in.Kind == pool.KindPerson || in.Kind == pool.KindGroup {
+	if in.Kind == agentapi.KindPerson || in.Kind == agentapi.KindGroup {
 		return cmp.Or(people, "There is no "+in.Kind+" in "+c.Org+"."), nil
 	}
 	if in.StartedBy == "me" {
@@ -275,15 +275,15 @@ func (s *Server) toolListSessions(ctx context.Context, c Caller, args json.RawMe
 	if err := s.mayStart(c, in.Machine, s.given(c), p); err != nil {
 		return "", err
 	}
-	method := pool.CallSessions
+	method := agentapi.CallSessions
 	if p.Start != nil {
-		method = pool.CallHireSessions
+		method = agentapi.CallHireSessions
 	}
-	raw, perr := s.callFor(ctx, sessionsWait, c.Org, in.Machine, method, pool.LocalSessions{Origin: startOrigin(c), HireScope: p.Start})
+	raw, perr := s.callFor(ctx, sessionsWait, c.Org, in.Machine, method, agentapi.LocalSessions{Origin: startOrigin(c), HireScope: p.Start})
 	if perr != nil {
 		return "", startRefused(perr, in.Machine)
 	}
-	var out pool.SessionsResult
+	var out agentapi.SessionsResult
 	_ = json.Unmarshal(raw, &out)
 	return sessionsText(in.Machine, out), nil
 }
@@ -299,15 +299,15 @@ func (s *Server) toolReadAgent(ctx context.Context, c Caller, args json.RawMessa
 	if err != nil {
 		return "", err
 	}
-	opts := pool.ReadOptions{Last: int(in.Last), After: in.After, All: in.After != "", Tools: pool.ToolsShown}
+	opts := agentapi.ReadOptions{Last: int(in.Last), After: in.After, All: in.After != "", Tools: agentapi.ToolsShown}
 	if opts.Last <= 0 && opts.After == "" {
 		opts.Last = readDefault
 	}
-	raw, perr := s.call(ctx, c.Org, machine, "read", pool.LocalRead{ID: session, ReadOptions: opts, Origin: originOf(c, machine)})
+	raw, perr := s.call(ctx, c.Org, machine, "read", agentapi.LocalRead{ID: session, ReadOptions: opts, Origin: originOf(c, machine)})
 	if perr != nil {
 		return "", perr
 	}
-	var out pool.ReadResult
+	var out agentapi.ReadResult
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return "", fmt.Errorf("the machine's answer could not be read")
 	}
@@ -325,7 +325,7 @@ func (s *Server) toolAskAgent(ctx context.Context, c Caller, args json.RawMessag
 	if strings.TrimSpace(in.Question) == "" {
 		return "", fmt.Errorf("the question is empty")
 	}
-	raw, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", pool.LocalAsk{ID: session, Question: in.Question, From: c.from(),
+	raw, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", agentapi.LocalAsk{ID: session, Question: in.Question, From: c.from(),
 		Origin: originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
 	s.logMessage(c, id, "ask", perr)
 	if perr != nil && perr.Code == "timeout" {
@@ -335,7 +335,7 @@ func (s *Server) toolAskAgent(ctx context.Context, c Caller, args json.RawMessag
 	if perr != nil {
 		return "", perr
 	}
-	var out pool.AskResult
+	var out agentapi.AskResult
 	_ = json.Unmarshal(raw, &out)
 	return out.Answer, nil
 }
@@ -348,7 +348,7 @@ const maxPeerText = 16 << 10
 func (s *Server) maySendTo(c Caller, id string, size int) error {
 	to, what := "", id
 	switch {
-	case pool.IsPersonID(id):
+	case agentapi.IsPersonID(id):
 		to, what = hireapi.SendPeople, "people"
 	case isAgent(id):
 		to, what = hireapi.SendAgents, "agents"
@@ -358,7 +358,7 @@ func (s *Server) maySendTo(c Caller, id string, size int) error {
 		}
 	}
 	machine, _, _ := splitAgent(id)
-	hire := pool.IsAgentMachine(machine)
+	hire := agentapi.IsAgentMachine(machine)
 	switch {
 	case !slices.Contains(c.Sends, to):
 		return fmt.Errorf("%s was not given leave to message %s", c.Name, what)
@@ -376,31 +376,31 @@ func (s *Server) maySendTo(c Caller, id string, size int) error {
 
 // resolveOrgPeople resolves typed only when it names an org person ("me", handle, or person ID)
 // or an org group, returning matched=false for agents, hires, channels, or unknown names.
-func (s *Server) resolveOrgPeople(org, me, typed string) (ids []string, matched bool, perr *pool.Error) {
+func (s *Server) resolveOrgPeople(org, me, typed string) (ids []string, matched bool, perr *agentapi.Error) {
 	typed = strings.TrimSpace(typed)
 	id, name := typed, strings.ToLower(typed)
 	if name == "me" {
 		if me == "" {
-			return nil, true, pool.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
+			return nil, true, agentapi.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
 		}
 		id = me
 	} else if member, err := s.named(org, name); err != nil {
-		return nil, true, pool.AsError(err)
+		return nil, true, agentapi.AsError(err)
 	} else if member != "" {
 		id = member
 	}
 	switch {
-	case pool.IsPersonID(id) && s.store.Role(org, id) != "":
+	case agentapi.IsPersonID(id) && s.store.Role(org, id) != "":
 		return []string{id}, true, nil
 	case strings.HasPrefix(id, groupPrefix):
 		groups, err := s.store.Groups(org)
 		if err != nil {
-			return nil, true, pool.AsError(err)
+			return nil, true, agentapi.AsError(err)
 		}
 		if i := slices.IndexFunc(groups, func(g Group) bool { return g.ID == id }); i >= 0 {
 			members, err := s.store.sessions(org, groups[i].Members)
 			if err != nil {
-				return nil, true, pool.AsError(err)
+				return nil, true, agentapi.AsError(err)
 			}
 			return members, true, nil
 		}
@@ -451,7 +451,7 @@ func appChannelExists(ctx context.Context, ext sdk.Binding, org, cand string) (b
 	if err == nil {
 		return len(places) == 1, nil
 	}
-	var perr *pool.Error
+	var perr *agentapi.Error
 	if errors.As(err, &perr) && perr.Code == "not_found" {
 		return false, nil
 	}
@@ -503,7 +503,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			if err := s.webReply(c.Org, c.ReplyTo, c.Requester, id); err != nil {
 				return "", err
 			}
-			var perr *pool.Error
+			var perr *agentapi.Error
 			m, perr = webMessage(in.Text, in.Files)
 			if perr != nil {
 				return "", perr
@@ -511,7 +511,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			m.ReplyTo = id
 			in.To, in.Text = c.Requester, m.Text
 		} else if app == sendAppConsole {
-			var perr *pool.Error
+			var perr *agentapi.Error
 			m, perr = webMessage(in.Text, in.Files)
 			if perr != nil {
 				return "", perr
@@ -533,7 +533,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			if len(ids) > 1 && id == c.ReplyTo {
 				continue // a group it is in itself
 			}
-			if app == sendAppConsole && !pool.IsPersonID(id) {
+			if app == sendAppConsole && !agentapi.IsPersonID(id) {
 				target := id
 				if len(ids) == 1 {
 					target = in.To
@@ -584,7 +584,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 				return "", perr
 			}
 			if matched {
-				bareName := !strings.EqualFold(in.To, "me") && !pool.IsPersonID(in.To) && !strings.HasPrefix(in.To, groupPrefix)
+				bareName := !strings.EqualFold(in.To, "me") && !agentapi.IsPersonID(in.To) && !strings.HasPrefix(in.To, groupPrefix)
 				if bareName {
 					channelCand := resolveAppTarget(ext, app, strings.ToLower(in.To))
 					exists, err := appChannelExists(ctx, ext, c.Org, channelCand)
@@ -599,7 +599,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 					if len(people) > 1 && id == c.ReplyTo {
 						continue
 					}
-					if !pool.IsPersonID(id) {
+					if !agentapi.IsPersonID(id) {
 						refused = append(refused, fmt.Sprintf("%s is not a person on %s", id, app))
 						continue
 					}
@@ -648,18 +648,18 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
 	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, recipients: recipients, via: viaTools,
-		origin: func(machine string) *pool.Origin { return originOf(c, machine) }}
+		origin: func(machine string) *agentapi.Origin { return originOf(c, machine) }}
 	var said []string
 	for _, r := range s.sendEach(ctx, a, may, m) {
-		machine, _, _ := pool.SplitID(r.ID)
-		if pool.IsAgentAddress(r.ID) {
+		machine, _, _ := agentapi.SplitID(r.ID)
+		if agentapi.IsAgentAddress(r.ID) {
 			machine = r.ID
 		}
-		if pool.IsPersonID(r.ID) {
+		if agentapi.IsPersonID(r.ID) {
 			r.ID = s.store.nameOf(r.ID)
 		}
 		switch {
-		case r.Error != nil && pool.IsAgentMachine(machine) && slices.Contains([]string{"forbidden", "not_found", "offline"}, r.Error.Code):
+		case r.Error != nil && agentapi.IsAgentMachine(machine) && slices.Contains([]string{"forbidden", "not_found", "offline"}, r.Error.Code):
 			refused = append(refused, untaken.Error())
 		case r.Error != nil:
 			refused = append(refused, r.Error.Error())
@@ -689,7 +689,7 @@ func (s *Server) toolAgentMessages(c Caller, args json.RawMessage) (string, erro
 }
 
 func (s *Server) toolPeekPane(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
-	var in pool.PeekRequest
+	var in agentapi.PeekRequest
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", err
 	}
@@ -708,11 +708,11 @@ func (s *Server) toolPeekPane(ctx context.Context, c Caller, args json.RawMessag
 }
 
 func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
-	var in pool.KeysRequest
+	var in agentapi.KeysRequest
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", err
 	}
-	if err := pool.ValidatePaneKey(in.Key); err != nil {
+	if err := agentapi.ValidatePaneKey(in.Key); err != nil {
 		return "", err
 	}
 	machine, session, err := paneAgent(in.ID)
@@ -732,14 +732,14 @@ func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessag
 
 func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
 	var in struct {
-		Machine  string             `json:"machine"`
-		Harness  string             `json:"harness"`
-		Worktree *pool.WorktreeSpec `json:"worktree"`
-		Cwd      string             `json:"cwd"`
-		Name     string             `json:"name"`
-		Prompt   string             `json:"prompt"`
-		Session  string             `json:"session"`
-		// Launcher, LauncherArgs, and Args are as pool.StartOptions has them: a launcher by name and
+		Machine  string                 `json:"machine"`
+		Harness  string                 `json:"harness"`
+		Worktree *agentapi.WorktreeSpec `json:"worktree"`
+		Cwd      string                 `json:"cwd"`
+		Name     string                 `json:"name"`
+		Prompt   string                 `json:"prompt"`
+		Session  string                 `json:"session"`
+		// Launcher, LauncherArgs, and Args are as agentapi.StartOptions has them: a launcher by name and
 		// words for it and for the agent, each passed as written.
 		Launcher     string   `json:"launcher"`
 		LauncherArgs []string `json:"launcher_args"`
@@ -755,24 +755,24 @@ func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMess
 		return "", err
 	case strings.TrimSpace(in.Harness) == "":
 		return "", fmt.Errorf("name the agent to start, such as claude or codex")
-	case !pool.HasName(in.Name):
+	case !agentapi.HasName(in.Name):
 		return "", fmt.Errorf("name the agent: a short Title Case name for the task, shown as the tab's label, like \"Fix Login Redirect\"")
 	case strings.TrimSpace(in.Prompt) == "":
 		return "", fmt.Errorf("the prompt is empty: it is all the new agent knows")
 	}
-	if err := pool.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
+	if err := agentapi.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
 		return "", err
 	}
 	// The machine starts it its own way: its multiplexer, and its command unless a launcher is named. A
 	// hire never writes a command line, only which of the multiplexer's sessions gets the new window, a
 	// launcher by name, and words for it and the agent, which the machine holds to its owner's say
 	// (local.Shared.Start).
-	req := pool.StartRequest{Machine: in.Machine, Kind: strings.ToLower(strings.TrimSpace(in.Harness)), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true,
-		StartOptions: pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}}
+	req := agentapi.StartRequest{Machine: in.Machine, Kind: strings.ToLower(strings.TrimSpace(in.Harness)), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true,
+		StartOptions: agentapi.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}}
 	// On a machine someone else owns, its owner approves the start first.
 	restore, err := s.startApproval(c, req, p.ID)
 	if err != nil {
-		s.logMessage(c, in.Machine, "start", pool.Errorf("approval_required", "%v", err))
+		s.logMessage(c, in.Machine, "start", agentapi.Errorf("approval_required", "%v", err))
 		return "", err
 	}
 	return s.finishStart(ctx, c, req, p.ID, restore)
@@ -791,16 +791,16 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 	if err != nil {
 		return "", err
 	}
-	method := pool.CallStop
-	req := pool.LocalStop{RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: startOrigin(c)}
+	method := agentapi.CallStop
+	req := agentapi.LocalStop{RemoveWorktree: in.RemoveWorktree, Force: in.Force, Origin: startOrigin(c)}
 	if p := s.hirePolicy(c, machine); p.ID != "" {
 		if !c.Starts || c.onlyMessages() || p.Start == nil || !p.Start.StopOwn || in.Force || in.RemoveWorktree {
-			return "", pool.Errorf("forbidden", "scoped stop requires owner approval for your own idle launches, without force or worktree removal")
+			return "", agentapi.Errorf("forbidden", "scoped stop requires owner approval for your own idle launches, without force or worktree removal")
 		}
 		if !s.launchedByHire(c.Org, machine, in.ID, c.ReplyTo) {
-			return "", pool.Errorf("forbidden", "this hire did not directly launch that session")
+			return "", agentapi.Errorf("forbidden", "this hire did not directly launch that session")
 		}
-		method, req.HireScope = pool.CallHireStop, p.Start
+		method, req.HireScope = agentapi.CallHireStop, p.Start
 	} else if err := s.mayHandle(c, machine); err != nil {
 		return "", err
 	}
@@ -809,15 +809,15 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 		return "", err
 	}
 	if req.HireScope != nil && id != in.ID {
-		return "", pool.Errorf("forbidden", "use the exact launch ID")
+		return "", agentapi.Errorf("forbidden", "use the exact launch ID")
 	}
 	req.ID = session
-	raw, perr := s.callFor(ctx, pool.StopWaitFor(nil), c.Org, machine, method, req)
+	raw, perr := s.callFor(ctx, agentapi.StopWaitFor(nil), c.Org, machine, method, req)
 	s.logMessage(c, id, "stop", perr)
 	if perr != nil {
 		return "", startRefused(perr, machine)
 	}
-	var out pool.StopResult
+	var out agentapi.StopResult
 	_ = json.Unmarshal(raw, &out)
 	if !out.Stopped {
 		return fmt.Sprintf("Asked %s to stop (%s), but it was still running when the wait ended.", in.ID, cmp.Or(out.How, "stop")), nil
@@ -827,17 +827,17 @@ func (s *Server) toolStopAgent(ctx context.Context, c Caller, args json.RawMessa
 
 // ToolWait is the longest a tool may take to answer, for whoever must keep a connection open for it: a
 // start.
-func (s *Server) ToolWait() time.Duration { return pool.StartWait + time.Minute }
+func (s *Server) ToolWait() time.Duration { return agentapi.StartWait + time.Minute }
 
 // splitAgent splits an agent's full ID, or takes the machine of a hire's name (agent-ops), with no
 // session: resolveAgent finds the agent that has the name now.
 func splitAgent(id string) (machine, session string, err error) {
-	if pool.IsAgentAddress(id) {
+	if agentapi.IsAgentAddress(id) {
 		return id, "", nil
 	}
-	machine, session, ok := pool.SplitID(id)
+	machine, session, ok := agentapi.SplitID(id)
 	if !ok {
-		return "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; members gives them", id)
+		return "", "", agentapi.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; members gives them", id)
 	}
 	return machine, session, nil
 }
@@ -855,7 +855,7 @@ func (s *Server) resolveAgent(org, id string) (full, machine, session string, er
 		return "", "", "", err
 	}
 	if id = at[0]; isLasting(id) {
-		return "", "", "", pool.Errorf("not_found", "no agent has the ID %s", id)
+		return "", "", "", agentapi.Errorf("not_found", "no agent has the ID %s", id)
 	}
 	if _, _, err := splitAgent(id); err != nil {
 		return "", "", "", err
@@ -864,16 +864,16 @@ func (s *Server) resolveAgent(org, id string) (full, machine, session string, er
 	if perr != nil {
 		return "", "", "", perr
 	}
-	machine, session, ok := pool.SplitID(full)
+	machine, session, ok := agentapi.SplitID(full)
 	if !ok {
-		return "", "", "", pool.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; members gives them", id)
+		return "", "", "", agentapi.Errorf("bad_request", "%q is not an agent ID like laptop/cc-1a2b3c4d or agent-ops; members gives them", id)
 	}
 	return full, machine, session, nil
 }
 
 // finishStart executes a validated start_agent request on its target machine, logs it, restores any spent
 // approval if the machine refused before starting, and formats the result for the requesting agent.
-func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartRequest, generation string, restore func()) (string, error) {
+func (s *Server) finishStart(ctx context.Context, c Caller, req agentapi.StartRequest, generation string, restore func()) (string, error) {
 	p := s.hirePolicy(c, req.Machine)
 	if p.ID != generation || p.ID != "" && p.Start == nil {
 		return "", fmt.Errorf("machine access changed; nothing started. Ask for a new start")
@@ -888,7 +888,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 		}
 		return "", startRefused(perr, req.Machine)
 	}
-	var out pool.StartResult
+	var out agentapi.StartResult
 	_ = json.Unmarshal(res, &out)
 	stop := " Stop it with stop_agent when its work is done, which closes its window."
 	if p.Start != nil && p.Start.StopOwn {
@@ -898,7 +898,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 	}
 	if out.ID == "" {
 		text := fmt.Sprintf("Started %s on %s%s, but it had not shown up when the wait ended (%s). members will show it once it has.", req.Kind, req.Machine, inPlace(out)+out.Description(), cmp.Or(out.Status, "starting"))
-		if out.Status == pool.LaunchNotRegistered || out.Status == pool.LaunchWaitingForSetup {
+		if out.Status == agentapi.LaunchNotRegistered || out.Status == agentapi.LaunchWaitingForSetup {
 			if !out.Sent {
 				text += " Prompt delivery was not confirmed."
 			}
@@ -912,7 +912,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 		return text, nil
 	}
 	if bind, ok := ctx.Value(corehost.StartedAgentKey{}).(corehost.StartedAgent); ok {
-		if machine, _, valid := pool.SplitID(out.ID); valid && machine == req.Machine {
+		if machine, _, valid := agentapi.SplitID(out.ID); valid && machine == req.Machine {
 			var joined string
 			if err := s.store.db.QueryRow("SELECT joined_at FROM machines WHERE org = ? AND name = ?", c.Org, machine).Scan(&joined); err != nil {
 				s.log.Warn("delegation bind failed", "org", c.Org, "agent", out.ID, "err", err)
@@ -934,7 +934,7 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req pool.StartReques
 
 // refusedBeforeStart reports whether a failed start is one the machine refused before starting anything:
 // one it was told nothing of, or turned down, as opposed to one cut off on the way, which may have begun.
-func refusedBeforeStart(perr *pool.Error) bool {
+func refusedBeforeStart(perr *agentapi.Error) bool {
 	if perr.Pane != "" {
 		return false
 	}

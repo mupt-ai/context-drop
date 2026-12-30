@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -53,13 +53,13 @@ var errLogAuthority = errors.New("the input no longer owns this journal")
 // withLog runs op on the log a names. The hosting lease, the active message, and the membership a goes by are checked
 // in op's own transaction, so nothing is read or written for what ended meanwhile.
 func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, placed []string, op func(corehost.LockedLog) error) error {
-	if !pool.IsAgentMachine(c.Machine) {
+	if !agentapi.IsAgentMachine(c.Machine) {
 		return errLogAuthority
 	}
 	var st orgState
 	auth := r.Header.Get("Authorization")
 	return e.host.FencedLog(r.Context(), Name, c.Org, c.Machine, auth, &st, func(held corehost.Held) (string, error) {
-		h := st.Agents[strings.TrimPrefix(c.Machine, pool.AgentPrefix)]
+		h := st.Agents[strings.TrimPrefix(c.Machine, agentapi.AgentPrefix)]
 		if h == nil || !h.hosts(auth) {
 			return "", errLogAuthority
 		}
@@ -250,7 +250,7 @@ func (e *Ext) handleLogOpen(w http.ResponseWriter, r *http.Request, c sdk.Caller
 // handleLogCommit keeps one commit. It is refused with 409 when the log already has an entry there, or the message
 // it is for is no longer the hire's to work on: another server or worker is writing the conversation now.
 func (e *Ext) handleLogCommit(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
-	if !pool.IsAgentMachine(c.Machine) {
+	if !agentapi.IsAgentMachine(c.Machine) {
 		logError(w, errLogAuthority)
 		return
 	}

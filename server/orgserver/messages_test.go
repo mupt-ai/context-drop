@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // console opens the org's console as a machine, the way `cdrop web` does.
-func (o *org) console(c pool.Client) *browser {
+func (o *org) console(c agentapi.Client) *browser {
 	o.t.Helper()
 	link, err := c.WebLogin(context.Background())
 	if err != nil {
@@ -43,16 +43,16 @@ type messagesPage struct {
 }
 
 // messagesOrg is an org with two machines and three agents, and a console open on it.
-func messagesOrg(t *testing.T) (o *org, laptop, devbox pool.Client, b *browser) {
+func messagesOrg(t *testing.T) (o *org, laptop, devbox agentapi.Client, b *browser) {
 	t.Helper()
 	o = newOrg(t)
 	named := agent("laptop", "cc-00000001", "/work/app", "main", "", "")
 	named.Name = "lead"
-	laptop = o.join(&fakeMachine{name: "laptop", agents: []pool.Agent{named, agent("laptop", "cc-00000002", "/work/app", "main", "", "")}})
+	laptop = o.join(&fakeMachine{name: "laptop", agents: []agentapi.Agent{named, agent("laptop", "cc-00000002", "/work/app", "main", "", "")}})
 	worker := agent("devbox", "cx-00000003", "/work/api", "main", "", "")
 	worker.Kind = "codex"
-	devbox = o.join(&fakeMachine{name: "devbox", agents: []pool.Agent{worker}})
-	waitFor(t, "both machines to report", func() bool { l, _ := devbox.List(context.Background(), pool.Selector{}); return len(l) == 3 })
+	devbox = o.join(&fakeMachine{name: "devbox", agents: []agentapi.Agent{worker}})
+	waitFor(t, "both machines to report", func() bool { l, _ := devbox.List(context.Background(), agentapi.Selector{}); return len(l) == 3 })
 	return o, laptop, devbox, o.console(laptop)
 }
 
@@ -61,7 +61,7 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 	ctx := context.Background()
 
 	// A person at a terminal, with no agent named, is not an agent talking to an agent.
-	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "from a person"}); err != nil {
+	if _, err := laptop.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "from a person"}); err != nil {
 		t.Fatal(err)
 	}
 	var list conversationsPage
@@ -70,21 +70,21 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 	}
 
 	// The lead asks the worker to do something, the worker answers, and the lead asks about it.
-	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
+	if _, err := laptop.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := devbox.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "laptop/cc-00000001"}, Text: "Rebased, with one conflict in the PARSER", Agent: "cx-00000003"}); err != nil {
+	if _, err := devbox.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "laptop/cc-00000001"}, Text: "Rebased, with one conflict in the PARSER", Agent: "cx-00000003"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := laptop.Ask(ctx, pool.AskRequest{ID: "devbox/cx-00000003", Question: "which file conflicted?", Agent: "cc-00000001"}); err != nil {
+	if _, err := laptop.Ask(ctx, agentapi.AskRequest{ID: "devbox/cx-00000003", Question: "which file conflicted?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	// A message to an agent that is not there is kept as not delivered.
-	if _, err := devbox.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "gone/cc-00000009"}, Text: "anyone?", Agent: "cx-00000003"}); code(err) != "offline" {
+	if _, err := devbox.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "gone/cc-00000009"}, Text: "anyone?", Agent: "cx-00000003"}); code(err) != "offline" {
 		t.Fatalf("send to a machine that is not there: %v", err)
 	}
 	// One message to everyone on the laptop is kept once for each agent it went to.
-	res, err := devbox.Send(ctx, pool.SendRequest{Target: pool.Selector{Machine: "laptop"}, Text: "standup in five", Agent: "cx-00000003"})
+	res, err := devbox.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{Machine: "laptop"}, Text: "standup in five", Agent: "cx-00000003"})
 	if err != nil || len(res.Results) != 2 {
 		t.Fatalf("group send: %+v %v", res, err)
 	}
@@ -175,7 +175,7 @@ func TestTheConsoleShowsWhatAgentsSaidToEachOther(t *testing.T) {
 
 	// A long message comes cut in a page, and whole when asked for by itself.
 	long := strings.Repeat("a long report. ", 2000)
-	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: long, Agent: "cc-00000002"}); err != nil {
+	if _, err := laptop.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: long, Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
 	}
 	b.call("GET", "messages?after="+all.Messages[5].ID, true, nil, &after)
@@ -230,7 +230,7 @@ func TestAQuestionShowsWhileItIsBeingAnswered(t *testing.T) {
 		t.Fatalf("a question being answered = %+v", m)
 	}
 	_, _, before, _ := o.server.store.LatestMessage("acme", "")
-	o.server.answerMessage("acme", id, "", pool.Errorf("forbidden", "devbox does not accept messages"))
+	o.server.answerMessage("acme", id, "", agentapi.Errorf("forbidden", "devbox does not accept messages"))
 	// An answer is news to a console that already has the question.
 	if _, _, after, _ := o.server.store.LatestMessage("acme", ""); after == before {
 		t.Fatalf("an answer did not change what the console has seen: %s", after)
@@ -241,7 +241,7 @@ func TestAQuestionShowsWhileItIsBeingAnswered(t *testing.T) {
 	// One nobody answered, as when the server stopped, is no longer waiting once an answer cannot come.
 	id = kept(t, o.server, "acme", Message{Kind: kindAsk, From: describe("laptop/cc-00000001"), To: describe("devbox/cx-00000003"), Text: "still there?"})
 	_, _, waiting, _ := o.server.store.LatestMessage("acme", "")
-	if _, err := o.server.store.db.Exec(`UPDATE messages SET at = ? WHERE id = ?`, time.Now().Add(-pool.AskWait-2*time.Minute).UnixMilli(), id); err != nil {
+	if _, err := o.server.store.db.Exec(`UPDATE messages SET at = ? WHERE id = ?`, time.Now().Add(-agentapi.AskWait-2*time.Minute).UnixMilli(), id); err != nil {
 		t.Fatal(err)
 	}
 	if m := message(id); m.Pending {
@@ -256,19 +256,19 @@ func TestAQuestionShowsWhileItIsBeingAnswered(t *testing.T) {
 func TestAMachineReportsWhatItsAgentsSaidToEachOther(t *testing.T) {
 	_, laptop, devbox, b := messagesOrg(t)
 	ctx := context.Background()
-	report := pool.SentReport{Agent: "cc-00000001", Kind: "send", Text: "take the frontend", To: []pool.SendResult{{ID: "cc-00000002", Delivered: true, Via: "socket"}}}
+	report := agentapi.SentReport{Agent: "cc-00000001", Kind: "send", Text: "take the frontend", To: []agentapi.SendResult{{ID: "cc-00000002", Delivered: true, Via: "socket"}}}
 	if err := laptop.ReportSent(ctx, report); err != nil {
 		t.Fatal(err)
 	}
-	if err := laptop.ReportSent(ctx, pool.SentReport{Agent: "cc-00000002", Kind: "ask", Text: "which port?", Answer: "8080",
-		To: []pool.SendResult{{ID: "cc-00000001"}}}); err != nil {
+	if err := laptop.ReportSent(ctx, agentapi.SentReport{Agent: "cc-00000002", Kind: "ask", Text: "which port?", Answer: "8080",
+		To: []agentapi.SendResult{{ID: "cc-00000001"}}}); err != nil {
 		t.Fatal(err)
 	}
 	// A machine speaks only for its own agents: the same report from the devbox is about the devbox's.
 	if err := devbox.ReportSent(ctx, report); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []pool.SentReport{
+	for _, bad := range []agentapi.SentReport{
 		{Agent: "laptop/cc-00000001", Kind: "send", Text: "x", To: report.To},
 		{Agent: "cc-00000001", Kind: "reply", Text: "x", To: report.To},
 		{Agent: "cc-00000001", Kind: "send", Text: " ", To: report.To},
@@ -299,13 +299,13 @@ func TestAServerCanKeepNoMessages(t *testing.T) {
 	o, laptop, _, b := messagesOrg(t)
 	o.server.MessagesKept = 0
 	ctx := context.Background()
-	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
+	if _, err := laptop.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := laptop.Ask(ctx, pool.AskRequest{ID: "devbox/cx-00000003", Question: "done?", Agent: "cc-00000001"}); err != nil {
+	if _, err := laptop.Ask(ctx, agentapi.AskRequest{ID: "devbox/cx-00000003", Question: "done?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := laptop.ReportSent(ctx, pool.SentReport{Agent: "cc-00000001", Kind: "send", Text: "hi", To: []pool.SendResult{{ID: "cc-00000002"}}}); err != nil {
+	if err := laptop.ReportSent(ctx, agentapi.SentReport{Agent: "cc-00000001", Kind: "send", Text: "hi", To: []agentapi.SendResult{{ID: "cc-00000002"}}}); err != nil {
 		t.Fatal(err)
 	}
 	var list conversationsPage

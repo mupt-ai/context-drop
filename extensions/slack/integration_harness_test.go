@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -92,7 +92,7 @@ func link(t *testing.T, o *org, user, id, name string) {
 }
 
 // slackCommand is `cdrop slack args...`, which must succeed; it returns the command's steps.
-func slackCommand(t *testing.T, c pool.Client, args []string, on ...string) []sdk.CommandStep {
+func slackCommand(t *testing.T, c agentapi.Client, args []string, on ...string) []sdk.CommandStep {
 	t.Helper()
 	var out sdk.CommandResponse
 	if err := c.Post(context.Background(), "extensions/slack/command", map[string]any{"command": args, "args": on}, &out); err != nil {
@@ -116,9 +116,9 @@ func signInAs(t *testing.T, o *org, p *logintest.Provider, who logintest.Person)
 }
 
 // approved makes a machine's call that changes who reaches agents, which waits until an owner approves it.
-func approved(t *testing.T, owner *browser, c pool.Client, path string, req any) {
+func approved(t *testing.T, owner *browser, c agentapi.Client, path string, req any) {
 	t.Helper()
-	approval, done := asking(t, c, func(c pool.Client) error { return c.Post(t.Context(), path, req, nil) })
+	approval, done := asking(t, c, func(c agentapi.Client) error { return c.Post(t.Context(), path, req, nil) })
 	requiretest.Equal(t, decide(owner, approval, true), http.StatusNoContent)
 	requiretest.NoError(t, <-done)
 }
@@ -126,7 +126,7 @@ func approved(t *testing.T, owner *browser, c pool.Client, path string, req any)
 func modSend(o *org, can []string, body string) *httptest.ResponseRecorder {
 	return o.Server.ModSendForTest("acme", can, body)
 }
-func slackRead(ctx context.Context, c pool.Client, req slack.ReadRequest) (slack.ReadResult, error) {
+func slackRead(ctx context.Context, c agentapi.Client, req slack.ReadRequest) (slack.ReadResult, error) {
 	var out slack.ReadResult
 	return out, c.Post(ctx, "ext/slack/read", req, &out)
 }
@@ -176,7 +176,7 @@ func (o *org) installOAuth(t *testing.T, installURL string) {
 	requiretest.Equal(t, code, http.StatusOK)
 }
 
-func bots(t *testing.T, c pool.Client, req slack.BotsRequest) slack.BotsResult {
+func bots(t *testing.T, c agentapi.Client, req slack.BotsRequest) slack.BotsResult {
 	t.Helper()
 	var out slack.BotsResult
 	requiretest.NoError(t, c.Post(t.Context(), "slack/bots", req, &out))
@@ -216,8 +216,8 @@ type slackJournalEntry struct {
 
 func (o *staffed) slackJournalEntry(t *testing.T, hire, ts, what string, match func(slackJournalEntry) bool) (scope string, got slackJournalEntry) {
 	t.Helper()
-	machine, session, ok := pool.SplitID(hire)
-	name, managed := strings.CutPrefix(machine, pool.AgentPrefix)
+	machine, session, ok := agentapi.SplitID(hire)
+	name, managed := strings.CutPrefix(machine, agentapi.AgentPrefix)
 	requiretest.That(t, ok && managed && session != "", "not a hire session: %q", hire)
 	prefix := hires.Name + "-log/" + name + "/" + session + "/scope/"
 	waitFor(t, what, func() bool {
@@ -258,7 +258,7 @@ type staffed struct {
 	slack  *fakeSlack
 	ext    *slack.Ext
 	laptop *fakeMachine
-	c      pool.Client
+	c      agentapi.Client
 }
 
 func staffedOrg(t *testing.T, exts ...*hires.Ext) *staffed { return newStaffed(t, true, exts...) }
@@ -275,7 +275,7 @@ func newStaffed(t *testing.T, installed bool, exts ...*hires.Ext) *staffed {
 	if installed {
 		connect(t, o.Org, ext, "acme")
 	}
-	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop := &fakeMachine{Name: "laptop", AgentList: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	waitFor(t, "laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	return &staffed{org: o, slack: fs, ext: ext, laptop: laptop, c: c}
@@ -299,7 +299,7 @@ func (o *staffed) post(t *testing.T, endpoint string, req, out any) {
 
 func (o *staffed) sendTo(t *testing.T, agent, text string) {
 	t.Helper()
-	_, err := o.c.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: text})
+	_, err := o.c.Send(t.Context(), agentapi.SendRequest{Target: agentapi.Selector{ID: agent}, Text: text})
 	requiretest.NoError(t, err)
 }
 
@@ -328,7 +328,7 @@ func (o *staffed) setInvited(channels ...string) {
 	o.slack.mu.Unlock()
 }
 
-func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) string {
+func (o *staffed) create(t *testing.T, c agentapi.Client, in hireapi.Settings) string {
 	t.Helper()
 	if in.Name == "ops" {
 		in.Front, in.Machines = new(true), []string{hireapi.All}
@@ -338,11 +338,11 @@ func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) strin
 	}
 	var st hireapi.Status
 	requiretest.NoError(t, c.Post(t.Context(), "agents/create", in, &st))
-	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != hireapi.Machine(in.Name) {
+	if machine, _, ok := agentapi.SplitID(st.Agent); !ok || machine != hireapi.Machine(in.Name) {
 		t.Fatalf("created status %+v", st)
 	}
 	waitFor(t, "hire online", func() bool {
-		return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == st.Agent && a.Status != pool.StatusOffline })
+		return slices.ContainsFunc(o.Server.Agents("acme"), func(a agentapi.Agent) bool { return a.ID == st.Agent && a.Status != agentapi.StatusOffline })
 	})
 	return st.Agent
 }
@@ -368,8 +368,8 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	fs = &fakeSlack{}
 	ext = &slack.Ext{API: newFakeSlackServer(t, fs)}
 	l = newLab(t, ext, newAgents(t, ""))
-	laptop = l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
-	desk = l.Add(l.Invite(l.Bob), &fakeMachine{Name: "desk"}, pool.AcceptOrg)
+	laptop = l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, agentapi.AcceptOrg)
+	desk = l.Add(l.Invite(l.Bob), &fakeMachine{Name: "desk"}, agentapi.AcceptOrg)
 	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), Key: "sk-ant-right"})
 	approved(t, l.Ada, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"})
 	return l, ext, fs, laptop, desk

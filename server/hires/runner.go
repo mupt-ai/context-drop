@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/corehost"
 )
 
@@ -20,7 +20,7 @@ var errQueueFull = errors.New("queue full")
 
 // runner is one hire on this server. It hosts the hire's machine while no other server
 // does and delivers messages to the hire, including those that join a running turn (see inbox.go). It is the
-// pool.Local of that machine: the org lists, reads, and messages the hire through it.
+// agentapi.Local of that machine: the org lists, reads, and messages the hire through it.
 type runner struct {
 	e    *Ext
 	org  string
@@ -356,7 +356,7 @@ func pause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (r *runner) agent() pool.Agent {
+func (r *runner) agent() agentapi.Agent {
 	name := r.name
 	preferred := ""
 	if p := r.e.recent(r.org).Agents[r.name]; p != nil && p.session(r.org) == r.session && p.preferred() != name {
@@ -365,11 +365,11 @@ func (r *runner) agent() pool.Agent {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	status := pool.StatusIdle
+	status := agentapi.StatusIdle
 	if r.busy {
-		status = pool.StatusWorking
+		status = agentapi.StatusWorking
 	}
-	return pool.Agent{ID: r.id(), Machine: hireapi.Machine(r.name), Kind: pool.Pi, Role: pool.RoleMain, Status: status,
+	return agentapi.Agent{ID: r.id(), Machine: hireapi.Machine(r.name), Kind: agentapi.Pi, Role: agentapi.RoleMain, Status: status,
 		Preferred: preferred, Name: "Hire " + name, LocationLabel: "server", StartedAt: stamp(r.since), LastActive: stamp(r.active)}
 }
 
@@ -380,9 +380,9 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// Agents implements pool.Local: the hire is its machine's one agent.
-func (r *runner) Agents(context.Context) ([]pool.Agent, error) {
-	return []pool.Agent{r.agent()}, nil
+// Agents implements agentapi.Local: the hire is its machine's one agent.
+func (r *runner) Agents(context.Context) ([]agentapi.Agent, error) {
+	return []agentapi.Agent{r.agent()}, nil
 }
 
 func (r *runner) mine(id string) error {
@@ -394,40 +394,40 @@ func (r *runner) mine(id string) error {
 		// replaces the runner: it is not gone, and what is routed to it stays.
 		if c, err := r.e.get(r.org, r.name); err == nil && c.session(r.org) == id {
 			r.e.wake()
-			return pool.Errorf("offline", "the hire is starting; try again in a moment")
+			return agentapi.Errorf("offline", "the hire is starting; try again in a moment")
 		}
 	}
-	return pool.Errorf("not_found", "no agent %s on %s", id, hireapi.Machine(r.name))
+	return agentapi.Errorf("not_found", "no agent %s on %s", id, hireapi.Machine(r.name))
 }
 
-// Read implements pool.Local: the hire's conversation, read from the log, also in the middle of a message.
-func (r *runner) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+// Read implements agentapi.Local: the hire's conversation, read from the log, also in the middle of a message.
+func (r *runner) Read(ctx context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	if err := r.mine(in.ID); err != nil {
-		return pool.ReadResult{}, err
+		return agentapi.ReadResult{}, err
 	}
 	r.mu.Lock()
 	hosting, token := r.hosting, r.token
 	r.active = time.Now()
 	r.mu.Unlock()
 	if !hosting {
-		return pool.ReadResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
+		return agentapi.ReadResult{}, agentapi.Errorf("offline", "the hire is starting; try again in a moment")
 	}
 	activity := in.Activity && in.Origin != nil && in.Origin.Human && in.Origin.APIKey == "" && in.Origin.Machine == ""
 	msgs, err := r.transcriptFor(ctx, token, in.Origin, activity)
 	if err != nil {
-		return pool.ReadResult{}, err
+		return agentapi.ReadResult{}, err
 	}
-	return pool.Narrow(r.agent(), entriesOf(msgs, activity), in.ReadOptions), nil
+	return agentapi.Narrow(r.agent(), entriesOf(msgs, activity), in.ReadOptions), nil
 }
 
-// Send implements pool.Local: a message for the hire joins its queue, and is kept until the hire has
+// Send implements agentapi.Local: a message for the hire joins its queue, and is kept until the hire has
 // finished with it.
-func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (r *runner) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.SendResult, error) {
 	if err := r.mine(in.ID); err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
 	if strings.TrimSpace(in.Text) == "" {
-		return pool.SendResult{}, pool.Errorf("bad_request", "message is empty")
+		return agentapi.SendResult{}, agentapi.Errorf("bad_request", "message is empty")
 	}
 	now := time.Now()
 	j := job{ID: newID(), Text: heading(in, now) + "\n\n" + in.Text, At: now.UTC(), Files: attachments(in)}
@@ -438,7 +438,7 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 	}
 	j.Prefix = messagePrefix(in, j.ID)
 	if err := r.bindSender(&j, in.Origin); err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
 	if o := in.Origin; o != nil && o.Direct && o.Human && o.Machine == "" && o.APIKey == "" && o.Message != nil && j.Requester != "" && j.MemberSince != "" {
 		j.Address = o.Message.ReplyTo
@@ -449,35 +449,35 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 	}
 	if p := in.WebPlan; p != nil {
 		if p.Agent != r.id() || j.Sender != "website" || in.Origin == nil || !in.Origin.Human || j.OrgKey != "" {
-			return pool.SendResult{}, pool.Errorf("forbidden", needConsent)
+			return agentapi.SendResult{}, agentapi.Errorf("forbidden", needConsent)
 		}
 		cur, err := r.get()
 		if err != nil {
-			return pool.SendResult{}, err
+			return agentapi.SendResult{}, err
 		}
 		choice := hireapi.Model{Provider: p.Provider, Model: p.Model, Credential: p.Credential}
 		grant, err := r.e.senderGrant(ctx, r.org, cur, j.Requester, choice)
 		if err != nil {
-			return pool.SendResult{}, pool.Errorf("forbidden", "%s", err)
+			return agentapi.SendResult{}, agentapi.Errorf("forbidden", "%s", err)
 		}
 		if !p.At.Equal(grant.At) {
-			return pool.SendResult{}, pool.Errorf("forbidden", "the subscription changed; confirm again")
+			return agentapi.SendResult{}, agentapi.Errorf("forbidden", "the subscription changed; confirm again")
 		}
 		j.Direct = false
 		j.Grant = &grant
 	}
 	if !r.up() {
-		return pool.SendResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
+		return agentapi.SendResult{}, agentapi.Errorf("offline", "the hire is starting; try again in a moment")
 	}
 	err := r.e.updateInbox(context.Background(), r.org, r.name, func(c *hire) error {
 		if c.session(r.org) != r.session {
 			return errNoAgent
 		}
 		if isConsoleOrigin(in.Origin) && !c.consoleEnabled() {
-			return pool.Errorf("forbidden", "%s does not accept console messages", c.preferred())
+			return agentapi.Errorf("forbidden", "%s does not accept console messages", c.preferred())
 		}
 		if (c.ModelFrom == senderPlan) != (j.Grant != nil) {
-			return pool.Errorf("forbidden", needConsent)
+			return agentapi.Errorf("forbidden", needConsent)
 		}
 		if len(c.Pending) >= maxPending {
 			return errQueueFull
@@ -488,26 +488,26 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 			c.resume(&j, in.ReplyTo)
 		}
 		if o := in.Origin; o != nil && o.ReportRoute != "" && j.Callback == "" {
-			return pool.Errorf("forbidden", "invalid or expired report address")
+			return agentapi.Errorf("forbidden", "invalid or expired report address")
 		}
 		c.Pending = append(c.Pending, j)
 		return nil
 	})
 	switch {
 	case errors.Is(err, errNoAgent):
-		return pool.SendResult{}, pool.Errorf("not_found", "the hire was removed")
+		return agentapi.SendResult{}, agentapi.Errorf("not_found", "the hire was removed")
 	case errors.Is(err, errQueueFull):
-		return pool.SendResult{}, pool.Errorf("busy", "the hire has %d messages waiting; try again later", maxPending)
+		return agentapi.SendResult{}, agentapi.Errorf("busy", "the hire has %d messages waiting; try again later", maxPending)
 	case err != nil:
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
-	return pool.SendResult{ID: r.id(), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
+	return agentapi.SendResult{ID: r.id(), Delivered: true, Via: Name, At: j.At.UnixMilli()}, nil
 }
 
 // bindSender notes who a message is from, as the server knows them, and the membership or API key they sent it under:
 // the message is worked on only while that stands. A machine's own message, from nobody in the org, is kept apart from
 // every other.
-func (r *runner) bindSender(j *job, o *pool.Origin) error {
+func (r *runner) bindSender(j *job, o *agentapi.Origin) error {
 	if o == nil {
 		return nil
 	}
@@ -517,7 +517,7 @@ func (r *runner) bindSender(j *job, o *pool.Origin) error {
 		j.OrgKey, j.KeyOwner, j.App = o.APIKey, o.Owner, o.App
 		epoch, err := r.e.host.KeySince(r.org, j.KeyOwner, j.OrgKey)
 		if err != nil || epoch == "" || (j.Requester != "" && j.Requester != j.KeyOwner) {
-			return pool.Errorf("forbidden", "could not verify the API key’s authority")
+			return agentapi.Errorf("forbidden", "could not verify the API key’s authority")
 		}
 		j.MemberSince = epoch
 	}
@@ -528,7 +528,7 @@ func (r *runner) bindSender(j *job, o *pool.Origin) error {
 		case known:
 			j.MemberSince = epoch
 		case err != nil || o.Machine == "":
-			return pool.Errorf("forbidden", "could not verify the sender's membership")
+			return agentapi.Errorf("forbidden", "could not verify the sender's membership")
 		default:
 			j.Requester = ""
 		}
@@ -546,20 +546,20 @@ func (r *runner) Idle() bool {
 	return err == nil && len(c.Pending) == 0
 }
 
-// Seen implements pool.Local: a hire has taken a message in once it has started on it, or is done with
+// Seen implements agentapi.Local: a hire has taken a message in once it has started on it, or is done with
 // it and it is off the queue.
-func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+func (r *runner) Seen(_ context.Context, in agentapi.LocalSeen) (agentapi.SeenResult, error) {
 	if err := r.mine(in.ID); err != nil {
-		return pool.SeenResult{}, err
+		return agentapi.SeenResult{}, err
 	}
 	c, err := r.get()
 	if errors.Is(err, errNoAgent) {
-		return pool.SeenResult{}, pool.Errorf("not_found", "the hire was removed")
+		return agentapi.SeenResult{}, agentapi.Errorf("not_found", "the hire was removed")
 	}
 	if err != nil {
-		return pool.SeenResult{}, err
+		return agentapi.SeenResult{}, err
 	}
-	out := pool.SeenResult{At: make([]int64, len(in.Messages))}
+	out := agentapi.SeenResult{At: make([]int64, len(in.Messages))}
 	now := time.Now().UnixMilli()
 	for i, m := range in.Messages {
 		k := slices.IndexFunc(c.Pending, func(j job) bool {
@@ -572,15 +572,15 @@ func (r *runner) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, er
 	return out, nil
 }
 
-// Ask implements pool.Local. An ask is answered by a copy of the agent with its own tools, which a hire
+// Ask implements agentapi.Local. An ask is answered by a copy of the agent with its own tools, which a hire
 // on the server does not have to spare.
-func (r *runner) Ask(context.Context, pool.LocalAsk) (pool.AskResult, error) {
-	return pool.AskResult{}, pool.Errorf("unsupported", "a hire answers messages, not asks: send it the question")
+func (r *runner) Ask(context.Context, agentapi.LocalAsk) (agentapi.AskResult, error) {
+	return agentapi.AskResult{}, agentapi.Errorf("unsupported", "a hire answers messages, not asks: send it the question")
 }
 
 // heading is the line a message to a hire opens with: when it came, who from, and, for an
 // agent, how to reach it, should the message call for an answer.
-func heading(in pool.LocalSend, now time.Time) string {
+func heading(in agentapi.LocalSend, now time.Time) string {
 	at := now.UTC().Format("2006-01-02 15:04 MST")
 	switch from := strings.TrimSpace(in.From); {
 	case in.Origin != nil && in.Origin.App != nil:

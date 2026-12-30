@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Placement says where to open a new pane, in each multiplexer's own terms:
@@ -37,12 +37,12 @@ func Where(mux, session, pane string) string {
 	if session == "" {
 		return mux + " pane " + pane
 	}
-	return fmt.Sprintf("%s %s %s, pane %s", mux, pool.SessionWord(mux), session, pane)
+	return fmt.Sprintf("%s %s %s, pane %s", mux, agentapi.SessionWord(mux), session, pane)
 }
 
 // Sessions lists the sessions of a multiplexer (herdr: its workspaces), which `start --session` opens a
 // new window in. It starts no server: a multiplexer that is not running has none.
-func Sessions(ctx context.Context, env *Env, mux string) ([]pool.MuxSession, error) {
+func Sessions(ctx context.Context, env *Env, mux string) ([]agentapi.MuxSession, error) {
 	m, err := muxFor(mux)
 	if err != nil {
 		return nil, err
@@ -58,13 +58,13 @@ func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session st
 	if err != nil {
 		return failure
 	}
-	if same := pool.SessionsNamed(sessions, session); len(same) > 1 {
+	if same := agentapi.SessionsNamed(sessions, session); len(same) > 1 {
 		ids := make([]string, len(same))
 		for i, s := range same {
 			ids[i] = s.ID
 		}
 		// The failure may have another cause than the name, so it is still told.
-		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s (%w)", mux, len(same), pool.SessionWord(mux), session, strings.Join(ids, " or "), failure)
+		return fmt.Errorf("%s has %d %ss called %q: name the one you mean by its ID, %s (%w)", mux, len(same), agentapi.SessionWord(mux), session, strings.Join(ids, " or "), failure)
 	}
 	for _, s := range sessions {
 		// tmux also takes the start of a name, so a session that could have been meant is not called missing.
@@ -72,11 +72,11 @@ func noSuchSession(ctx context.Context, env *Env, m multiplexer, mux, session st
 			return failure
 		}
 	}
-	word := pool.SessionWord(mux)
+	word := agentapi.SessionWord(mux)
 	if len(sessions) == 0 {
 		return fmt.Errorf("%s has no %s %q: it has none at all; leave the %s out and one is picked", mux, word, session, word)
 	}
-	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, pool.SessionNames(sessions), word)
+	return fmt.Errorf("%s has no %s %q; its %ss are %s: name one of those, or leave the %s out and one is picked", mux, word, session, word, agentapi.SessionNames(sessions), word)
 }
 
 // folderNames are the names a folder goes by, nearest first: its own and those of the folders above it,
@@ -149,9 +149,9 @@ func (l Location) String() string {
 	switch l.Mux {
 	case "":
 		return ""
-	case pool.MuxTmux:
+	case agentapi.MuxTmux:
 		return fmt.Sprintf("tmux %s:%s %s", l.Session, l.Window, l.Pane)
-	case pool.MuxRex:
+	case agentapi.MuxRex:
 		return "rex " + strings.Trim(l.Session+"/"+firstNonEmpty(l.Label, shortRexID(l.Pane)), "/")
 	}
 	return l.Mux + " " + l.Pane
@@ -203,7 +203,7 @@ type multiplexer interface {
 	// open starts argv in a new pane at the placement.
 	open(ctx context.Context, env *Env, at Placement, dir, label string, argv []string) (Location, error)
 	// sessions lists the places a Placement's Session can name, without starting a server.
-	sessions(ctx context.Context, env *Env) ([]pool.MuxSession, error)
+	sessions(ctx context.Context, env *Env) ([]agentapi.MuxSession, error)
 	// locate finds the pane that runs pid (or owns tty).
 	locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool)
 	// capture requests recent screen text. Some multiplexers return additional history.
@@ -217,7 +217,7 @@ type multiplexer interface {
 	close(ctx context.Context, env *Env, at Location) error
 }
 
-var muxes = map[string]multiplexer{pool.MuxTmux: tmuxMux{}, pool.MuxHerdr: herdrMux{}, pool.MuxRex: rexMux{}}
+var muxes = map[string]multiplexer{agentapi.MuxTmux: tmuxMux{}, agentapi.MuxHerdr: herdrMux{}, agentapi.MuxRex: rexMux{}}
 
 func muxFor(name string) (multiplexer, error) {
 	if m, ok := muxes[name]; ok {
@@ -228,7 +228,7 @@ func muxFor(name string) (multiplexer, error) {
 
 // locate finds the pane that runs pid in any multiplexer.
 func locate(ctx context.Context, env *Env, pid int, tty string) (Location, bool) {
-	for _, name := range pool.Multiplexers {
+	for _, name := range agentapi.Multiplexers {
 		if loc, ok := muxes[name].locate(ctx, env, pid, tty); ok {
 			return loc, true
 		}
@@ -288,7 +288,7 @@ func Capture(ctx context.Context, env *Env, s Session, lines int) (string, error
 // mid-turn rather than hold it until the turn ends. It pastes nothing while s
 // waits at a permission prompt, where the keys would answer the prompt.
 func typeMessage(ctx context.Context, env *Env, s Session, text string, after ...string) error {
-	if s.Status == pool.StatusBlocked {
+	if s.Status == agentapi.StatusBlocked {
 		return fmt.Errorf("%s is waiting at a permission prompt, and typing the message there would answer it; send it again once the prompt is answered", s.ID)
 	}
 	m, err := muxFor(s.Location.Mux)

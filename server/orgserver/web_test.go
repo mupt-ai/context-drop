@@ -15,35 +15,35 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestAnyoneStartsAnOrgWhenSignupIsOpen(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
-	if _, err := pool.Signup(ctx, nil, o.srv.URL, "beta", "laptop", ""); err == nil || !strings.Contains(err.Error(), "admin token") {
+	if _, err := agentapi.Signup(ctx, nil, o.srv.URL, "beta", "laptop", ""); err == nil || !strings.Contains(err.Error(), "admin token") {
 		t.Fatalf("closed sign-up without the admin token: %v", err)
 	}
-	if _, err := pool.Signup(ctx, nil, o.srv.URL, "beta", "laptop", "admin-secret"); err != nil {
+	if _, err := agentapi.Signup(ctx, nil, o.srv.URL, "beta", "laptop", "admin-secret"); err != nil {
 		t.Fatalf("sign-up with the admin token: %v", err)
 	}
 
 	o.server.OpenSignup = true
-	m, err := pool.Signup(ctx, nil, o.srv.URL, "gamma", "laptop", "")
+	m, err := agentapi.Signup(ctx, nil, o.srv.URL, "gamma", "laptop", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The first machine is a member at once.
-	if _, err := (pool.Client{Membership: m}).List(ctx, pool.Selector{}); err != nil {
+	if _, err := (agentapi.Client{Membership: m}).List(ctx, agentapi.Selector{}); err != nil {
 		t.Fatalf("the founding machine is not a member: %v", err)
 	}
-	if _, err := pool.Signup(ctx, nil, o.srv.URL, "gamma", "other", ""); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := agentapi.Signup(ctx, nil, o.srv.URL, "gamma", "other", ""); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("taking a used name: %v", err)
 	}
 	// Each address gets a few an hour.
 	var last error
 	for i := 0; i < signupLimit && last == nil; i++ {
-		_, last = pool.Signup(ctx, nil, o.srv.URL, "org-"+string(rune('a'+i)), "laptop", "")
+		_, last = agentapi.Signup(ctx, nil, o.srv.URL, "org-"+string(rune('a'+i)), "laptop", "")
 	}
 	if last == nil || !strings.Contains(last.Error(), "too many new orgs") {
 		t.Fatalf("sign-ups were not limited: %v", last)
@@ -66,22 +66,22 @@ func TestAMachineInviteAdmitsOneMachineForADay(t *testing.T) {
 	if first.Command != "cdrop join --server "+o.srv.URL+" "+first.Token || time.Until(first.Expires) > 24*time.Hour || time.Until(first.Expires) < 23*time.Hour {
 		t.Fatalf("invite = %+v", first)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, first.Token, "devbox"); err != nil {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, first.Token, "devbox"); err != nil {
 		t.Fatalf("join with the first invite: %v", err)
 	}
 	// Used once, it is spent; a newer invite still works.
-	if _, err := pool.Join(ctx, nil, o.srv.URL, first.Token, "ci"); err == nil || !strings.Contains(err.Error(), "this invite was already used") {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, first.Token, "ci"); err == nil || !strings.Contains(err.Error(), "this invite was already used") {
 		t.Fatalf("a second machine with the same invite: %v", err)
 	}
 	// A join that fails, such as under a taken name, does not spend it.
-	if _, err := pool.Join(ctx, nil, o.srv.URL, second.Token, "devbox"); code(err) != "exists" {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, second.Token, "devbox"); code(err) != "exists" {
 		t.Fatalf("join under a taken name: %v", err)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, second.Token, "server"); err != nil {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, second.Token, "server"); err != nil {
 		t.Fatalf("join with the second invite after a failed try: %v", err)
 	}
 	// The org's own join token still works too.
-	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "old-way"); err != nil {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, "old-way"); err != nil {
 		t.Fatalf("join with the org token: %v", err)
 	}
 	late, err := laptop.Invite(ctx)
@@ -91,14 +91,14 @@ func TestAMachineInviteAdmitsOneMachineForADay(t *testing.T) {
 	if _, err := o.server.store.db.Exec(`UPDATE invites SET expires = ?`, time.Now().Add(-time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, late.Token, "late"); err == nil || !strings.Contains(err.Error(), "this invite expired; ask") {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, late.Token, "late"); err == nil || !strings.Contains(err.Error(), "this invite expired; ask") {
 		t.Fatalf("join with an expired invite: %v", err)
 	}
 	// The sweep keeps it a week, so it can say so; after that it is unknown.
 	if err := o.server.store.Sweep(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, late.Token, "late"); err == nil || !strings.Contains(err.Error(), "expired") {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, late.Token, "late"); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("join with an expired invite after a sweep: %v", err)
 	}
 	if _, err := o.server.store.db.Exec(`UPDATE invites SET expires = ?`, time.Now().Add(-inviteKept-time.Minute).UnixMilli()); err != nil {
@@ -107,7 +107,7 @@ func TestAMachineInviteAdmitsOneMachineForADay(t *testing.T) {
 	if err := o.server.store.Sweep(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, late.Token, "late"); code(err) != "not_found" {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, late.Token, "late"); code(err) != "not_found" {
 		t.Fatalf("join with an invite past the sweep: %v", err)
 	}
 }
@@ -148,9 +148,9 @@ func (b *browser) call(method, path string, header bool, in, out any) int {
 func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
-	machine := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	machine := &fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	laptop := o.join(machine)
-	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "devbox"); err != nil {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, "devbox"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -184,26 +184,26 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 	}
 	// A busy agent's transcript reaches the dashboard as `read` prints it: the last few tool calls of a
 	// run, counting the rest, and a compaction without its long summary.
-	busy := []pool.Entry{
+	busy := []agentapi.Entry{
 		{Type: "compacted", Trigger: "auto", Summary: strings.Repeat("summary ", 4000), Time: "2026-11-17T10:00:00Z"},
 		{Type: "user", Text: "run the tests", Time: "2026-11-17T10:01:00Z"},
 	}
 	for i := range 10 {
-		busy = append(busy, pool.Entry{Type: "tool", Name: "Bash", Input: fmt.Sprintf("go test ./pkg%d", i), Time: fmt.Sprintf("2026-11-17T10:%02d:00Z", 2+i)})
+		busy = append(busy, agentapi.Entry{Type: "tool", Name: "Bash", Input: fmt.Sprintf("go test ./pkg%d", i), Time: fmt.Sprintf("2026-11-17T10:%02d:00Z", 2+i)})
 	}
 	machine.mu.Lock()
 	machine.entries = busy
 	machine.mu.Unlock()
-	var read pool.ReadResult
+	var read agentapi.ReadResult
 	if code := b.call("POST", "read", true, map[string]any{"id": "laptop/cc-00000001"}, &read); code != http.StatusOK {
 		t.Fatalf("read: %d", code)
 	}
 	got := read.Entries
-	if len(got) != 2+pool.ToolsShown || got[0].Type != "compacted" || got[0].Summary != "" || got[2].Earlier != 10-pool.ToolsShown || got[2].Since != "2026-11-17T10:02:00Z" ||
-		got[2].Input != fmt.Sprintf("go test ./pkg%d", 10-pool.ToolsShown) || got[3].Earlier != 0 {
+	if len(got) != 2+agentapi.ToolsShown || got[0].Type != "compacted" || got[0].Summary != "" || got[2].Earlier != 10-agentapi.ToolsShown || got[2].Since != "2026-11-17T10:02:00Z" ||
+		got[2].Input != fmt.Sprintf("go test ./pkg%d", 10-agentapi.ToolsShown) || got[3].Earlier != 0 {
 		t.Fatalf("read a busy agent: %+v", got)
 	}
-	var inv pool.Invite
+	var inv agentapi.Invite
 	if code := b.call("POST", "invite", true, nil, &inv); code != http.StatusCreated || !strings.HasPrefix(inv.Token, "cdi_") {
 		t.Fatalf("invite: %d %+v", code, inv)
 	}
@@ -224,7 +224,7 @@ func TestTheDashboardSignsInFromAMachine(t *testing.T) {
 		t.Fatalf("state with no session after a refused call: %d", code)
 	}
 	// Nor does it come back for a new machine that takes the same name.
-	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "laptop"); err != nil {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, "laptop"); err != nil {
 		t.Fatal(err)
 	}
 	if code := b.call("GET", "state", true, nil, nil); code != http.StatusUnauthorized {

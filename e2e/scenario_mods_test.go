@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/sdk/remote"
 	"contextdrop.dev/context-drop/mods"
@@ -281,8 +281,8 @@ export default mod({
 	if err != nil || !strings.Contains(listOut, "desktop/cc-22222222") {
 		t.Fatalf("core cdrop list failed during mods outage: err=%v stdout=%s stderr=%s", err, listOut, listErr)
 	}
-	if _, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{
-		Target: pool.Selector{ID: "desktop/cc-22222222"}, Text: "core alive while mods down", Agent: "cc-11111111",
+	if _, err := laptop.poolClient.Send(context.Background(), agentapi.SendRequest{
+		Target: agentapi.Selector{ID: "desktop/cc-22222222"}, Text: "core alive while mods down", Agent: "cc-11111111",
 	}); err != nil {
 		t.Fatalf("core Send failed during mods outage: %v", err)
 	}

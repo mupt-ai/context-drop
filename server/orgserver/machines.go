@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
@@ -21,7 +21,7 @@ import (
 // forgets the org on the machine and stops its daemon's service.
 
 // Machines lists an org's machines, whether each is connected now, and when each last reported.
-func (s *Store) Machines(org string) ([]pool.MachineInfo, error) {
+func (s *Store) Machines(org string) ([]agentapi.MachineInfo, error) {
 	rows, err := s.db.Query(`SELECT m.name, m.joined_at, COALESCE(p.seen, 0), CASE WHEN v.seen > ? THEN 1 ELSE 0 END,
 			COALESCE(u.name, ''), COALESCE(u.id, ''), m.accept, m.added_by, m.node_name, m.allow_start
 		FROM machines m
@@ -34,15 +34,15 @@ func (s *Store) Machines(org string) ([]pool.MachineInfo, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []pool.MachineInfo{}
+	out := []agentapi.MachineInfo{}
 	for rows.Next() {
-		var m pool.MachineInfo
+		var m agentapi.MachineInfo
 		var live int
 		var addedBy, allowStart string
 		if err := rows.Scan(&m.Name, &m.JoinedAt, &m.LastSeen, &live, &m.AddedBy, &m.AddedByID, &m.Accept, &addedBy, &m.Node, &allowStart); err != nil {
 			return nil, err
 		}
-		if allowStart != "" && allowStart != pool.StartNobody {
+		if allowStart != "" && allowStart != agentapi.StartNobody {
 			m.AllowStart = strings.Split(allowStart, ",")
 		}
 		m.Online = live == 1
@@ -64,17 +64,17 @@ type remover struct {
 
 // refusal is why by may not remove m, one of the org's machines, or nil when it may. askOwner is set
 // when a machine is refused only because m chose whose messages it takes, which an owner can overrule.
-func refusal(org string, by remover, machines []pool.MachineInfo, m pool.MachineInfo) (perr *pool.Error, askOwner bool) {
+func refusal(org string, by remover, machines []agentapi.MachineInfo, m agentapi.MachineInfo) (perr *agentapi.Error, askOwner bool) {
 	if by.user != nil {
 		if by.role == roleOwner || m.AddedByID == by.user.ID {
 			return nil, false
 		}
-		return pool.Errorf("forbidden", "only an owner of %s, or whoever added %s, removes it", org, m.Name), false
+		return agentapi.Errorf("forbidden", "only an owner of %s, or whoever added %s, removes it", org, m.Name), false
 	}
 	if m.Name == by.machine {
-		return pool.Errorf("bad_request", "%s is this machine; run `cdrop leave` on it instead", m.Name), false
+		return agentapi.Errorf("bad_request", "%s is this machine; run `cdrop leave` on it instead", m.Name), false
 	}
-	if m.Accept == "" || m.Accept == pool.AcceptOrg {
+	if m.Accept == "" || m.Accept == agentapi.AcceptOrg {
 		return nil, false
 	}
 	for _, mine := range machines {
@@ -82,20 +82,20 @@ func refusal(org string, by remover, machines []pool.MachineInfo, m pool.Machine
 			return nil, false
 		}
 	}
-	if m.Accept == pool.AcceptMine {
-		return pool.Errorf("forbidden", "%s only accepts messages from its owner's machines, so only they can remove it", m.Name), true
+	if m.Accept == agentapi.AcceptMine {
+		return agentapi.Errorf("forbidden", "%s only accepts messages from its owner's machines, so only they can remove it", m.Name), true
 	}
-	return pool.Errorf("forbidden", "%s does not accept messages, so only a machine added by the same person can remove it", m.Name), true
+	return agentapi.Errorf("forbidden", "%s does not accept messages, so only a machine added by the same person can remove it", m.Name), true
 }
 
-// allowStartSaid is what a daemon's AllowStartHeader says, as the store keeps it: the list, pool.StartNobody,
+// allowStartSaid is what a daemon's AllowStartHeader says, as the store keeps it: the list, agentapi.StartNobody,
 // or empty for a daemon that sent none or one that does not read as a list.
 func allowStartSaid(header string) string {
-	if header == pool.StartNobody {
+	if header == agentapi.StartNobody {
 		return header
 	}
 	for _, who := range strings.Split(header, ",") {
-		if !pool.ValidStarter(who) {
+		if !agentapi.ValidStarter(who) {
 			return ""
 		}
 	}
@@ -104,26 +104,26 @@ func allowStartSaid(header string) string {
 
 // startable reports whether by, a machine, may start agents on m: it is m, or m's daemon lists it. It is
 // what m's daemon would decide (local.Shared.Start), from the origin the server would vouch for.
-func startable(by string, machines []pool.MachineInfo, m pool.MachineInfo) bool {
+func startable(by string, machines []agentapi.MachineInfo, m agentapi.MachineInfo) bool {
 	if by == "" {
 		return false
 	}
 	if m.Name == by {
 		return true
 	}
-	origin := &pool.Origin{Machine: by}
+	origin := &agentapi.Origin{Machine: by}
 	for _, mine := range machines {
 		if mine.Name == by {
 			origin.Owner = mine.AddedByID
 			origin.SameOwner = mine.AddedByID != "" && mine.AddedByID == m.AddedByID
 		}
 	}
-	return pool.MayStart(m.AllowStart, m.Name, origin)
+	return agentapi.MayStart(m.AllowStart, m.Name, origin)
 }
 
 // machinesFor lists an org's machines for by, with how many of the org's listed agents each runs,
 // whether by may remove it, and whether by, a machine, may start agents on it.
-func (s *Server) machinesFor(org string, by remover, agents []pool.Agent) ([]pool.MachineInfo, error) {
+func (s *Server) machinesFor(org string, by remover, agents []agentapi.Agent) ([]agentapi.MachineInfo, error) {
 	list, err := s.store.Machines(org)
 	if err != nil {
 		return nil, err
@@ -152,7 +152,7 @@ func (s *Server) removeMachine(w http.ResponseWriter, r *http.Request, org, name
 		storeError(w, err)
 		return false
 	}
-	var target *pool.MachineInfo
+	var target *agentapi.MachineInfo
 	actor, vouching := by.machine, ""
 	for i, m := range list {
 		if m.Name == name {

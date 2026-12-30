@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -35,10 +35,10 @@ type transcriptEntry struct {
 
 // entriesOf is a hire's conversation as a read returns it. Source and message ID metadata are included only for
 // hire Activity reads so ordinary reads never change shape.
-func entriesOf(log []transcriptEntry, activity bool) []pool.Entry {
-	entries := make([]pool.Entry, len(log))
+func entriesOf(log []transcriptEntry, activity bool) []agentapi.Entry {
+	entries := make([]agentapi.Entry, len(log))
 	for i, m := range log {
-		e := pool.Entry{Type: m.Role, Text: m.Text}
+		e := agentapi.Entry{Type: m.Role, Text: m.Text}
 		if activity {
 			e.From, e.MessageID = m.source, m.messageID
 		}
@@ -59,7 +59,7 @@ func entriesOf(log []transcriptEntry, activity bool) []pool.Entry {
 // transcriptFor is what origin may read of the hire's conversations: the one from before scopes, which everyone who
 // may read the hire reads, their own, and, for a person in the console, the messages their subscription paid for
 // (and, in activity mode, their other verified human conversations in this membership).
-func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.Origin, activity bool) ([]transcriptEntry, error) {
+func (r *runner) transcriptFor(ctx context.Context, token string, origin *agentapi.Origin, activity bool) ([]transcriptEntry, error) {
 	st, err := r.get()
 	if err != nil {
 		return nil, err
@@ -125,7 +125,7 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *pool.O
 
 // reader is who origin reads as, in the shape of a message from them, whose scope is the one they read. known is
 // false for a reader with no conversation of their own.
-func (r *runner) reader(origin *pool.Origin) (reader job, known bool, err error) {
+func (r *runner) reader(origin *agentapi.Origin) (reader job, known bool, err error) {
 	if origin == nil {
 		return job{}, false, nil
 	}
@@ -237,7 +237,7 @@ func (r *runner) warm(ctx context.Context, st hire, reader job) {
 func (r *runner) readLog(ctx context.Context, st hire, token string, reader job, explicitScope string, limit int) ([]transcriptEntry, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
-		return nil, pool.Errorf("failed", "%v", err)
+		return nil, agentapi.Errorf("failed", "%v", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()

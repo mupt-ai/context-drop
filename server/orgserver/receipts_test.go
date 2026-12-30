@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func init() {
@@ -18,12 +18,12 @@ func init() {
 func TestTheConsoleShowsWhenAnAgentReadAMessage(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
-	laptop := o.join(&fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}})
-	worker := &fakeMachine{name: "devbox", confirms: true, agents: []pool.Agent{agent("devbox", "cx-00000003", "/work/api", "main", "", "")}}
+	laptop := o.join(&fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}})
+	worker := &fakeMachine{name: "devbox", confirms: true, agents: []agentapi.Agent{agent("devbox", "cx-00000003", "/work/api", "main", "", "")}}
 	o.join(worker)
 	waitFor(t, "both machines to report", func() bool { return len(o.server.agents("acme")) == 2 })
 	b := o.console(laptop)
-	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
+	if _, err := laptop.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "rebase on main", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	message := func() Message {

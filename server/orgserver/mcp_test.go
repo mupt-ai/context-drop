@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/hires"
 	"contextdrop.dev/context-drop/server/mcpremote"
 	"contextdrop.dev/context-drop/server/mcpremote/mcptest"
@@ -22,7 +22,7 @@ import (
 type mcpLab struct {
 	orgtest.Lab
 	hires  *hires.Ext
-	laptop pool.Client
+	laptop agentapi.Client
 	at     *mcptest.Server
 }
 
@@ -31,8 +31,8 @@ func newMCPLab(t *testing.T) mcpLab {
 	ext := orgtest.NewAgents(t, "")
 	l := orgtest.NewLab(t, ext)
 	l.Server.MCP = mcpremote.NewClient(true)
-	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []pool.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-12-20T10:00:00Z")}}
-	c := l.Add(l.Invite(l.Ada), laptop, pool.AcceptOrg)
+	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []agentapi.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-12-20T10:00:00Z")}}
+	c := l.Add(l.Invite(l.Ada), laptop, agentapi.AcceptOrg)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(l.Server.Agents("lab")) == 1 })
 	at := mcptest.New(mcptest.Tool{Name: "find", ReadOnly: true}, mcptest.Tool{Name: "save"})
 	t.Cleanup(at.Close)
@@ -40,13 +40,13 @@ func newMCPLab(t *testing.T) mcpLab {
 }
 
 // add adds the server in the console, named tracker unless in says.
-func (l mcpLab) add(b *orgtest.Browser, in map[string]any) (int, pool.MCPServer) {
+func (l mcpLab) add(b *orgtest.Browser, in map[string]any) (int, agentapi.MCPServer) {
 	l.T.Helper()
 	body := map[string]any{"url": l.at.Endpoint(), "name": "tracker"}
 	for k, v := range in {
 		body[k] = v
 	}
-	var out pool.MCPServer
+	var out agentapi.MCPServer
 	return b.Call("POST", "connections?org=lab", true, body, &out), out
 }
 
@@ -73,7 +73,7 @@ func (l mcpLab) hire(name string, allow ...string) string {
 		l.T.Fatalf("make %s: %d %s", name, code, body)
 	}
 	orgtest.WaitFor(l.T, name+" online", func() bool {
-		return slices.ContainsFunc(l.Server.Agents("lab"), func(a pool.Agent) bool { return a.ID == st.Agent && a.Status != pool.StatusOffline })
+		return slices.ContainsFunc(l.Server.Agents("lab"), func(a agentapi.Agent) bool { return a.ID == st.Agent && a.Status != agentapi.StatusOffline })
 	})
 	return st.Agent
 }
@@ -82,16 +82,16 @@ func (l mcpLab) hire(name string, allow ...string) string {
 func (l mcpLab) calls(agent, tool, tag string) string {
 	l.T.Helper()
 	text := `force call ` + tool + ` {"q":"` + tag + `"}`
-	if _, err := l.laptop.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: text, Agent: "cc-00000001"}); err != nil {
+	if _, err := l.laptop.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: agent}, Text: text, Agent: "cc-00000001"}); err != nil {
 		l.T.Fatal(err)
 	}
 	var got string
 	orgtest.WaitFor(l.T, agent+"'s call of "+tool, func() bool {
-		res, err := l.laptop.Read(context.Background(), agent, pool.ReadOptions{})
+		res, err := l.laptop.Read(context.Background(), agent, agentapi.ReadOptions{})
 		if err != nil {
 			return false
 		}
-		asked := slices.IndexFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, text) })
+		asked := slices.IndexFunc(res.Entries, func(e agentapi.Entry) bool { return strings.Contains(e.Text, text) })
 		if asked < 0 {
 			return false
 		}
@@ -322,7 +322,7 @@ func TestAServerAndItsGrantsGoWithItAndWithItsOrg(t *testing.T) {
 
 func TestAMachineAddsAServerOnceAnOwnerApproves(t *testing.T) {
 	l := newMCPLab(t)
-	add := func(c pool.Client) error {
+	add := func(c agentapi.Client) error {
 		return c.Post(context.Background(), "extensions/add", map[string]any{"url": l.at.Endpoint(), "name": "tracker"}, nil)
 	}
 	ask, done := orgtest.Asking(t, l.laptop, add)

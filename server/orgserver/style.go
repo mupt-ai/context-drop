@@ -5,11 +5,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 )
 
-// An org can say how its agents write to people (see pool.DefaultStyle). An owner sets it on the
+// An org can say how its agents write to people (see agentapi.DefaultStyle). An owner sets it on the
 // dashboard's Settings page, and any of the org's machines with `cdrop style`.
 
 const styleSchema = `
@@ -28,7 +28,7 @@ func cleanStyle(text string) (string, string) {
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 		return "", "the style isn't valid text"
 	}
-	if utf8.RuneCountInString(text) > pool.StyleMax {
+	if utf8.RuneCountInString(text) > agentapi.StyleMax {
 		return "", "the style can have at most 2000 characters"
 	}
 	return text, ""
@@ -82,14 +82,14 @@ func (s *Server) setStyle(w http.ResponseWriter, r *http.Request, org, actor, te
 // handleStyle reads the org's style for a machine, and sets it when the request carries one. A mod
 // reads it too, since a mod may write to people, but only a machine changes it.
 func (s *Server) handleStyle(w http.ResponseWriter, r *http.Request, c caller) {
-	var in pool.StyleRequest
+	var in agentapi.StyleRequest
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.Text != nil && (!machinesOnly(w, c) || !s.setStyle(w, r, c.org, c.machine, *in.Text)) {
 		return
 	}
-	writeJSON(w, http.StatusOK, pool.StyleResult{Text: s.store.Style(c.org)})
+	writeJSON(w, http.StatusOK, agentapi.StyleResult{Text: s.store.Style(c.org)})
 }
 
 // handleWebSetStyle sets the org's style from the dashboard; only an owner may.
@@ -98,7 +98,7 @@ func (s *Server) handleWebSetStyle(w http.ResponseWriter, r *http.Request, c web
 	if !ok {
 		return
 	}
-	var in pool.StyleRequest
+	var in agentapi.StyleRequest
 	if !decode(w, r, &in) {
 		return
 	}
@@ -113,5 +113,5 @@ func (s *Server) handleWebSetStyle(w http.ResponseWriter, r *http.Request, c web
 	if !s.setStyle(w, r, org, actor, *in.Text) {
 		return
 	}
-	writeJSON(w, http.StatusOK, pool.StyleResult{Text: s.store.Style(org)})
+	writeJSON(w, http.StatusOK, agentapi.StyleResult{Text: s.store.Style(org)})
 }

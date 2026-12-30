@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
 )
@@ -47,21 +47,21 @@ type treeMachine struct {
 	allowed chan []string // gets the repositories each start was told, when set
 }
 
-func (m treeMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+func (m treeMachine) Start(_ context.Context, in agentapi.LocalStart) (agentapi.StartResult, error) {
 	if in.Worktree == nil || in.Worktree.Detach != "origin/main" || in.Origin == nil {
-		return pool.StartResult{}, pool.Errorf("bad_request", "lost worktree or origin")
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "lost worktree or origin")
 	}
 	if m.allowed != nil {
 		m.allowed <- in.AllowedRepos
 	}
-	return pool.StartResult{ID: "desk/cc-0000000a", WorktreeResult: pool.WorktreeResult{Worktree: "/managed/tree", DetachedSHA: "abc"}}, nil
+	return agentapi.StartResult{ID: "desk/cc-0000000a", WorktreeResult: agentapi.WorktreeResult{Worktree: "/managed/tree", DetachedSHA: "abc"}}, nil
 }
 
-func (m treeMachine) Stop(_ context.Context, in pool.LocalStop) (pool.StopResult, error) {
+func (m treeMachine) Stop(_ context.Context, in agentapi.LocalStop) (agentapi.StopResult, error) {
 	if !in.RemoveWorktree || !in.Force || in.ID != "cc-0000000a" || in.Origin == nil {
-		return pool.StopResult{}, pool.Errorf("bad_request", "lost cleanup request")
+		return agentapi.StopResult{}, agentapi.Errorf("bad_request", "lost cleanup request")
 	}
-	return pool.StopResult{Stopped: true, WorktreeRemoved: "/managed/tree"}, nil
+	return agentapi.StopResult{Stopped: true, WorktreeRemoved: "/managed/tree"}, nil
 }
 
 // A hire's worktree tools work through the server and daemon, not just by their JSON schemas.

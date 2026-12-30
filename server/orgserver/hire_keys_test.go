@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -61,7 +61,7 @@ type appMessage struct {
 // send sends the hire a message, and returns its ID.
 func (a app) send(m appMessage) string {
 	a.t.Helper()
-	var sent pool.SendResponse
+	var sent agentapi.SendResponse
 	requiretest.Equal(a.t, a.call("POST", "/v1/messages", m, &sent), http.StatusOK)
 	requiretest.That(a.t, len(sent.Results) == 1 && sent.Results[0].Delivered && sent.Results[0].Message != "", "sent %+v", sent)
 	return sent.Results[0].Message
@@ -110,12 +110,12 @@ func TestAnAppAndAHireMessageEachOther(t *testing.T) {
 	for _, to := range []string{"", "agent-ops", "OPS", hireOf(t, l.ada, "ops").Agent} {
 		said1(t, a.answers(a.send(appMessage{To: to, Text: "hi"})), "you said: hi")
 	}
-	var answer pool.SendResponse
+	var answer agentapi.SendResponse
 	requiretest.Equal(t, a.call("POST", "/v1/messages/"+got[0].ID+"/reply", appMessage{Text: "thanks"}, &answer), http.StatusOK)
 	again := a.answers(answer.Results[0].Message)
 	requiretest.Equal(t, again[0].Thread, "cust-42")
 
-	var sent [2]pool.SendResponse
+	var sent [2]agentapi.SendResponse
 	for i := range sent {
 		requiretest.Equal(t, a.call("POST", "/v1/messages", appMessage{Text: "once"}, &sent[i], "Idempotency-Key", "k"), http.StatusOK)
 	}
@@ -133,7 +133,7 @@ func TestAnAppAndAHireMessageEachOther(t *testing.T) {
 		requiretest.Equal(t, l.ada.call("GET", path+sep+"org=lab", true, nil, &seen), http.StatusOK)
 		requiretest.That(t, !strings.Contains(string(seen), "shipped"), "%s shows Ada the app's messages: %s", path, seen)
 	}
-	res, err := laptop.Read(t.Context(), "agent-ops", pool.ReadOptions{All: true})
+	res, err := laptop.Read(t.Context(), "agent-ops", agentapi.ReadOptions{All: true})
 	requiretest.NoError(t, err)
 	raw, _ := json.Marshal(res.Entries)
 	requiretest.That(t, !strings.Contains(string(raw), "shipped"), "the hire's transcript shows the app's conversation: %s", raw)
@@ -152,7 +152,7 @@ func TestAnAppSpeaksForNobody(t *testing.T) {
 	requiretest.That(t, ok && err == nil && c.user == "" && c.name == "" && c.only == hireOf(t, l.bob, "robbie").Agent, "the key is %+v, %v", c, err)
 	from, err := l.server.keyAuthor(nil, c)
 	requiretest.NoError(t, err)
-	requiretest.Equal(t, *from.origin("agent-robbie"), pool.Origin{APIKey: k.ID})
+	requiretest.Equal(t, *from.origin("agent-robbie"), agentapi.Origin{APIKey: k.ID})
 	requiretest.That(t, !from.human && from.replyTo == "", "an app sends as %+v", from)
 
 	a.answers(a.send(appMessage{Text: "tell desk/cc-00000001: the deploy is done"}))
@@ -295,7 +295,7 @@ func TestAnAppsMessageReachesTheHireThroughAnyServer(t *testing.T) {
 	staff(t, c)
 	k, _ := x.console(c).hireKey("keys?", "ops", "billing")
 	waitFor(t, "one server to run the hire", func() bool {
-		_, err := c.Read(t.Context(), "agent-ops", pool.ReadOptions{})
+		_, err := c.Read(t.Context(), "agent-ops", agentapi.ReadOptions{})
 		return err == nil && hostsOps(x) != hostsOps(y)
 	})
 	for _, via := range []*org{x, y} {

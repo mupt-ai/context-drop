@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -28,17 +28,17 @@ func (e *Ext) checkState(state string) (kind, org, machine string, ok bool) {
 }
 
 // installURL is where a person approves installing the org's app into its workspace.
-func (e *Ext) installURL(org, machine string) (string, *pool.Error) {
+func (e *Ext) installURL(org, machine string) (string, *agentapi.Error) {
 	app, err := e.appFor(org)
 	if errors.Is(err, ErrNoApp) {
-		return "", pool.Errorf("not_found", "%v", err)
+		return "", agentapi.Errorf("not_found", "%v", err)
 	}
 	if err != nil {
-		return "", pool.Errorf("internal", "%v", err)
+		return "", agentapi.Errorf("internal", "%v", err)
 	}
 	state, err := e.state("install", org, machine, time.Now().Add(30*time.Minute))
 	if err != nil {
-		return "", pool.Errorf("internal", "%v", err)
+		return "", agentapi.Errorf("internal", "%v", err)
 	}
 	return AuthorizeURL(app.ClientID, e.redirect(), state), nil
 }

@@ -7,53 +7,53 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 type paneMachine struct {
 	*fakeMachine
-	pressed []pool.LocalKeys
+	pressed []agentapi.LocalKeys
 }
 
-func (m *paneMachine) Peek(_ context.Context, in pool.PeekRequest) (pool.PeekResult, error) {
-	return pool.PeekResult{Screen: "screen of " + in.ID}, nil
+func (m *paneMachine) Peek(_ context.Context, in agentapi.PeekRequest) (agentapi.PeekResult, error) {
+	return agentapi.PeekResult{Screen: "screen of " + in.ID}, nil
 }
-func (m *paneMachine) Keys(_ context.Context, in pool.LocalKeys) error {
+func (m *paneMachine) Keys(_ context.Context, in agentapi.LocalKeys) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pressed = append(m.pressed, in)
 	return nil
 }
-func (m *paneMachine) Start(context.Context, pool.LocalStart) (pool.StartResult, error) {
-	return pool.StartResult{Status: "not_registered", Screen: "update available", Mux: "tmux", Pane: "%991"}, nil
+func (m *paneMachine) Start(context.Context, agentapi.LocalStart) (agentapi.StartResult, error) {
+	return agentapi.StartResult{Status: "not_registered", Screen: "update available", Mux: "tmux", Pane: "%991"}, nil
 }
 
 func TestPaneCallsThroughOrg(t *testing.T) {
 	o := newOrg(t)
 	const id = "box/cc-00000001"
-	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Cwd: "/work"}}}}
+	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []agentapi.Agent{{ID: id, Cwd: "/work"}}}}
 	const me = "agent-ops/pi-00112233"
 	shared := local.Shared{Local: box, Machine: "box", AllowStart: []string{"desk", me}, Folders: func() []string { return []string{"/work"} }}
 	o.joinAs("box", shared)
 	desk := o.join(&fakeMachine{name: "desk"})
 	other := o.join(&fakeMachine{name: "other"})
 	ctx := t.Context()
-	waitFor(t, "box to connect", func() bool { _, err := desk.Peek(ctx, pool.PeekRequest{ID: id}); return code(err) != "offline" })
-	if out, err := other.Peek(ctx, pool.PeekRequest{ID: id}); err != nil || out.Screen != "screen of cc-00000001" {
+	waitFor(t, "box to connect", func() bool { _, err := desk.Peek(ctx, agentapi.PeekRequest{ID: id}); return code(err) != "offline" })
+	if out, err := other.Peek(ctx, agentapi.PeekRequest{ID: id}); err != nil || out.Screen != "screen of cc-00000001" {
 		t.Fatal(out, err)
 	}
-	if _, err := desk.Peek(ctx, pool.PeekRequest{ID: "box/cc-00000002"}); code(err) != "not_found" {
+	if _, err := desk.Peek(ctx, agentapi.PeekRequest{ID: "box/cc-00000002"}); code(err) != "not_found" {
 		t.Fatal(err)
 	}
-	requiretest.Equal(t, code(other.Post(ctx, "keys", map[string]any{"id": id, "key": "enter", "origin": pool.Origin{Machine: "desk", SameOwner: true}}, nil)), "forbidden")
-	requiretest.NoError(t, desk.Keys(ctx, pool.KeysRequest{ID: id, Key: "ctrl+]"}))
-	requiretest.Equal(t, code(desk.Keys(ctx, pool.KeysRequest{ID: "box/cc-00000002", Key: "enter"})), "not_found")
-	requiretest.Equal(t, code(desk.Keys(ctx, pool.KeysRequest{ID: "offline/cc-00000001", Key: "alt+m"})), "bad_request")
+	requiretest.Equal(t, code(other.Post(ctx, "keys", map[string]any{"id": id, "key": "enter", "origin": agentapi.Origin{Machine: "desk", SameOwner: true}}, nil)), "forbidden")
+	requiretest.NoError(t, desk.Keys(ctx, agentapi.KeysRequest{ID: id, Key: "ctrl+]"}))
+	requiretest.Equal(t, code(desk.Keys(ctx, agentapi.KeysRequest{ID: "box/cc-00000002", Key: "enter"})), "not_found")
+	requiretest.Equal(t, code(desk.Keys(ctx, agentapi.KeysRequest{ID: "offline/cc-00000001", Key: "alt+m"})), "bad_request")
 	for _, target := range []string{"%3", "box/block:1", "box/cc-0000", "agent-ops", me} {
-		if _, err := desk.Peek(ctx, pool.PeekRequest{ID: target}); code(err) != "bad_request" {
+		if _, err := desk.Peek(ctx, agentapi.PeekRequest{ID: target}); code(err) != "bad_request" {
 			t.Errorf("read %s: %v", target, err)
 		}
 	}
@@ -63,10 +63,10 @@ func TestPaneCallsThroughOrg(t *testing.T) {
 		}
 	}
 	waitFor(t, "older machine to connect", func() bool {
-		_, err := desk.Peek(ctx, pool.PeekRequest{ID: "other/cc-00000001"})
+		_, err := desk.Peek(ctx, agentapi.PeekRequest{ID: "other/cc-00000001"})
 		return code(err) == "unsupported"
 	})
-	requiretest.Equal(t, code(desk.Keys(ctx, pool.KeysRequest{ID: "other/cc-00000001", Key: "enter"})), "unsupported")
+	requiretest.Equal(t, code(desk.Keys(ctx, agentapi.KeysRequest{ID: "other/cc-00000001", Key: "enter"})), "unsupported")
 
 	caller := Caller{"acme", sdk.ToolCaller{Name: "ops", ReplyTo: me, Machines: []string{"box"}, Starts: true, ByName: true}}
 	call := func(c Caller, tool string, args string) (string, error) {
@@ -99,7 +99,7 @@ func TestKeysOnlyGrantCannotListSessions(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.create(t, o.c, hireapi.Settings{Name: "ops", Deny: []string{"start_agent", "stop_agent"}})
 	const id = "box/cc-00000001"
-	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []pool.Agent{{ID: id, Role: pool.RoleMain, Status: "idle"}}}}
+	box := &paneMachine{fakeMachine: &fakeMachine{name: "box", agents: []agentapi.Agent{{ID: id, Role: agentapi.RoleMain, Status: "idle"}}}}
 	o.joinAs("box", local.Shared{Machine: "box", Local: box, All: true, AllowStart: []string{ops}})
 	waitFor(t, "the shared agent", func() bool {
 		for _, a := range o.server.agents("acme") {

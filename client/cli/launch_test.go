@@ -15,7 +15,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
 
@@ -66,7 +66,7 @@ func TestListFiltersByTheAppHostingASession(t *testing.T) {
 		if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/work","status":"idle"}`, pid, native)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		ids[map[int]string{700: "t3", 800: "conductor"}[parent]] = pool.MakeID(pool.Claude, native)
+		ids[map[int]string{700: "t3", 800: "conductor"}[parent]] = agentapi.MakeID(agentapi.Claude, native)
 	}
 	for in, want := range map[string][]string{"t3": {ids["t3"]}, "conductor": {ids["conductor"]}, "desktop": {ids["t3"], ids["conductor"]}} {
 		out, _, err := executeRoot(t, "list", "--all", "--local", "--in", in)
@@ -129,10 +129,10 @@ type startingRemote struct {
 	remoteMachine
 	// unknown has it say it cannot tell what a resumed session held.
 	unknown bool
-	started []pool.LocalStart
+	started []agentapi.LocalStart
 }
 
-func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+func (r *startingRemote) Start(_ context.Context, in agentapi.LocalStart) (agentapi.StartResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.started = append(r.started, in)
@@ -145,19 +145,19 @@ func (r *startingRemote) Start(_ context.Context, in pool.LocalStart) (pool.Star
 		// Stamped well behind this machine's clock: the wait does not go by time.
 		now := time.Now().UTC().Add(-time.Minute)
 		r.entries = append(r.entries,
-			pool.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
-			pool.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+			agentapi.Entry{Type: "user", Text: in.Prompt, Time: now.Format(time.RFC3339Nano)},
+			agentapi.Entry{Type: "assistant", Text: "done: " + in.Prompt, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}()
-	return pool.StartResult{ID: "devbox/cx-00000003", Status: pool.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown,
+	return agentapi.StartResult{ID: "devbox/cx-00000003", Status: agentapi.LaunchRegistered, Mux: "tmux", Pane: "%4", Sent: in.Prompt != "", Prior: prior, PriorUnknown: r.unknown,
 		// With none named, the machine picks the session and says which.
 		Session: cmp.Or(in.Session, "context-drop")}, nil
 }
 
-func (r *startingRemote) Sessions(_ context.Context, in pool.LocalSessions) (pool.SessionsResult, error) {
+func (r *startingRemote) Sessions(_ context.Context, in agentapi.LocalSessions) (agentapi.SessionsResult, error) {
 	if in.In == "rex" {
-		return pool.SessionsResult{Mux: "rex", StartsIn: "tmux", Sessions: []pool.MuxSession{{Name: "billing", ID: "session:1"}}}, nil
+		return agentapi.SessionsResult{Mux: "rex", StartsIn: "tmux", Sessions: []agentapi.MuxSession{{Name: "billing", ID: "session:1"}}}, nil
 	}
-	return pool.SessionsResult{Mux: "tmux", StartsIn: "tmux", Sessions: []pool.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
+	return agentapi.SessionsResult{Mux: "tmux", StartsIn: "tmux", Sessions: []agentapi.MuxSession{{Name: "context-drop", ID: "$0"}, {Name: "evals", ID: "$1"}}}, nil
 }
 
 func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
@@ -179,12 +179,12 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	// devbox starts agents; mini cannot.
 	// devbox's agent resumes a session that was already asked the same thing and answered it.
 	earlier := time.Now().UTC()
-	devbox := &startingRemote{remoteMachine: remoteMachine{entries: []pool.Entry{
+	devbox := &startingRemote{remoteMachine: remoteMachine{entries: []agentapi.Entry{
 		{Type: "user", Text: "fix the build", Time: earlier.Format(time.RFC3339Nano)},
 		{Type: "assistant", Text: "old answer", Time: earlier.Add(time.Second).Format(time.RFC3339Nano)},
 	}}}
-	for name, answers := range map[string]pool.Local{"devbox": devbox, "mini": &remoteMachine{}} {
-		m, err := pool.Join(ctx, nil, srv.URL, token, name)
+	for name, answers := range map[string]agentapi.Local{"devbox": devbox, "mini": &remoteMachine{}} {
+		m, err := agentapi.Join(ctx, nil, srv.URL, token, name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +210,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 		t.Fatalf("start = %q, %v\n%s", id, err, said)
 	}
 	appear := 2 * time.Minute
-	want := pool.StartOptions{Worktree: &pool.WorktreeSpec{Branch: "fix", Base: "main"}, Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
+	want := agentapi.StartOptions{Worktree: &agentapi.WorktreeSpec{Branch: "fix", Base: "main"}, Command: "dari codex", Session: "work", Args: []string{"--model", "fast"}, Timeout: &appear}
 	devbox.mu.Lock()
 	started := devbox.started
 	devbox.mu.Unlock()
@@ -246,7 +246,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tools := &mcpServer{client: pool.Client{Membership: member}}
+	tools := &mcpServer{client: agentapi.Client{Membership: member}}
 	listed, err := tools.call(ctx, "machines", toolArgs(t, map[string]any{"machine": "devbox"}))
 	if err != nil || !strings.Contains(listed, "devbox starts agents in tmux") || !strings.Contains(listed, "evals") || !strings.Contains(listed, "With no --session") {
 		t.Fatalf("machines for devbox = %q, %v, want its sessions and where an agent opens with none named", listed, err)
@@ -263,7 +263,7 @@ func TestStartOnAnotherMachineTakesTheOptionsOfALocalStart(t *testing.T) {
 	devbox.mu.Lock()
 	named := devbox.started[len(devbox.started)-1]
 	devbox.mu.Unlock()
-	if err != nil || !reflect.DeepEqual(named.StartOptions, pool.StartOptions{Session: "evals"}) || named.Name != "Run Evals" || !strings.Contains(out, "in devbox tmux session evals, pane %4") {
+	if err != nil || !reflect.DeepEqual(named.StartOptions, agentapi.StartOptions{Session: "evals"}) || named.Name != "Run Evals" || !strings.Contains(out, "in devbox tmux session evals, pane %4") {
 		t.Fatalf("the start tool with a session = %q, %v; devbox was asked for %+v", out, err, named.StartOptions)
 	}
 	devbox.mu.Lock()

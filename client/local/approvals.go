@@ -5,25 +5,25 @@ import (
 	"errors"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // decides refuses anyone but the machine's owner: saying yes to an agent runs things there.
-func (s Shared) decides(o *pool.Origin) (pool.Approver, error) {
+func (s Shared) decides(o *agentapi.Origin) (agentapi.Approver, error) {
 	if o == nil || !o.SameOwner {
-		return nil, pool.Errorf("forbidden", "only %s's owner can answer its agents' prompts", s.Machine)
+		return nil, agentapi.Errorf("forbidden", "only %s's owner can answer its agents' prompts", s.Machine)
 	}
-	a, ok := s.Local.(pool.Approver)
+	a, ok := s.Local.(agentapi.Approver)
 	if !ok {
-		return nil, pool.Errorf("unsupported", "%s cannot answer agents' prompts", s.Machine)
+		return nil, agentapi.Errorf("unsupported", "%s cannot answer agents' prompts", s.Machine)
 	}
 	return a, nil
 }
 
-func (s Shared) Approvals(ctx context.Context, in pool.LocalApprovals) (pool.ApprovalsResult, error) {
+func (s Shared) Approvals(ctx context.Context, in agentapi.LocalApprovals) (agentapi.ApprovalsResult, error) {
 	a, err := s.decides(in.Origin)
 	if err != nil {
-		return pool.ApprovalsResult{}, err
+		return agentapi.ApprovalsResult{}, err
 	}
 	out, err := a.Approvals(ctx, in)
 	if err != nil {
@@ -39,7 +39,7 @@ func (s Shared) Approvals(ctx context.Context, in pool.LocalApprovals) (pool.App
 	return out, nil
 }
 
-func (s Shared) Decide(ctx context.Context, in pool.LocalDecide) error {
+func (s Shared) Decide(ctx context.Context, in agentapi.LocalDecide) error {
 	a, err := s.decides(in.Origin)
 	if err != nil {
 		return err
@@ -51,28 +51,28 @@ func (s Shared) Decide(ctx context.Context, in pool.LocalDecide) error {
 }
 
 // Approvals looks at the screen of each agent that may be waiting. Codex says it is working while it asks.
-func (m Machine) Approvals(ctx context.Context, in pool.LocalApprovals) (pool.ApprovalsResult, error) {
+func (m Machine) Approvals(ctx context.Context, in agentapi.LocalApprovals) (agentapi.ApprovalsResult, error) {
 	env, _, idx, err := m.discover(ctx)
 	if err != nil {
-		return pool.ApprovalsResult{}, err
+		return agentapi.ApprovalsResult{}, err
 	}
-	out := pool.ApprovalsResult{Approvals: []pool.AgentApproval{}}
+	out := agentapi.ApprovalsResult{Approvals: []agentapi.AgentApproval{}}
 	for _, s := range idx.Sessions {
 		if in.Session != "" && s.ID != in.Session {
 			continue
 		}
-		if s.Status != pool.StatusBlocked && (s.Agent != pool.Codex || s.Status != pool.StatusWorking) {
+		if s.Status != agentapi.StatusBlocked && (s.Agent != agentapi.Codex || s.Status != agentapi.StatusWorking) {
 			continue
 		}
 		// One agent that cannot be read leaves the others to be answered.
 		if a, err := agents.PendingApproval(ctx, env, s); err == nil && a != nil {
-			out.Approvals = append(out.Approvals, pool.AgentApproval{Session: s.ID, Asking: a.ID, Prompt: a.Prompt})
+			out.Approvals = append(out.Approvals, agentapi.AgentApproval{Session: s.ID, Asking: a.ID, Prompt: a.Prompt})
 		}
 	}
 	return out, nil
 }
 
-func (m Machine) Decide(ctx context.Context, in pool.LocalDecide) error {
+func (m Machine) Decide(ctx context.Context, in agentapi.LocalDecide) error {
 	env, _, idx, err := m.discover(ctx)
 	if err != nil {
 		return err
@@ -83,9 +83,9 @@ func (m Machine) Decide(ctx context.Context, in pool.LocalDecide) error {
 	}
 	switch err := agents.Decide(ctx, env, s, in.Asking, in.Allow, in.Reason); {
 	case errors.Is(err, agents.ErrNotAsking):
-		return pool.Errorf(pool.CodeNotAsking, "it was already answered, or the agent moved on")
+		return agentapi.Errorf(agentapi.CodeNotAsking, "it was already answered, or the agent moved on")
 	case errors.Is(err, agents.ErrReasonNotSent):
-		return pool.Errorf("reason_not_sent", "%v", err)
+		return agentapi.Errorf("reason_not_sent", "%v", err)
 	default:
 		return err
 	}

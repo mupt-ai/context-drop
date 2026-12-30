@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // herdrMux drives herdr through its socket API CLI. Commands reach the herdr
@@ -60,7 +60,7 @@ func (herdrMux) open(ctx context.Context, env *Env, at Placement, dir, label str
 			empty = err == nil && len(spaces) == 0
 		}
 		if empty {
-			args = []string{"workspace", "create", "--cwd", dir, "--label", pool.DefaultSession}
+			args = []string{"workspace", "create", "--cwd", dir, "--label", agentapi.DefaultSession}
 		}
 		out, err := env.Run(ctx, nil, herdr, args...)
 		if err != nil {
@@ -101,7 +101,7 @@ func (herdrMux) open(ctx context.Context, env *Env, at Placement, dir, label str
 		pane = created.Result.Pane
 		_, _ = env.Run(ctx, nil, herdr, "pane", "rename", pane.PaneID, label)
 	}
-	loc := Location{Mux: pool.MuxHerdr, Session: pane.WorkspaceID, Window: pane.TabID, Pane: pane.PaneID, Label: label}
+	loc := Location{Mux: agentapi.MuxHerdr, Session: pane.WorkspaceID, Window: pane.TabID, Pane: pane.PaneID, Label: label}
 	// The pane starts a shell; run the agent in it so the user's PATH and profile apply. The shell becomes
 	// the agent (exec), so the pane closes when the agent ends, as it does in tmux and rex, and with it a
 	// tab it has to itself, rather than staying open on an idle shell nobody asked for.
@@ -110,7 +110,7 @@ func (herdrMux) open(ctx context.Context, env *Env, at Placement, dir, label str
 }
 
 // sessions lists herdr's workspaces.
-func (herdrMux) sessions(ctx context.Context, env *Env) ([]pool.MuxSession, error) {
+func (herdrMux) sessions(ctx context.Context, env *Env) ([]agentapi.MuxSession, error) {
 	out, err := env.Run(ctx, nil, env.Bin("herdr"), "workspace", "list")
 	if err != nil {
 		return nil, err
@@ -123,9 +123,9 @@ func (herdrMux) sessions(ctx context.Context, env *Env) ([]pool.MuxSession, erro
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("herdr workspace list: %w", err)
 	}
-	sessions := make([]pool.MuxSession, len(resp.Result.Workspaces))
+	sessions := make([]agentapi.MuxSession, len(resp.Result.Workspaces))
 	for i, w := range resp.Result.Workspaces {
-		sessions[i] = pool.MuxSession{Name: w.Label, ID: w.WorkspaceID}
+		sessions[i] = agentapi.MuxSession{Name: w.Label, ID: w.WorkspaceID}
 	}
 	return sessions, nil
 }
@@ -213,7 +213,7 @@ func (e *Env) herdrPanes(ctx context.Context) map[int]Location {
 			if json.Unmarshal(info, &procs) != nil {
 				continue
 			}
-			loc := Location{Mux: pool.MuxHerdr, Session: pane.WorkspaceID, Window: pane.TabID, Pane: pane.PaneID,
+			loc := Location{Mux: agentapi.MuxHerdr, Session: pane.WorkspaceID, Window: pane.TabID, Pane: pane.PaneID,
 				aliases: [3][]string{{labels[pane.WorkspaceID]}, {labels[pane.TabID]}, nil}}
 			pi := procs.Result.ProcessInfo
 			e.herdr[pi.ShellPID] = loc

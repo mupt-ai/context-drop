@@ -5,8 +5,8 @@ import (
 	"errors"
 	"slices"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -71,13 +71,13 @@ func (e *Ext) KeyTo(c sdk.WebCaller, agent string) error {
 	cur, err := e.byID(c.Org, agent)
 	switch {
 	case errors.Is(err, errNoAgent):
-		return pool.Errorf("not_found", "no hire here has that name")
+		return agentapi.Errorf("not_found", "no hire here has that name")
 	case err != nil:
 		return err
 	case c.UserID != "" && !mayEdit(c):
-		return pool.Errorf("forbidden", "only an owner of %s makes or revokes keys to the hire %s", c.Org, cur.preferred())
+		return agentapi.Errorf("forbidden", "only an owner of %s makes or revokes keys to the hire %s", c.Org, cur.preferred())
 	case cur.ModelFrom == senderPlan:
-		return pool.Errorf("bad_request", "each sender pays for the hire %s, so no app can message it", cur.preferred())
+		return agentapi.Errorf("bad_request", "each sender pays for the hire %s, so no app can message it", cur.preferred())
 	}
 	return nil
 }

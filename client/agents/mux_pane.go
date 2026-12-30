@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 const (
@@ -31,8 +31,8 @@ func livePane(ctx context.Context, env *Env, s Session) (Location, error) {
 }
 
 func Peek(ctx context.Context, env *Env, s Session, lines int) (string, error) {
-	if lines < 1 || lines > pool.MaxPeekLines {
-		return "", fmt.Errorf("lines must be between 1 and %d", pool.MaxPeekLines)
+	if lines < 1 || lines > agentapi.MaxPeekLines {
+		return "", fmt.Errorf("lines must be between 1 and %d", agentapi.MaxPeekLines)
 	}
 	at, err := livePane(ctx, env, s)
 	if err != nil {
@@ -46,7 +46,7 @@ func Peek(ctx context.Context, env *Env, s Session, lines int) (string, error) {
 }
 
 func Press(ctx context.Context, env *Env, s Session, key string) error {
-	if err := pool.ValidatePaneKey(key); err != nil {
+	if err := agentapi.ValidatePaneKey(key); err != nil {
 		return err
 	}
 	at, err := livePane(ctx, env, s)

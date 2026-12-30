@@ -8,17 +8,17 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Events plays a transcript: each session's messages, in order, one place each.
-func (m *workMachine) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsResult, error) {
+func (m *workMachine) Events(ctx context.Context, in agentapi.LocalEvents) (agentapi.EventsResult, error) {
 	deadline := time.Now().Add(time.Duration(in.WaitMS) * time.Millisecond)
 	for {
 		m.mu.Lock()
 		said := m.said[in.ID]
 		m.mu.Unlock()
-		out := pool.EventsResult{Events: []pool.Event{}, Next: in.After}
+		out := agentapi.EventsResult{Events: []agentapi.Event{}, Next: in.After}
 		from, to := 0, len(said)
 		switch {
 		case in.Before > 0:
@@ -30,7 +30,7 @@ func (m *workMachine) Events(ctx context.Context, in pool.LocalEvents) (pool.Eve
 			from = max(0, to-in.Limit)
 		}
 		for i := from; i < to; i++ {
-			out.Events = append(out.Events, pool.Event{Seq: int64(i + 1), Type: pool.EventMessage, From: "self", Text: said[i]})
+			out.Events = append(out.Events, agentapi.Event{Seq: int64(i + 1), Type: agentapi.EventMessage, From: "self", Text: said[i]})
 			out.Next = int64(i + 1)
 		}
 		out.More = from > 0 && in.After == 0 && !in.FromStart
@@ -127,12 +127,12 @@ func (w *watching) ends() {
 
 func TestWatchingAnAgent(t *testing.T) {
 	l := newLab(t)
-	desk := l.work(l.ada, "desk", pool.AcceptOrg)
+	desk := l.work(l.ada, "desk", agentapi.AcceptOrg)
 	desk.say("cc-00000001", "one", "two")
 	key := l.makeKey(l.ada, "board").Key
 	id := l.idOn(key, "desk")
-	on := func(session, status string) pool.Agent {
-		a := named("Fix the tests", status, agent("desk", session, "/app", pool.RoleMain, "", ""))
+	on := func(session, status string) agentapi.Agent {
+		a := named("Fix the tests", status, agent("desk", session, "/app", agentapi.RoleMain, "", ""))
 		a.Process = "10-1"
 		return a
 	}
@@ -179,7 +179,7 @@ func TestWatchingAnAgent(t *testing.T) {
 
 func TestAStreamEndsWithItsKey(t *testing.T) {
 	l := newLab(t)
-	l.work(l.ada, "desk", pool.AcceptOrg)
+	l.work(l.ada, "desk", agentapi.AcceptOrg)
 	k := l.makeKey(l.ada, "board")
 	w := l.watch(k.Key, l.idOn(k.Key, "desk"), "")
 	w.want("status")
@@ -189,7 +189,7 @@ func TestAStreamEndsWithItsKey(t *testing.T) {
 
 func TestReadingAnAgentsEventsAPageAtATime(t *testing.T) {
 	l := newLab(t)
-	desk := l.work(l.ada, "desk", pool.AcceptOrg)
+	desk := l.work(l.ada, "desk", agentapi.AcceptOrg)
 	desk.say("cc-00000001", "one", "two", "three")
 	key := l.makeKey(l.ada, "board").Key
 	path := "/v1/members/" + l.idOn(key, "desk") + "/events"

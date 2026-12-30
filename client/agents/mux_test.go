@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestLaunchAtPlacement(t *testing.T) {
@@ -26,49 +26,49 @@ func TestLaunchAtPlacement(t *testing.T) {
 	}{
 		{
 			name:  "rex session opens a new window there",
-			mux:   pool.MuxRex,
+			mux:   agentapi.MuxRex,
 			at:    Placement{Session: "calm-prairie"},
 			reply: func(string) string { return `{"window_id":"window:w","block_ids":["block:new"]}` },
 			want:  []string{"rex run -s calm-prairie --cwd DIR --label claude-x --json -- claude", "rex window rename -s calm-prairie window:w claude-x"},
 		},
 		{
 			name:  "rex block opens a split beside it",
-			mux:   pool.MuxRex,
+			mux:   agentapi.MuxRex,
 			at:    Placement{Session: "calm-prairie", Pane: "reviewer"},
 			reply: func(string) string { return `{"block_ids":["block:new"]}` },
 			want:  []string{"rex run -s calm-prairie -b reviewer --split right --cwd DIR --label claude-x --json -- claude"},
 		},
 		{
 			name:  "rex window needs a split",
-			mux:   pool.MuxRex,
+			mux:   agentapi.MuxRex,
 			at:    Placement{Window: "window:w"},
 			reply: func(string) string { return `{"block_ids":["block:new"]}` },
 			want:  []string{"rex run -w window:w --split right --cwd DIR --label claude-x --json -- claude"},
 		},
 		{
 			name:  "tmux session opens a window there",
-			mux:   pool.MuxTmux,
+			mux:   agentapi.MuxTmux,
 			at:    Placement{Session: "work"},
 			reply: func(string) string { return "%9\twork\t3\n" },
 			want:  []string{"tmux new-window -t work: -n claude-x -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 		},
 		{
 			name:  "tmux window opens a split",
-			mux:   pool.MuxTmux,
+			mux:   agentapi.MuxTmux,
 			at:    Placement{Session: "work", Window: "2"},
 			reply: func(string) string { return "%9\twork\t2\n" },
 			want:  []string{"tmux split-window -h -t work:2 -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 		},
 		{
 			name:  "tmux pane ID is used as the target",
-			mux:   pool.MuxTmux,
+			mux:   agentapi.MuxTmux,
 			at:    Placement{Session: "work", Pane: "%5"},
 			reply: func(string) string { return "%9\twork\t2\n" },
 			want:  []string{"tmux split-window -h -t %5 -c DIR -P -F #{pane_id}\t#{session_name}\t#{window_index} -- claude"},
 		},
 		{
 			name: "herdr workspace label resolves to its ID",
-			mux:  pool.MuxHerdr,
+			mux:  agentapi.MuxHerdr,
 			at:   Placement{Session: "ctxws"},
 			reply: func(cmd string) string {
 				if strings.HasPrefix(cmd, "herdr workspace list") {
@@ -80,7 +80,7 @@ func TestLaunchAtPlacement(t *testing.T) {
 		},
 		{
 			name: "herdr tab splits its focused pane",
-			mux:  pool.MuxHerdr,
+			mux:  agentapi.MuxHerdr,
 			at:   Placement{Window: "notes"},
 			reply: func(cmd string) string {
 				switch {
@@ -101,9 +101,9 @@ func TestLaunchAtPlacement(t *testing.T) {
 			h.respond = func(args []string) ([]byte, error) { return []byte(c.reply(strings.Join(args, " "))), nil }
 			dir := t.TempDir()
 			res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-				Kind: pool.Claude, Dir: dir, Name: "claude-x", Mux: c.mux, At: c.at,
+				Kind: agentapi.Claude, Dir: dir, Name: "claude-x", Mux: c.mux, At: c.at,
 			})
-			if err != nil || res.Pane == "" || res.Status != pool.LaunchStarted {
+			if err != nil || res.Pane == "" || res.Status != agentapi.LaunchStarted {
 				t.Fatalf("res=%+v err=%v", res, err)
 			}
 			ran := map[string]bool{}
@@ -128,13 +128,13 @@ func TestLaunchInAMissingSessionNamesTheOnesThereAre(t *testing.T) {
 		list func(cmd string) (string, bool)
 		want string
 	}{
-		{pool.MuxTmux, func(cmd string) (string, bool) {
+		{agentapi.MuxTmux, func(cmd string) (string, bool) {
 			return "context-drop\t$0\nscratch\t$1\n", strings.HasPrefix(cmd, "tmux list-sessions")
 		}, `tmux has no session "work"; its sessions are context-drop, scratch`},
-		{pool.MuxHerdr, func(cmd string) (string, bool) {
+		{agentapi.MuxHerdr, func(cmd string) (string, bool) {
 			return `{"result":{"workspaces":[{"workspace_id":"w1","label":"main"},{"workspace_id":"w2","label":""}]}}`, cmd == "herdr workspace list"
 		}, `herdr has no workspace "work"; its workspaces are main, w2`},
-		{pool.MuxRex, func(cmd string) (string, bool) {
+		{agentapi.MuxRex, func(cmd string) (string, bool) {
 			return `{"sessions":[{"session_id":"session:s1","label":"evals"},{"session_id":"session:s2","label":"personal"}]}`, strings.HasSuffix(cmd, " ls --json")
 		}, `rex has no session "work"; its sessions are evals, personal`},
 	}
@@ -149,7 +149,7 @@ func TestLaunchInAMissingSessionNamesTheOnesThereAre(t *testing.T) {
 				return nil, fmt.Errorf("no such session: work")
 			}
 			_, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-				Kind: pool.Claude, Dir: t.TempDir(), Name: "x", Mux: c.mux, At: Placement{Session: "work"},
+				Kind: agentapi.Claude, Dir: t.TempDir(), Name: "x", Mux: c.mux, At: Placement{Session: "work"},
 			})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to say %q", err, c.want)
@@ -191,7 +191,7 @@ func fakeRex(inBlock bool, sessions ...string) func(args []string) ([]byte, erro
 // Rex labels can repeat, and rex refuses a label that two sessions share. The refusal has to say how to
 // name the one meant, or whoever picked the label from a list has nowhere to go.
 func TestNamingASessionWhoseLabelRepeatsAsksForItsID(t *testing.T) {
-	h, dir := launchHost(t, pool.MuxRex, func(args []string) []byte { return nil })
+	h, dir := launchHost(t, agentapi.MuxRex, func(args []string) []byte { return nil })
 	h.respond = func(args []string) ([]byte, error) {
 		cmd := strings.Join(args, " ")
 		switch {
@@ -202,14 +202,14 @@ func TestNamingASessionWhoseLabelRepeatsAsksForItsID(t *testing.T) {
 		}
 		return []byte(`{}`), nil
 	}
-	_, err := Launch(context.Background(), newEnvFor(h), Providers(), LaunchOptions{Kind: "claude", Dir: dir, Name: "claude-x", Mux: pool.MuxRex, At: Placement{Session: "evals"}, Timeout: time.Millisecond})
+	_, err := Launch(context.Background(), newEnvFor(h), Providers(), LaunchOptions{Kind: "claude", Dir: dir, Name: "claude-x", Mux: agentapi.MuxRex, At: Placement{Session: "evals"}, Timeout: time.Millisecond})
 	// What rex said is kept: with a label that repeats, the start may still have failed for another reason.
 	want := `rex has 2 sessions called "evals": name the one you mean by its ID, session:aaaa1111 or session:bbbb2222 (rex: exit status 3: Error: session target evals is ambiguous)`
 	if err == nil || err.Error() != want {
 		t.Fatalf("start in a session whose label repeats: %v, want %q", err, want)
 	}
 	// A list of them for an agent to pick from tells the two apart.
-	if got, want := pool.SessionNames([]pool.MuxSession{{Name: "evals", ID: "session:aaaa1111"}, {Name: "Evals", ID: "session:bbbb2222"}, {Name: "work", ID: "session:cccc3333"}}),
+	if got, want := agentapi.SessionNames([]agentapi.MuxSession{{Name: "evals", ID: "session:aaaa1111"}, {Name: "Evals", ID: "session:bbbb2222"}, {Name: "work", ID: "session:cccc3333"}}),
 		"evals (session:aaaa1111), Evals (session:bbbb2222), work"; got != want {
 		t.Fatalf("the sessions are listed as %q, want %q", got, want)
 	}
@@ -258,7 +258,7 @@ func TestRexPicksTheSessionWhenNoneIsNamed(t *testing.T) {
 				h.write(c.dir+"/.git", "gitdir: "+filepath.Join(h.home, c.worktree, ".git", "worktrees", filepath.Base(dir))+"\n")
 			}
 			res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-				Kind: pool.Claude, Dir: dir, Name: "claude-x", Mux: pool.MuxRex,
+				Kind: agentapi.Claude, Dir: dir, Name: "claude-x", Mux: agentapi.MuxRex,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -383,10 +383,10 @@ func TestLaunchReportsTrustPrompt(t *testing.T) {
 	h, dir, keys := trustHost(t, nil, claudeTrustNo)
 	var reported []string
 	res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: pool.Claude, Dir: dir, Name: "x", Mux: pool.MuxTmux, Timeout: 30 * time.Millisecond, Interval: time.Millisecond,
+		Kind: agentapi.Claude, Dir: dir, Name: "x", Mux: agentapi.MuxTmux, Timeout: 30 * time.Millisecond, Interval: time.Millisecond,
 		OnScreen: func(screen string, at Location) { reported = append(reported, screen+" "+at.Pane) },
 	})
-	if err != nil || res.Status != pool.LaunchWaitingForTrust || res.Registered {
+	if err != nil || res.Status != agentapi.LaunchWaitingForTrust || res.Registered {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
 	if len(reported) != 1 || reported[0] != "trust %4" {
@@ -404,10 +404,10 @@ func TestLaunchTrustAcceptsPrompt(t *testing.T) {
 	}
 	h, dir, keys := trustHost(t, screens, claudeTrustNo)
 	res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: pool.Claude, Dir: dir, Name: "x", Mux: pool.MuxTmux, Trust: true, Timeout: 5 * time.Second, Interval: time.Millisecond,
+		Kind: agentapi.Claude, Dir: dir, Name: "x", Mux: agentapi.MuxTmux, Trust: true, Timeout: 5 * time.Second, Interval: time.Millisecond,
 		OnScreen: func(screen string, _ Location) { t.Errorf("reported %s although --trust handled it", screen) },
 	})
-	if err != nil || res.Status != pool.LaunchRegistered || res.Session.NativeID != "trusted" {
+	if err != nil || res.Status != agentapi.LaunchRegistered || res.Session.NativeID != "trusted" {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
 	if strings.Join(*keys, " ") != "Down Enter" {
@@ -563,7 +563,7 @@ func TestLaunchFindsTheSessionOfARexSplit(t *testing.T) {
 		return nil, nil
 	}
 	res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: pool.Claude, Dir: t.TempDir(), Name: "x", Mux: pool.MuxRex, At: Placement{Pane: "reviewer"},
+		Kind: agentapi.Claude, Dir: t.TempDir(), Name: "x", Mux: agentapi.MuxRex, At: Placement{Pane: "reviewer"},
 		Timeout: 5 * time.Millisecond, Interval: time.Millisecond,
 	})
 	if err != nil || res.Location.Session != "calm" {
@@ -597,9 +597,9 @@ func TestLaunchDoesNotTreatAnUnreadablePaneAsReady(t *testing.T) {
 		return nil, nil
 	}
 	res, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: pool.Claude, Dir: dir, Name: "x", Mux: pool.MuxTmux, Timeout: 30 * time.Millisecond, Interval: time.Millisecond,
+		Kind: agentapi.Claude, Dir: dir, Name: "x", Mux: agentapi.MuxTmux, Timeout: 30 * time.Millisecond, Interval: time.Millisecond,
 	})
-	if err != nil || !res.Registered || res.Status != pool.LaunchWaitingForTrust {
+	if err != nil || !res.Registered || res.Status != agentapi.LaunchWaitingForTrust {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
 }
@@ -642,9 +642,9 @@ func TestTypeMessagePastesLargeMessages(t *testing.T) {
 		t.Fatalf("the test message is %d bytes, pasted as %.80q", len(sent), pasted)
 	}
 
-	t.Run(pool.MuxTmux, func(t *testing.T) {
+	t.Run(agentapi.MuxTmux, func(t *testing.T) {
 		h := newFakeHost(t)
-		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: pool.MuxTmux, Pane: "%1"}}, sent); err != nil {
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: agentapi.MuxTmux, Pane: "%1"}}, sent); err != nil {
 			t.Fatal(err)
 		}
 		if len(h.commands) != 3 {
@@ -662,9 +662,9 @@ func TestTypeMessagePastesLargeMessages(t *testing.T) {
 		}
 	})
 
-	t.Run(pool.MuxHerdr, func(t *testing.T) {
+	t.Run(agentapi.MuxHerdr, func(t *testing.T) {
 		h := newFakeHost(t)
-		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: pool.MuxHerdr, Pane: "w1:p2"}}, sent); err != nil {
+		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: agentapi.MuxHerdr, Pane: "w1:p2"}}, sent); err != nil {
 			t.Fatal(err)
 		}
 		if len(h.commands) != 2 {
@@ -682,9 +682,9 @@ func TestTypeMessagePastesLargeMessages(t *testing.T) {
 		}
 	})
 
-	t.Run(pool.MuxRex, func(t *testing.T) {
+	t.Run(agentapi.MuxRex, func(t *testing.T) {
 		h := newFakeHost(t)
-		at := &Location{Mux: pool.MuxRex, Pane: "block:1", scope: "session:9"}
+		at := &Location{Mux: agentapi.MuxRex, Pane: "block:1", scope: "session:9"}
 		if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: at}, sent); err != nil {
 			t.Fatal(err)
 		}
@@ -727,7 +727,7 @@ func TestRexPasteFindsTheBlocksSession(t *testing.T) {
 	}
 	defer func(p time.Duration) { submitPause = p }(submitPause)
 	submitPause = time.Millisecond
-	if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: pool.MuxRex, Pane: "block:7"}}, "hi"); err != nil {
+	if err := typeMessage(context.Background(), h.env(), Session{ID: "cc-1", Location: &Location{Mux: agentapi.MuxRex, Pane: "block:7"}}, "hi"); err != nil {
 		t.Fatal(err)
 	}
 	// The paste and the Enter after it both reach the block in its session.
@@ -740,7 +740,7 @@ func TestRexPasteFindsTheBlocksSession(t *testing.T) {
 	if want := []string{"api call block.event - -s session:2", "send-key -s session:2 -b block:7 enter"}; !slices.Equal(sent, want) {
 		t.Fatalf("sent %q, want %q", sent, want)
 	}
-	if err := (rexMux{}).paste(context.Background(), h.env(), Location{Mux: pool.MuxRex, Pane: "block:gone"}, "hi"); err == nil {
+	if err := (rexMux{}).paste(context.Background(), h.env(), Location{Mux: agentapi.MuxRex, Pane: "block:gone"}, "hi"); err == nil {
 		t.Fatal("pasted into a block in no session")
 	}
 }
@@ -754,7 +754,7 @@ func TestTmuxPasteDeletesAFailedBuffer(t *testing.T) {
 		}
 		return nil, nil
 	}
-	if err := (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: pool.MuxTmux, Pane: "%9"}, "hi"); err == nil {
+	if err := (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: agentapi.MuxTmux, Pane: "%9"}, "hi"); err == nil {
 		t.Fatal("a failed paste reported success")
 	}
 	buffer := h.commands[0][3]
@@ -762,7 +762,7 @@ func TestTmuxPasteDeletesAFailedBuffer(t *testing.T) {
 		t.Fatalf("after the failed paste ran %q, want the buffer %s deleted", got, buffer)
 	}
 	// Each paste has a buffer of its own.
-	_ = (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: pool.MuxTmux, Pane: "%9"}, "hi")
+	_ = (tmuxMux{}).paste(context.Background(), h.env(), Location{Mux: agentapi.MuxTmux, Pane: "%9"}, "hi")
 	if again := h.commands[len(h.commands)-3][3]; again == buffer {
 		t.Fatalf("two pastes shared the buffer %s", buffer)
 	}

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -24,7 +24,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 		// Every name reaches the same agent at once; the address it goes by follows as its session hears of
 		// the rename.
 		waitFor(t, name+" to read the agent at its new address", func() bool {
-			res, err := o.c.Read(ctx, "agent-"+name, pool.ReadOptions{})
+			res, err := o.c.Read(ctx, "agent-"+name, agentapi.ReadOptions{})
 			requiretest.That(t, err == nil && res.Agent.ID == id, "%s: %+v %v", name, res.Agent, err)
 			return res.Agent.Address() == "agent-dispatch"
 		})
@@ -32,7 +32,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 		requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{Name: name}, nil)), "exists")
 	}
 	waitFor(t, "preferred address in the fleet", func() bool {
-		rows, err := o.c.List(ctx, pool.Selector{})
+		rows, err := o.c.List(ctx, agentapi.Selector{})
 		if err != nil {
 			return false
 		}
@@ -43,7 +43,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 		}
 		return false
 	})
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "agent-dispatch"}, Text: "still here"}); err != nil {
+	if _, err := o.c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "agent-dispatch"}, Text: "still here"}); err != nil {
 		t.Fatal(err)
 	}
 	said(t, o.c, id, "still here")
@@ -56,7 +56,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 	if err := o.c.Post(ctx, "agents/list", map[string]string{"revoke": "triage"}, &list); err != nil || list.RetiredID != id {
 		t.Fatalf("revocation target: %q %v", list.RetiredID, err)
 	}
-	if _, err := o.c.Read(ctx, "agent-triage", pool.ReadOptions{}); code(err) != "not_found" {
+	if _, err := o.c.Read(ctx, "agent-triage", agentapi.ReadOptions{}); code(err) != "not_found" {
 		t.Fatal(err)
 	}
 }

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // runDaemon runs the daemon as the installed service does, with the service's own arguments, until the
@@ -46,16 +46,16 @@ func runDaemon(t *testing.T) (stop func()) {
 // teammate is another machine in the org: what it can see and do is what the org can.
 type teammate struct {
 	t *testing.T
-	pool.Client
+	agentapi.Client
 }
 
 func joinTeammate(t *testing.T, server, token string) teammate {
 	t.Helper()
-	m, err := pool.Join(context.Background(), nil, server, token, "devbox")
+	m, err := agentapi.Join(context.Background(), nil, server, token, "devbox")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return teammate{t, pool.Client{Membership: m}}
+	return teammate{t, agentapi.Client{Membership: m}}
 }
 
 // lists waits until the org lists exactly these agents of machine.
@@ -63,13 +63,13 @@ func (c teammate) lists(machine string, want ...string) {
 	c.t.Helper()
 	var got []string
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		list, err := c.List(context.Background(), pool.Selector{Machine: machine})
+		list, err := c.List(context.Background(), agentapi.Selector{Machine: machine})
 		if err != nil {
 			c.t.Fatal(err)
 		}
 		got = nil
 		for _, a := range list {
-			if a.Status != pool.StatusOffline {
+			if a.Status != agentapi.StatusOffline {
 				got = append(got, a.ID)
 			}
 		}
@@ -87,11 +87,11 @@ func (c teammate) lists(machine string, want ...string) {
 func (c teammate) reaches(id string) bool {
 	c.t.Helper()
 	notFound := func(err error) bool {
-		var perr *pool.Error
+		var perr *agentapi.Error
 		return errors.As(err, &perr) && perr.Code == "not_found"
 	}
-	_, readErr := c.Read(context.Background(), id, pool.ReadOptions{})
-	out, sendErr := c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: id}, Text: "hello"})
+	_, readErr := c.Read(context.Background(), id, agentapi.ReadOptions{})
+	out, sendErr := c.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: id}, Text: "hello"})
 	switch {
 	case readErr == nil && sendErr == nil && len(out.Results) == 1 && out.Results[0].Error == nil:
 		return true
@@ -109,8 +109,8 @@ func (c teammate) connected(machine string) {
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		machines, err := c.Machines(context.Background())
 		i := indexOfMachine(machines, machine)
-		_, readErr := c.Read(context.Background(), machine+"/cc-00000000", pool.ReadOptions{})
-		var perr *pool.Error
+		_, readErr := c.Read(context.Background(), machine+"/cc-00000000", agentapi.ReadOptions{})
+		var perr *agentapi.Error
 		if err == nil && i >= 0 && machines[i].Online && errors.As(readErr, &perr) && perr.Code == "not_found" {
 			return
 		}
@@ -204,7 +204,7 @@ func TestAConnectedMachineSharesOnlyTheAgentsSomeoneAdds(t *testing.T) {
 	}
 }
 
-func indexOfMachine(list []pool.MachineInfo, name string) int {
+func indexOfMachine(list []agentapi.MachineInfo, name string) int {
 	for i, m := range list {
 		if m.Name == name {
 			return i
@@ -254,7 +254,7 @@ func TestSharePickerAddsAndRemovesWhatIsChecked(t *testing.T) {
 func TestShareNeedsAnOrgAndALiveAgentOnThisMachine(t *testing.T) {
 	f := newFakeMachine(t, "darwin")
 	app := f.agent(42, "/work/app")
-	if _, _, err := executeRoot(t, "share", app); !errors.Is(err, pool.ErrNotJoined) {
+	if _, _, err := executeRoot(t, "share", app); !errors.Is(err, agentapi.ErrNotJoined) {
 		t.Fatalf("share before joining an org: %v", err)
 	}
 	server, token := orgToJoin(t)

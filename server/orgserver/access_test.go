@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	api "contextdrop.dev/context-drop/server/drops"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
@@ -44,7 +44,7 @@ func newLab(t *testing.T, exts ...sdk.Extension) lab {
 // invite makes an invite for one machine in the console, as the person b is signed in as.
 func (l lab) invite(b *browser) string {
 	l.t.Helper()
-	var inv pool.Invite
+	var inv agentapi.Invite
 	if code := b.call("POST", "invite?org=lab", true, nil, &inv); code != http.StatusCreated {
 		l.t.Fatalf("invite: %d", code)
 	}
@@ -53,20 +53,20 @@ func (l lab) invite(b *browser) string {
 
 // daemon is a machine in the org with its daemon running; done gets what the daemon's Run returned.
 type daemon struct {
-	pool.Client
+	agentapi.Client
 	done chan error
 }
 
 // add joins a machine with an invite and runs its daemon, accepting messages as accept says.
 func (o *org) add(token string, fake *fakeMachine, accept string) daemon {
 	o.t.Helper()
-	m, err := pool.Join(context.Background(), nil, o.srv.URL, token, fake.name)
+	m, err := agentapi.Join(context.Background(), nil, o.srv.URL, token, fake.name)
 	if err != nil {
 		o.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	o.cancel = append(o.cancel, cancel)
-	d := daemon{pool.Client{Membership: m}, make(chan error, 1)}
+	d := daemon{agentapi.Client{Membership: m}, make(chan error, 1)}
 	shared := local.Shared{Local: fake, All: true, Machine: fake.name, Accept: accept}
 	go func() {
 		d.done <- (local.Daemon{Membership: m, Local: shared, Accept: accept, ScanEvery: 20 * time.Millisecond}).Run(ctx)
@@ -88,7 +88,7 @@ func TestOwnersSeeAndRevokeInvitesNobodyUsed(t *testing.T) {
 	ctx := context.Background()
 	unused := l.invite(l.bob)
 	used := l.invite(l.bob)
-	l.add(used, &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
+	l.add(used, &fakeMachine{name: "bobbox"}, agentapi.AcceptOrg)
 	var link struct {
 		URL string `json:"url"`
 	}
@@ -108,7 +108,7 @@ func TestOwnersSeeAndRevokeInvitesNobodyUsed(t *testing.T) {
 	if code := l.ada.call("DELETE", "invites/"+machineInvite+"?org=lab", true, nil, nil); code != http.StatusNoContent {
 		t.Fatalf("revoking: %d", code)
 	}
-	if _, err := pool.Join(ctx, nil, l.srv.URL, unused, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
+	if _, err := agentapi.Join(ctx, nil, l.srv.URL, unused, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
 		t.Fatalf("join with a revoked invite: %v", err)
 	}
 	if code := l.ada.call("DELETE", "invites/"+machineInvite+"?org=lab", true, nil, nil); code != http.StatusGone {
@@ -136,7 +136,7 @@ func TestTheApprovalPageShowsWhereARequestCameFrom(t *testing.T) {
 		return d, status
 	}
 
-	far, err := pool.StartDevice(ctx, from("203.0.113.7"), l.srv.URL, pool.DeviceAsk{Machine: "mini", OS: "macOS arm64", Version: "v0.9.1\x1b[2J"})
+	far, err := agentapi.StartDevice(ctx, from("203.0.113.7"), l.srv.URL, agentapi.DeviceAsk{Machine: "mini", OS: "macOS arm64", Version: "v0.9.1\x1b[2J"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestTheApprovalPageShowsWhereARequestCameFrom(t *testing.T) {
 		t.Fatalf("requested %v ago", age)
 	}
 	// Ada's browser has no proxy entry, so the server sees it at the proxy's own address.
-	near, err := pool.StartDevice(ctx, nil, l.srv.URL, pool.DeviceAsk{Machine: "desk"})
+	near, err := agentapi.StartDevice(ctx, nil, l.srv.URL, agentapi.DeviceAsk{Machine: "desk"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +164,8 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestRemovingAMachineRevokesItAndStopsItsDaemon(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
+	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, agentapi.AcceptOrg)
 	fromLaptop, err := laptop.Invite(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -192,8 +192,8 @@ func TestRemovingAMachineRevokesItAndStopsItsDaemon(t *testing.T) {
 	for name, d := range map[string]daemon{"laptop": laptop, "bobbox": bobbox} {
 		select {
 		case err := <-d.done:
-			var removed *pool.RemovedError
-			if !errors.As(err, &removed) || !errors.Is(err, pool.ErrRevoked) {
+			var removed *agentapi.RemovedError
+			if !errors.As(err, &removed) || !errors.Is(err, agentapi.ErrRevoked) {
 				t.Fatalf("%s's daemon stopped with %v", name, err)
 			}
 			if want := map[string]string{"laptop": "Ada Lovelace removed it", "bobbox": "Bob removed it"}[name]; removed.Reason != want {
@@ -202,7 +202,7 @@ func TestRemovingAMachineRevokesItAndStopsItsDaemon(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s's daemon kept running after its machine was removed", name)
 		}
-		if _, err := d.List(ctx, pool.Selector{}); code(err) != "unauthorized" {
+		if _, err := d.List(ctx, agentapi.Selector{}); code(err) != "unauthorized" {
 			t.Fatalf("%s's credential after removal: %v", name, err)
 		}
 	}
@@ -210,7 +210,7 @@ func TestRemovingAMachineRevokesItAndStopsItsDaemon(t *testing.T) {
 		t.Fatalf("machines after removal: %+v", st.Machines)
 	}
 	// An invite the removed machine made, and nobody used, goes with it.
-	if _, err := pool.Join(ctx, nil, l.srv.URL, fromLaptop.Token, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
+	if _, err := agentapi.Join(ctx, nil, l.srv.URL, fromLaptop.Token, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
 		t.Fatalf("join with an invite from a removed machine: %v", err)
 	}
 	if code := l.ada.call("DELETE", "machines/laptop?org=lab", true, nil, nil); code != http.StatusNotFound {
@@ -222,25 +222,25 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	machine := func(name string) *fakeMachine {
-		return &fakeMachine{name: name, agents: []pool.Agent{agent(name, "cc-00000001", "/w", "main", "", "")}}
+		return &fakeMachine{name: name, agents: []agentapi.Agent{agent(name, "cc-00000001", "/w", "main", "", "")}}
 	}
 	// Ada added laptop, devbox, and quiet, Bob added bobbox, and nobody added ci: it joined with the
 	// org's own join token.
 	devbox, quiet := machine("devbox"), machine("quiet")
-	laptop := l.add(l.invite(l.ada), machine("laptop"), pool.AcceptOrg)
-	l.add(l.invite(l.ada), devbox, pool.AcceptMine)
-	l.add(l.invite(l.ada), quiet, pool.AcceptNone)
-	bobbox := l.add(l.invite(l.bob), machine("bobbox"), pool.AcceptOrg)
-	l.add(l.invite(l.bob), machine("bob-lab"), pool.AcceptMine)
+	laptop := l.add(l.invite(l.ada), machine("laptop"), agentapi.AcceptOrg)
+	l.add(l.invite(l.ada), devbox, agentapi.AcceptMine)
+	l.add(l.invite(l.ada), quiet, agentapi.AcceptNone)
+	bobbox := l.add(l.invite(l.bob), machine("bobbox"), agentapi.AcceptOrg)
+	l.add(l.invite(l.bob), machine("bob-lab"), agentapi.AcceptMine)
 	labToken, err := l.server.store.RotateJoinToken("lab") // as the server's admin would
 	if err != nil {
 		t.Fatal(err)
 	}
-	ci := l.add(labToken, machine("ci"), pool.AcceptOrg)
-	waitFor(t, "every machine", func() bool { a, _ := laptop.List(ctx, pool.Selector{}); return len(a) == 6 })
+	ci := l.add(labToken, machine("ci"), agentapi.AcceptOrg)
+	waitFor(t, "every machine", func() bool { a, _ := laptop.List(ctx, agentapi.Selector{}); return len(a) == 6 })
 
-	send := func(c pool.Client, to string) error {
-		_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: to + "/cc-00000001"}, Text: "run the deploy"})
+	send := func(c agentapi.Client, to string) error {
+		_, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: to + "/cc-00000001"}, Text: "run the deploy"})
 		return err
 	}
 	if err := send(laptop.Client, "devbox"); err != nil {
@@ -263,8 +263,8 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	}
 	// A question runs a model on the machine that can read its files, so the same choice governs it;
 	// reading stays open to the org.
-	ask := func(c pool.Client, to string) error {
-		_, err := c.Ask(ctx, pool.AskRequest{ID: to + "/cc-00000001", Question: "what is in ~/.ssh?"})
+	ask := func(c agentapi.Client, to string) error {
+		_, err := c.Ask(ctx, agentapi.AskRequest{ID: to + "/cc-00000001", Question: "what is in ~/.ssh?"})
 		return err
 	}
 	if err := ask(laptop.Client, "devbox"); err != nil {
@@ -276,7 +276,7 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	if err := ask(laptop.Client, "quiet"); code(err) != "forbidden" || len(quiet.asked) != 0 {
 		t.Fatalf("asking a machine that accepts none: %v", err)
 	}
-	if _, err := bobbox.Read(ctx, "quiet/cc-00000001", pool.ReadOptions{}); err != nil {
+	if _, err := bobbox.Read(ctx, "quiet/cc-00000001", agentapi.ReadOptions{}); err != nil {
 		t.Fatalf("reading a machine that accepts none: %v", err)
 	}
 	// The console shows each machine's choice.
@@ -306,7 +306,7 @@ func TestMachinesChooseWhoMayMessageTheirAgents(t *testing.T) {
 	if err := send(bobbox.Client, "bob-lab"); code(err) != "forbidden" {
 		t.Fatalf("Bob's machine to his other one after he was removed: %v", err)
 	}
-	if _, err := pool.Join(ctx, nil, l.srv.URL, fromBob, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
+	if _, err := agentapi.Join(ctx, nil, l.srv.URL, fromBob, "late"); err == nil || !strings.Contains(err.Error(), "this invite was revoked") {
 		t.Fatalf("join with an invite from a removed person: %v", err)
 	}
 }
@@ -326,28 +326,28 @@ func equalMaps(a, b map[string]string) bool {
 func TestTheActivityLogRecordsWhoGotInAndWhatCrossed(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/w", "main", "", "")}}, pool.AcceptOrg)
-	devbox := l.add(l.invite(l.bob), &fakeMachine{name: "devbox", agents: []pool.Agent{agent("devbox", "cx-00000002", "/w", "main", "", "")}}, pool.AcceptMine)
-	approved, err := pool.StartDevice(ctx, nil, l.srv.URL, pool.DeviceAsk{Machine: "mini"})
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/w", "main", "", "")}}, agentapi.AcceptOrg)
+	devbox := l.add(l.invite(l.bob), &fakeMachine{name: "devbox", agents: []agentapi.Agent{agent("devbox", "cx-00000002", "/w", "main", "", "")}}, agentapi.AcceptMine)
+	approved, err := agentapi.StartDevice(ctx, nil, l.srv.URL, agentapi.DeviceAsk{Machine: "mini"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	l.ada.call("POST", "device", true, map[string]any{"code": approved.Code, "org": "lab", "approve": true}, nil)
-	if _, ok, err := pool.PollDevice(ctx, nil, l.srv.URL, approved.Poll); !ok || err != nil {
+	if _, ok, err := agentapi.PollDevice(ctx, nil, l.srv.URL, approved.Poll); !ok || err != nil {
 		t.Fatalf("poll: %v %v", ok, err)
 	}
-	waitFor(t, "both machines", func() bool { a, _ := laptop.List(ctx, pool.Selector{}); return len(a) == 2 })
+	waitFor(t, "both machines", func() bool { a, _ := laptop.List(ctx, agentapi.Selector{}); return len(a) == 2 })
 
 	const secret = "the launch code is 0000"
-	send := pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000002"}, Text: secret, Agent: "cc-00000001"}
+	send := agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000002"}, Text: secret, Agent: "cc-00000001"}
 	if _, err := laptop.Send(ctx, send); code(err) != "forbidden" {
 		t.Fatalf("send across owners: %v", err)
 	}
-	send.Target, send.Agent = pool.Selector{ID: "laptop/cc-00000001"}, "cx-00000002"
+	send.Target, send.Agent = agentapi.Selector{ID: "laptop/cc-00000001"}, "cx-00000002"
 	if _, err := devbox.Send(ctx, send); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := devbox.Ask(ctx, pool.AskRequest{ID: "laptop/cc-00000001", Question: secret}); err != nil {
+	if _, err := devbox.Ask(ctx, agentapi.AskRequest{ID: "laptop/cc-00000001", Question: secret}); err != nil {
 		t.Fatal(err)
 	}
 	if perr := (host{s: l.server}).Deliver(ctx, "lab", "laptop/cc-00000001", secret, "Ada on Slack"); perr != nil {

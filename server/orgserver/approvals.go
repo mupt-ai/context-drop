@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -186,7 +186,7 @@ func (s *Store) TakeApproval(poll, org, machine string, c change) error {
 }
 
 // approved reports whether a machine may make a change to its org now, and answers the request when
-// it may not. In an org with an owner, the machine's CLI asks for approval (pool.ApprovalAsk), waits
+// it may not. In an org with an owner, the machine's CLI asks for approval (agentapi.ApprovalAsk), waits
 // for an owner, and sends the request again with the approval it got.
 func (s *Server) approved(w http.ResponseWriter, r *http.Request, org, machine string, c change) bool {
 	owned, err := s.store.HasOwner(org)
@@ -198,8 +198,8 @@ func (s *Server) approved(w http.ResponseWriter, r *http.Request, org, machine s
 		return true
 	}
 	needs := c.phrase() + " needs approval from an owner of " + org
-	switch tok := r.Header.Get(pool.ApprovalHeader); tok {
-	case "", pool.ApprovalAsk:
+	switch tok := r.Header.Get(agentapi.ApprovalHeader); tok {
+	case "", agentapi.ApprovalAsk:
 		if !s.devices.allow("approval:"+org+"/"+machine, approvalStarts) {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests for approval from this machine; try again in an hour")
 			return false
@@ -209,8 +209,8 @@ func (s *Server) approved(w http.ResponseWriter, r *http.Request, org, machine s
 			storeError(w, err)
 			return false
 		}
-		writeJSON(w, http.StatusForbidden, map[string]*pool.Error{"error": {Code: "approval_required", Message: needs,
-			Approval: &pool.Approval{Code: code, URL: s.consoleOrigin(r) + "/approve?code=" + code, Poll: poll}}})
+		writeJSON(w, http.StatusForbidden, map[string]*agentapi.Error{"error": {Code: "approval_required", Message: needs,
+			Approval: &agentapi.Approval{Code: code, URL: s.consoleOrigin(r) + "/approve?code=" + code, Poll: poll}}})
 	default:
 		if err := s.store.TakeApproval(tok, org, machine, c); err != nil {
 			approvalError(w, err)

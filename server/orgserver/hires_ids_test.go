@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/server/hires"
 )
@@ -22,16 +22,16 @@ func TestAHireGoesByItsName(t *testing.T) {
 	tell(t, o.c, name, "list agents")
 	got := said(t, o.c, name, "tool members:")
 	requiretest.That(t, strings.Contains(got, name+" · pi") && !strings.Contains(got, ops), "it listed %q, want itself as %s", got, name)
-	if res, err := o.c.Read(ctx, name, pool.ReadOptions{}); err != nil || res.Agent.ID != ops {
+	if res, err := o.c.Read(ctx, name, agentapi.ReadOptions{}); err != nil || res.Agent.ID != ops {
 		t.Fatalf("reading %s: %+v %v, want %s", name, res.Agent, err, ops)
 	}
 	for _, id := range []string{hireapi.Machine("ghost"), name + "/pi-0a1b2c3d", "laptop", "desk", "agent-laptop"} {
-		_, err := o.c.Read(ctx, id, pool.ReadOptions{})
+		_, err := o.c.Read(ctx, id, agentapi.ReadOptions{})
 		requiretest.That(t, err != nil, "reading %s found an agent", id)
 	}
 	ada := o.create(t, o.c, hireapi.Settings{Name: "adas"})
-	_, byID := desk.Read(ctx, ada, pool.ReadOptions{})
-	_, byName := desk.Read(ctx, hireapi.Machine("adas"), pool.ReadOptions{})
+	_, byID := desk.Read(ctx, ada, agentapi.ReadOptions{})
+	_, byName := desk.Read(ctx, hireapi.Machine("adas"), agentapi.ReadOptions{})
 	requiretest.That(t, code(byID) == code(byName), "Bob's machine reading Ada's hire: by ID %v, by name %v", byID, byName)
 }
 
@@ -57,17 +57,17 @@ func TestAHireMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 		old := o.ops(t)
 		if legacy {
 			o.changeOps(t, func(ops map[string]any) { delete(ops, "session") })
-			old = hireapi.Machine("ops") + "/" + pool.MakeID(pool.Pi, "agents/acme/ops")
+			old = hireapi.Machine("ops") + "/" + agentapi.MakeID(agentapi.Pi, "agents/acme/ops")
 			waitFor(t, "the hire under the ID its name made", func() bool {
-				res, err := o.c.Read(ctx, hireapi.Machine("ops"), pool.ReadOptions{})
+				res, err := o.c.Read(ctx, hireapi.Machine("ops"), agentapi.ReadOptions{})
 				return err == nil && res.Agent.ID == old
 			})
 		}
 		const child = "laptop/cc-00000001"
 		requiretest.NoError(t, o.server.store.RecordStarter("acme", child, Started{From: old}))
-		fleet := func() []pool.Listed {
+		fleet := func() []agentapi.Listed {
 			t.Helper()
-			page, err := o.c.ListView(ctx, pool.ListQuery{StartedBy: "agent-ops", View: pool.View{All: true}})
+			page, err := o.c.ListView(ctx, agentapi.ListQuery{StartedBy: "agent-ops", View: agentapi.View{All: true}})
 			requiretest.NoError(t, err)
 			return page.Members
 		}
@@ -78,15 +78,15 @@ func TestAHireMadeAgainUnderItsNameIsANewAgent(t *testing.T) {
 		said(t, o.c, old, "remember the login bug")
 
 		must(t, o.c, "agents/remove", map[string]string{"name": "ops"}, nil)
-		if _, err := o.c.Read(ctx, old, pool.ReadOptions{}); code(err) != "not_found" {
+		if _, err := o.c.Read(ctx, old, agentapi.ReadOptions{}); code(err) != "not_found" {
 			t.Fatalf("reading a removed hire: %v, want not_found", err)
 		}
 		fresh := o.ops(t)
 		requiretest.That(t, fresh != old, "made again under its name, it is %s again", old)
-		if _, err := o.c.Read(ctx, old, pool.ReadOptions{}); code(err) != "not_found" {
+		if _, err := o.c.Read(ctx, old, agentapi.ReadOptions{}); code(err) != "not_found" {
 			t.Fatalf("reading the removed one by its ID, once another has its name: %v, want not_found", err)
 		}
-		if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: old}, Text: "are you there?"}); code(err) != "not_found" {
+		if _, err := o.c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: old}, Text: "are you there?"}); code(err) != "not_found" {
 			t.Fatalf("messaging the removed one by its ID: %v, want not_found", err)
 		}
 		requiretest.That(t, !holds(t, o.c, fresh, "remember the login bug") && !holds(t, o.c, fresh, "are you there?"), "the new hire has the old one's conversation")

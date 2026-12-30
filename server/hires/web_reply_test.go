@@ -3,7 +3,7 @@ package hires
 import (
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -20,7 +20,7 @@ func TestInterruptedWebAuthority(t *testing.T) {
 	for name, change := range map[string]func(*job, *job){
 		"other member":    func(_, b *job) { b.Requester = "bob" },
 		"rejoined":        func(_, b *job) { b.MemberSince = "new" },
-		"app":             func(_, b *job) { b.App = &pool.App{Thread: "other"} },
+		"app":             func(_, b *job) { b.App = &agentapi.App{Thread: "other"} },
 		"key":             func(_, b *job) { b.OrgKey = "key" },
 		"ordinary DM":     func(_, b *job) { b.Callback = ""; b.Sender = "extension/chat" },
 		"unbound report":  func(_, b *job) { b.CallbackScope = "" },

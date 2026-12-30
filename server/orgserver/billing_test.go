@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -73,12 +73,12 @@ func TestAnOrgIsBilledForItsAgentsComputerOnTheServersAccount(t *testing.T) {
 	ctx := context.Background()
 	said := func(text, want string) {
 		t.Helper()
-		if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: front}, Text: text}); err != nil {
+		if _, err := o.c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: front}, Text: text}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, want, func() bool {
-			res, err := o.c.Read(ctx, front, pool.ReadOptions{})
-			return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return e.Text == want })
+			res, err := o.c.Read(ctx, front, agentapi.ReadOptions{})
+			return err == nil && slices.ContainsFunc(res.Entries, func(e agentapi.Entry) bool { return e.Text == want })
 		})
 	}
 	said("run: make", "tool bash: ran make in e2b-server-key")
@@ -127,12 +127,12 @@ func TestAnOrgsOwnComputerIsNotBilled(t *testing.T) {
 	if err := o.c.Post(context.Background(), "agents/edit", hireapi.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: front}, Text: "run: make"}); err != nil {
+	if _, err := o.c.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: front}, Text: "run: make"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the command to run", func() bool {
-		res, err := o.c.Read(context.Background(), front, pool.ReadOptions{})
-		return err == nil && slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return e.Text == "tool bash: ran make in e2b-org-key" })
+		res, err := o.c.Read(context.Background(), front, agentapi.ReadOptions{})
+		return err == nil && slices.ContainsFunc(res.Entries, func(e agentapi.Entry) bool { return e.Text == "tool bash: ran make in e2b-org-key" })
 	})
 	if held, _, _ := m.state(); len(held) != 0 {
 		t.Fatalf("held on the org's own account: %v", held)

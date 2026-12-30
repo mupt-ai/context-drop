@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -35,7 +35,7 @@ func ownedMini(t *testing.T) (o *staffed, ops string, mini *startingMachine) {
 	}
 	waitFor(t, "mini to connect", func() bool {
 		list, err := o.server.store.Machines("acme")
-		return err == nil && slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return m.Name == "mini" && m.Online })
+		return err == nil && slices.ContainsFunc(list, func(m agentapi.MachineInfo) bool { return m.Name == "mini" && m.Online })
 	})
 	return o, ops, mini
 }
@@ -46,7 +46,7 @@ func (o *staffed) personDM(t *testing.T, userID, text string) {
 	t.Helper()
 	var ops string
 	for _, a := range o.server.agents("acme") {
-		if machine, _, ok := pool.SplitID(a.ID); ok && machine == hireapi.Machine("ops") {
+		if machine, _, ok := agentapi.SplitID(a.ID); ok && machine == hireapi.Machine("ops") {
 			ops = a.ID
 		}
 	}
@@ -138,9 +138,9 @@ func TestAHireStartsOnAPersonsMachineOnlyForThemOrWithTheirApproval(t *testing.T
 func TestWhoAHireWorksForIsWhoTheServerKnowsSentTheMessage(t *testing.T) {
 	o, ops, mini := ownedMini(t)
 	ctx := context.Background()
-	send := func(c pool.Client, text string) {
+	send := func(c agentapi.Client, text string) {
 		t.Helper()
-		_, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: text})
+		_, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: text})
 		requiretest.NoError(t, err)
 	}
 	// From Ada's laptop: Ada's.
@@ -196,7 +196,7 @@ func TestListMachinesSaysWhoseEachMachineIs(t *testing.T) {
 // the org who does not own the machine sees what would start, and who can decide, and cannot decide it.
 func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 	l := newLab(t)
-	l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
+	l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, agentapi.AcceptOrg)
 	var bobID string
 	waitFor(t, "bobbox to be Bob's", func() bool {
 		for _, m := range l.state(l.ada).Machines {
@@ -264,16 +264,16 @@ func TestOnlyTheMachinesOwnerDecidesAHiresStart(t *testing.T) {
 // way may have begun.
 func TestOnlyARefusedStartGivesItsApprovalBack(t *testing.T) {
 	for _, c := range []struct {
-		perr *pool.Error
+		perr *agentapi.Error
 		back bool
 	}{
-		{pool.Errorf("forbidden", "no"), true},
-		{pool.Errorf("folder", "no"), true},
-		{pool.Errorf("unsupported", "old"), true},
-		{&pool.Error{Code: "forbidden", Pane: "%1"}, false},
-		{pool.Errorf("timeout", "slow"), false},
-		{pool.Errorf("offline", "disconnected"), false},
-		{pool.Errorf("start_failed", "crashed"), false},
+		{agentapi.Errorf("forbidden", "no"), true},
+		{agentapi.Errorf("folder", "no"), true},
+		{agentapi.Errorf("unsupported", "old"), true},
+		{&agentapi.Error{Code: "forbidden", Pane: "%1"}, false},
+		{agentapi.Errorf("timeout", "slow"), false},
+		{agentapi.Errorf("offline", "disconnected"), false},
+		{agentapi.Errorf("start_failed", "crashed"), false},
 	} {
 		if got := refusedBeforeStart(c.perr); got != c.back {
 			t.Errorf("%s (pane %q): gives the approval back = %v, want %v", c.perr.Code, c.perr.Pane, got, c.back)
@@ -292,7 +292,7 @@ func TestAnApprovedStartThatNeverBeganStaysApproved(t *testing.T) {
 	}
 	waitFor(t, "shed to connect", func() bool {
 		list, err := o.server.store.Machines("acme")
-		return err == nil && slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return m.Name == "shed" && m.Online })
+		return err == nil && slices.ContainsFunc(list, func(m agentapi.MachineInfo) bool { return m.Name == "shed" && m.Online })
 	})
 	start := "start claude on shed as Fix Shed: fix the shed"
 	o.personDM(t, "u_bob", start)

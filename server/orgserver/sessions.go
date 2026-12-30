@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Where a started agent opens: the sessions of a machine's multiplexer, which a start may name one of.
@@ -17,15 +17,15 @@ func (s *Server) handleStartSessions(w http.ResponseWriter, r *http.Request, c c
 	if !machinesOnly(w, c) {
 		return
 	}
-	var in pool.SessionsRequest
+	var in agentapi.SessionsRequest
 	if !decode(w, r, &in) {
 		return
 	}
-	if !pool.ValidMachineName(in.Machine) {
+	if !agentapi.ValidMachineName(in.Machine) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not a machine name", in.Machine))
 		return
 	}
-	out, perr := s.callFor(r.Context(), sessionsWait, c.org, in.Machine, pool.CallSessions, pool.LocalSessions{In: in.In, Origin: s.originOn(c, in.Machine)})
+	out, perr := s.callFor(r.Context(), sessionsWait, c.org, in.Machine, agentapi.CallSessions, agentapi.LocalSessions{In: in.In, Origin: s.originOn(c, in.Machine)})
 	s.explainUnowned(c.org, in.Machine, perr)
 	if perr != nil {
 		fail(w, perr)
@@ -40,22 +40,22 @@ const sessionsWait = 30 * time.Second
 
 // inPlace says after what was started which multiplexer session it opened in, like " in the rex session
 // evals", or nothing when the machine did not say.
-func inPlace(res pool.StartResult) string {
+func inPlace(res agentapi.StartResult) string {
 	if res.Session == "" {
 		return ""
 	}
-	return fmt.Sprintf(" in the %s %s %s", res.Mux, pool.SessionWord(res.Mux), res.Session)
+	return fmt.Sprintf(" in the %s %s %s", res.Mux, agentapi.SessionWord(res.Mux), res.Session)
 }
 
 // sessionsText says which sessions a machine has for start_agent to name, and where an agent opens with none named.
-func sessionsText(machine string, res pool.SessionsResult) string {
-	word := pool.SessionWord(res.Mux)
+func sessionsText(machine string, res agentapi.SessionsResult) string {
+	word := agentapi.SessionWord(res.Mux)
 	text := fmt.Sprintf("%s starts agents in %s, which has no %ss yet.", machine, res.Mux, word)
 	if len(res.Sessions) > 0 {
 		text = fmt.Sprintf("%s starts agents in %s. Its %ss: %s. Name one as start_agent's session, by its name or by the ID beside a name that repeats, to open the agent in a new window there.",
-			machine, res.Mux, word, pool.SessionNames(res.Sessions))
+			machine, res.Mux, word, agentapi.SessionNames(res.Sessions))
 	}
-	return text + " With no session named, the agent opens in " + pool.DefaultPlace(res.Mux) + "."
+	return text + " With no session named, the agent opens in " + agentapi.DefaultPlace(res.Mux) + "."
 }
 
 // launchedBy says how an agent was started through a launcher, like " through `dari pi --private`".

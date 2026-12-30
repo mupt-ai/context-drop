@@ -6,7 +6,7 @@ import (
 
 	"contextdrop.dev/context-drop/server/db"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // An agent started from another machine with `cdrop start` belongs to whoever asked for it: the person
@@ -70,7 +70,7 @@ func (s *Store) RecordStarter(org, agent string, by Started) error {
 // under a provisional process ID before its session file appeared. A record
 // for the current ID always wins, even if it names a different starter.
 func (s *Server) launchedByHire(org, machine, id, hire string) bool {
-	if !pool.IsHireID(hire) {
+	if !agentapi.IsHireID(hire) {
 		return false
 	}
 	var from string
@@ -80,13 +80,13 @@ func (s *Server) launchedByHire(org, machine, id, hire string) bool {
 	if err := lookup(id); !db.NoRows(err) {
 		return err == nil && from == hire
 	}
-	_, session, _ := pool.SplitID(id)
-	if pool.KindOf(session) != pool.Pi {
+	_, session, _ := agentapi.SplitID(id)
+	if agentapi.KindOf(session) != agentapi.Pi {
 		return false
 	}
 	for _, a := range s.agents(org) {
-		if a.ID == id && a.Machine == machine && a.Kind == pool.Pi && a.Role == pool.RoleMain && a.Process != "" {
-			provisional := machine + "/" + pool.MakeID(pool.Pi, "pid-"+a.Process)
+		if a.ID == id && a.Machine == machine && a.Kind == agentapi.Pi && a.Role == agentapi.RoleMain && a.Process != "" {
+			provisional := machine + "/" + agentapi.MakeID(agentapi.Pi, "pid-"+a.Process)
 			return lookup(provisional) == nil && from == hire
 		}
 	}
@@ -155,7 +155,7 @@ func (s *Server) starterOf(org, machine, agent string) (who string, recorded boo
 // noteStarter records who started the agent a start call made, from the target machine's answer. asker
 // is the machine that asked, and agent the session on it, if any; requester, when set, is whose request it
 // was; target is where the agent started.
-func (s *Server) noteStarter(org, asker, agent, requester, target string, began time.Time, res pool.StartResult) {
+func (s *Server) noteStarter(org, asker, agent, requester, target string, began time.Time, res agentapi.StartResult) {
 	if res.ID == "" && (res.Mux == "" || res.Pane == "") {
 		return
 	}
@@ -165,7 +165,7 @@ func (s *Server) noteStarter(org, asker, agent, requester, target string, began 
 	}
 	// A hire's start for nobody it knew, and a start by an agent that is nobody's, are recorded
 	// with no person: the agent started is nobody's, not its machine owner's (see start_approvals.go).
-	if who == "" && !recorded && !pool.IsAgentMachine(asker) {
+	if who == "" && !recorded && !agentapi.IsAgentMachine(asker) {
 		return
 	}
 	from := agent
@@ -239,7 +239,7 @@ func (s *Store) claimPending(org string, p pendingStart, agent string) error {
 
 // claimStarts matches the org's pending starts with the agents now running: the earliest main agent in
 // a start's pane that began after it was asked for. It says whether any was claimed.
-func (s *Server) claimStarts(org string, list []pool.Agent) bool {
+func (s *Server) claimStarts(org string, list []agentapi.Agent) bool {
 	pending, err := s.store.pendingStarts(org)
 	if err != nil {
 		s.log.Warn("starter", "err", err)
@@ -251,7 +251,7 @@ func (s *Server) claimStarts(org string, list []pool.Agent) bool {
 		var first time.Time
 		for _, a := range list {
 			l := a.Location
-			if a.Machine != p.machine || a.Role != pool.RoleMain || l == nil || l.Mux != p.mux || l.Pane == nil || l.Pane.ID != p.pane {
+			if a.Machine != p.machine || a.Role != agentapi.RoleMain || l == nil || l.Mux != p.mux || l.Pane == nil || l.Pane.ID != p.pane {
 				continue
 			}
 			began, err := time.Parse(time.RFC3339, a.StartedAt)
@@ -278,24 +278,24 @@ func (s *Server) claimStarts(org string, list []pool.Agent) bool {
 // exited since a recorded start. A hire's name belongs only to its current session.
 func (s *Server) visibleStarter(org, self string, reads func(string) bool) func(string) (string, error) {
 	currentIDs := map[string]string{}
-	selfMachine, _, _ := pool.SplitID(self)
+	selfMachine, _, _ := agentapi.SplitID(self)
 	return func(id string) (string, error) {
-		if id == self && pool.IsHireID(self) {
+		if id == self && agentapi.IsHireID(self) {
 			return self, nil
 		}
-		machine, _, full := pool.SplitID(id)
+		machine, _, full := agentapi.SplitID(id)
 		if !full {
-			if !pool.ValidMachineName(id) {
+			if !agentapi.ValidMachineName(id) {
 				return "", nil
 			}
 			machine = id
 		}
 		// The caller can name itself even when its grants omit its own virtual machine.
 		canRead := reads(machine)
-		if !canRead && !(pool.IsHireID(self) && id == selfMachine) {
+		if !canRead && !(agentapi.IsHireID(self) && id == selfMachine) {
 			return "", nil
 		}
-		if !pool.IsAgentAddress(machine) {
+		if !agentapi.IsAgentAddress(machine) {
 			return id, nil
 		}
 		current, cached := currentIDs[machine]
@@ -304,7 +304,7 @@ func (s *Server) visibleStarter(org, self string, reads func(string) bool) func(
 			if err != nil && err.Code != "not_found" {
 				return "", err
 			}
-			if err == nil && pool.IsHireID(resolved) {
+			if err == nil && agentapi.IsHireID(resolved) {
 				current = resolved
 			}
 			currentIDs[machine] = current
@@ -324,7 +324,7 @@ type fleet struct {
 
 // listFleet claims pending starts against the full snapshot. Retained starter records supply
 // edges even after an intermediate session exits, as long as its machine is readable.
-func (s *Server) listFleet(org string, snapshot []pool.Agent, reads func(string) bool, self, filter string) (fleet, error) {
+func (s *Server) listFleet(org string, snapshot []agentapi.Agent, reads func(string) bool, self, filter string) (fleet, error) {
 	s.claimStarts(org, snapshot)
 	records, err := s.store.Starters(org)
 	if err != nil {
@@ -334,11 +334,11 @@ func (s *Server) listFleet(org string, snapshot []pool.Agent, reads func(string)
 	f := fleet{direct: map[string]string{}}
 	children := map[string][]string{}
 	add := func(child, parent string, direct bool) error {
-		machine, _, ok := pool.SplitID(child)
-		if !ok || !reads(machine) || pool.IsAgentAddress(parent) {
+		machine, _, ok := agentapi.SplitID(child)
+		if !ok || !reads(machine) || agentapi.IsAgentAddress(parent) {
 			return nil
 		}
-		if pool.IsAgentMachine(machine) {
+		if agentapi.IsAgentMachine(machine) {
 			if id, err := visible(child); id == "" || err != nil {
 				return err
 			}
@@ -372,7 +372,7 @@ func (s *Server) listFleet(org string, snapshot []pool.Agent, reads func(string)
 		return f, nil
 	}
 	for _, a := range snapshot {
-		if rootMachine, _, ok := pool.SplitID(a.Root); ok && rootMachine == a.Machine && a.Role != pool.RoleMain {
+		if rootMachine, _, ok := agentapi.SplitID(a.Root); ok && rootMachine == a.Machine && a.Role != agentapi.RoleMain {
 			if err := add(a.ID, a.Root, false); err != nil {
 				return fleet{}, err
 			}

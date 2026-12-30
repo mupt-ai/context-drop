@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -132,7 +132,7 @@ func (e *Ext) sendWithPlan(ctx context.Context, w http.ResponseWriter, c sdk.Web
 		return
 	}
 	now := time.Now().UTC()
-	from := pool.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them", Origin: &pool.Origin{Human: true}}
+	from := agentapi.LocalSend{From: c.Name + ", in the console, where your answer here is shown to them", Origin: &agentapi.Origin{Human: true}}
 	j := job{ID: newID(), At: now, Text: heading(from, now) + "\n\n" + text, Requester: c.UserID, Grant: &grant}
 	from.Origin.Message = &sdk.MessageDetails{Source: "web", Sender: c.UserID, Channel: a.id(c.Org), ReplyTo: "console"}
 	j.Prefix = messagePrefix(from, j.ID)

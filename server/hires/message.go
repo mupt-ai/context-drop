@@ -5,13 +5,13 @@ import (
 	"encoding/xml"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // messagePrefix is built only from the server's origin, never by parsing a
 // display name, a tool request or the text the sender supplied.
-func messagePrefix(in pool.LocalSend, id string) string {
+func messagePrefix(in agentapi.LocalSend, id string) string {
 	o := in.Origin
 	if o == nil || o.App != nil || (!o.Human && o.Message == nil) {
 		return ""

@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Slack takes an app icon from IconMinSide to IconMaxSide pixels a side.
@@ -46,14 +46,14 @@ func SettingsURL(appID string) string {
 func checkIcon(raw []byte) (format string, err error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || (format != "png" && format != "jpeg") {
-		return "", pool.Errorf("bad_request", "an app icon is a PNG or JPEG image")
+		return "", agentapi.Errorf("bad_request", "an app icon is a PNG or JPEG image")
 	}
 	if cfg.Width < IconMinSide || cfg.Height < IconMinSide || cfg.Width > IconMaxSide || cfg.Height > IconMaxSide {
-		return "", pool.Errorf("bad_request", "Slack takes an app icon from %d to %d pixels a side, and this one is %d by %d",
+		return "", agentapi.Errorf("bad_request", "Slack takes an app icon from %d to %d pixels a side, and this one is %d by %d",
 			IconMinSide, IconMaxSide, cfg.Width, cfg.Height)
 	}
 	if _, _, err := image.Decode(bytes.NewReader(raw)); err != nil {
-		return "", pool.Errorf("bad_request", "the image could not be read")
+		return "", agentapi.Errorf("bad_request", "the image could not be read")
 	}
 	return format, nil
 }
@@ -133,10 +133,10 @@ func (e *Ext) setIcon(ctx context.Context, org, app string, raw []byte, ours fun
 			return err
 		}
 		if app == "" || !ours(st) {
-			return pool.Errorf("not_found", "%s", notOurs)
+			return agentapi.Errorf("not_found", "%s", notOurs)
 		}
 		if st.BotConfig == nil {
-			return pool.Errorf("refused", "the server has no Slack configuration token for %s to change the icon with", org)
+			return agentapi.Errorf("refused", "the server has no Slack configuration token for %s to change the icon with", org)
 		}
 		return nil
 	}
@@ -250,17 +250,17 @@ func iconError(err error) error {
 	}
 	switch {
 	case se.Code == "invalid_icon_size":
-		return pool.Errorf("bad_request", "Slack takes an app icon from %d to %d pixels a side", IconMinSide, IconMaxSide)
+		return agentapi.Errorf("bad_request", "Slack takes an app icon from %d to %d pixels a side", IconMinSide, IconMaxSide)
 	case se.Code == "error_bad_format" || se.Code == "unable_to_open_file":
-		return pool.Errorf("bad_request", "Slack could not read the image as an icon")
+		return agentapi.Errorf("bad_request", "Slack could not read the image as an icon")
 	case se.Code == "invalid_app" || se.Code == "invalid_app_id" || se.Code == "app_not_found":
-		return pool.Errorf("not_found", "Slack no longer has this app")
+		return agentapi.Errorf("not_found", "Slack no longer has this app")
 	case strings.HasPrefix(se.Code, "ratelimited"):
-		return pool.Errorf("unavailable", "Slack is taking too many changes just now; try again in a minute")
+		return agentapi.Errorf("unavailable", "Slack is taking too many changes just now; try again in a minute")
 	case slices.Contains(iconRefusals, se.Code):
-		return pool.Errorf("refused", "Slack would not let Context Drop change this app's icon (%s)", se.Code)
+		return agentapi.Errorf("refused", "Slack would not let Context Drop change this app's icon (%s)", se.Code)
 	}
-	return pool.Errorf("failed", "Slack could not change the icon: %s", se.Code)
+	return agentapi.Errorf("failed", "Slack could not change the icon: %s", se.Code)
 }
 
 // pictureMax is the most a bot's picture is fetched up to: Slack's 72-pixel one is a few kilobytes.

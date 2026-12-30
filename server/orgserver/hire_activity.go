@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 const (
@@ -165,7 +165,7 @@ func matchNonWebText(promptBody, msgText string) int {
 }
 
 type activityItem struct {
-	entry       pool.Entry
+	entry       agentapi.Entry
 	at          time.Time
 	sourceOrder int // 0 = transcript, 1 = retained message
 	seq         int
@@ -213,7 +213,7 @@ func joinMeta(parts ...string) string {
 	return strings.Join(kept, " · ")
 }
 
-func failedText(text string, perr *pool.Error) string {
+func failedText(text string, perr *agentapi.Error) string {
 	reason := strings.TrimSpace(perr.Message)
 	if reason == "" {
 		reason = perr.Code
@@ -226,7 +226,7 @@ func failedText(text string, perr *pool.Error) string {
 
 // mergeHireActivity combines the hire's authorized transcript entries with authorized retained messages
 // into one chronological, deduplicated, bounded timeline.
-func (s *Server) mergeHireActivity(org, viewer, full string, since time.Time, transcript []pool.Entry, last int) ([]pool.Entry, error) {
+func (s *Server) mergeHireActivity(org, viewer, full string, since time.Time, transcript []agentapi.Entry, last int) ([]agentapi.Entry, error) {
 	msgs, err := s.store.hireActivityMessages(org, viewer, full, since, hireActivityMessageCap)
 	if err != nil {
 		return nil, err
@@ -306,7 +306,7 @@ func (s *Server) mergeHireActivity(org, viewer, full string, since time.Time, tr
 	}
 
 	msgSeq := 0
-	addMsg := func(e pool.Entry, at time.Time) {
+	addMsg := func(e agentapi.Entry, at time.Time) {
 		if !at.IsZero() {
 			e.Time = at.UTC().Format(time.RFC3339Nano)
 		}
@@ -339,23 +339,23 @@ func (s *Server) mergeHireActivity(org, viewer, full string, since time.Time, tr
 			if fromHire {
 				label := joinMeta(src, "to "+peerLabel(m.To))
 				if m.Error != nil {
-					addMsg(pool.Entry{Type: "error", From: label, Text: failedText(m.Text, m.Error)}, at)
+					addMsg(agentapi.Entry{Type: "error", From: label, Text: failedText(m.Text, m.Error)}, at)
 				} else {
-					addMsg(pool.Entry{Type: "assistant", From: label, Text: m.Text}, at)
+					addMsg(agentapi.Entry{Type: "assistant", From: label, Text: m.Text}, at)
 				}
 			} else {
 				label := joinMeta(src, "from "+peerLabel(m.From))
 				if m.Error != nil {
-					addMsg(pool.Entry{Type: "error", From: label, Text: failedText(m.Text, m.Error)}, at)
+					addMsg(agentapi.Entry{Type: "error", From: label, Text: failedText(m.Text, m.Error)}, at)
 				} else {
-					addMsg(pool.Entry{Type: "user", From: label, Text: m.Text}, at)
+					addMsg(agentapi.Entry{Type: "user", From: label, Text: m.Text}, at)
 				}
 			}
 		case kindAsk:
 			if fromHire {
-				addMsg(pool.Entry{Type: "assistant", From: joinMeta(src, "ask to "+peerLabel(m.To)), Text: m.Text}, at)
+				addMsg(agentapi.Entry{Type: "assistant", From: joinMeta(src, "ask to "+peerLabel(m.To)), Text: m.Text}, at)
 			} else {
-				addMsg(pool.Entry{Type: "user", From: joinMeta(src, "ask from "+peerLabel(m.From)), Text: m.Text}, at)
+				addMsg(agentapi.Entry{Type: "user", From: joinMeta(src, "ask from "+peerLabel(m.From)), Text: m.Text}, at)
 			}
 			answerAt := at
 			if m.AnswerAt > 0 {
@@ -367,12 +367,12 @@ func (s *Server) mergeHireActivity(org, viewer, full string, since time.Time, tr
 				if fromHire {
 					dir = "ask to " + peerLabel(m.To)
 				}
-				addMsg(pool.Entry{Type: "error", From: joinMeta(src, dir), Text: failedText("", m.Error)}, answerAt)
+				addMsg(agentapi.Entry{Type: "error", From: joinMeta(src, dir), Text: failedText("", m.Error)}, answerAt)
 			case m.Answer != "":
 				if fromHire {
-					addMsg(pool.Entry{Type: "user", From: joinMeta(src, "answer from "+peerLabel(m.To)), Text: m.Answer}, answerAt)
+					addMsg(agentapi.Entry{Type: "user", From: joinMeta(src, "answer from "+peerLabel(m.To)), Text: m.Answer}, answerAt)
 				} else {
-					addMsg(pool.Entry{Type: "assistant", From: joinMeta(src, "answer to "+peerLabel(m.From)), Text: m.Answer}, answerAt)
+					addMsg(agentapi.Entry{Type: "assistant", From: joinMeta(src, "answer to "+peerLabel(m.From)), Text: m.Answer}, answerAt)
 				}
 			}
 		}
@@ -386,13 +386,13 @@ func (s *Server) mergeHireActivity(org, viewer, full string, since time.Time, tr
 		)
 	})
 
-	entries := make([]pool.Entry, len(items))
+	entries := make([]agentapi.Entry, len(items))
 	for i, item := range items {
 		entries[i] = item.entry
 	}
-	entries = pool.KeepLast(entries, last, func(e pool.Entry) bool { return e.Type != "tool" && e.Type != "compacted" })
+	entries = agentapi.KeepLast(entries, last, func(e agentapi.Entry) bool { return e.Type != "tool" && e.Type != "compacted" })
 	if entries == nil {
-		entries = []pool.Entry{}
+		entries = []agentapi.Entry{}
 	}
 	return entries, nil
 }

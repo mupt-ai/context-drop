@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	modsserver "contextdrop.dev/context-drop/mods/service"
 	"contextdrop.dev/context-drop/server/db"
 	"contextdrop.dev/context-drop/server/orgserver"
@@ -148,15 +148,15 @@ func TestModCallerDistinguishesCodexThreadsOnOneProcess(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	if err := pool.SaveMembership(home, pool.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "test"}); err != nil {
+	if err := agentapi.SaveMembership(home, agentapi.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	const a, b, unrelated = "01912345-0000-7000-8000-000000000001", "01912345-0000-7000-8000-000000000002", "01912345-0000-7000-8000-000000000003"
 	withSessions(t)
 	sessions := []agents.Session{
-		{Agent: pool.Codex, NativeID: a, PID: 42},
-		{Agent: pool.Codex, NativeID: b, PID: 42},
-		{Agent: pool.Codex, NativeID: unrelated, PID: 43},
+		{Agent: agentapi.Codex, NativeID: a, PID: 42},
+		{Agent: agentapi.Codex, NativeID: b, PID: 42},
+		{Agent: agentapi.Codex, NativeID: unrelated, PID: 43},
 	}
 	allProviders = func() []agents.Provider { return []agents.Provider{listedProvider{slices.Clone(sessions)}} }
 	baseEnv, basePID := newEnv, selfPID
@@ -174,7 +174,7 @@ func TestModCallerDistinguishesCodexThreadsOnOneProcess(t *testing.T) {
 		}
 		return env, err
 	}
-	want := func(thread string) string { return pool.MakeID(pool.Codex, thread) }
+	want := func(thread string) string { return agentapi.MakeID(agentapi.Codex, thread) }
 	t.Run("CLI", func(t *testing.T) {
 		t.Setenv("CODEX_THREAD_ID", a)
 		out, _, err := executeRoot(t, "call", "land-caller")
@@ -220,7 +220,7 @@ func TestModCallerDistinguishesCodexThreadsOnOneProcess(t *testing.T) {
 func TestMCPServesBuiltinsAndMods(t *testing.T) {
 	joinModOrg(t)
 	m, _ := membership()
-	c := pool.Client{Membership: m}
+	c := agentapi.Client{Membership: m}
 	if err := c.Post(context.Background(), "mods/deploy", map[string]any{"source": greetMod}, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -7,13 +7,13 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // knownHosts are the host apps named wherever they appear among a session's
 // ancestors, even past a terminal: T3 Code's server is often started from one
 // (`npx t3`), and both apps have terminals of their own.
-var knownHosts = map[string]bool{pool.AppConductor: true, pool.AppT3Code: true}
+var knownHosts = map[string]bool{agentapi.AppConductor: true, agentapi.AppT3Code: true}
 
 // hostApp names the app that runs the process pid, or "" for a process that
 // belongs to a terminal. A known host counts anywhere among the ancestors.
@@ -43,7 +43,7 @@ func hostApp(procs map[int]Process, pid int) string {
 // them from the session itself.
 func appOf(command string) string {
 	if strings.Contains(command, "/com.conductor.app/") {
-		return pool.AppConductor
+		return agentapi.AppConductor
 	}
 	if before, _, ok := strings.Cut(command, ".app/Contents/"); ok {
 		name := before[strings.LastIndex(before, "/")+1:]
@@ -68,7 +68,7 @@ func appOf(command string) string {
 			break
 		}
 		if base := filepath.Base(word); base == "t3" || base == "t3code" {
-			return pool.AppT3Code
+			return agentapi.AppT3Code
 		}
 	}
 	return ""

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestOwnersSayHowAgentsWriteToPeople(t *testing.T) {
@@ -14,14 +14,14 @@ func TestOwnersSayHowAgentsWriteToPeople(t *testing.T) {
 	set := func(b *browser, text any) int {
 		return b.call("PUT", "org/style?org=lab", true, map[string]any{"text": text}, nil)
 	}
-	if st := l.state(l.bob); st.Style != "" || st.StyleDefault != pool.DefaultStyle {
+	if st := l.state(l.bob); st.Style != "" || st.StyleDefault != agentapi.DefaultStyle {
 		t.Fatalf("an org that hasn't said: style %q, default %q", st.Style, st.StyleDefault)
 	}
 	if code := set(l.bob, "Shout."); code != http.StatusForbidden {
 		t.Errorf("a member setting the style: %d", code)
 	}
 	for what, text := range map[string]any{
-		"too long":     strings.Repeat("é", pool.StyleMax+1),
+		"too long":     strings.Repeat("é", agentapi.StyleMax+1),
 		"a null":       "Short\x00",
 		"not a string": 7,
 		"no text":      nil,
@@ -70,16 +70,16 @@ func TestMachineSetsStyleAndExtensionsReadItThroughHost(t *testing.T) {
 	o := newOrg(t, ext)
 	c := o.join(&fakeMachine{name: "laptop"})
 	ctx := context.Background()
-	var got pool.StyleResult
-	if err := c.Post(ctx, "style", pool.StyleRequest{}, &got); err != nil || got.Text != "" {
+	var got agentapi.StyleResult
+	if err := c.Post(ctx, "style", agentapi.StyleRequest{}, &got); err != nil || got.Text != "" {
 		t.Fatalf("an org that hasn't said: %q, %v", got.Text, err)
 	}
-	long := strings.Repeat("x", pool.StyleMax+1)
-	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &long}, nil); err == nil {
+	long := strings.Repeat("x", agentapi.StyleMax+1)
+	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &long}, nil); err == nil {
 		t.Fatal("a machine set a style that is too long")
 	}
 	style := "Two sentences. No headers."
-	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &style}, &got); err != nil || got.Text != style {
+	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &style}, &got); err != nil || got.Text != style {
 		t.Fatalf("a machine setting the style: %q, %v", got.Text, err)
 	}
 	if hGot := ext.host.Style("acme"); hGot != style {

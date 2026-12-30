@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -37,7 +37,7 @@ func (e *Ext) readBot(c sdk.Caller) (Bot, string, bool) {
 }
 
 // readForCaller executes a Slack read on behalf of c, including hire bot fallback.
-func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (ReadResult, *pool.Error) {
+func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (ReadResult, *agentapi.Error) {
 	cl, inst, perr := e.client(c.Org)
 	var bot *botClient
 	if b, tok, ok := e.readBot(c); ok {
@@ -65,11 +65,11 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 	switch tool {
 	case "slack_read":
 		if !c.May(Name) {
-			return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
+			return "", agentapi.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 		}
 		var in ReadRequest
 		if err := json.Unmarshal(args, &in); err != nil {
-			return "", pool.Errorf("bad_request", "invalid arguments for slack_read: %v", err)
+			return "", agentapi.Errorf("bad_request", "invalid arguments for slack_read: %v", err)
 		}
 		res, perr := e.readForCaller(ctx, c, in)
 		if perr != nil {
@@ -91,11 +91,11 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 			Limit   int    `json:"limit"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
-			return "", pool.Errorf("bad_request", "invalid arguments for read_slack: %v", err)
+			return "", agentapi.Errorf("bad_request", "invalid arguments for read_slack: %v", err)
 		}
 		target, err := parseHireSlackTarget(in.Channel, in.Thread)
 		if err != nil {
-			return "", pool.Errorf("bad_request", "%v", err)
+			return "", agentapi.Errorf("bad_request", "%v", err)
 		}
 		limit := in.Limit
 		if limit <= 0 {
@@ -108,7 +108,7 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 		return formatHireSlackLines(res), nil
 
 	default:
-		return "", pool.Errorf("not_found", "slack has no tool %q", tool)
+		return "", agentapi.Errorf("not_found", "slack has no tool %q", tool)
 	}
 }
 

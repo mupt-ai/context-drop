@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
 
@@ -16,7 +16,7 @@ import (
 func sendAbout(t *testing.T) string {
 	t.Helper()
 	m, _ := membership()
-	srv := &mcpServer{client: pool.Client{Membership: m}}
+	srv := &mcpServer{client: agentapi.Client{Membership: m}}
 	for _, tool := range srv.tools(context.Background()) {
 		if tool["name"] == "send" {
 			return tool["description"].(string)
@@ -44,7 +44,7 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 
 	// An org that hasn't said: agents are told the default, and `style` prints it.
 	out, said, err := executeRoot(t, "style")
-	if err != nil || strings.TrimSpace(out) != pool.DefaultStyle || !strings.Contains(said, "hasn't said") {
+	if err != nil || strings.TrimSpace(out) != agentapi.DefaultStyle || !strings.Contains(said, "hasn't said") {
 		t.Fatalf("style in an org that hasn't said: %q, %q, %v", out, said, err)
 	}
 	var builtin any
@@ -54,7 +54,7 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 		}
 	}
 	plain := sendAbout(t)
-	if !strings.HasSuffix(plain, pool.DefaultStyle) {
+	if !strings.HasSuffix(plain, agentapi.DefaultStyle) {
 		t.Fatalf("send, in an org that hasn't said, ends: %q", plain[max(0, len(plain)-120):])
 	}
 
@@ -66,8 +66,8 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 	}
 	// The org's words take the default's place in the tool, and the rest of the tool stays.
 	about := sendAbout(t)
-	if !strings.HasSuffix(about, pool.StyleNote("Two sentences. No headers.")) || strings.Contains(about, pool.DefaultStyle) ||
-		!strings.HasPrefix(about, strings.TrimSuffix(plain, pool.DefaultStyle)) {
+	if !strings.HasSuffix(about, agentapi.StyleNote("Two sentences. No headers.")) || strings.Contains(about, agentapi.DefaultStyle) ||
+		!strings.HasPrefix(about, strings.TrimSuffix(plain, agentapi.DefaultStyle)) {
 		t.Fatalf("send, in an org with a style: %q", about)
 	}
 	// The list every harness's rules are written from is as it was.
@@ -77,7 +77,7 @@ func TestStyleSaysHowAgentsWriteToPeople(t *testing.T) {
 		}
 	}
 
-	for _, bad := range [][]string{{"style", ""}, {"style", "--reset", "Loud."}, {"style", strings.Repeat("x", pool.StyleMax+1)}} {
+	for _, bad := range [][]string{{"style", ""}, {"style", "--reset", "Loud."}, {"style", strings.Repeat("x", agentapi.StyleMax+1)}} {
 		if _, _, err := executeRoot(t, bad...); err == nil {
 			t.Errorf("%q should fail", bad[2:])
 		}

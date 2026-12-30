@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // A session an app runs for a person names the app; one in a terminal never does, whatever app the
@@ -25,17 +25,17 @@ func TestDiscoverNamesTheAppThatHostsASession(t *testing.T) {
 				{Command: "/Applications/T3 Code (Beta).app/Contents/Frameworks/T3 Code (Beta) Helper.app/Contents/MacOS/T3 Code (Beta) Helper --type=utility"},
 				{Command: "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"},
 			},
-			want: pool.AppT3Code,
+			want: agentapi.AppT3Code,
 		},
 		"T3 Code's server started in a terminal": {
 			session:   Process{Command: sdk, TTY: "/dev/ttys004"},
 			ancestors: []Process{{Command: "node /Users/me/.npm/_npx/1f2e/node_modules/.bin/t3", TTY: "/dev/ttys004"}, {Command: "-zsh", TTY: "/dev/ttys004"}},
-			want:      pool.AppT3Code,
+			want:      agentapi.AppT3Code,
 		},
 		"Conductor's own copy of Claude Code": {
 			session:   Process{Command: "/Users/me/Library/Application Support/com.conductor.app/bin/claude --output-format stream-json"},
 			ancestors: []Process{{Command: "/Applications/Conductor.app/Contents/MacOS/conductor"}},
-			want:      pool.AppConductor,
+			want:      agentapi.AppConductor,
 		},
 		"an editor": {
 			session:   Process{Command: sdk},
@@ -91,7 +91,7 @@ func TestCodexSendUsesTheThreadsOwnCodexWhenNoneIsInstalled(t *testing.T) {
 	}
 	env := h.env()
 	idx := Discover(context.Background(), env, []Provider{codexProvider{}})
-	if len(idx.Sessions) != 1 || idx.Sessions[0].App != pool.AppConductor {
+	if len(idx.Sessions) != 1 || idx.Sessions[0].App != agentapi.AppConductor {
 		t.Fatalf("sessions = %+v", idx.Sessions)
 	}
 	if _, _, err := Send(context.Background(), env, Providers(), idx, idx.Sessions[0], "hi", SendOptions{}); err != nil {

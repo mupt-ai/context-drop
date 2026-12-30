@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"net/http"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/mcpremote"
 )
 
 // mcpError answers with what went wrong adding or changing an MCP server.
 func mcpError(w http.ResponseWriter, err error) {
-	var perr *pool.Error
+	var perr *agentapi.Error
 	if errors.As(err, &perr) {
 		status := sdk.StatusFor(perr)
 		if perr.Code == needsKey || perr.Code == needsName {
@@ -30,7 +30,7 @@ func (s *Server) addMCP(w http.ResponseWriter, r *http.Request, c caller, in mcp
 	n, err := s.tryMCP(r.Context(), c.org, c.machine, in)
 	if err != nil {
 		if manifestErr != nil && errors.Is(err, errNotMCP) {
-			err = pool.Errorf("bad_request", "nothing at %s answers as an extension or an MCP server: %s; %s", in.URL, manifestErr, err)
+			err = agentapi.Errorf("bad_request", "nothing at %s answers as an extension or an MCP server: %s; %s", in.URL, manifestErr, err)
 		}
 		mcpError(w, err)
 		return

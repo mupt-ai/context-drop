@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -46,7 +46,7 @@ func memberServer(t *testing.T) (calls func() []string) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	requiretest.NoError(t, pool.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), pool.Membership{Server: srv.URL, Machine: "laptop", Org: "acme", Credential: "machine"}))
+	requiretest.NoError(t, agentapi.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), agentapi.Membership{Server: srv.URL, Machine: "laptop", Org: "acme", Credential: "machine"}))
 	return func() []string { return got }
 }
 

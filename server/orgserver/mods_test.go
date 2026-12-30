@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	modsserver "contextdrop.dev/context-drop/mods/service"
@@ -69,14 +69,14 @@ func (o *org) runMods() {
 	o.server.wireModTypes()
 }
 
-func deploy(t *testing.T, c pool.Client, source string) (mods.Summary, error) {
+func deploy(t *testing.T, c agentapi.Client, source string) (mods.Summary, error) {
 	t.Helper()
 	var res mods.Summary
 	err := c.Post(context.Background(), "mods/deploy", map[string]any{"source": source}, &res)
 	return res, err
 }
 
-func call(c pool.Client, name string, input any) (json.RawMessage, error) {
+func call(c agentapi.Client, name string, input any) (json.RawMessage, error) {
 	var out struct {
 		Output json.RawMessage `json:"output"`
 	}
@@ -98,12 +98,12 @@ export default mod({
 
 func TestModsAreEndpointsWithScopedCapabilities(t *testing.T) {
 	o := withMods(t)
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{
+	laptop := &fakeMachine{name: "laptop", agents: []agentapi.Agent{
 		agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z"),
 	}}
 	c := o.join(laptop)
 	ctx := context.Background()
-	waitFor(t, "laptop to report", func() bool { l, _ := c.List(ctx, pool.Selector{}); return len(l) == 1 })
+	waitFor(t, "laptop to report", func() bool { l, _ := c.List(ctx, agentapi.Selector{}); return len(l) == 1 })
 
 	res, err := deploy(t, c, stuckMod)
 	if err != nil || res.Name != "stuck" || len(res.Can) != 1 {
@@ -248,10 +248,10 @@ export default mod({ name: "big", description: "", can: ["kv"], async run(_, cd)
 
 func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
 	o := withMods(t)
-	ada := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
-	bob := &fakeMachine{name: "devbox", agents: []pool.Agent{agent("devbox", "cx-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	ada := &fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	bob := &fakeMachine{name: "devbox", agents: []agentapi.Agent{agent("devbox", "cx-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	laptop, devbox := o.join(ada), o.join(bob)
-	waitFor(t, "both machines to report", func() bool { l, _ := laptop.List(context.Background(), pool.Selector{}); return len(l) == 2 })
+	waitFor(t, "both machines to report", func() bool { l, _ := laptop.List(context.Background(), agentapi.Selector{}); return len(l) == 2 })
 	src, err := os.ReadFile(filepath.Join("..", "..", "mods", "service", "examples", "board.ts"))
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
 	if _, err := deploy(t, laptop, string(src)); err != nil {
 		t.Fatal(err)
 	}
-	board := func(c pool.Client, session string, input map[string]any) (json.RawMessage, error) {
+	board := func(c agentapi.Client, session string, input map[string]any) (json.RawMessage, error) {
 		var out struct {
 			Output json.RawMessage `json:"output"`
 		}
@@ -525,8 +525,8 @@ func (e *echoExt) Owns(string) bool       { return false }
 func (e *echoExt) Register(*http.ServeMux, sdk.Host) error {
 	return nil
 }
-func (e *echoExt) Send(context.Context, sdk.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
+func (e *echoExt) Send(context.Context, sdk.Caller, string, string, string, string) (agentapi.SendResult, *agentapi.Error) {
+	return agentapi.SendResult{}, agentapi.Errorf("unsupported", "no send")
 }
 func (e *echoExt) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, method string) bool {
 	if method != "ping" {
@@ -607,12 +607,12 @@ func TestOrgServerCachesModListAndDegradesWhenModsServiceIsDown(t *testing.T) {
 	o.server.ModsSecret = "secret"
 	o.server.ModCacheTTL = 80 * time.Millisecond
 	o.server.Mods = &mods.HTTPClient{BaseURL: fakeMods.URL, Secret: "secret", APIBase: o.srv.URL}
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{
+	laptop := &fakeMachine{name: "laptop", agents: []agentapi.Agent{
 		agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z"),
 	}}
 	c := o.join(laptop)
 	ctx := t.Context()
-	waitFor(t, "laptop to report", func() bool { l, _ := c.List(ctx, pool.Selector{}); return len(l) == 1 })
+	waitFor(t, "laptop to report", func() bool { l, _ := c.List(ctx, agentapi.Selector{}); return len(l) == 1 })
 
 	// First list populates cache; second list within TTL hits cache without calling mods service.
 	var list []mods.Summary
@@ -634,7 +634,7 @@ func TestOrgServerCachesModListAndDegradesWhenModsServiceIsDown(t *testing.T) {
 	if err := c.Post(ctx, "mods", struct{}{}, &list); err != nil || len(list) != 1 || list[0].Name != "stuck" {
 		t.Fatalf("stale fallback when mods down = %+v, %v", list, err)
 	}
-	if agents, err := c.List(ctx, pool.Selector{}); err != nil || len(agents) != 1 {
+	if agents, err := c.List(ctx, agentapi.Selector{}); err != nil || len(agents) != 1 {
 		t.Fatalf("core list endpoint while mods down = %+v, %v", agents, err)
 	}
 	if _, err := call(c, "stuck", nil); code(err) != "unavailable" {
@@ -720,8 +720,8 @@ func (g *gateExt) Owns(string) bool       { return false }
 func (g *gateExt) Register(*http.ServeMux, sdk.Host) error {
 	return nil
 }
-func (g *gateExt) Send(context.Context, sdk.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
+func (g *gateExt) Send(context.Context, sdk.Caller, string, string, string, string) (agentapi.SendResult, *agentapi.Error) {
+	return agentapi.SendResult{}, agentapi.Errorf("unsupported", "no send")
 }
 func (g *gateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, method string) bool {
 	if method != "wait" {

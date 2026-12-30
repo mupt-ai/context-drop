@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -374,7 +374,7 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 
 func TestMachineSubscriptionSignIn(t *testing.T) {
 	l, s, _ := subsLab(t)
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	ask := map[string]string{"kind": "xai_grok"}
 
 	var has hireapi.Credentials
@@ -394,8 +394,8 @@ func TestMachineSubscriptionSignIn(t *testing.T) {
 	made := hireOf(t, l.ada, "scout")
 	requiretest.That(t, got.Subscription && got.Name == "Grok" && made.Model.Provider == "xai_grok" && made.KeyFrom == "Ada Lovelace", "created: %+v %+v", got, made)
 
-	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, pool.AcceptOrg)
-	var perr *pool.Error
+	bobbox := l.add(l.invite(l.bob), &fakeMachine{name: "bobbox"}, agentapi.AcceptOrg)
+	var perr *agentapi.Error
 	err := bobbox.Post(t.Context(), "agents/credentials/connect/finish", ask, &done)
 	must(t, bobbox.Client, "agents/credentials/list", struct{}{}, &has)
 	requiretest.That(t, errors.As(err, &perr) && perr.Code == "expired" && len(*has.Mine) == 0, "Bob: %v %+v", err, has.Mine)
@@ -492,7 +492,7 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	wantSubToken(t, w, 0, "at-2")
 
 	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "scout", Model: edit.Model, PlanAt: second.At}, nil, 201)
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "plan-laptop"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "plan-laptop"}, agentapi.AcceptOrg)
 	fromCLI := hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: subChatGPT, Model: subSol}}
 	l.approved(t, laptop.Client, "agents/edit", fromCLI)
 	changed := hireOf(t, l.ada, "scout")
@@ -501,7 +501,7 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	// Reconnecting invalidates prior consent for CLI edits, messaging, and stale PUTs.
 	connect(map[string]any{"slot": second.ID})
 	fromCLI.Model.Model = subAstra
-	ask, done := asking(t, laptop.Client, func(c pool.Client) error { return c.Post(t.Context(), "agents/edit", fromCLI, nil) })
+	ask, done := asking(t, laptop.Client, func(c agentapi.Client) error { return c.Post(t.Context(), "agents/edit", fromCLI, nil) })
 	requiretest.Equal(t, decide(l.ada, ask, true), http.StatusNoContent)
 	err := finished(t, "a stale edit", done)
 	requiretest.That(t, err != nil && strings.Contains(err.Error(), "sign-in changed"), "old consent reused: %v", err)

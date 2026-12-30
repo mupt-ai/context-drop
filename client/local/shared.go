@@ -5,7 +5,7 @@ import (
 	"context"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Shared limits what the org can see and do on this machine. Only the agents
@@ -14,7 +14,7 @@ import (
 // is set; Accept chooses whose messages they get. An agent that is not shared
 // looks the same to the org as one that does not exist.
 type Shared struct {
-	Local pool.Local
+	Local agentapi.Local
 	All   bool
 	// Folders returns the folders shared by hand (`cdrop share DIR`), as absolute paths. Like
 	// Added it is asked every time, so sharing one takes effect at once.
@@ -48,7 +48,7 @@ const (
 
 // SharedBy says why the org can reach an agent: every agent is shared, its folder is, or it (or the
 // session it is a subagent of) was added. It is "" for an agent the org cannot reach.
-func (s Shared) SharedBy(a pool.Agent) string {
+func (s Shared) SharedBy(a agentapi.Agent) string {
 	added, dirs := s.now()
 	return s.sharedBy(a, added, dirs)
 }
@@ -72,7 +72,7 @@ func InFolder(cwd, dir string) bool {
 	return cwd == dir || strings.HasPrefix(cwd, dir+"/")
 }
 
-func (s Shared) sharedBy(a pool.Agent, added, dirs []string) string {
+func (s Shared) sharedBy(a agentapi.Agent, added, dirs []string) string {
 	if s.All {
 		return SharedAll
 	}
@@ -92,7 +92,7 @@ func (s Shared) sharedBy(a pool.Agent, added, dirs []string) string {
 }
 
 // Agents lists the shared agents.
-func (s Shared) Agents(ctx context.Context) ([]pool.Agent, error) {
+func (s Shared) Agents(ctx context.Context) ([]agentapi.Agent, error) {
 	list, err := s.Local.Agents(ctx)
 	if err != nil {
 		return nil, err
@@ -118,7 +118,7 @@ func (s Shared) admit(ctx context.Context, session string) error {
 			return false, err
 		}
 		for _, a := range list {
-			if _, id, ok := pool.SplitID(a.ID); ok && id == session {
+			if _, id, ok := agentapi.SplitID(a.ID); ok && id == session {
 				return true, nil
 			}
 		}
@@ -134,46 +134,46 @@ func (s Shared) admit(ctx context.Context, session string) error {
 		return err
 	}
 	if !ok {
-		return pool.Errorf("not_found", "no live agent %s on this machine", session)
+		return agentapi.Errorf("not_found", "no live agent %s on this machine", session)
 	}
 	return nil
 }
 
 // Read reads a shared agent.
-func (s Shared) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (s Shared) Read(ctx context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	if err := s.admit(ctx, in.ID); err != nil {
-		return pool.ReadResult{}, err
+		return agentapi.ReadResult{}, err
 	}
 	return s.Local.Read(ctx, in)
 }
 
 // Ask has a copy of a shared agent answer a question, if the machine accepts messages from
 // whoever asks: the answerer runs here and can read files, so a question is as much a prompt as a message.
-func (s Shared) Ask(ctx context.Context, in pool.LocalAsk) (pool.AskResult, error) {
+func (s Shared) Ask(ctx context.Context, in agentapi.LocalAsk) (agentapi.AskResult, error) {
 	if err := admits(s.Accept, s.Machine, in.Origin); err != nil {
-		return pool.AskResult{}, err
+		return agentapi.AskResult{}, err
 	}
 	if err := s.admit(ctx, in.ID); err != nil {
-		return pool.AskResult{}, err
+		return agentapi.AskResult{}, err
 	}
 	return s.Local.Ask(ctx, in)
 }
 
 // Seen says whether a shared agent took in messages delivered to it, as a read of it would show.
-func (s Shared) Seen(ctx context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+func (s Shared) Seen(ctx context.Context, in agentapi.LocalSeen) (agentapi.SeenResult, error) {
 	if err := s.admit(ctx, in.ID); err != nil {
-		return pool.SeenResult{}, err
+		return agentapi.SeenResult{}, err
 	}
 	return s.Local.Seen(ctx, in)
 }
 
 // Send delivers to a shared agent, if the machine accepts messages from the sender.
-func (s Shared) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (s Shared) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.SendResult, error) {
 	if err := admits(s.Accept, s.Machine, in.Origin); err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
 	if err := s.admit(ctx, in.ID); err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
 	// Only its owner's words go to an agent as if typed there: anyone else's say they were sent.
 	in.AsPerson = in.AsPerson && in.Origin != nil && in.Origin.SameOwner
@@ -181,15 +181,15 @@ func (s Shared) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, e
 }
 
 // admits refuses a message the choice does not accept. machine is the receiving machine's name.
-func admits(accept, machine string, o *pool.Origin) error {
+func admits(accept, machine string, o *agentapi.Origin) error {
 	switch accept {
-	case "", pool.AcceptOrg:
+	case "", agentapi.AcceptOrg:
 		return nil
-	case pool.AcceptMine:
+	case agentapi.AcceptMine:
 		if o != nil && (o.SameOwner || o.Machine != "" && o.Machine == machine) {
 			return nil
 		}
-		return pool.Errorf("forbidden", "%s only accepts messages from the person who added it and their machines", machine)
+		return agentapi.Errorf("forbidden", "%s only accepts messages from the person who added it and their machines", machine)
 	}
-	return pool.Errorf("forbidden", "%s does not accept messages; the org can only read its agents", machine)
+	return agentapi.Errorf("forbidden", "%s does not accept messages; the org can only read its agents", machine)
 }

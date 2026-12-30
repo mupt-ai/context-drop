@@ -20,54 +20,54 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // workMachine is a machine that starts and stops agents as it is told to.
 type workMachine struct {
 	*fakeMachine
-	started []pool.LocalStart
-	stopped []pool.LocalStop
+	started []agentapi.LocalStart
+	stopped []agentapi.LocalStop
 	// result is what a start comes to, and refuses what a stop does without force.
-	result  pool.StartResult
-	refuses *pool.Error
+	result  agentapi.StartResult
+	refuses *agentapi.Error
 	// kept is why the copy of a stopped agent is still there.
 	kept string
 	// said is what each session has said, which its events play back.
 	said map[string][]string
 }
 
-func (m *workMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+func (m *workMachine) Start(_ context.Context, in agentapi.LocalStart) (agentapi.StartResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.started = append(m.started, in)
 	if m.result.ID != "" {
-		a := named(in.Name, "working", agent(m.name, strings.TrimPrefix(m.result.ID, m.name+"/"), in.Dir, pool.RoleMain, "", ""))
+		a := named(in.Name, "working", agent(m.name, strings.TrimPrefix(m.result.ID, m.name+"/"), in.Dir, agentapi.RoleMain, "", ""))
 		m.agents = append(m.agents, a)
 	}
 	return m.result, nil
 }
 
-func (m *workMachine) Stop(_ context.Context, in pool.LocalStop) (pool.StopResult, error) {
+func (m *workMachine) Stop(_ context.Context, in agentapi.LocalStop) (agentapi.StopResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stopped = append(m.stopped, in)
 	if m.refuses != nil && !in.Force {
-		return pool.StopResult{}, m.refuses
+		return agentapi.StopResult{}, m.refuses
 	}
-	m.agents = slices.DeleteFunc(m.agents, func(a pool.Agent) bool { return a.ID == m.name+"/"+in.ID })
-	return pool.StopResult{Stopped: true, WorktreeError: m.kept}, nil
+	m.agents = slices.DeleteFunc(m.agents, func(a agentapi.Agent) bool { return a.ID == m.name+"/"+in.ID })
+	return agentapi.StopResult{Stopped: true, WorktreeError: m.kept}, nil
 }
 
 // work adds a machine of b's that takes messages as accept says and starts agents for allow.
 func (l lab) work(b *browser, name, accept string, allow ...string) *workMachine {
 	l.t.Helper()
-	m, err := pool.Join(context.Background(), nil, l.srv.URL, l.invite(b), name)
+	m, err := agentapi.Join(context.Background(), nil, l.srv.URL, l.invite(b), name)
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	w := &workMachine{fakeMachine: &fakeMachine{name: name}}
-	w.run(named("Fix the tests on "+name, "idle", agent(name, "cc-00000001", "/app", pool.RoleMain, "", "")))
+	w.run(named("Fix the tests on "+name, "idle", agent(name, "cc-00000001", "/app", agentapi.RoleMain, "", "")))
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = append(l.cancel, cancel)
 	shared := local.Shared{Local: w, All: true, Machine: name, Accept: accept, AllowStart: allow}
@@ -120,8 +120,8 @@ func (l lab) keyID(key string) string {
 
 func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	l := newLab(t)
-	desk := l.work(l.ada, "desk", pool.AcceptOrg)
-	mine := l.work(l.ada, "adas-own", pool.AcceptMine)
+	desk := l.work(l.ada, "desk", agentapi.AcceptOrg)
+	mine := l.work(l.ada, "adas-own", agentapi.AcceptMine)
 	key := l.makeKeyTo(l.ada, "phone", canMessage).Key
 	to := l.idOn(key, "desk")
 	say := func(text string, header ...string) (int, map[string]any, string) {
@@ -147,7 +147,7 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 	}
 	desk.run()
 	say("Gone", "Idempotency-Key", "b")
-	desk.run(named("Fix the tests", "idle", agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	desk.run(named("Fix the tests", "idle", agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", "")))
 	waitFor(t, "a refused message to go through", func() bool {
 		status, _, _ := say("Gone", "Idempotency-Key", "b")
 		return status == http.StatusOK
@@ -187,7 +187,7 @@ func TestAPersonsMessageArrivesAsTheyWroteIt(t *testing.T) {
 func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	l := newLab(t)
 	const machine = "synthetic-claude"
-	membership, err := pool.Join(t.Context(), nil, l.srv.URL, l.invite(l.ada), machine)
+	membership, err := agentapi.Join(t.Context(), nil, l.srv.URL, l.invite(l.ada), machine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,8 +272,8 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 			},
 		}, nil
 	}}
-	shared := local.Shared{Local: all, All: true, Machine: machine, Accept: pool.AcceptOrg}
-	go local.Daemon{Membership: membership, Local: shared, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
+	shared := local.Shared{Local: all, All: true, Machine: machine, Accept: agentapi.AcceptOrg}
+	go local.Daemon{Membership: membership, Local: shared, Accept: agentapi.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
 	owner := l.makeKeyTo(l.ada, "owner", canMessage).Key
 	guest := l.makeKeyTo(l.bob, "guest", canMessage).Key
 	id := l.idOn(owner, machine)
@@ -335,9 +335,9 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 
 	// The website uses the same daemon, but an owner's DM must never become
 	// a peer message, even when the session cannot take direct input.
-	web := func(b *browser, text string) (int, pool.SendResponse) {
+	web := func(b *browser, text string) (int, agentapi.SendResponse) {
 		t.Helper()
-		var out pool.SendResponse
+		var out agentapi.SendResponse
 		code := b.call("POST", "messages?org=lab", true, map[string]string{"to": id, "text": text}, &out)
 		return code, out
 	}
@@ -353,11 +353,11 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 	refuse("leave my draft alone")
 	input.Store("❯ ")
 	code, dm := web(l.ada, "owner DM")
-	if code != 200 || len(dm.Results) != 1 || dm.Results[0].DeliveryMethod != pool.DeliveryClaudeTerminal || enters.Load() != 2 || pasted.Load() != "owner DM" {
+	if code != 200 || len(dm.Results) != 1 || dm.Results[0].DeliveryMethod != agentapi.DeliveryClaudeTerminal || enters.Load() != 2 || pasted.Load() != "owner DM" {
 		t.Fatalf("owner DM: HTTP %d, %+v, pasted %q", code, dm, pasted.Load())
 	}
 	code, dm = web(l.bob, "guest DM")
-	if code != 200 || len(dm.Results) != 1 || dm.Results[0].DeliveryMethod != pool.DeliveryClaudePeerSocket || enters.Load() != 2 {
+	if code != 200 || len(dm.Results) != 1 || dm.Results[0].DeliveryMethod != agentapi.DeliveryClaudePeerSocket || enters.Load() != 2 {
 		t.Fatalf("guest DM: HTTP %d, %+v", code, dm)
 	}
 	expectPeer(agents.SenderLine(agents.SendOptions{Human: true, From: "Bob", ReplyTo: webPrefix + dm.Results[0].Message}) + "\n\nguest DM")
@@ -385,15 +385,15 @@ func TestAPIMessageReportsClaudeDelivery(t *testing.T) {
 func TestAPIDeliveryFiltersUnrecognizedMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		sent pool.SendResult
+		sent agentapi.SendResult
 		want string
 		own  bool
 	}{
-		{"unknown method", pool.SendResult{Delivered: true, DeliveryMethod: "private/path", FallbackReason: "claude_input_unavailable"}, "", true},
-		{"unknown reason", pool.SendResult{Delivered: true, DeliveryMethod: "claude_peer_socket", FallbackReason: "private draft"}, "claude_peer_socket", true},
-		{"mismatched reason", pool.SendResult{Delivered: true, DeliveryMethod: "claude_terminal", FallbackReason: "claude_input_unavailable"}, "claude_terminal", true},
-		{"another owner's reason", pool.SendResult{Delivered: true, DeliveryMethod: "claude_peer_socket", FallbackReason: "claude_input_unavailable"}, "claude_peer_socket", false},
-		{"not delivered", pool.SendResult{DeliveryMethod: "claude_peer_socket"}, "", true},
+		{"unknown method", agentapi.SendResult{Delivered: true, DeliveryMethod: "private/path", FallbackReason: "claude_input_unavailable"}, "", true},
+		{"unknown reason", agentapi.SendResult{Delivered: true, DeliveryMethod: "claude_peer_socket", FallbackReason: "private draft"}, "claude_peer_socket", true},
+		{"mismatched reason", agentapi.SendResult{Delivered: true, DeliveryMethod: "claude_terminal", FallbackReason: "claude_input_unavailable"}, "claude_terminal", true},
+		{"another owner's reason", agentapi.SendResult{Delivered: true, DeliveryMethod: "claude_peer_socket", FallbackReason: "claude_input_unavailable"}, "claude_peer_socket", false},
+		{"not delivered", agentapi.SendResult{DeliveryMethod: "claude_peer_socket"}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if method, reason := knownDelivery(tc.sent, tc.own); method != tc.want || reason != "" {
@@ -405,7 +405,7 @@ func TestAPIDeliveryFiltersUnrecognizedMetadata(t *testing.T) {
 
 func TestAKeyDoesOnlyWhatItWasMadeFor(t *testing.T) {
 	l := newLab(t)
-	desk := l.work(l.ada, "desk", pool.AcceptOrg, pool.StartOrg)
+	desk := l.work(l.ada, "desk", agentapi.AcceptOrg, agentapi.StartOrg)
 	read, message := l.makeKeyTo(l.ada, "read", canRead).Key, l.makeKeyTo(l.ada, "message", canMessage).Key
 	id := l.idOn(read, "desk")
 	start := map[string]string{"kind": "agent", "prompt": "go", "machine": "desk", "harness": "claude", "path": "/app"}
@@ -428,8 +428,8 @@ func TestAKeyDoesOnlyWhatItWasMadeFor(t *testing.T) {
 
 func TestStartingAndStoppingAnAgent(t *testing.T) {
 	l := newLab(t)
-	desk := l.work(l.ada, "desk", pool.AcceptOrg, pool.StartMine)
-	desk.result = pool.StartResult{ID: "desk/cc-00000002"}
+	desk := l.work(l.ada, "desk", agentapi.AcceptOrg, agentapi.StartMine)
+	desk.result = agentapi.StartResult{ID: "desk/cc-00000002"}
 	key := l.makeKeyTo(l.ada, "ci", canStart).Key
 	start := func(key string, more ...string) (int, map[string]any, string) {
 		in := map[string]string{"kind": "agent", "prompt": "Fix the flaky checkout test\nIt fails on CI.", "machine": "desk", "harness": "claude", "path": "/app"}
@@ -471,7 +471,7 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 		t.Errorf("start on a machine there is not: %d", status)
 	}
 	desk.mu.Lock()
-	desk.result = pool.StartResult{Status: "waiting_for_setup", Screen: "Select login method"}
+	desk.result = agentapi.StartResult{Status: "waiting_for_setup", Screen: "Select login method"}
 	desk.mu.Unlock()
 	if status, out, code := start(key); code != "not_ready" || !strings.Contains(out["error"].(map[string]any)["message"].(string), "Select login method") {
 		t.Errorf("an agent stuck at a sign-in: %d %v", status, out)
@@ -479,7 +479,7 @@ func TestStartingAndStoppingAnAgent(t *testing.T) {
 
 	// Work that is not committed is never thrown away unless asked.
 	desk.mu.Lock()
-	desk.refuses = pool.Errorf(pool.CodeUncommitted, "worktree has uncommitted changes")
+	desk.refuses = agentapi.Errorf(agentapi.CodeUncommitted, "worktree has uncommitted changes")
 	desk.mu.Unlock()
 	if status, _, code := l.do(key, "DELETE", "/v1/members/"+id, nil); status != http.StatusConflict || code != "uncommitted" {
 		t.Errorf("stop with work left: %d %s", status, code)

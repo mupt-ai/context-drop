@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -27,19 +27,19 @@ func TestAHiresEventsOnlyGrowAtTheEnd(t *testing.T) {
 	log[2].Text = "Looked."
 	done := eventsOf(log, false)
 	requiretest.That(t, len(writing) == 3 && len(done) == 4 && done[3].Text == "Looked.", "writing %+v, done %+v", writing, done)
-	for _, earlier := range [][]pool.Event{running, writing} {
+	for _, earlier := range [][]agentapi.Event{running, writing} {
 		for i, e := range earlier {
 			if done[i].Seq != e.Seq || done[i].Type != e.Type {
 				t.Errorf("event %d changed: %+v, then %+v", i, e, done[i])
 			}
 		}
 	}
-	next := pageEvents(done, pool.LocalEvents{After: running[1].Seq})
+	next := pageEvents(done, agentapi.LocalEvents{After: running[1].Seq})
 	if len(next.Events) != 2 || next.Next != done[3].Seq {
 		t.Errorf("after the tool started: %+v", next)
 	}
-	latest := pageEvents(done, pool.LocalEvents{Limit: 2})
-	if len(latest.Events) != 2 || !latest.More || pageEvents(done, pool.LocalEvents{Before: latest.Events[0].Seq}).Events[0].Text != "list it" {
+	latest := pageEvents(done, agentapi.LocalEvents{Limit: 2})
+	if len(latest.Events) != 2 || !latest.More || pageEvents(done, agentapi.LocalEvents{Before: latest.Events[0].Seq}).Events[0].Text != "list it" {
 		t.Errorf("latest: %+v", latest)
 	}
 }

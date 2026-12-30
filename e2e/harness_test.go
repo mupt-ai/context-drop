@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 	"contextdrop.dev/context-drop/server/orgserver/workertest"
 )
@@ -535,18 +535,18 @@ type cdropClient struct {
 	t          *testing.T
 	bins       builtBinaries
 	home       string
-	membership pool.Membership
-	poolClient pool.Client
+	membership agentapi.Membership
+	poolClient agentapi.Client
 }
 
 func (s *e2eStack) joinMachine(t *testing.T, inviteOrJoinToken, machineName string, sessionIDs ...string) (*cdropClient, *fakeLocalMachine) {
 	t.Helper()
-	m, err := pool.Join(context.Background(), nil, s.coreURL, inviteOrJoinToken, machineName)
+	m, err := agentapi.Join(context.Background(), nil, s.coreURL, inviteOrJoinToken, machineName)
 	if err != nil {
-		t.Fatalf("pool.Join(%s): %v", machineName, err)
+		t.Fatalf("agentapi.Join(%s): %v", machineName, err)
 	}
 	home := filepath.Join(t.TempDir(), "cdrop-"+machineName)
-	if err := pool.SaveMembership(home, m); err != nil {
+	if err := agentapi.SaveMembership(home, m); err != nil {
 		t.Fatalf("SaveMembership(%s): %v", machineName, err)
 	}
 	var fm *fakeLocalMachine
@@ -555,9 +555,9 @@ func (s *e2eStack) joinMachine(t *testing.T, inviteOrJoinToken, machineName stri
 		dctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
 		go local.Daemon{Membership: m, Local: fm, ScanEvery: 20 * time.Millisecond}.Run(dctx)
-		cl := pool.Client{Membership: m}
+		cl := agentapi.Client{Membership: m}
 		poll(t, 10*time.Second, machineName+" agents online", func() bool {
-			list, err := cl.List(context.Background(), pool.Selector{Machine: machineName})
+			list, err := cl.List(context.Background(), agentapi.Selector{Machine: machineName})
 			return err == nil && len(list) >= len(sessionIDs)
 		})
 	}
@@ -566,7 +566,7 @@ func (s *e2eStack) joinMachine(t *testing.T, inviteOrJoinToken, machineName stri
 		bins:       s.bins,
 		home:       home,
 		membership: m,
-		poolClient: pool.Client{Membership: m},
+		poolClient: agentapi.Client{Membership: m},
 	}, fm
 }
 

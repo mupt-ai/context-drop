@@ -16,8 +16,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -66,7 +66,7 @@ type inboxHeld struct{ *inboxHost }
 
 func (h inboxHeld) ReadWeb(string, string) error                 { return nil }
 func (h inboxHeld) Current(string, string, string) (bool, error) { return !h.revoked, nil }
-func (h inboxHeld) Answer(string, string, string, pool.App, corehost.Answer) error {
+func (h inboxHeld) Answer(string, string, string, agentapi.App, corehost.Answer) error {
 	return corehost.ErrKeyRevoked
 }
 
@@ -247,7 +247,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		t.Run("revocation/"+kind, func(t *testing.T) {
 			j := job{ID: "private", Requester: "member", MemberSince: "epoch"}
 			if kind == "app" {
-				j = job{ID: "private", OrgKey: "key", MemberSince: "epoch", App: &pool.App{Thread: "private", Message: "m"}}
+				j = job{ID: "private", OrgKey: "key", MemberSince: "epoch", App: &agentapi.App{Thread: "private", Message: "m"}}
 			}
 			w := newInboxWorker(t, j, job{ID: "next", Sender: "other"})
 			w.dial()
@@ -347,7 +347,7 @@ func TestSenderRecovery(t *testing.T) {
 }
 
 func TestSteerHandoff(t *testing.T) {
-	app := &pool.App{Thread: "c1"}
+	app := &agentapi.App{Thread: "c1"}
 	for _, tc := range [][2]job{
 		{{ID: "a", App: app}, {ID: "b", App: app}}, {{ID: "a", Grant: &senderGrant{}}, {ID: "b", Steer: "a"}},
 		{{ID: "a"}, {ID: "b", Grant: &senderGrant{}, Steer: "a"}}, {{ID: "a", MemberSince: "now"}, {ID: "b", MemberSince: "then", Steer: "a"}},
@@ -449,7 +449,7 @@ func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
 		if folders == nil {
 			folders = []string{}
 		}
-		return &machineScope{Read: read, Start: start, HireStartScope: pool.HireStartScope{Folders: folders, AllFolders: allFolders, Args: args}}
+		return &machineScope{Read: read, Start: start, HireStartScope: agentapi.HireStartScope{Folders: folders, AllFolders: allFolders, Args: args}}
 	}
 	policy := func(target corehost.MachineAccessTarget, gen string, g *machineScope) machineAccessPolicy {
 		p := machineAccessPolicy{Target: target.ID, Generation: gen, Grant: g}
@@ -651,7 +651,7 @@ func TestDelegationCallbackSurvivesAdditiveMachineGrantButDetachesOnRevocation(t
 	// 2. A second additive machine grant while the report is already queued and bound: claim re-binds to the newest scope.
 	h.MachineAccess["desk"] = machineAccessPolicy{
 		Target: deskTarget.ID, Generation: "g2", Owner: deskTarget.Owner, OwnerSince: deskTarget.OwnerSince,
-		Grant: &machineScope{Read: true, Start: true, HireStartScope: pool.HireStartScope{AllFolders: true}},
+		Grant: &machineScope{Read: true, Start: true, HireStartScope: agentapi.HireStartScope{AllFolders: true}},
 	}
 	h.Pending = []job{report}
 	host := &inboxHost{agent: h}

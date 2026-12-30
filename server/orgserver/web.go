@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/db"
@@ -788,10 +788,10 @@ type webState struct {
 	AgentPrompt string `json:"agent_prompt"`
 	JoinCommand string `json:"join_command"`
 	// Invites are the invites nobody has used yet, for an owner.
-	Invites      []PendingInvite    `json:"invites,omitempty"`
-	Machines     []pool.MachineInfo `json:"machines"`
-	Agents       []pool.Agent       `json:"agents"`
-	Integrations []sdk.Summary      `json:"integrations"`
+	Invites      []PendingInvite        `json:"invites,omitempty"`
+	Machines     []agentapi.MachineInfo `json:"machines"`
+	Agents       []agentapi.Agent       `json:"agents"`
+	Integrations []sdk.Summary          `json:"integrations"`
 	// ExtensionsOff is whether the server has extensions built in that it left off for want of a token key.
 	ExtensionsOff bool `json:"extensions_off,omitempty"`
 	ModsOn        bool `json:"mods_on"`
@@ -829,7 +829,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	}
 	agents := s.agents(org)
 	if agents == nil {
-		agents = []pool.Agent{}
+		agents = []agentapi.Agent{}
 	}
 	machines, err := s.machinesFor(org, remover{user: c.user, role: role, machine: c.machine}, agents)
 	if err != nil {
@@ -848,7 +848,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []sdk.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
-		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}
+		Style: s.store.Style(org), StyleDefault: agentapi.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}
 	if role == roleOwner {
 		if out.DropPolicy, _, err = s.DropPolicy(org); err != nil {
 			storeError(w, err)
@@ -862,7 +862,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	if c.user != nil {
 		dms := map[string]string{}
 		for _, a := range agents {
-			if a.Status == pool.StatusOffline || pool.IsAgentMachine(a.Machine) {
+			if a.Status == agentapi.StatusOffline || agentapi.IsAgentMachine(a.Machine) {
 				continue
 			}
 			dms[a.ID] = conversationID(c.user.ID, a.ID)
@@ -938,11 +938,11 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		writeAgentError(w, err)
 		return
 	}
-	hireActivity := in.Activity && pool.IsAgentMachine(machine) && c.key == nil
+	hireActivity := in.Activity && agentapi.IsAgentMachine(machine) && c.key == nil
 	var (
 		viewer    string
 		sinceTime time.Time
-		opts      pool.ReadOptions
+		opts      agentapi.ReadOptions
 		localAct  bool
 	)
 	if hireActivity {
@@ -950,7 +950,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 			in.Last = hireActivityDefaultLast
 		}
 		// Keep pre-compaction history and all tool calls until merged and bounded below.
-		opts = pool.ReadOptions{All: true}
+		opts = agentapi.ReadOptions{All: true}
 		if c.user != nil {
 			_, memberSince, isMember, err := (host{s: s}).Member(org, c.user.ID)
 			if err != nil {
@@ -970,18 +970,18 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		}
 		// A busy agent makes hundreds of tool calls between two messages; the console shows the last few of
 		// each run, like `read`, and so does the machine that answers.
-		opts = pool.ReadOptions{Last: in.Last, Tools: pool.ToolsShown}
+		opts = agentapi.ReadOptions{Last: in.Last, Tools: agentapi.ToolsShown}
 	}
-	origin := &pool.Origin{Machine: c.machine}
+	origin := &agentapi.Origin{Machine: c.machine}
 	if c.user != nil {
-		origin = &pool.Origin{Person: c.user.Name, Owner: c.user.ID, Human: true}
+		origin = &agentapi.Origin{Person: c.user.Name, Owner: c.user.ID, Human: true}
 	}
-	out, perr := s.call(r.Context(), org, machine, "read", pool.LocalRead{ID: session, Activity: localAct, ReadOptions: opts, Origin: origin})
+	out, perr := s.call(r.Context(), org, machine, "read", agentapi.LocalRead{ID: session, Activity: localAct, ReadOptions: opts, Origin: origin})
 	if perr != nil {
 		fail(w, perr)
 		return
 	}
-	var res pool.ReadResult
+	var res agentapi.ReadResult
 	if err := json.Unmarshal(out, &res); err != nil {
 		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
 		return
@@ -1008,13 +1008,13 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	// A transcript can say "blocked" without recording the question. Only the
 	// signed-in machine owner may see its screen, even for a shared agent.
 	var prompt string
-	if in.Prompt && !pool.IsAgentMachine(machine) && c.user != nil && c.key == nil &&
-		(res.Agent.Status == pool.StatusBlocked || res.Agent.Kind == pool.Codex && res.Agent.Status == pool.StatusWorking) &&
+	if in.Prompt && !agentapi.IsAgentMachine(machine) && c.user != nil && c.key == nil &&
+		(res.Agent.Status == agentapi.StatusBlocked || res.Agent.Kind == agentapi.Codex && res.Agent.Status == agentapi.StatusWorking) &&
 		s.store.Owns(org, c.user.ID, machine) {
 		owner := *origin
 		owner.SameOwner = true
-		raw, err := s.callFor(r.Context(), apiApprovalWait, org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: &owner, Session: session})
-		var screens pool.ApprovalsResult
+		raw, err := s.callFor(r.Context(), apiApprovalWait, org, machine, agentapi.CallApprovals, agentapi.LocalApprovals{Origin: &owner, Session: session})
+		var screens agentapi.ApprovalsResult
 		if err == nil && json.Unmarshal(raw, &screens) == nil {
 			for _, a := range screens.Approvals {
 				if a.Session == session {
@@ -1025,7 +1025,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
-		pool.ReadResult
+		agentapi.ReadResult
 		Prompt string `json:"prompt,omitempty"`
 	}{res, prompt})
 }

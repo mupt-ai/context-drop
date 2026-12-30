@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestSelfFindsTheNearestAgentAncestor(t *testing.T) {
@@ -43,7 +43,7 @@ func TestSelfUnderOpenCodeIsEveryOpenCodeSession(t *testing.T) {
 	h := newFakeHost(t)
 	h.procs[500] = Process{PID: 500, PPID: 90}
 	h.procs[90] = Process{PID: 90, PPID: 1, Command: "/opt/bin/opencode"}
-	idx := Index{Sessions: []Session{{ID: "oc-1", Agent: pool.OpenCode}, {ID: "oc-2", Agent: pool.OpenCode}, {ID: "cc-1", Agent: pool.Claude, PID: 7}}}
+	idx := Index{Sessions: []Session{{ID: "oc-1", Agent: agentapi.OpenCode}, {ID: "oc-2", Agent: agentapi.OpenCode}, {ID: "cc-1", Agent: agentapi.Claude, PID: 7}}}
 	found, err := SelfCandidates(context.Background(), h.env(), idx, 500)
 	if err != nil || len(found) != 2 || found[0].ID != "oc-1" || found[1].ID != "oc-2" {
 		t.Fatalf("candidates = %+v, %v", found, err)
@@ -56,7 +56,7 @@ func TestSelfProvidersLeavesOpenCodeOutUnlessItRunsTheCaller(t *testing.T) {
 	h.procs[90] = Process{PID: 90, PPID: 1, Command: "/opt/bin/opencode serve"}
 	h.procs[600] = Process{PID: 600, PPID: 1, Command: "claude"}
 	has := func(pid int) bool {
-		return slices.ContainsFunc(SelfProviders(context.Background(), h.env(), Providers(), pid), func(p Provider) bool { return p.Kind() == pool.OpenCode })
+		return slices.ContainsFunc(SelfProviders(context.Background(), h.env(), Providers(), pid), func(p Provider) bool { return p.Kind() == agentapi.OpenCode })
 	}
 	if !has(500) || has(600) {
 		t.Fatalf("opencode asked under opencode: %v, under claude: %v", has(500), has(600))

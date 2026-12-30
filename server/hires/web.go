@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -130,7 +130,7 @@ func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, to
 	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, func() []sdk.AgentSource { return sources }))
 	var dm string
 	if c.UserID != "" {
-		dm = pool.ConversationID(c.UserID, status.Agent)
+		dm = agentapi.ConversationID(c.UserID, status.Agent)
 	}
 	return webAgent{Status: status, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "" && status.Console, DM: dm,
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
@@ -321,7 +321,7 @@ func (e *Ext) handleWebRemoveApp(w http.ResponseWriter, r *http.Request, c sdk.W
 	}
 	if err := e.host.RemoveApp(r.Context(), r.PathValue("kind"), c.Org, cur.id(c.Org), r.PathValue("app")); err != nil {
 		status := http.StatusBadGateway
-		var perr *pool.Error
+		var perr *agentapi.Error
 		if errors.As(err, &perr) && perr.Code == "not_found" {
 			status = http.StatusNotFound
 		}

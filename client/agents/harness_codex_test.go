@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestCodexDiscoverLivenessAndSend(t *testing.T) {
@@ -72,11 +72,11 @@ func TestCodexDiscoverLivenessAndSend(t *testing.T) {
 		t.Fatalf("live threads = %v", ids)
 	}
 	child, _ := idx.Resolve("child")
-	if !child.Subagent || child.ParentID != pool.MakeID(pool.Codex, "open") || child.Name != "Zeno" {
+	if !child.Subagent || child.ParentID != agentapi.MakeID(agentapi.Codex, "open") || child.Name != "Zeno" {
 		t.Fatalf("child = %+v", child)
 	}
 	private, _ := idx.Resolve("private")
-	if private.Status != pool.StatusIdle || private.Cwd != "/work/a" {
+	if private.Status != agentapi.StatusIdle || private.Cwd != "/work/a" {
 		t.Fatalf("private = %+v", private)
 	}
 	msgs, _ := codexProvider{}.Transcript(context.Background(), env, private)

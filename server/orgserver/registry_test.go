@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -23,7 +23,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	a.Name = "Fix Bug"
 	laptop := &fakeMachine{
 		name:   "laptop",
-		agents: []pool.Agent{a},
+		agents: []agentapi.Agent{a},
 	}
 	c := o.join(laptop)
 	waitFor(t, "laptop agents", func() bool { return len(o.server.agents("acme")) == 1 })
@@ -103,7 +103,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 		case "/send":
 			var in sdk.RemoteSendRequest
 			_ = json.Unmarshal(body, &in)
-			sdk.WriteJSON(w, http.StatusOK, pool.SendResult{ID: in.Target, Via: "pagerduty"})
+			sdk.WriteJSON(w, http.StatusOK, agentapi.SendResult{ID: in.Target, Via: "pagerduty"})
 		case "/call/incidents":
 			sdk.WriteJSON(w, http.StatusOK, []map[string]string{{"id": "INC-1", "title": "DB latency"}})
 		case "/command/status":
@@ -146,7 +146,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	}
 
 	// 2. List extensions shows pagerduty.
-	var list []pool.ExtensionInfo
+	var list []agentapi.ExtensionInfo
 	if err := c.Post(context.Background(), "extensions", struct{}{}, &list); err != nil {
 		t.Fatalf("extensions list: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	}
 
 	// 3. Catalog includes pd_incidents and send target while connected.
-	var cat pool.ExtensionCatalog
+	var cat agentapi.ExtensionCatalog
 	if err := c.Post(context.Background(), "extensions/catalog", map[string]string{"audience": "agents"}, &cat); err != nil {
 		t.Fatalf("extensions/catalog: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestRemoteExtensionLifecycleAndFunnelAndHostAPI(t *testing.T) {
 	}
 
 	// 4. Send to pd:INC-1 routes to remote extension and carries Host API token.
-	sendRes, err := c.Send(context.Background(), pool.SendRequest{To: "pd:INC-1", Text: "investigating", Agent: "cc-00000001"})
+	sendRes, err := c.Send(context.Background(), agentapi.SendRequest{To: "pd:INC-1", Text: "investigating", Agent: "cc-00000001"})
 	if err != nil || len(sendRes.Results) != 1 || sendRes.Results[0].Via != "pagerduty" {
 		t.Fatalf("Send = %+v, %v", sendRes, err)
 	}
@@ -336,7 +336,7 @@ func TestRemoteExtensionAddRequiresOwnerApproval(t *testing.T) {
 	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/acme/extensions/add", bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+c.Credential)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(pool.ApprovalHeader, pool.ApprovalAsk)
+	req.Header.Set(agentapi.ApprovalHeader, agentapi.ApprovalAsk)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestRemoteExtensionAddRequiresOwnerApproval(t *testing.T) {
 		t.Fatalf("status = %d, want 403 approval_required", resp.StatusCode)
 	}
 	var fail struct {
-		Error pool.Error `json:"error"`
+		Error agentapi.Error `json:"error"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&fail)
 	if fail.Error.Code != "approval_required" || fail.Error.Approval == nil {
@@ -364,7 +364,7 @@ func TestRemoteExtensionAddRequiresOwnerApproval(t *testing.T) {
 	req2, _ := http.NewRequest("POST", o.srv.URL+"/v1/acme/extensions/add", bytes.NewReader(raw))
 	req2.Header.Set("Authorization", "Bearer "+c.Credential)
 	req2.Header.Set("Content-Type", "application/json")
-	req2.Header.Set(pool.ApprovalHeader, fail.Error.Approval.Poll)
+	req2.Header.Set(agentapi.ApprovalHeader, fail.Error.Approval.Poll)
 	resp2, err := http.DefaultClient.Do(req2)
 	if err != nil {
 		t.Fatal(err)

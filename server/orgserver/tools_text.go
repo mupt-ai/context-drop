@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/corehost"
 )
 
@@ -49,7 +49,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller) string {
 		// Like members, use only the agents reported by the machines (already filtered
 		// by sharing on the daemon), and only on machines this caller can read.
 		for _, a := range s.agents(c.Org) {
-			if _, ok := active[a.Machine]; ok && a.Role == pool.RoleMain && a.Status != pool.StatusOffline {
+			if _, ok := active[a.Machine]; ok && a.Role == agentapi.RoleMain && a.Status != agentapi.StatusOffline {
 				active[a.Machine]++
 			}
 		}
@@ -88,7 +88,7 @@ func (s *Server) listMachines(ctx context.Context, c Caller) string {
 		case len(m.Folders) == 0:
 			b.WriteString("\n  No start folders.")
 		default:
-			details := make(map[string]pool.FolderInfo, len(m.FolderDetails))
+			details := make(map[string]agentapi.FolderInfo, len(m.FolderDetails))
 			for _, folder := range m.FolderDetails {
 				details[folder.Path] = folder
 			}
@@ -112,7 +112,7 @@ func ownedBy(m corehost.AgentMachine, requester string) string {
 	return "owned by " + cmp.Or(m.AddedBy, "someone")
 }
 
-func startFolderText(path string, details map[string]pool.FolderInfo) string {
+func startFolderText(path string, details map[string]agentapi.FolderInfo) string {
 	if path == "/" {
 		return "Anywhere (/)"
 	}
@@ -137,7 +137,7 @@ func startFolderText(path string, details map[string]pool.FolderInfo) string {
 // listAgents says what is running in an org, a line for each agent, the most recently active first
 // and each main agent followed by the agents it started. Only agents on machines reads admits are
 // listed.
-func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func(machine string) bool, f fleet, owner func(pool.Agent) *pool.Owner) string {
+func listAgents(org string, snapshot []agentapi.Agent, sel agentapi.Selector, reads func(machine string) bool, f fleet, owner func(agentapi.Agent) *agentapi.Owner) string {
 	var lines []string
 	type counts struct{ total, working, blocked int }
 	var mains, subs counts
@@ -145,7 +145,7 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 		if !sel.Matches(a) || !reads(a.Machine) || (f.members != nil && !f.members[a.ID]) {
 			continue
 		}
-		main := a.Role == pool.RoleMain
+		main := a.Role == agentapi.RoleMain
 		group := &mains
 		if !main {
 			if !listed(a) {
@@ -155,9 +155,9 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 		}
 		group.total++
 		switch a.Status {
-		case pool.StatusWorking:
+		case agentapi.StatusWorking:
 			group.working++
-		case pool.StatusBlocked:
+		case agentapi.StatusBlocked:
 			group.blocked++
 		}
 		parts := []string{a.Address(), a.Kind, a.Status}
@@ -166,7 +166,7 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 				parts = append(parts, part)
 			}
 		}
-		row := pool.Listed{Agent: a, StartedBy: f.direct[a.ID], Owner: owner(a)}
+		row := agentapi.Listed{Agent: a, StartedBy: f.direct[a.ID], Owner: owner(a)}
 		if row.Owner != nil {
 			parts = append(parts, "owner "+row.Owner.Name+" ("+row.Owner.ID+")")
 		}
@@ -197,9 +197,9 @@ func listAgents(org string, snapshot []pool.Agent, sel pool.Selector, reads func
 
 // transcript prints an agent's entries under a line that says which agent and what it
 // is doing, and ends with the cursor for reading on. Only the end of a very long one is kept.
-func transcript(res pool.ReadResult) string {
+func transcript(res agentapi.ReadResult) string {
 	var b strings.Builder
-	pool.WriteEntries(&b, res.Entries, time.UTC)
+	agentapi.WriteEntries(&b, res.Entries, time.UTC)
 	text := b.String()
 	if r := []rune(text); len(r) > readMax {
 		text = "… (the start was left out; ask for fewer messages with last)\n" + string(r[len(r)-readMax:])

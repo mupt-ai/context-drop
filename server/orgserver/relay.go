@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // When servers share Postgres, a call for a machine connected to another server goes through the
@@ -95,7 +95,7 @@ func (r *relay) notify(ctx context.Context, payload string) error {
 }
 
 // forward runs a call on the server holding the machine and waits for its result.
-func (r *relay) forward(ctx context.Context, server string, timeout time.Duration, org, machine, method string, input json.RawMessage) (json.RawMessage, *pool.Error) {
+func (r *relay) forward(ctx context.Context, server string, timeout time.Duration, org, machine, method string, input json.RawMessage) (json.RawMessage, *agentapi.Error) {
 	id := newID()
 	ch := make(chan struct{}, 1)
 	r.mu.Lock()
@@ -115,10 +115,10 @@ func (r *relay) forward(ctx context.Context, server string, timeout time.Duratio
 	_, err := r.s.store.db.ExecContext(ctx, `INSERT INTO relay (id, from_server, to_server, org, machine, method, input, timeout_ms, created)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, r.s.ID, server, org, machine, method, string(input), timeout.Milliseconds(), time.Now().UnixMilli())
 	if err != nil {
-		return nil, pool.Errorf("internal", "relay: %v", err)
+		return nil, agentapi.Errorf("internal", "relay: %v", err)
 	}
 	if err := r.notify(ctx, "call|"+server+"|"+id); err != nil {
-		return nil, pool.Errorf("internal", "relay: %v", err)
+		return nil, agentapi.Errorf("internal", "relay: %v", err)
 	}
 	// A notification can be missed while a listener reconnects, so also look every few seconds.
 	tick := time.NewTicker(3 * time.Second)
@@ -128,24 +128,24 @@ func (r *relay) forward(ctx context.Context, server string, timeout time.Duratio
 		case <-ch:
 		case <-tick.C:
 		case <-ctx.Done():
-			return nil, pool.Errorf("timeout", "machine %s did not answer within %s", machine, timeout)
+			return nil, agentapi.Errorf("timeout", "machine %s did not answer within %s", machine, timeout)
 		}
 		var done bool
 		var out, perr *string
 		if err := r.s.store.db.QueryRowContext(ctx, `SELECT done, output, error FROM relay WHERE id = ?`, id).Scan(&done, &out, &perr); err != nil {
 			if ctx.Err() != nil {
-				return nil, pool.Errorf("timeout", "machine %s did not answer within %s", machine, timeout)
+				return nil, agentapi.Errorf("timeout", "machine %s did not answer within %s", machine, timeout)
 			}
-			return nil, pool.Errorf("internal", "relay: %v", err)
+			return nil, agentapi.Errorf("internal", "relay: %v", err)
 		}
 		if !done {
 			continue
 		}
-		var e *pool.Error
+		var e *agentapi.Error
 		if perr != nil && *perr != "" {
-			e = &pool.Error{}
+			e = &agentapi.Error{}
 			if json.Unmarshal([]byte(*perr), e) != nil {
-				e = pool.Errorf("internal", "%s", *perr)
+				e = agentapi.Errorf("internal", "%s", *perr)
 			}
 		}
 		var o json.RawMessage

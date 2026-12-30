@@ -9,7 +9,7 @@ import (
 	// Register the example extension via one blank import.
 	_ "contextdrop.dev/context-drop/extensions/example"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/orgserver/orgtest"
 )
@@ -28,7 +28,7 @@ func TestBlankImportRegistersAndServesExampleExtension(t *testing.T) {
 	c := o.Join(&orgtest.FakeMachine{Name: "laptop"})
 
 	// 1. Send to example:alerts.
-	res, err := c.Send(ctx, pool.SendRequest{To: "example:alerts", Text: "deploy finished"})
+	res, err := c.Send(ctx, agentapi.SendRequest{To: "example:alerts", Text: "deploy finished"})
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}

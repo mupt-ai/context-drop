@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 	"contextdrop.dev/context-drop/server/tailnet"
 )
@@ -338,7 +338,7 @@ func (s *Server) keepBound(ctx context.Context, c caller, conn string) {
 // TailnetJoin adds a machine to an org from a tailnet device, bound to it. With a person, the machine
 // is theirs; create also starts the org, with them as its owner.
 func (s *Store) TailnetJoin(org, machine string, id tailnet.Identity, userID string, create bool) (credential string, err error) {
-	if !pool.ValidMachineName(machine) || (create && (!orgID.MatchString(org) || org == "orgs")) {
+	if !agentapi.ValidMachineName(machine) || (create && (!orgID.MatchString(org) || org == "orgs")) {
 		return "", ErrBadName
 	}
 	credential = "cdm_" + secret()
@@ -429,18 +429,18 @@ func (s *Server) tailnetOnly(w http.ResponseWriter, r *http.Request) (tailnetCal
 
 // joinable are the orgs a machine on the caller's device can join: the person's own, or for a tagged
 // device the ones the policy grants it that exist.
-func (s *Server) joinable(c tailnetCaller) ([]pool.TailnetOrg, error) {
-	out := []pool.TailnetOrg{}
+func (s *Server) joinable(c tailnetCaller) ([]agentapi.TailnetOrg, error) {
+	out := []agentapi.TailnetOrg{}
 	if c.user != nil {
 		orgs, err := s.store.OrgsOf(c.user.ID)
 		for _, o := range orgs {
-			out = append(out, pool.TailnetOrg{ID: o.ID, Role: o.Role})
+			out = append(out, agentapi.TailnetOrg{ID: o.ID, Role: o.Role})
 		}
 		return out, err
 	}
 	for org := range c.grants {
 		if s.store.HasOrg(org) {
-			out = append(out, pool.TailnetOrg{ID: org})
+			out = append(out, agentapi.TailnetOrg{ID: org})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -465,7 +465,7 @@ func (s *Server) handleTailnetWho(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	who := pool.TailnetWho{Server: s.origin(r), Node: c.id.Node, Tags: c.id.Tags, Orgs: orgs}
+	who := agentapi.TailnetWho{Server: s.origin(r), Node: c.id.Node, Tags: c.id.Tags, Orgs: orgs}
 	if c.user != nil {
 		who.Login, who.Name, who.CanCreate = c.user.Email, c.user.Name, !s.GrantsOnly
 	}
@@ -478,7 +478,7 @@ func (s *Server) handleTailnetJoin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in pool.TailnetJoin
+	var in agentapi.TailnetJoin
 	if !fromCLI(w, r) || !decode(w, r, &in) {
 		return
 	}
@@ -528,7 +528,7 @@ func (s *Server) handleTailnetJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("machine joined", "org", org, "machine", in.Machine, "by", "tailnet", "device", c.id.Node)
 	s.record(r, org, Event{Event: evMachineJoined, Actor: c.actor(), Target: in.Machine, Detail: joinedByTailnet})
-	writeJSON(w, http.StatusCreated, pool.JoinResponse{Org: org, Machine: in.Machine, Credential: cred})
+	writeJSON(w, http.StatusCreated, agentapi.JoinResponse{Org: org, Machine: in.Machine, Credential: cred})
 }
 
 // tailnetSignup starts an org for a person on the tailnet, with their machine as its first: what
@@ -560,7 +560,7 @@ func (s *Server) tailnetSignup(w http.ResponseWriter, r *http.Request, org, mach
 	s.log.Info("org created", "org", org, "machine", machine, "user", c.user.ID)
 	s.record(r, org, Event{Event: evOrgCreated, Actor: c.user.Name, Detail: joinedByInit})
 	s.record(r, org, Event{Event: evMachineJoined, Actor: c.user.Name, Target: machine, Detail: joinedByTailnet})
-	writeJSON(w, http.StatusCreated, pool.JoinResponse{Org: org, Machine: machine, Credential: cred})
+	writeJSON(w, http.StatusCreated, agentapi.JoinResponse{Org: org, Machine: machine, Credential: cred})
 	return true
 }
 

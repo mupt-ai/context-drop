@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/server/orgserver/workertest"
 )
@@ -54,7 +54,7 @@ func TestConsoleReadsOnlyOwnConversationInCurrentMembership(t *testing.T) {
 
 func readsOnlyOwn(t *testing.T, l lab, worker *fakeWorker, team consoleAgent, sendAs func(*browser, string)) {
 	t.Helper()
-	machine := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	machine := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	turns := 0
 	send := func(b *browser, text string) {
 		t.Helper()
@@ -66,7 +66,7 @@ func readsOnlyOwn(t *testing.T, l lab, worker *fakeWorker, team consoleAgent, se
 	}
 	const adaFirst, bobOld, adaSecond, bobNew = "alpha-first", "beta-old", "alpha-second", "beta-new"
 	// check wants each of own answered once in entries, and no other message in them.
-	check := func(entries []pool.Entry, own ...string) {
+	check := func(entries []agentapi.Entry, own ...string) {
 		t.Helper()
 		for _, e := range entries {
 			requiretest.That(t, !strings.Contains(e.Text, "<message "), "model metadata exposed: %s", e.Text)
@@ -84,9 +84,9 @@ func readsOnlyOwn(t *testing.T, l lab, worker *fakeWorker, team consoleAgent, se
 			}
 		}
 	}
-	read := func(b *browser, want int) []pool.Entry {
+	read := func(b *browser, want int) []agentapi.Entry {
 		t.Helper()
-		var got pool.ReadResult
+		var got agentapi.ReadResult
 		requiretest.Equal(t, b.call("POST", "read?org=lab", true, map[string]string{"id": team.Agent}, &got), want)
 		return got.Entries
 	}
@@ -116,7 +116,7 @@ func readsOnlyOwn(t *testing.T, l lab, worker *fakeWorker, team consoleAgent, se
 	send(l.bob, bobNew)
 	check(read(l.bob, http.StatusOK), bobNew)
 	check(read(l.ada, http.StatusOK), adaFirst, adaSecond)
-	generic, err := machine.Read(t.Context(), team.Agent, pool.ReadOptions{})
+	generic, err := machine.Read(t.Context(), team.Agent, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
 	check(generic.Entries)
 }

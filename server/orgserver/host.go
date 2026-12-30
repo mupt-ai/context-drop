@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 	"contextdrop.dev/context-drop/server/db"
@@ -117,17 +117,17 @@ func (h host) Approved(w http.ResponseWriter, r *http.Request, c sdk.Caller, act
 	return h.s.approved(w, r, c.Org, c.Machine, ch)
 }
 
-func (h host) Deliver(ctx context.Context, org, agent, text, from string) *pool.Error {
+func (h host) Deliver(ctx context.Context, org, agent, text, from string) *agentapi.Error {
 	return h.DeliverWatched(ctx, org, agent, text, from, sdk.Watch{})
 }
 
 // DeliverWatched implements sdk.Host. Who it is from is the server's to say, whatever the extension calls them:
 // a person's own words are the ones that came from the console, or from an account they linked.
-func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w sdk.Watch, files ...pool.Attachment) *pool.Error {
+func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w sdk.Watch, files ...agentapi.Attachment) *agentapi.Error {
 	// One that is gone is not_found, which ends what was routed to it.
 	agent, machine, session, err := h.s.resolveAgent(org, agent)
 	if err != nil {
-		return pool.AsError(err)
+		return agentapi.AsError(err)
 	}
 	// Files are this extension's to name: another's would be fetched by the wrong one.
 	for i := range files {
@@ -140,8 +140,8 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 	}
 	// No machine sent it, so only a machine that accepts the whole org takes it. Who it is from, when the
 	// extension knows, goes to a hire, to bind to the turn the message starts.
-	origin := &pool.Origin{Human: human}
-	if pool.IsAgentMachine(machine) {
+	origin := &agentapi.Origin{Human: human}
+	if agentapi.IsAgentMachine(machine) {
 		if d, ok := sdk.MessageDetailsOf(ctx); ok {
 			d.Source = h.ext
 			origin.Direct = human && who != "" && d.DirectAccount != "" && h.LinkedPerson(org, d.DirectAccount) == who
@@ -153,18 +153,18 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 			origin.Message = &sdk.MessageDetails{Source: h.ext, Sender: who, ID: sdk.MessageOf(ctx)}
 		}
 	}
-	if id := sdk.SenderOf(ctx); id != "" && pool.IsAgentMachine(machine) {
+	if id := sdk.SenderOf(ctx); id != "" && agentapi.IsAgentMachine(machine) {
 		origin.Sender = "extension/" + h.ext + "/" + id
 	}
-	if who != "" && pool.IsAgentMachine(machine) {
+	if who != "" && agentapi.IsAgentMachine(machine) {
 		if since == "" {
 			if _, since, _, err = h.Member(org, who); err != nil {
-				return pool.Errorf("unavailable", "the server could not check who this is from; try again")
+				return agentapi.Errorf("unavailable", "the server could not check who this is from; try again")
 			}
 		}
 		origin.Requester, origin.MemberSince = who, since
 	}
-	res := h.s.handOver(ctx, org, machine, pool.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
+	res := h.s.handOver(ctx, org, machine, agentapi.LocalSend{ID: session, Text: text, From: from, Origin: origin, Attachments: files})
 	h.s.recordMessage(nil, org, from, agent, "reply", res.Error)
 	if res.Error == nil {
 		// A person's, when the extension says who they are in the org; else nobody can say whose.
@@ -186,10 +186,10 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 // KeepWords implements corehost.CoreHost.
 func (h host) KeepWords(org, userID, agent, text string) {
 	describe := h.s.members(org)
-	h.s.keepSent(org, Message{Kind: kindSend, From: describe(userID), To: describe(agent), Text: text, Human: true}, text, pool.SendResult{Delivered: true}, "", sdk.Watch{})
+	h.s.keepSent(org, Message{Kind: kindSend, From: describe(userID), To: describe(agent), Text: text, Human: true}, text, agentapi.SendResult{Delivered: true}, "", sdk.Watch{})
 }
 
-func (h host) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (sdk.File, error) {
+func (h host) Attachment(ctx context.Context, org, agent string, a agentapi.Attachment) (sdk.File, error) {
 	if a.Source == "website" && h.ext == "agents" {
 		return h.s.webAttachment(org, agent, a)
 	}
@@ -201,10 +201,10 @@ func (h host) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 	return sdk.File{}, errors.New("nothing here can open it")
 }
 
-func (h host) Ask(ctx context.Context, org, agent, question, from string) (string, *pool.Error) {
+func (h host) Ask(ctx context.Context, org, agent, question, from string) (string, *agentapi.Error) {
 	agent, machine, session, err := h.s.resolveAgent(org, agent)
 	if err != nil {
-		return "", pool.AsError(err)
+		return "", agentapi.AsError(err)
 	}
 	// As with Deliver, no machine asked: only a machine that accepts the whole org answers.
 	who := sdk.RequesterOf(ctx)
@@ -213,7 +213,7 @@ func (h host) Ask(ctx context.Context, org, agent, question, from string) (strin
 	if human {
 		m.From = h.s.members(org)(who)
 	}
-	answer, perr := h.s.ask(ctx, org, machine, m, pool.LocalAsk{ID: session, Question: question, From: from, Origin: &pool.Origin{Human: human}})
+	answer, perr := h.s.ask(ctx, org, machine, m, agentapi.LocalAsk{ID: session, Question: question, From: from, Origin: &agentapi.Origin{Human: human}})
 	h.s.recordMessage(nil, org, from, agent, "ask", perr)
 	return answer, perr
 }
@@ -386,7 +386,7 @@ func (h host) AgentRepoScope(org, machine, hostFP, directTool string) ([]string,
 			return rs.AgentRepoScope(org, machine, hostFP, directTool)
 		}
 	}
-	return nil, pool.Errorf("forbidden", "no repository grant")
+	return nil, agentapi.Errorf("forbidden", "no repository grant")
 }
 
 func (h host) RepoConnected(org string) (bool, bool) {
@@ -498,15 +498,15 @@ func (h held) Current(userID, since, keyID string) (bool, error) {
 	return now != "" && now == since, err
 }
 
-func (h held) Answer(agent, name, keyID string, at pool.App, a corehost.Answer) error {
-	m := Message{Kind: kindDone, From: Member{ID: agent, Name: name, Kind: pool.Pi}, To: Member{ID: keyID, Kind: kindApp}, ReplyTo: at.Message, Thread: at.Thread}
+func (h held) Answer(agent, name, keyID string, at agentapi.App, a corehost.Answer) error {
+	m := Message{Kind: kindDone, From: Member{ID: agent, Name: name, Kind: agentapi.Pi}, To: Member{ID: keyID, Kind: kindApp}, ReplyTo: at.Message, Thread: at.Thread}
 	if !a.Done {
 		if perr := checkText(a.Text); perr != nil {
 			return perr
 		}
 		m.Kind, m.Text = kindSend, a.Text
 	} else if a.Error != "" {
-		m.Error = pool.Errorf("failed", "%s", a.Error)
+		m.Error = agentapi.Errorf("failed", "%s", a.Error)
 	}
 	err := h.tx.QueryRow(`SELECT label FROM keys WHERE org = ? AND id = ? AND only_hire = ?`+h.tx.ForUpdate(), h.org, keyID, agent).Scan(&m.To.Name)
 	if db.NoRows(err) {

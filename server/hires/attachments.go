@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // The files a message gives a hire are bounded: how many, how large each, how large all of them, and
@@ -103,7 +103,7 @@ func withNotes(text string, notes []string) string {
 // attachments are the files a message to a hire keeps for its server to fetch: those from a person,
 // through the server, and no more than it fetches. The extension that took the message gives no more, and tells
 // the agent of the rest in the message's text.
-func attachments(in pool.LocalSend) []pool.Attachment {
+func attachments(in agentapi.LocalSend) []agentapi.Attachment {
 	if in.Origin == nil || (strings.TrimSpace(in.ReplyTo) != "" && !(in.Origin.Human && strings.HasPrefix(in.ReplyTo, "web:"))) || len(in.Attachments) == 0 {
 		return nil
 	}

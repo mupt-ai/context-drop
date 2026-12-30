@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // makeKey makes an API key that can only look, in the console, as the person b is signed in as.
@@ -71,13 +71,13 @@ func names(list []apiMember) string {
 	return strings.Join(out, ", ")
 }
 
-func (f *fakeMachine) run(agents ...pool.Agent) {
+func (f *fakeMachine) run(agents ...agentapi.Agent) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.agents = agents
 }
 
-func named(name, status string, a pool.Agent) pool.Agent {
+func named(name, status string, a agentapi.Agent) agentapi.Agent {
 	a.Name, a.Status = name, status
 	return a
 }
@@ -85,15 +85,15 @@ func named(name, status string, a pool.Agent) pool.Agent {
 func TestAKeyListsTheOrgsAgentsAndMachines(t *testing.T) {
 	l := newLab(t)
 	desk := &fakeMachine{name: "desk"}
-	tests := named("Fix the tests", "working", agent("desk", "cc-00000001", "/home/ada/app", pool.RoleMain, "", "2026-12-24T10:00:00Z"))
-	tests.Location = &pool.Location{Mux: "tmux"}
+	tests := named("Fix the tests", "working", agent("desk", "cc-00000001", "/home/ada/app", agentapi.RoleMain, "", "2026-12-24T10:00:00Z"))
+	tests.Location = &agentapi.Location{Mux: "tmux"}
 	desk.run(tests,
-		named("Search the code", "working", agent("desk", "cc-00000002", "/home/ada/app", pool.RoleSubagent, "desk/cc-00000001", "2026-12-24T10:00:00Z")),
-		named("Write the docs", "idle", agent("desk", "cx-00000003", "/home/ada/docs", pool.RoleMain, "", "2026-12-24T11:00:00Z")))
+		named("Search the code", "working", agent("desk", "cc-00000002", "/home/ada/app", agentapi.RoleSubagent, "desk/cc-00000001", "2026-12-24T10:00:00Z")),
+		named("Write the docs", "idle", agent("desk", "cx-00000003", "/home/ada/docs", agentapi.RoleMain, "", "2026-12-24T11:00:00Z")))
 	box := &fakeMachine{name: "bobbox"}
-	box.run(named("Migrate billing", "blocked", agent("bobbox", "cc-00000004", "/home/bob/app", pool.RoleMain, "", "2026-12-24T09:00:00Z")))
-	l.add(l.invite(l.ada), desk, pool.AcceptOrg)
-	l.add(l.invite(l.bob), box, pool.AcceptOrg)
+	box.run(named("Migrate billing", "blocked", agent("bobbox", "cc-00000004", "/home/bob/app", agentapi.RoleMain, "", "2026-12-24T09:00:00Z")))
+	l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
+	l.add(l.invite(l.bob), box, agentapi.AcceptOrg)
 	key := l.makeKey(l.ada, "status board").Key
 	waitFor(t, "every agent", func() bool { return len(l.apiAgents(key, "")) == 3 })
 
@@ -137,13 +137,13 @@ func TestAKeyListsTheOrgsAgentsAndMachines(t *testing.T) {
 func TestAnAgentKeepsItsIDAcrossSessions(t *testing.T) {
 	l := newLab(t)
 	desk := &fakeMachine{name: "desk"}
-	in := func(session, process string) pool.Agent {
-		a := named(session, "idle", agent("desk", session, "/app", pool.RoleMain, "", ""))
+	in := func(session, process string) agentapi.Agent {
+		a := named(session, "idle", agent("desk", session, "/app", agentapi.RoleMain, "", ""))
 		a.Process = process
 		return a
 	}
 	desk.run(in("cc-00000001", "10-1"), in("cc-0000000a", "20-1"))
-	l.add(l.invite(l.ada), desk, pool.AcceptOrg)
+	l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
 	key := l.makeKey(l.ada, "watch").Key
 	id := func(session string) string {
 		var got string
@@ -354,7 +354,7 @@ func TestTheAPIStartsInAppsThatNeedNobody(t *testing.T) {
 
 // With nothing to say, T3 Code has no first message to send.
 func TestAnAppNeedsAPromptToStartUnattended(t *testing.T) {
-	if pool.StartsUnattended(pool.Claude, "t3", " ") || !pool.StartsUnattended(pool.Claude, "tmux", "") {
+	if agentapi.StartsUnattended(agentapi.Claude, "t3", " ") || !agentapi.StartsUnattended(agentapi.Claude, "tmux", "") {
 		t.Error("an app without a prompt, or a terminal without one, is judged wrongly")
 	}
 }

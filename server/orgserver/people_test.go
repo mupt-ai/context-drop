@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -12,13 +12,13 @@ import (
 func TestAListShowsEveryone(t *testing.T) {
 	l := newLab(t)
 	ctx := t.Context()
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/api", "main", "", "2026-11-17T12:00:00Z")}}, pool.AcceptOrg)
-	l.add(l.invite(l.bob), &fakeMachine{name: "bobbox", agents: []pool.Agent{agent("bobbox", "cx-00000002", "/work/web", "main", "", "2026-11-17T11:00:00Z")}}, pool.AcceptOrg)
-	waitFor(t, "both machines to report", func() bool { a, _ := laptop.List(ctx, pool.Selector{}); return len(a) == 2 })
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/api", "main", "", "2026-11-17T12:00:00Z")}}, agentapi.AcceptOrg)
+	l.add(l.invite(l.bob), &fakeMachine{name: "bobbox", agents: []agentapi.Agent{agent("bobbox", "cx-00000002", "/work/web", "main", "", "2026-11-17T11:00:00Z")}}, agentapi.AcceptOrg)
+	waitFor(t, "both machines to report", func() bool { a, _ := laptop.List(ctx, agentapi.Selector{}); return len(a) == 2 })
 	_, err := l.server.SetGroup("lab", "", "devs", []string{"bob", "laptop/cc-00000001"})
 	requiretest.NoError(t, err)
 
-	list := func(q pool.ListQuery) string {
+	list := func(q agentapi.ListQuery) string {
 		t.Helper()
 		q.View.All = true
 		page, err := laptop.ListView(ctx, q)
@@ -35,18 +35,18 @@ func TestAListShowsEveryone(t *testing.T) {
 	}
 	const ada, bob, devs, mine, his = "ada person Ada Lovelace @ada", "bob person Bob @bob", "devs group bob, laptop/cc-00000001", "laptop/cc-00000001 claude  @ada", "bobbox/cx-00000002 claude  @bob"
 	for _, tc := range []struct {
-		q    pool.ListQuery
+		q    agentapi.ListQuery
 		want []string
 	}{
-		{pool.ListQuery{}, []string{ada, bob, devs, mine, his}},
-		{pool.ListQuery{Owner: "me"}, []string{ada, mine}},
-		{pool.ListQuery{Owner: "bob"}, []string{bob, his}},
-		{pool.ListQuery{Selector: pool.Selector{Kind: pool.KindGroup}}, []string{devs}},
-		{pool.ListQuery{Selector: pool.Selector{Machine: "bobbox"}}, []string{his}},
-		{pool.ListQuery{Selector: pool.Selector{ID: "Bob"}}, []string{bob}},
-		{pool.ListQuery{Selector: pool.Selector{ID: "me"}}, []string{ada}},
-		{pool.ListQuery{Selector: pool.Selector{ID: "carol"}}, nil},
-		{pool.ListQuery{View: pool.View{Search: []string{"lovelace"}}}, []string{ada}},
+		{agentapi.ListQuery{}, []string{ada, bob, devs, mine, his}},
+		{agentapi.ListQuery{Owner: "me"}, []string{ada, mine}},
+		{agentapi.ListQuery{Owner: "bob"}, []string{bob, his}},
+		{agentapi.ListQuery{Selector: agentapi.Selector{Kind: agentapi.KindGroup}}, []string{devs}},
+		{agentapi.ListQuery{Selector: agentapi.Selector{Machine: "bobbox"}}, []string{his}},
+		{agentapi.ListQuery{Selector: agentapi.Selector{ID: "Bob"}}, []string{bob}},
+		{agentapi.ListQuery{Selector: agentapi.Selector{ID: "me"}}, []string{ada}},
+		{agentapi.ListQuery{Selector: agentapi.Selector{ID: "carol"}}, nil},
+		{agentapi.ListQuery{View: agentapi.View{Search: []string{"lovelace"}}}, []string{ada}},
 	} {
 		requiretest.Equal(t, list(tc.q), strings.Join(tc.want, "\n"))
 	}
@@ -56,9 +56,9 @@ func TestAListShowsEveryone(t *testing.T) {
 	groups, err := l.server.store.Groups("lab")
 	requiretest.NoError(t, err)
 	for id, want := range map[string]string{l.bob.me().User.ID: bob, groups[0].ID: devs, ids["bobbox/cx-00000002"]: his} {
-		requiretest.Equal(t, list(pool.ListQuery{Selector: pool.Selector{ID: id}}), want)
+		requiretest.Equal(t, list(agentapi.ListQuery{Selector: agentapi.Selector{ID: id}}), want)
 	}
-	_, err = laptop.ListView(ctx, pool.ListQuery{Owner: "carol"})
+	_, err = laptop.ListView(ctx, agentapi.ListQuery{Owner: "carol"})
 	requiretest.Equal(t, code(err), "bad_request")
 
 	// Where someone is notified is theirs to change, in the console: a machine is told where.

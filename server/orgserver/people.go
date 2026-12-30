@@ -5,11 +5,11 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-// People stand beside agents in an org (see pool.Person). A person owns agents: the ones on the machines they
+// People stand beside agents in an org (see agentapi.Person). A person owns agents: the ones on the machines they
 // added, and the ones started for them from another machine (starters.go). A hire is the org's, so nobody's.
 
 // MachineOwners maps each machine someone added to an org to their user ID.
@@ -45,7 +45,7 @@ func (s *Server) keeper() sdk.Keeper {
 // owners returns who each agent in an org belongs to, by user ID ("" for nobody), reading what it needs once:
 // whoever it, or the agent it runs inside, was started for from another machine, which a start for nobody makes
 // nobody; else whoever added its machine, which nobody did a hire's.
-func (s *Server) owners(org string) func(a pool.Agent) string {
+func (s *Server) owners(org string) func(a agentapi.Agent) string {
 	started, err := s.store.Starters(org)
 	if err != nil {
 		s.log.Warn("owners", "err", err)
@@ -54,7 +54,7 @@ func (s *Server) owners(org string) func(a pool.Agent) string {
 	if err != nil {
 		s.log.Warn("owners", "err", err)
 	}
-	return func(a pool.Agent) string {
+	return func(a agentapi.Agent) string {
 		for _, id := range []string{a.ID, a.Root} {
 			if by, ok := started[id]; ok && id != "" {
 				return by.Person
@@ -66,17 +66,17 @@ func (s *Server) owners(org string) func(a pool.Agent) string {
 
 // ownerOf returns whose each agent in an org is, as a list of agents names them: nil for nobody's, and for
 // someone who is not in the org's people, as on a server without accounts.
-func (s *Server) ownerOf(org string) func(a pool.Agent) *pool.Owner {
+func (s *Server) ownerOf(org string) func(a agentapi.Agent) *agentapi.Owner {
 	who := s.owners(org)
 	people, err := s.people(org)
 	if err != nil {
 		s.log.Warn("owners", "err", err)
 	}
-	named := map[string]pool.Owner{}
+	named := map[string]agentapi.Owner{}
 	for _, p := range people {
 		named[p.ID] = p.owner()
 	}
-	return func(a pool.Agent) *pool.Owner {
+	return func(a agentapi.Agent) *agentapi.Owner {
 		if o, ok := named[who(a)]; ok {
 			return &o
 		}
@@ -84,8 +84,8 @@ func (s *Server) ownerOf(org string) func(a pool.Agent) *pool.Owner {
 	}
 }
 
-func (p Person) owner() pool.Owner {
-	return pool.Owner{ID: p.ID, Handle: p.Handle, Name: p.Name, Email: p.Email}
+func (p Person) owner() agentapi.Owner {
+	return agentapi.Owner{ID: p.ID, Handle: p.Handle, Name: p.Name, Email: p.Email}
 }
 
 // people lists an org's people, owners first, each with the name they go by and the machines they added.
@@ -115,7 +115,7 @@ func (s *Server) people(org string) ([]Person, error) {
 }
 
 // peopleAndGroups are the members of an org that are no agents, as a list has them. asker is the person who asks, or "".
-func (s *Server) peopleAndGroups(org, asker string) ([]pool.Listed, error) {
+func (s *Server) peopleAndGroups(org, asker string) ([]agentapi.Listed, error) {
 	people, err := s.people(org)
 	if err != nil {
 		return nil, err
@@ -129,14 +129,14 @@ func (s *Server) peopleAndGroups(org, asker string) ([]pool.Listed, error) {
 		return nil, err
 	}
 	called := map[string]string{}
-	for _, a := range pool.Listing(agents) {
+	for _, a := range agentapi.Listing(agents) {
 		called[ids[a.ID]] = a.TypedAs()
 	}
-	var out []pool.Listed
+	var out []agentapi.Listed
 	for _, p := range people {
 		self := p.owner()
 		called[p.ID] = p.Handle
-		out = append(out, pool.Listed{Agent: pool.Agent{ID: p.Handle, Kind: pool.KindPerson, Name: p.Name}, Owner: &self, You: p.ID == asker})
+		out = append(out, agentapi.Listed{Agent: agentapi.Agent{ID: p.Handle, Kind: agentapi.KindPerson, Name: p.Name}, Owner: &self, You: p.ID == asker})
 	}
 	for _, g := range groups {
 		in := []string{}
@@ -144,7 +144,7 @@ func (s *Server) peopleAndGroups(org, asker string) ([]pool.Listed, error) {
 			in = append(in, cmp.Or(called[m], m))
 		}
 		slices.Sort(in)
-		out = append(out, pool.Listed{Agent: pool.Agent{ID: g.Name, Kind: pool.KindGroup, Name: strings.Join(in, ", ")}})
+		out = append(out, agentapi.Listed{Agent: agentapi.Agent{ID: g.Name, Kind: agentapi.KindGroup, Name: strings.Join(in, ", ")}})
 	}
 	return out, nil
 }

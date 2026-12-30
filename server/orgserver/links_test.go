@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 )
@@ -110,9 +110,9 @@ func TestAnAccountIsLinkedByOpeningItsTestMessage(t *testing.T) {
 		t.Fatalf("Bob proves the account is his: %d, linked to %q", code, h.LinkedPerson("lab", "chat:ada"))
 	}
 	// What is said from it is Bob's own words from then on, in the org's messages as in the agent's prompt.
-	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")}}
-	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
-	waitFor(t, "the agent", func() bool { a, _ := c.List(context.Background(), pool.Selector{}); return len(a) == 1 })
+	desk := &fakeMachine{name: "desk", agents: []agentapi.Agent{agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", "")}}
+	c := l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
+	waitFor(t, "the agent", func() bool { a, _ := c.List(context.Background(), agentapi.Selector{}); return len(a) == 1 })
 	ctx := sdk.WithWords(sdk.WithRequester(context.Background(), h.LinkedPerson("lab", "chat:ada")), "ship it")
 	if perr := h.Deliver(ctx, "lab", "desk/cc-00000001", "TeamChat message from Bob: ship it", "Bob on TeamChat"); perr != nil {
 		t.Fatal(perr)
@@ -183,7 +183,7 @@ func TestOnlyASignedInPersonChangesHowTheyAreNotified(t *testing.T) {
 	l := newLab(t, chat)
 	l.ada.call("POST", "reached/"+l.account(l.ada, chat, "chat:ada"), true, nil, nil)
 	link := l.links(l.ada)[0].ID
-	m, err := pool.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "laptop")
+	m, err := agentapi.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,10 +216,10 @@ func TestAPersonIsNotifiedWhereTheySaid(t *testing.T) {
 	chat, mail := &accountExt{fakeExt: newFakeExt("chat", "TeamChat")}, &accountExt{fakeExt: newFakeExt("mail", "Mail")}
 	l := newLab(t, chat, mail)
 	ctx := context.Background()
-	c := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	send := func() pool.SendResult {
+	c := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
+	send := func() agentapi.SendResult {
 		t.Helper()
-		res, err := c.Send(ctx, pool.SendRequest{To: "ada", Text: "ready?"})
+		res, err := c.Send(ctx, agentapi.SendRequest{To: "ada", Text: "ready?"})
 		if err != nil || len(res.Results) != 1 {
 			t.Fatalf("send: %+v, %v", res, err)
 		}
@@ -250,7 +250,7 @@ func TestAPersonIsNotifiedWhereTheySaid(t *testing.T) {
 		t.Fatalf("over the other, once that one fails: %+v", got)
 	}
 
-	mod := func(can ...string) (pool.SendResponse, *pool.Error) {
+	mod := func(can ...string) (agentapi.SendResponse, *agentapi.Error) {
 		g := &mods.Grant{Org: "lab", Mod: "pager", Can: map[string]bool{}}
 		for _, name := range can {
 			g.Can[name] = true

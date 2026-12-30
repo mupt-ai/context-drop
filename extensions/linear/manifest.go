@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -145,7 +145,7 @@ func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.Co
 		}
 		return sdk.TextResponse(connected(req.Org, in.Name, in.UserName)), nil
 	default:
-		return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown linear command %q", sub)
+		return sdk.CommandResponse{}, agentapi.Errorf("not_found", "unknown linear command %q", sub)
 	}
 }
 
@@ -216,7 +216,7 @@ func (e *Ext) commandUninstall(ctx context.Context, c sdk.Caller) (sdk.CommandRe
 		return sdk.CommandResponse{}, err
 	}
 	if _, err := e.Disconnect(ctx, c.Org); err != nil {
-		return sdk.CommandResponse{}, pool.Errorf("failed", "%v", err)
+		return sdk.CommandResponse{}, agentapi.Errorf("failed", "%v", err)
 	}
 	e.host.Connection(nil, c.Org, c.Machine, "Linear", "", false)
 	return sdk.TextResponse(fmt.Sprintf("Org %s is disconnected from Linear. Revoke the API key in Linear too.", c.Org)), nil

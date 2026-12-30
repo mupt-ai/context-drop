@@ -3,7 +3,7 @@ package orgserver
 import (
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // An org's trend is how many agents it had, how many were working, and how many machines were online,
@@ -41,8 +41,8 @@ type TrendPoint struct {
 
 // listed reports whether a is on the Agents page and in its counts: a main agent, or a subagent that did
 // something lately. A finished subagent would bury the sessions people ask about.
-func listed(a pool.Agent) bool {
-	if a.Role == pool.RoleMain {
+func listed(a agentapi.Agent) bool {
+	if a.Role == agentapi.RoleMain {
 		return true
 	}
 	t, err := time.Parse(time.RFC3339Nano, a.LastActive)
@@ -50,10 +50,10 @@ func listed(a pool.Agent) bool {
 }
 
 // countTrend counts an org's agents and machines for its trend.
-func countTrend(agents []pool.Agent, machines []pool.MachineInfo) TrendPoint {
+func countTrend(agents []agentapi.Agent, machines []agentapi.MachineInfo) TrendPoint {
 	var p TrendPoint
 	for _, a := range agents {
-		if !listed(a) || pool.IsHireID(a.ID) {
+		if !listed(a) || agentapi.IsHireID(a.ID) {
 			continue
 		}
 		p.Agents++

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
@@ -223,7 +223,7 @@ func TestAPersonStartsAnOrgAndInvitesPeople(t *testing.T) {
 		t.Fatalf("Bob's view of lab: %d %+v", code, st)
 	}
 	// It admits people, not machines.
-	if _, err := pool.Join(context.Background(), nil, o.srv.URL, link, "sneaky"); err == nil {
+	if _, err := agentapi.Join(context.Background(), nil, o.srv.URL, link, "sneaky"); err == nil {
 		t.Fatal("a machine joined with a link for people")
 	}
 
@@ -249,7 +249,7 @@ func TestAPersonStartsAnOrgAndInvitesPeople(t *testing.T) {
 		t.Fatal(err)
 	}
 	var refused struct {
-		Error pool.Error `json:"error"`
+		Error agentapi.Error `json:"error"`
 	}
 	if code := b.call("POST", "join/"+path.Base(late.URL), true, nil, &refused); code != http.StatusGone || refused.Error.Code != "expired" {
 		t.Fatalf("joining with an expired link: %d %+v", code, refused)
@@ -276,18 +276,18 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 		return b.call("POST", "device", true, map[string]any{"code": code, "org": org, "approve": approve}, nil)
 	}
 	expired := func(err error) bool {
-		var perr *pool.Error
+		var perr *agentapi.Error
 		return errors.As(err, &perr) && perr.Code == "expired"
 	}
 
-	req, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "mini"})
+	req, err := agentapi.StartDevice(ctx, nil, o.srv.URL, agentapi.DeviceAsk{Machine: "mini"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$`).MatchString(req.Code) || req.URL != o.srv.URL+"/device?code="+req.Code {
 		t.Fatalf("request = %+v", req)
 	}
-	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, req.Poll); ok || err != nil {
+	if _, ok, err := agentapi.PollDevice(ctx, nil, o.srv.URL, req.Poll); ok || err != nil {
 		t.Fatalf("poll before anyone approved: %v %v", ok, err)
 	}
 
@@ -309,15 +309,15 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	if code := decide(a, req.Code, "lab", true); code != http.StatusOK {
 		t.Fatalf("approval: %d", code)
 	}
-	m, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, req.Poll)
+	m, ok, err := agentapi.PollDevice(ctx, nil, o.srv.URL, req.Poll)
 	if err != nil || !ok || m.Org != "lab" || m.Machine != "mini" {
 		t.Fatalf("poll after approval: %+v %v %v", m, ok, err)
 	}
-	if _, err := (pool.Client{Membership: m}).List(ctx, pool.Selector{}); err != nil {
+	if _, err := (agentapi.Client{Membership: m}).List(ctx, agentapi.Selector{}); err != nil {
 		t.Fatalf("the approved machine's credential: %v", err)
 	}
 	// The credential is handed over once, and the code is spent.
-	if _, _, err := pool.PollDevice(ctx, nil, o.srv.URL, req.Poll); !expired(err) {
+	if _, _, err := agentapi.PollDevice(ctx, nil, o.srv.URL, req.Poll); !expired(err) {
 		t.Fatalf("second poll: %v", err)
 	}
 	if code := decide(a, req.Code, "lab", true); code != http.StatusGone {
@@ -329,7 +329,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	}
 
 	// A name already in the org is refused while the person can still pick another org or cancel.
-	again, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "mini"})
+	again, err := agentapi.StartDevice(ctx, nil, o.srv.URL, agentapi.DeviceAsk{Machine: "mini"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,16 +339,16 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	if code := decide(a, again.Code, "", false); code != http.StatusNoContent {
 		t.Fatalf("cancel: %d", code)
 	}
-	if _, _, err := pool.PollDevice(ctx, nil, o.srv.URL, again.Poll); !expired(err) {
+	if _, _, err := agentapi.PollDevice(ctx, nil, o.srv.URL, again.Poll); !expired(err) {
 		t.Fatalf("poll after a cancel: %v", err)
 	}
 	// So is a name another machine was just approved under, before either has collected. And once a
 	// request is approved, cancelling it says it is too late rather than that it worked.
-	first, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "twin"})
+	first, err := agentapi.StartDevice(ctx, nil, o.srv.URL, agentapi.DeviceAsk{Machine: "twin"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "twin"})
+	second, err := agentapi.StartDevice(ctx, nil, o.srv.URL, agentapi.DeviceAsk{Machine: "twin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,12 +361,12 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	if code := decide(a, first.Code, "", false); code != http.StatusGone {
 		t.Fatalf("cancelling an approved request: %d", code)
 	}
-	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, first.Poll); !ok || err != nil {
+	if _, ok, err := agentapi.PollDevice(ctx, nil, o.srv.URL, first.Poll); !ok || err != nil {
 		t.Fatalf("the first twin collecting: %v %v", ok, err)
 	}
 
 	// An approval in a request's last moments still reaches the machine.
-	tight, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "close-call"})
+	tight, err := agentapi.StartDevice(ctx, nil, o.srv.URL, agentapi.DeviceAsk{Machine: "close-call"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,11 +377,11 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 		t.Fatalf("approving just in time: %d", code)
 	}
 	time.Sleep(1100 * time.Millisecond)
-	if _, ok, err := pool.PollDevice(ctx, nil, o.srv.URL, tight.Poll); !ok || err != nil {
+	if _, ok, err := agentapi.PollDevice(ctx, nil, o.srv.URL, tight.Poll); !ok || err != nil {
 		t.Fatalf("poll after an approval just in time: %v %v", ok, err)
 	}
 
-	late, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "late"})
+	late, err := agentapi.StartDevice(ctx, nil, o.srv.URL, agentapi.DeviceAsk{Machine: "late"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestAMachineJoinsWhenAPersonApprovesIt(t *testing.T) {
 	if code := decide(a, late.Code, "lab", true); code != http.StatusGone {
 		t.Fatalf("approving after ten minutes: %d", code)
 	}
-	if _, _, err := pool.PollDevice(ctx, nil, o.srv.URL, late.Poll); !expired(err) {
+	if _, _, err := agentapi.PollDevice(ctx, nil, o.srv.URL, late.Poll); !expired(err) {
 		t.Fatalf("poll after ten minutes: %v", err)
 	}
 }
@@ -453,15 +453,15 @@ func TestAMemberMakesAMachineNobodyAddedTheirs(t *testing.T) {
 	o, p := newAccounts(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	joinStarting := func(name string) (*startingMachine, pool.Client) {
-		m, err := pool.Join(ctx, nil, o.srv.URL, o.token, name)
+	joinStarting := func(name string) (*startingMachine, agentapi.Client) {
+		m, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		fake := &startingMachine{fakeMachine: &fakeMachine{name: name}}
-		mine := []string{pool.StartMine}
+		mine := []string{agentapi.StartMine}
 		go local.Daemon{Membership: m, Local: local.Shared{Local: fake, All: true, Machine: name, AllowStart: mine}, AllowStart: mine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
-		return fake, pool.Client{Membership: m}
+		return fake, agentapi.Client{Membership: m}
 	}
 	mini, miniClient := joinStarting("mini")
 	_, spareClient := joinStarting("spare")
@@ -476,9 +476,9 @@ func TestAMemberMakesAMachineNobodyAddedTheirs(t *testing.T) {
 	}
 
 	// The refusal says what to do about it.
-	var perr *pool.Error
+	var perr *agentapi.Error
 	waitFor(t, "mini to connect", func() bool {
-		_, err = laptop.Start(ctx, pool.StartRequest{Machine: "mini", Kind: "claude"})
+		_, err = laptop.Start(ctx, agentapi.StartRequest{Machine: "mini", Kind: "claude"})
 		return !errors.As(err, &perr) || perr.Code != "offline"
 	})
 	if perr == nil || perr.Code != "forbidden" || !strings.Contains(perr.Message, "run `cdrop web` on it") {
@@ -507,7 +507,7 @@ func TestAMemberMakesAMachineNobodyAddedTheirs(t *testing.T) {
 	if code := b.call("GET", "join/"+path.Base(link), true, nil, nil); code != http.StatusGone {
 		t.Fatalf("the link after Ada answered: %d", code)
 	}
-	if _, err := laptop.Start(ctx, pool.StartRequest{Machine: "mini", Kind: "claude"}); err != nil || mini.starts() != 1 {
+	if _, err := laptop.Start(ctx, agentapi.StartRequest{Machine: "mini", Kind: "claude"}); err != nil || mini.starts() != 1 {
 		t.Fatalf("starting on Ada's mini: %v", err)
 	}
 	var page struct {
@@ -574,8 +574,8 @@ func TestAServerWithoutSignInHasNoAccounts(t *testing.T) {
 	if at := b.signIn("github", "/"); at.Path != "/auth/github/start" {
 		t.Fatalf("GitHub sign-in led to %s", at)
 	}
-	var perr *pool.Error
-	if _, err := pool.StartDevice(ctx, nil, o.srv.URL, pool.DeviceAsk{Machine: "mini"}); !errors.As(err, &perr) || perr.Code != "unsupported" {
+	var perr *agentapi.Error
+	if _, err := agentapi.StartDevice(ctx, nil, o.srv.URL, agentapi.DeviceAsk{Machine: "mini"}); !errors.As(err, &perr) || perr.Code != "unsupported" {
 		t.Fatalf("asking for approval in the browser: %v", err)
 	}
 	// A machine's session opens its org's dashboard, and is no person.
@@ -707,7 +707,7 @@ func TestTheConsoleCanHaveAHostOfItsOwn(t *testing.T) {
 	if b.call("POST", "people/invite?org=lab", true, nil, &inv); !strings.HasPrefix(inv.URL, console+"/join/") {
 		t.Errorf("people invite: %s", inv.URL)
 	}
-	if req, err := pool.StartDevice(ctx, nil, base, pool.DeviceAsk{Machine: "mini"}); err != nil || req.URL != console+"/device?code="+req.Code {
+	if req, err := agentapi.StartDevice(ctx, nil, base, agentapi.DeviceAsk{Machine: "mini"}); err != nil || req.URL != console+"/device?code="+req.Code {
 		t.Errorf("device approval link: %+v %v", req, err)
 	}
 	if link, err := o.join(&fakeMachine{name: "laptop"}).WebLogin(ctx); err != nil || !strings.HasPrefix(link, console+"/join/") {

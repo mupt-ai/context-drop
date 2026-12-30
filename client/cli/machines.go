@@ -12,8 +12,8 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -34,7 +34,7 @@ func newMachinesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			list, err := (pool.Client{Membership: m}).Machines(cmd.Context())
+			list, err := (agentapi.Client{Membership: m}).Machines(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -100,12 +100,12 @@ func newMachinesSessionsCommand() *cobra.Command {
 // writeSessions prints a machine's sessions and how a start reaches them. A start opens an agent there
 // with nothing more said only when it is where the machine starts agents: sessions listed with --in, or on
 // a machine that starts Claude Code and Codex in an app, take --in.
-func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error {
-	word, start, with := pool.SessionWord(res.Mux), "cdrop start", "With no --session"
+func writeSessions(out io.Writer, machine string, res agentapi.SessionsResult) error {
+	word, start, with := agentapi.SessionWord(res.Mux), "cdrop start", "With no --session"
 	head := fmt.Sprintf("%s starts agents in %s", machine, res.Mux)
-	if app := pool.LaunchApp(res.StartsIn); app != "" {
+	if app := agentapi.LaunchApp(res.StartsIn); app != "" {
 		label := agents.AppLabel(app)
-		if app == pool.MuxDesktop {
+		if app == agentapi.MuxDesktop {
 			label = "their desktop apps"
 		}
 		head = fmt.Sprintf("%s starts claude and codex in %s, with no sessions to name, and other agents in %s", machine, label, res.Mux)
@@ -127,29 +127,29 @@ func writeSessions(out io.Writer, machine string, res pool.SessionsResult) error
 		}
 		fmt.Fprintf(out, "`%s --session NAME` opens the agent in a new window of one; an ID names one whose name repeats.\n", start)
 	}
-	_, err := fmt.Fprintf(out, "%s, `%s` opens it in %s.\n", with, start, pool.DefaultPlace(res.Mux))
+	_, err := fmt.Fprintf(out, "%s, `%s` opens it in %s.\n", with, start, agentapi.DefaultPlace(res.Mux))
 	return err
 }
 
 // machineSessions lists the sessions of the multiplexer a machine starts agents in: this machine's from
 // here, as `cdrop start` would find them, and another's through the org. It returns the machine's name.
-func machineSessions(ctx context.Context, args []string, in string) (pool.SessionsResult, string, error) {
+func machineSessions(ctx context.Context, args []string, in string) (agentapi.SessionsResult, string, error) {
 	local := local.Machine{Name: "this machine"}
 	if m, err := orgMembership(); err == nil {
 		local.Name = m.Machine
 		if len(args) == 1 && args[0] != m.Machine {
-			res, err := (pool.Client{Membership: m}).Sessions(ctx, pool.SessionsRequest{Machine: args[0], In: in})
+			res, err := (agentapi.Client{Membership: m}).Sessions(ctx, agentapi.SessionsRequest{Machine: args[0], In: in})
 			return res, args[0], err
 		}
 	} else if len(args) == 1 {
-		return pool.SessionsResult{}, args[0], err
+		return agentapi.SessionsResult{}, args[0], err
 	}
 	cfg, err := config.LoadCLIConfig()
 	if err != nil {
-		return pool.SessionsResult{}, local.Name, err
+		return agentapi.SessionsResult{}, local.Name, err
 	}
 	local.NewEnv, local.LaunchIn = newEnv, cfg.LaunchIn
-	res, err := local.Sessions(ctx, pool.LocalSessions{In: in})
+	res, err := local.Sessions(ctx, agentapi.LocalSessions{In: in})
 	return res, local.Name, err
 }
 
@@ -202,7 +202,7 @@ func newMachinesRemoveCommand() *cobra.Command {
 			}
 			var unknown []string
 			for _, name := range names {
-				if !slices.ContainsFunc(list, func(mc pool.MachineInfo) bool { return mc.Name == name }) {
+				if !slices.ContainsFunc(list, func(mc agentapi.MachineInfo) bool { return mc.Name == name }) {
 					unknown = append(unknown, name)
 				}
 			}

@@ -12,11 +12,11 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 type checkout struct {
-	pool.WorktreeResult
+	agentapi.WorktreeResult
 	root, dir string
 }
 
@@ -34,7 +34,7 @@ func gitAt(ctx context.Context, e *Env, dir string, args ...string) (string, err
 
 // Validate literal names, not arbitrary rev-parse expressions. In particular
 // check-ref-format --branch would expand @{-1} if given the chance.
-func validateWorktree(ctx context.Context, e *Env, s pool.WorktreeSpec, dir string) error {
+func validateWorktree(ctx context.Context, e *Env, s agentapi.WorktreeSpec, dir string) error {
 	if (s.Branch == "") == (s.Detach == "") || s.Base != "" && s.Detach != "" {
 		return fmt.Errorf("worktree needs branch (with optional base) or detach, not both")
 	}
@@ -57,7 +57,7 @@ func validateWorktree(ctx context.Context, e *Env, s pool.WorktreeSpec, dir stri
 	return nil
 }
 
-func worktreeAddArgs(ctx context.Context, e *Env, s pool.WorktreeSpec, root string) (before []string, ref string, err error) {
+func worktreeAddArgs(ctx context.Context, e *Env, s agentapi.WorktreeSpec, root string) (before []string, ref string, err error) {
 	ref = s.Base
 	if s.Detach != "" {
 		ref = s.Detach
@@ -241,7 +241,7 @@ func createCheckout(ctx context.Context, e *Env, opts LaunchOptions) (checkout, 
 	}
 	args := append([]string{"worktree", "add"}, flags...)
 	args = append(args, "--", path, ref)
-	w = checkout{WorktreeResult: pool.WorktreeResult{Worktree: path, Branch: s.Branch}, root: root, dir: filepath.Join(path, rel)}
+	w = checkout{WorktreeResult: agentapi.WorktreeResult{Worktree: path, Branch: s.Branch}, root: root, dir: filepath.Join(path, rel)}
 	if _, err = gitAt(ctx, e, root, args...); err != nil { // Git can register a worktree even if a checkout hook fails.
 		if rm := os.Remove(path); rm != nil && !os.IsNotExist(rm) {
 			err = errors.Join(err, w.rollback(e))

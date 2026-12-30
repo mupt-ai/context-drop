@@ -12,7 +12,7 @@ import (
 
 	"contextdrop.dev/context-drop/web"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 	"contextdrop.dev/context-drop/server/telemetry"
@@ -31,11 +31,11 @@ func TestAHostedServerSendsOnlyAllowedEvents(t *testing.T) {
 	}
 	o := startOrg(t, testStore(t), "northwind", func(s *Server) { s.Telemetry = tel })
 	ctx := context.Background()
-	m, err := pool.Join(ctx, nil, o.srv.URL, o.token, "alice-laptop")
+	m, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, "alice-laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	link, err := (pool.Client{Membership: m}).WebLogin(ctx)
+	link, err := (agentapi.Client{Membership: m}).WebLogin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func (e postExt) CallTool(_ context.Context, _ sdk.Caller, tool string, _ json.R
 	if tool == "post_chat" || tool == "read_chat" {
 		return "ok", nil
 	}
-	return "", pool.Errorf("not_found", "no tool %s", tool)
+	return "", agentapi.Errorf("not_found", "no tool %s", tool)
 }
 
 // Every way a message crosses an org is counted as one message_sent, by who sent it and to whom: an
@@ -190,15 +190,15 @@ func TestMessagesSentAreCountedOnceByWhoSentThem(t *testing.T) {
 		s.Extensions = []sdk.Extension{chat}
 	})
 	ctx := context.Background()
-	laptop := o.join(&fakeMachine{name: "laptop", agents: []pool.Agent{
+	laptop := o.join(&fakeMachine{name: "laptop", agents: []agentapi.Agent{
 		agent("laptop", "cc-00000001", "/work/app", "main", "", ""), agent("laptop", "cc-00000002", "/work/app", "main", "", "")}})
-	devbox := o.join(&fakeMachine{name: "devbox", agents: []pool.Agent{agent("devbox", "cx-00000003", "/work/api", "main", "", "")}})
-	waitFor(t, "both machines to report", func() bool { l, _ := devbox.List(ctx, pool.Selector{}); return len(l) == 3 })
+	devbox := o.join(&fakeMachine{name: "devbox", agents: []agentapi.Agent{agent("devbox", "cx-00000003", "/work/api", "main", "", "")}})
+	waitFor(t, "both machines to report", func() bool { l, _ := devbox.List(ctx, agentapi.Selector{}); return len(l) == 3 })
 	if _, err := o.server.store.db.Exec(`INSERT INTO org_members (org, user_id, role, added_at) VALUES ('northwind', 'u_ada', ?, ?)`, roleMember, now()); err != nil {
 		t.Fatal(err)
 	}
 	const secret = "the launch code is PINEAPPLE"
-	send := func(c pool.Client, in pool.SendRequest) {
+	send := func(c agentapi.Client, in agentapi.SendRequest) {
 		t.Helper()
 		in.Text = secret
 		if _, err := c.Send(ctx, in); err != nil {
@@ -208,19 +208,19 @@ func TestMessagesSentAreCountedOnceByWhoSentThem(t *testing.T) {
 	var want []string
 
 	// An agent to one agent, and to every other agent in the org: one message each time.
-	send(laptop, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Agent: "cc-00000001"})
+	send(laptop, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Agent: "cc-00000001"})
 	want = append(want, "agent_to_agent via=cdrop recipients=1")
-	send(laptop, pool.SendRequest{Target: pool.Selector{All: true}, Agent: "cc-00000001"})
+	send(laptop, agentapi.SendRequest{Target: agentapi.Selector{All: true}, Agent: "cc-00000001"})
 	want = append(want, "agent_to_agent via=cdrop recipients=2-5")
 	// A machine that names no agent may be a person at a terminal or a script: nobody can say.
-	send(laptop, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}})
+	send(laptop, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}})
 	want = append(want, "unknown_to_agent via=cdrop recipients=1")
 	// One that reached nobody is no message.
-	if _, err := laptop.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000009"}, Text: secret, Agent: "cc-00000001"}); err == nil {
+	if _, err := laptop.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000009"}, Text: secret, Agent: "cc-00000001"}); err == nil {
 		t.Fatal("a message to no agent was sent")
 	}
 	// Two agents on one machine, as the machine reports it; a question, and a message that failed, are not messages sent.
-	report := pool.SentReport{Agent: "cc-00000001", Kind: "send", Text: secret, To: []pool.SendResult{{ID: "cc-00000002", Delivered: true}}}
+	report := agentapi.SentReport{Agent: "cc-00000001", Kind: "send", Text: secret, To: []agentapi.SendResult{{ID: "cc-00000002", Delivered: true}}}
 	if err := laptop.ReportSent(ctx, report); err != nil {
 		t.Fatal(err)
 	}
@@ -229,13 +229,13 @@ func TestMessagesSentAreCountedOnceByWhoSentThem(t *testing.T) {
 	if err := laptop.ReportSent(ctx, report); err != nil {
 		t.Fatal(err)
 	}
-	report.Kind, report.Answer, report.To = "send", "", []pool.SendResult{{ID: "cc-00000002", Error: pool.Errorf("offline", "gone")}}
+	report.Kind, report.Answer, report.To = "send", "", []agentapi.SendResult{{ID: "cc-00000002", Error: agentapi.Errorf("offline", "gone")}}
 	if err := laptop.ReportSent(ctx, report); err != nil {
 		t.Fatal(err)
 	}
 
 	// An agent to people, through an extension: by send, and by the extension's own tool that posts.
-	send(laptop, pool.SendRequest{To: "chat:general", Agent: "cc-00000001"})
+	send(laptop, agentapi.SendRequest{To: "chat:general", Agent: "cc-00000001"})
 	want = append(want, "agent_to_human via=chat recipients=1")
 	bot := sdk.NewCaller("northwind", "laptop", "", nil)
 	bot.ReplyTo = "laptop/cc-00000001"
@@ -277,7 +277,7 @@ func TestMessagesSentAreCountedOnceByWhoSentThem(t *testing.T) {
 		t.Fatal(perr)
 	}
 	// A request that asks not to be tracked sends its message, and is not counted.
-	body, _ := json.Marshal(pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: secret, Agent: "cc-00000001"})
+	body, _ := json.Marshal(agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: secret, Agent: "cc-00000001"})
 	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/northwind/send", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+laptop.Credential)
 	req.Header.Set("DNT", "1")
@@ -329,8 +329,8 @@ func TestMessagesSentAreCountedOnceByWhoSentThem(t *testing.T) {
 // A server without telemetry counts no messages, and keeps nothing to tell them apart by.
 func TestNoMessageIsCountedWithoutTelemetry(t *testing.T) {
 	o := newOrg(t)
-	laptop := o.join(&fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}})
-	waitFor(t, "the machine to report", func() bool { l, _ := laptop.List(context.Background(), pool.Selector{}); return len(l) == 1 })
+	laptop := o.join(&fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}})
+	waitFor(t, "the machine to report", func() bool { l, _ := laptop.List(context.Background(), agentapi.Selector{}); return len(l) == 1 })
 	ctx := sdk.WithMessage(sdk.WithRequester(context.Background(), "u_ada"), "C1/1700000000.0001")
 	if perr := (host{s: o.server, ext: "chat"}).Deliver(ctx, "acme", "laptop/cc-00000001", "hello", "Ada on Chat"); perr != nil {
 		t.Fatal(perr)

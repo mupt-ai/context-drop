@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/server/corehost"
 	"contextdrop.dev/context-drop/server/orgserver/workertest"
@@ -24,7 +24,7 @@ type accessFixture struct {
 	lab
 	hire    hireapi.Status
 	machine *startingMachine
-	creator pool.Client
+	creator agentapi.Client
 	folder  string
 }
 
@@ -33,20 +33,20 @@ func newAccessFixture(t *testing.T) accessFixture {
 	l := newLab(t, newAgents(t, ""))
 	folder, err := filepath.EvalSymlinks(t.TempDir())
 	requiretest.NoError(t, err)
-	m := &startingMachine{fakeMachine: &fakeMachine{name: "fixture-desk", agents: []pool.Agent{
-		agent("fixture-desk", "cc-00000001", folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
+	m := &startingMachine{fakeMachine: &fakeMachine{name: "fixture-desk", agents: []agentapi.Agent{
+		agent("fixture-desk", "cc-00000001", folder, agentapi.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
 	}}}
-	member, err := pool.Join(t.Context(), nil, l.srv.URL, l.invite(l.bob), m.name)
+	member, err := agentapi.Join(t.Context(), nil, l.srv.URL, l.invite(l.bob), m.name)
 	requiretest.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = append(l.cancel, cancel)
-	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: accessMachine{m}, Machine: m.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
-	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, pool.AcceptOrg)
+	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: accessMachine{m}, Machine: m.name, All: true, Accept: agentapi.AcceptOrg}}).Run(ctx)
+	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, agentapi.AcceptOrg)
 	var st hireapi.Status
 	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, &st), 201)
 	waitFor(t, "fixture hire and machine", func() bool {
 		a := l.server.agents("lab")
-		return slices.ContainsFunc(a, func(a pool.Agent) bool { return a.ID == st.Agent }) && slices.ContainsFunc(a, func(a pool.Agent) bool { return a.Machine == m.name })
+		return slices.ContainsFunc(a, func(a agentapi.Agent) bool { return a.ID == st.Agent }) && slices.ContainsFunc(a, func(a agentapi.Agent) bool { return a.Machine == m.name })
 	})
 	return accessFixture{l, st, m, creator.Client, folder}
 }
@@ -284,9 +284,9 @@ func TestHireSingleMachineAccessPathCoversUnjoinedAndFutureLegacyGrants(t *testi
 	requiretest.Contains(t, f.chat(f.bob, `call members {"machine":"fixture-desk"}`, "members", 1), "fixture-desk/cc-00000001")
 
 	// A brand-new machine joining after legacy:all is revoked gets no access.
-	_ = f.add(f.invite(f.ada), &fakeMachine{name: "fixture-new", agents: []pool.Agent{
-		agent("fixture-new", "cc-00000002", f.folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
-	}}, pool.AcceptOrg)
+	_ = f.add(f.invite(f.ada), &fakeMachine{name: "fixture-new", agents: []agentapi.Agent{
+		agent("fixture-new", "cc-00000002", f.folder, agentapi.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
+	}}, agentapi.AcceptOrg)
 	waitFor(t, "fixture-new joined", func() bool {
 		_, found := rowByName(allRows(f.ada), "fixture-new")
 		return found
@@ -315,7 +315,7 @@ func TestHireSingleMachineAccessPathCoversUnjoinedAndFutureLegacyGrants(t *testi
 	requiretest.That(t, deskRow.LegacyGiven, "fixture-desk affected by unjoined revoke: %+v", deskRow)
 
 	// Joining offline-workstation later does not grant access, even while "*" remains active.
-	_ = f.add(f.invite(f.ada), &fakeMachine{name: "offline-workstation"}, pool.AcceptOrg)
+	_ = f.add(f.invite(f.ada), &fakeMachine{name: "offline-workstation"}, agentapi.AcceptOrg)
 	waitFor(t, "offline-workstation joined", func() bool {
 		_, found := rowByName(allRows(f.ada), "offline-workstation")
 		return found
@@ -330,19 +330,19 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	folder, err := filepath.EvalSymlinks(t.TempDir())
 	requiretest.NoError(t, err)
 
-	desk := &startingMachine{fakeMachine: &fakeMachine{name: "fixture-desk", agents: []pool.Agent{
-		agent("fixture-desk", "cc-00000001", folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
+	desk := &startingMachine{fakeMachine: &fakeMachine{name: "fixture-desk", agents: []agentapi.Agent{
+		agent("fixture-desk", "cc-00000001", folder, agentapi.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
 	}}}
-	deskMember, err := pool.Join(t.Context(), nil, l.srv.URL, l.invite(l.bob), desk.name)
+	deskMember, err := agentapi.Join(t.Context(), nil, l.srv.URL, l.invite(l.bob), desk.name)
 	requiretest.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = append(l.cancel, cancel)
-	go (local.Daemon{Membership: deskMember, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: desk, Machine: desk.name, All: true, Accept: pool.AcceptOrg}}).Run(ctx)
+	go (local.Daemon{Membership: deskMember, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: desk, Machine: desk.name, All: true, Accept: agentapi.AcceptOrg}}).Run(ctx)
 
-	laptop := &fakeMachine{name: "fixture-laptop", agents: []pool.Agent{
-		agent("fixture-laptop", "cc-00000002", folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
+	laptop := &fakeMachine{name: "fixture-laptop", agents: []agentapi.Agent{
+		agent("fixture-laptop", "cc-00000002", folder, agentapi.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano)),
 	}}
-	l.add(l.invite(l.ada), laptop, pool.AcceptOrg)
+	l.add(l.invite(l.ada), laptop, agentapi.AcceptOrg)
 
 	var st hireapi.Status
 	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, &st), http.StatusCreated)
@@ -352,9 +352,9 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	})
 	waitFor(t, "hire and machines online", func() bool {
 		a := l.server.agents("lab")
-		return slices.ContainsFunc(a, func(a pool.Agent) bool { return a.ID == st.Agent }) &&
-			slices.ContainsFunc(a, func(a pool.Agent) bool { return a.Machine == desk.name }) &&
-			slices.ContainsFunc(a, func(a pool.Agent) bool { return a.Machine == laptop.name })
+		return slices.ContainsFunc(a, func(a agentapi.Agent) bool { return a.ID == st.Agent }) &&
+			slices.ContainsFunc(a, func(a agentapi.Agent) bool { return a.Machine == desk.name }) &&
+			slices.ContainsFunc(a, func(a agentapi.Agent) bool { return a.Machine == laptop.name })
 	})
 
 	f := accessFixture{lab: l, hire: st, machine: desk, folder: folder}
@@ -464,11 +464,11 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 
 type accessMachine struct{ *startingMachine }
 
-func (m accessMachine) Stop(_ context.Context, in pool.LocalStop) (pool.StopResult, error) {
+func (m accessMachine) Stop(_ context.Context, in agentapi.LocalStop) (agentapi.StopResult, error) {
 	if in.HireScope == nil || !in.HireScope.StopOwn || in.Force || in.RemoveWorktree || in.ID != "cc-0000000a" {
-		return pool.StopResult{}, fmt.Errorf("unexpected stop: %+v", in)
+		return agentapi.StopResult{}, fmt.Errorf("unexpected stop: %+v", in)
 	}
-	return pool.StopResult{Stopped: true}, nil
+	return agentapi.StopResult{Stopped: true}, nil
 }
 
 func TestHireMachineAccessStopOwn(t *testing.T) {
@@ -527,12 +527,12 @@ func TestHireMachineAccessStopOwn(t *testing.T) {
 func TestHireMachineAccessPiStarter(t *testing.T) {
 	f := newAccessFixture(t)
 	m := f.machine
-	pi := agent(m.name, pool.MakeID(pool.Pi, "file"), f.folder, pool.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano))
-	pi.Kind, pi.Process = pool.Pi, "10-123"
+	pi := agent(m.name, agentapi.MakeID(agentapi.Pi, "file"), f.folder, agentapi.RoleMain, "", time.Now().UTC().Format(time.RFC3339Nano))
+	pi.Kind, pi.Process = agentapi.Pi, "10-123"
 	m.mu.Lock()
 	m.agents = append(m.agents, pi)
 	m.mu.Unlock()
-	provisional := m.name + "/" + pool.MakeID(pool.Pi, "pid-"+pi.Process)
+	provisional := m.name + "/" + agentapi.MakeID(agentapi.Pi, "pid-"+pi.Process)
 	requiretest.NoError(t, f.server.store.RecordStarter("lab", provisional, Started{From: f.hire.Agent}))
 	own := func() bool { return f.server.launchedByHire("lab", m.name, pi.ID, f.hire.Agent) }
 	waitFor(t, "Pi process attribution", own)
@@ -623,7 +623,7 @@ func TestHireMachineAccessOwnerSave(t *testing.T) {
 	row := f.machineRow(f.bob)
 	requiretest.Equal(t, len(row.Pending), 0)
 	var grant struct {
-		pool.HireStartScope
+		agentapi.HireStartScope
 		Start, Read bool
 	}
 	requiretest.NoError(t, json.Unmarshal(row.Grant, &grant))

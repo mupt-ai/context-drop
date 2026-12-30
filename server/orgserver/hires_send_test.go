@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -17,9 +17,9 @@ import (
 func TestAHireSendsOnlyWhereItMay(t *testing.T) {
 	chat := newFakeExt("chat", "TeamChat")
 	l := newLab(t, chat)
-	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")}}
-	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
-	waitFor(t, "the agent", func() bool { a, _ := c.List(t.Context(), pool.Selector{}); return len(a) == 1 })
+	desk := &fakeMachine{name: "desk", agents: []agentapi.Agent{agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", "")}}
+	c := l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
+	waitFor(t, "the agent", func() bool { a, _ := c.List(t.Context(), agentapi.Selector{}); return len(a) == 1 })
 	_, err := l.server.SetGroup("lab", "", "devs", []string{"bob", "desk/cc-00000001"})
 	requiretest.NoError(t, err)
 
@@ -76,9 +76,9 @@ func TestAHireSendsOnlyWhereItMay(t *testing.T) {
 func TestHireSendAppConsoleAndExtensionRouting(t *testing.T) {
 	chat := newFakeExt("chat", "TeamChat")
 	l := newLab(t, chat)
-	desk := &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")}}
-	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
-	waitFor(t, "the agent", func() bool { a, _ := c.List(t.Context(), pool.Selector{}); return len(a) == 1 })
+	desk := &fakeMachine{name: "desk", agents: []agentapi.Agent{agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", "")}}
+	c := l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
+	waitFor(t, "the agent", func() bool { a, _ := c.List(t.Context(), agentapi.Selector{}); return len(a) == 1 })
 	_, err := l.server.SetGroup("lab", "", "devs", []string{"bob", "desk/cc-00000001"})
 	requiretest.NoError(t, err)
 

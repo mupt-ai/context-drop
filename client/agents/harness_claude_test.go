@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestClaudeDiscoverReadAndSend(t *testing.T) {
@@ -75,10 +75,10 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 		t.Fatalf("sessions = %+v", idx.Sessions)
 	}
 	main, sub := idx.Sessions[0], idx.Sessions[1]
-	if main.ID != pool.MakeID(pool.Claude, "sess-1") || main.Status != pool.StatusWorking || main.Cwd != "/work/app" || main.Subagent || main.App != AppClaudeDesktop {
+	if main.ID != agentapi.MakeID(agentapi.Claude, "sess-1") || main.Status != agentapi.StatusWorking || main.Cwd != "/work/app" || main.Subagent || main.App != AppClaudeDesktop {
 		t.Fatalf("main = %+v", main)
 	}
-	if !sub.Subagent || sub.ParentID != main.ID || sub.NativeID != "sess-1/a17" || sub.Name != "scan repo" || sub.Status != pool.StatusIdle || sub.App != AppClaudeDesktop {
+	if !sub.Subagent || sub.ParentID != main.ID || sub.NativeID != "sess-1/a17" || sub.Name != "scan repo" || sub.Status != agentapi.StatusIdle || sub.App != AppClaudeDesktop {
 		t.Fatalf("sub = %+v", sub)
 	}
 
@@ -107,7 +107,7 @@ func TestClaudeDiscoverReadAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recipient.ID != main.ID || sent.Method != pool.DeliveryClaudePeerSocket || sent.FallbackReason != "" {
+	if recipient.ID != main.ID || sent.Method != agentapi.DeliveryClaudePeerSocket || sent.FallbackReason != "" {
 		t.Fatalf("recipient = %s via %+v", recipient.ID, sent)
 	}
 	lines := <-got
@@ -147,16 +147,16 @@ func TestClaudeTeammateIsIdleOnceItsTurnEnds(t *testing.T) {
 		rows []any
 		want string
 	}{
-		"just started":             {[]any{prompt}, pool.StatusWorking},
-		"running a tool":           {[]any{prompt, call}, pool.StatusWorking},
-		"thinking after a tool":    {[]any{prompt, call, result, request}, pool.StatusWorking},
-		"turn over":                {[]any{prompt, call, result, request, done}, pool.StatusIdle},
-		"turn over, then a record": {[]any{prompt, done, map[string]any{"type": "system"}}, pool.StatusIdle},
-		"given more to do":         {[]any{prompt, done, prompt}, pool.StatusWorking},
-		"stopped by an API error":  {[]any{prompt, row("assistant", "stop_sequence", text("API Error: 500"))}, pool.StatusIdle},
-		"interrupted":              {[]any{prompt, call, row("user", "", text("[Request interrupted by user for tool use]"))}, pool.StatusIdle},
+		"just started":             {[]any{prompt}, agentapi.StatusWorking},
+		"running a tool":           {[]any{prompt, call}, agentapi.StatusWorking},
+		"thinking after a tool":    {[]any{prompt, call, result, request}, agentapi.StatusWorking},
+		"turn over":                {[]any{prompt, call, result, request, done}, agentapi.StatusIdle},
+		"turn over, then a record": {[]any{prompt, done, map[string]any{"type": "system"}}, agentapi.StatusIdle},
+		"given more to do":         {[]any{prompt, done, prompt}, agentapi.StatusWorking},
+		"stopped by an API error":  {[]any{prompt, row("assistant", "stop_sequence", text("API Error: 500"))}, agentapi.StatusIdle},
+		"interrupted":              {[]any{prompt, call, row("user", "", text("[Request interrupted by user for tool use]"))}, agentapi.StatusIdle},
 		"mid-turn, ending in a request longer than the tail": {[]any{prompt, done, prompt,
-			map[string]any{"type": "api-request-blob", "body": strings.Repeat("x", claudeTurnTail)}}, pool.StatusWorking},
+			map[string]any{"type": "api-request-blob", "body": strings.Repeat("x", claudeTurnTail)}}, agentapi.StatusWorking},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newFakeHost(t)
@@ -186,7 +186,7 @@ func TestClaudeTranscriptShowsWhyItStopped(t *testing.T) {
 	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := claudeProvider{}.Transcript(context.Background(), nil, Session{Agent: pool.Claude, Transcript: path})
+	msgs, err := claudeProvider{}.Transcript(context.Background(), nil, Session{Agent: agentapi.Claude, Transcript: path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestTranscriptSinceReachesPastALongTurn(t *testing.T) {
 	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := Session{Agent: pool.Claude, Transcript: path}
+	s := Session{Agent: agentapi.Claude, Transcript: path}
 	msgs, err := TranscriptSince(context.Background(), nil, claudeProvider{}, s, since)
 	if err != nil {
 		t.Fatal(err)

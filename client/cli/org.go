@@ -19,25 +19,25 @@ import (
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/client/update"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
 // membership is this machine's org membership; a seam for tests.
-var membership = func() (pool.Membership, error) {
+var membership = func() (agentapi.Membership, error) {
 	root, err := localhome.Root()
 	if err != nil {
-		return pool.Membership{}, err
+		return agentapi.Membership{}, err
 	}
-	return pool.LoadMembership(root)
+	return agentapi.LoadMembership(root)
 }
 
 // nameAgents names this machine's agents for what they are doing until ctx ends, with the org server's
 // model when it has one; the daemon runs it. A seam for tests, which must not run a real agent's program.
-var nameAgents = func(ctx context.Context, log *slog.Logger, m pool.Membership) {
-	org := pool.Client{Membership: m}
+var nameAgents = func(ctx context.Context, log *slog.Logger, m agentapi.Membership) {
+	org := agentapi.Client{Membership: m}
 	agents.Namer{NewEnv: newEnv, Providers: allProviders, Remote: org.Name, Log: log}.Run(ctx)
 }
 
@@ -72,9 +72,9 @@ var endOrphans = func(ctx context.Context, log *slog.Logger) {
 }
 
 // joined returns the membership, or ok=false when this machine has not joined an org.
-func joined() (pool.Membership, bool, error) {
+func joined() (agentapi.Membership, bool, error) {
 	m, err := membership()
-	if errors.Is(err, pool.ErrNotJoined) {
+	if errors.Is(err, agentapi.ErrNotJoined) {
 		return m, false, nil
 	}
 	return m, err == nil, err
@@ -82,9 +82,9 @@ func joined() (pool.Membership, bool, error) {
 
 // orgID splits an org agent ID when this machine has joined an org. A hire's name (agent-ops) is an
 // org target with no session: the server finds the agent that has the name.
-func orgID(target string) (m pool.Membership, machine, session string, ok bool, err error) {
-	machine, session, ok = pool.SplitID(target)
-	if pool.IsAgentAddress(target) {
+func orgID(target string) (m agentapi.Membership, machine, session string, ok bool, err error) {
+	machine, session, ok = agentapi.SplitID(target)
+	if agentapi.IsAgentAddress(target) {
 		machine, ok = target, true
 	}
 	if !ok {
@@ -109,7 +109,7 @@ func newLeaveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := (pool.Client{Membership: m}).Leave(cmd.Context()); err != nil {
+			if err := (agentapi.Client{Membership: m}).Leave(cmd.Context()); err != nil {
 				if !force {
 					return fmt.Errorf("%w (use --force to forget the org on this machine anyway)", err)
 				}
@@ -129,7 +129,7 @@ func forgetOrg(cmd *cobra.Command, done string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(pool.MembershipPath(root)); err != nil {
+	if err := os.Remove(agentapi.MembershipPath(root)); err != nil {
 		return err
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), done)
@@ -150,14 +150,14 @@ type shareFlags struct {
 	all    bool
 	none   bool // only added agents: what a new machine does, said out loud to undo --share and --share-all
 	accept string
-	// allowStart is who may start new agents here: pool.StartOrg, pool.StartMine, machine names, and
+	// allowStart is who may start new agents here: agentapi.StartOrg, agentapi.StartMine, machine names, and
 	// people's IDs. Empty, or "nobody", is nobody.
 	allowStart []string
 }
 
 func (f *shareFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.all, "share-all", false, "share every agent on this machine")
-	cmd.Flags().StringVar(&f.accept, "accept", pool.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
+	cmd.Flags().StringVar(&f.accept, "accept", agentapi.AcceptOrg, "who may message shared agents: org (anyone in the org), mine (machines added by whoever added this one), or none")
 	cmd.Flags().StringSliceVar(&f.allowStart, "allow-start", nil, "who may start new agents here, and stop the shared ones: org, mine (your machines), machine names, or people's IDs (u_…, from `machines --json`); nobody by default")
 }
 
@@ -166,21 +166,21 @@ func (f shareFlags) set() bool { return len(f.dirs) > 0 || f.all || f.none }
 
 // acceptance is whose messages the shared agents take.
 func (f shareFlags) acceptance() string {
-	return cmp.Or(f.accept, pool.AcceptOrg)
+	return cmp.Or(f.accept, agentapi.AcceptOrg)
 }
 
 func (f shareFlags) check() error {
 	if (len(f.dirs) > 0 && f.all) || (f.none && (f.all || len(f.dirs) > 0)) {
 		return fmt.Errorf("use one of --share, --share-all, and --share-none")
 	}
-	if !pool.ValidAccept(f.acceptance()) {
+	if !agentapi.ValidAccept(f.acceptance()) {
 		return fmt.Errorf("--accept %q: use org, mine, or none", f.accept)
 	}
 	for _, who := range f.allowStart {
 		switch {
-		case who == pool.StartNobody && len(f.allowStart) > 1:
+		case who == agentapi.StartNobody && len(f.allowStart) > 1:
 			return fmt.Errorf("--allow-start nobody goes alone")
-		case who != pool.StartNobody && !pool.ValidStarter(who):
+		case who != agentapi.StartNobody && !agentapi.ValidStarter(who):
 			return fmt.Errorf("--allow-start %q: use org, mine, a machine's name (machine:NAME for one named like these), or a person's ID (u_…)", who)
 		}
 	}
@@ -191,7 +191,7 @@ func (f shareFlags) check() error {
 func (f shareFlags) starters() []string {
 	var out []string
 	for _, who := range f.allowStart {
-		if who != pool.StartNobody && !slices.Contains(out, who) {
+		if who != agentapi.StartNobody && !slices.Contains(out, who) {
 			out = append(out, who)
 		}
 	}
@@ -204,14 +204,14 @@ func startersPhrase(who []string, names map[string]string) string {
 	var parts []string
 	for _, w := range who {
 		switch {
-		case w == pool.StartOrg:
+		case w == agentapi.StartOrg:
 			return "anyone in the org"
-		case w == pool.StartMine:
+		case w == agentapi.StartMine:
 			parts = append(parts, "your machines")
 		case names[w] != "":
 			parts = append(parts, names[w])
 		default:
-			if name, ok := pool.StarterMachine(w); ok {
+			if name, ok := agentapi.StarterMachine(w); ok {
 				w = name
 			}
 			parts = append(parts, w)
@@ -236,7 +236,7 @@ func (f shareFlags) daemonArgs() ([]string, error) {
 	if f.all {
 		args = append(args, "--share-all")
 	}
-	if a := f.acceptance(); a != pool.AcceptOrg {
+	if a := f.acceptance(); a != agentapi.AcceptOrg {
 		args = append(args, "--accept", a)
 	}
 	if who := f.starters(); len(who) > 0 {
@@ -247,7 +247,7 @@ func (f shareFlags) daemonArgs() ([]string, error) {
 
 // shareFromArgs reads the daemon's arguments back into the choices they came from.
 func shareFromArgs(args []string) shareFlags {
-	f := shareFlags{accept: pool.AcceptOrg}
+	f := shareFlags{accept: agentapi.AcceptOrg}
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--share-all":
@@ -268,16 +268,16 @@ func shareFromArgs(args []string) shareFlags {
 func installedShare() (f shareFlags, ok bool) {
 	args, ok, err := serviceArgs()
 	if err != nil || !ok {
-		return shareFlags{accept: pool.AcceptOrg}, false
+		return shareFlags{accept: agentapi.AcceptOrg}, false
 	}
 	return shareFromArgs(args), true
 }
 
 // acceptPhrases say whose messages each choice takes.
 var acceptPhrases = map[string]string{
-	pool.AcceptOrg:  "messages from anyone in the org",
-	pool.AcceptMine: "messages only from its owner's machines",
-	pool.AcceptNone: "no messages",
+	agentapi.AcceptOrg:  "messages from anyone in the org",
+	agentapi.AcceptMine: "messages only from its owner's machines",
+	agentapi.AcceptNone: "no messages",
 }
 
 // sharing says what the org can reach, like "only agents you add".
@@ -409,7 +409,7 @@ func newDaemonCommand() *cobra.Command {
 			go endOrphans(run, log)
 			err = local.Daemon{Membership: m, Local: shared, Accept: accept, AllowStart: share.starters(), Log: log, Answering: &answering, ScanEvery: daemonScanEvery}.Run(run)
 			stopNaming()
-			if errors.Is(err, pool.ErrRevoked) {
+			if errors.Is(err, agentapi.ErrRevoked) {
 				// The service manager restarts a daemon that exits, which would only be refused again: say
 				// so once, and wait to be stopped.
 				log.Error(err.Error())
@@ -570,11 +570,11 @@ func (f *orgFlags) register(cmd *cobra.Command, verb string) {
 func (f orgFlags) set() bool { return f.machine != "" || f.cwd != "" }
 
 // selector builds the org selector, refusing filters only local mode has.
-func (f orgFlags) selector(filter sessionFilter) (pool.Selector, error) {
+func (f orgFlags) selector(filter sessionFilter) (agentapi.Selector, error) {
 	if filter.byPlace() {
-		return pool.Selector{}, fmt.Errorf("--in, --session, --window, and --pane work with --local only for now")
+		return agentapi.Selector{}, fmt.Errorf("--in, --session, --window, and --pane work with --local only for now")
 	}
-	sel := pool.Selector{Machine: f.machine, Kind: strings.ToLower(filter.agent)}
+	sel := agentapi.Selector{Machine: f.machine, Kind: strings.ToLower(filter.agent)}
 	if f.cwd != "" {
 		abs, err := filepath.Abs(f.cwd)
 		if err != nil {
@@ -586,13 +586,13 @@ func (f orgFlags) selector(filter sessionFilter) (pool.Selector, error) {
 }
 
 // here is this machine, for the calls that reach its own sessions without the server.
-func here(m pool.Membership) local.Machine {
+func here(m agentapi.Membership) local.Machine {
 	return local.Machine{Name: m.Machine, NewEnv: newEnv, Providers: allProviders}
 }
 
 // mine is this machine's sessions, when sel can select them. What this machine cannot find out about
 // itself leaves the org's list as it is.
-func mine(ctx context.Context, m pool.Membership, sel pool.Selector) []pool.Agent {
+func mine(ctx context.Context, m agentapi.Membership, sel agentapi.Selector) []agentapi.Agent {
 	if sel.Machine != "" && sel.Machine != m.Machine {
 		return nil
 	}
@@ -602,13 +602,13 @@ func mine(ctx context.Context, m pool.Membership, sel pool.Selector) []pool.Agen
 
 // orgList prints the members `list` shows across the org. The server picks them, so a large org sends
 // only those.
-func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON bool) error {
-	q.Here, q.Limit = mine(cmd.Context(), m, q.Selector), pool.ListCap
-	page, err := (pool.Client{Membership: m}).ListView(cmd.Context(), q)
+func orgList(cmd *cobra.Command, m agentapi.Membership, q agentapi.ListQuery, asJSON bool) error {
+	q.Here, q.Limit = mine(cmd.Context(), m, q.Selector), agentapi.ListCap
+	page, err := (agentapi.Client{Membership: m}).ListView(cmd.Context(), q)
 	if err != nil {
 		return err
 	}
-	if page.Matched > pool.ListCap {
+	if page.Matched > agentapi.ListCap {
 		return errListTooLong(page.Matched)
 	}
 	list, hidden := page.Members, page.Hidden
@@ -632,11 +632,11 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 		}
 	}
 	columns := []string{"ID", "KIND", "STATUS", "ACTIVE", "CWD", "NAME", "WHERE"}
-	hasOwner := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.Owner != nil && a.Kind != pool.KindPerson })
+	hasOwner := slices.ContainsFunc(list, func(a agentapi.Listed) bool { return a.Owner != nil && a.Kind != agentapi.KindPerson })
 	if hasOwner {
 		columns = append(columns, "OWNER")
 	}
-	hasStarter := slices.ContainsFunc(list, func(a pool.Listed) bool { return a.StartedBy != "" })
+	hasStarter := slices.ContainsFunc(list, func(a agentapi.Listed) bool { return a.StartedBy != "" })
 	if hasStarter {
 		columns = append(columns, "STARTED BY")
 	}
@@ -661,7 +661,7 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 			truncateRunes(strings.Join(strings.Fields(name), " "), 70), cmp.Or(a.LocationLabel, "-")}
 		if hasOwner {
 			owner := "-"
-			if a.Owner != nil && a.Kind != pool.KindPerson {
+			if a.Owner != nil && a.Kind != agentapi.KindPerson {
 				owner = a.Owner.Handle
 			}
 			row = append(row, owner)
@@ -685,26 +685,26 @@ func orgList(cmd *cobra.Command, m pool.Membership, q pool.ListQuery, asJSON boo
 }
 
 // orgRead reads an org agent: this machine's directly, others through the server.
-func orgRead(ctx context.Context, m pool.Membership, machine, session string, opts pool.ReadOptions) (pool.ReadResult, error) {
+func orgRead(ctx context.Context, m agentapi.Membership, machine, session string, opts agentapi.ReadOptions) (agentapi.ReadResult, error) {
 	if machine == m.Machine {
-		return here(m).Read(ctx, pool.LocalRead{ID: session, ReadOptions: opts})
+		return here(m).Read(ctx, agentapi.LocalRead{ID: session, ReadOptions: opts})
 	}
 	id := machine
 	if session != "" {
 		id += "/" + session
 	}
-	return (pool.Client{Membership: m}).Read(ctx, id, opts)
+	return (agentapi.Client{Membership: m}).Read(ctx, id, opts)
 }
 
 // onThisMachine reports whether an agent ID names a session on this machine, and which: the org's ID
 // for it (<this machine>/<session>), or the bare session ID that `list --local` and the briefing show.
-func onThisMachine(m pool.Membership, id string) (session string, ok bool) {
-	machine, session, isOrg := pool.SplitID(id)
+func onThisMachine(m agentapi.Membership, id string) (session string, ok bool) {
+	machine, session, isOrg := agentapi.SplitID(id)
 	switch {
-	case pool.IsAgentAddress(id):
+	case agentapi.IsAgentAddress(id):
 		return "", false
 	case !isOrg:
-		return id, id != "" && !pool.IsPeopleTarget(id)
+		return id, id != "" && !agentapi.IsPeopleTarget(id)
 	case machine == m.Machine:
 		return session, true
 	}
@@ -713,14 +713,14 @@ func onThisMachine(m pool.Membership, id string) (session string, ok bool) {
 
 // localSend delivers text to a session on this machine as the agent this command runs under, if it
 // runs under one, and tells the org's console, as `send` does.
-func localSend(ctx context.Context, m pool.Membership, session, text string) (pool.SendResult, error) {
+func localSend(ctx context.Context, m agentapi.Membership, session, text string) (agentapi.SendResult, error) {
 	env, providers, idx, err := discover(ctx)
 	if err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
 	target, err := idx.Resolve(session)
 	if err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
 	var opts agents.SendOptions
 	me, selfErr := agents.Self(ctx, env, idx, selfPID())
@@ -733,19 +733,19 @@ func localSend(ctx context.Context, m pool.Membership, session, text string) (po
 		reportSent(ctx, me, "send", text, "", []sentTo{{session: target, via: got.Delivery, at: at, err: err}})
 	}
 	if err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
-	return pool.SendResult{ID: m.Machine + "/" + target.ID, Delivered: true, Via: got.Delivery}, nil
+	return agentapi.SendResult{ID: m.Machine + "/" + target.ID, Delivered: true, Via: got.Delivery}, nil
 }
 
 // orgMember is the person, group, or hire of the org that goes by a name, before any session here that does. It is nil
 // when none does, for what is no name, such as an agent's ID, and on a machine in no org.
-func orgMember(ctx context.Context, name string) (*pool.Listed, error) {
+func orgMember(ctx context.Context, name string) (*agentapi.Listed, error) {
 	m, isJoined, err := joined()
-	if err != nil || !isJoined || !pool.MayBeName(name) {
+	if err != nil || !isJoined || !agentapi.MayBeName(name) {
 		return nil, err
 	}
-	page, err := (pool.Client{Membership: m}).ListView(ctx, pool.ListQuery{Selector: pool.Selector{ID: name}})
+	page, err := (agentapi.Client{Membership: m}).ListView(ctx, agentapi.ListQuery{Selector: agentapi.Selector{ID: name}})
 	if err != nil {
 		return nil, fmt.Errorf("could not ask the org who %s is, so name a session here by its ID: %w", name, err)
 	}
@@ -757,12 +757,12 @@ func orgMember(ctx context.Context, name string) (*pool.Listed, error) {
 
 // agentCalled is what names an agent for ask, or for a read: its full ID in place of a hire's name or the ID the API
 // gives it, and any other target as it is. A person or a group is no agent, and is returned as who.
-func agentCalled(ctx context.Context, target string) (id string, who *pool.Listed, err error) {
+func agentCalled(ctx context.Context, target string) (id string, who *agentapi.Listed, err error) {
 	who, err = orgMember(ctx, target)
 	if err != nil || who == nil {
 		return target, nil, err
 	}
-	if who.Kind == pool.KindPerson || who.Kind == pool.KindGroup {
+	if who.Kind == agentapi.KindPerson || who.Kind == agentapi.KindGroup {
 		return target, who, nil
 	}
 	return who.ID, nil, nil
@@ -797,13 +797,13 @@ func localAsk(ctx context.Context, session, question, from string) (string, erro
 }
 
 // printEntries prints a transcript in this machine's time zone.
-func printEntries(w io.Writer, entries []pool.Entry) {
+func printEntries(w io.Writer, entries []agentapi.Entry) {
 	entries = slices.Clone(entries)
 	for i := range entries {
 		e := &entries[i]
 		plain(&e.Type, &e.Text, &e.Name, &e.Input, &e.Result, &e.Trigger)
 	}
-	pool.WriteStyledEntries(w, entries, time.Local, entryStyle(w))
+	agentapi.WriteStyledEntries(w, entries, time.Local, entryStyle(w))
 }
 
 // printReadHeader names the agent being read and what it is doing.
@@ -811,7 +811,7 @@ func printReadHeader(w io.Writer, id, kind, status, cwd string) {
 	plain(&id, &kind, &status, &cwd)
 	p := paintFor(w)
 	parts := []string{p.bold(id), kind}
-	if status != "" && status != pool.StatusUnknown {
+	if status != "" && status != agentapi.StatusUnknown {
 		parts = append(parts, p.status(status))
 	}
 	if cwd != "" {
@@ -826,7 +826,7 @@ func printReadHeader(w io.Writer, id, kind, status, cwd string) {
 
 // orgSend sends to whoever of the org req names or selects, as the agent this command runs under, and says how it
 // went to each.
-func orgSend(cmd *cobra.Command, m pool.Membership, req pool.SendRequest) error {
+func orgSend(cmd *cobra.Command, m agentapi.Membership, req agentapi.SendRequest) error {
 	req.Agent = callerAgent(cmd.Context())
 	sent, err := orgClient(cmd, m).Send(cmd.Context(), req)
 	if err != nil {
@@ -863,13 +863,13 @@ var orgWaitEvery = 2 * time.Second
 
 // orgSendWait sends to one org agent, then reads it until it has answered and
 // settled, and prints the answer.
-func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from string, timeout time.Duration) error {
-	c := pool.Client{Membership: m}
-	before, err := c.Read(cmd.Context(), id, pool.ReadOptions{Last: 1})
+func orgSendWait(cmd *cobra.Command, m agentapi.Membership, id, text, from string, timeout time.Duration) error {
+	c := agentapi.Client{Membership: m}
+	before, err := c.Read(cmd.Context(), id, agentapi.ReadOptions{Last: 1})
 	if err != nil {
 		return err
 	}
-	if err := orgSend(cmd, m, pool.SendRequest{To: id, Text: text, From: from}); err != nil {
+	if err := orgSend(cmd, m, agentapi.SendRequest{To: id, Text: text, From: from}); err != nil {
 		return err
 	}
 	return orgWaitReply(cmd, c, id, text, before.Cursor, 0, timeout, cmd.OutOrStdout())
@@ -877,13 +877,13 @@ func orgSendWait(cmd *cobra.Command, m pool.Membership, id, text, from string, t
 
 // orgWaitReply reads an org agent, from after the cursor (empty: from its start), until it has answered
 // text and settled, and prints the answer to w. prior is how many entries held text before it was sent.
-func orgWaitReply(cmd *cobra.Command, c pool.Client, id, text, after string, prior int, timeout time.Duration, w io.Writer) error {
+func orgWaitReply(cmd *cobra.Command, c agentapi.Client, id, text, after string, prior int, timeout time.Duration, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 	defer cancel()
 	unchanged, last := 0, -1
 	for {
-		res, err := c.Read(ctx, id, pool.ReadOptions{All: true, After: after})
-		var perr *pool.Error
+		res, err := c.Read(ctx, id, agentapi.ReadOptions{All: true, After: after})
+		var perr *agentapi.Error
 		if errors.As(err, &perr) && perr.Code == "not_found" {
 			return fmt.Errorf("%s is no longer live", id)
 		}

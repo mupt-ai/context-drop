@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -47,7 +47,7 @@ func newFakeWorker(t *testing.T) *fakeWorker {
 type staffed struct {
 	*org
 	laptop *fakeMachine
-	c      pool.Client
+	c      agentapi.Client
 }
 
 // newAgents is a hire extension whose worker is the stand-in.
@@ -74,7 +74,7 @@ func staffedOrg(t *testing.T, exts ...*hires.Ext) *staffed {
 		ch = exts[0]
 	}
 	o := newOrg(t, ch)
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop := &fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.server.agents("acme")) == 1 })
 	return &staffed{org: o, laptop: laptop, c: c}
@@ -82,7 +82,7 @@ func staffedOrg(t *testing.T, exts ...*hires.Ext) *staffed {
 
 // create makes a hire from c, with a key of the org's own unless the settings name one, and
 // waits until it is listed.
-func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) string {
+func (o *staffed) create(t *testing.T, c agentapi.Client, in hireapi.Settings) string {
 	t.Helper()
 	if in.Machines == nil {
 		in.Machines = []string{hireapi.All}
@@ -92,11 +92,11 @@ func (o *staffed) create(t *testing.T, c pool.Client, in hireapi.Settings) strin
 	}
 	var st hireapi.Status
 	must(t, c, "agents/create", in, &st)
-	if machine, _, ok := pool.SplitID(st.Agent); !ok || machine != hireapi.Machine(in.Name) {
+	if machine, _, ok := agentapi.SplitID(st.Agent); !ok || machine != hireapi.Machine(in.Name) {
 		t.Fatalf("made, the status is %+v", st)
 	}
 	waitFor(t, "the hire among the org's agents", func() bool {
-		return slices.ContainsFunc(o.server.agents("acme"), func(a pool.Agent) bool { return a.ID == st.Agent && a.Status != pool.StatusOffline })
+		return slices.ContainsFunc(o.server.agents("acme"), func(a agentapi.Agent) bool { return a.ID == st.Agent && a.Status != agentapi.StatusOffline })
 	})
 	return st.Agent
 }
@@ -107,7 +107,7 @@ func (o *staffed) ops(t *testing.T) string { return o.create(t, o.c, hireapi.Set
 func TestAnAgentAndTheHireMessageEachOther(t *testing.T) {
 	o := staffedOrg(t)
 	front := o.ops(t)
-	_, err := o.c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: front}, Text: "the deploy is done", Agent: "cc-00000001"})
+	_, err := o.c.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: front}, Text: "the deploy is done", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	waitFor(t, "the hire's answer to the agent", func() bool { return o.laptop.sentCount() == 1 })
 	o.laptop.mu.Lock()
@@ -119,9 +119,9 @@ func TestAnAgentAndTheHireMessageEachOther(t *testing.T) {
 }
 
 // people gives the laptop to Ada and a desk to Bob, and returns the desk's client.
-func (o *staffed) people(t *testing.T) (desk *fakeMachine, c pool.Client) {
+func (o *staffed) people(t *testing.T) (desk *fakeMachine, c agentapi.Client) {
 	t.Helper()
-	desk = &fakeMachine{name: "desk", agents: []pool.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
+	desk = &fakeMachine{name: "desk", agents: []agentapi.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
 	c = o.join(desk)
 	db := o.server.store.db
 	for _, p := range []struct{ id, name, machine string }{{"u_ada", "Ada", "laptop"}, {"u_bob", "Bob", "desk"}} {
@@ -166,7 +166,7 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 		said(t, o.c, front, "tool bash: ran "+what+" in "+key)
 	}
 	// The worker finds its computer by its name and session: one made again under the name finds none of its.
-	_, session, _ := pool.SplitID(front)
+	_, session, _ := agentapi.SplitID(front)
 	killed := func(keys ...string) {
 		t.Helper()
 		var want []string
@@ -189,7 +189,7 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 	// It is not listed afterwards, not even as an offline agent.
 	waitFor(t, "the removed hire to leave the org's agent list", func() bool {
 		list, err := o.server.store.Agents("acme")
-		return err == nil && !slices.ContainsFunc(list, func(a pool.Agent) bool { return a.ID == front })
+		return err == nil && !slices.ContainsFunc(list, func(a agentapi.Agent) bool { return a.ID == front })
 	})
 }
 
@@ -224,7 +224,7 @@ func TestAHireThinksWithADariRouter(t *testing.T) {
 }
 
 // staff makes a hire on a plain org, from c, and returns its agent ID.
-func staff(t *testing.T, c pool.Client) string {
+func staff(t *testing.T, c agentapi.Client) string {
 	t.Helper()
 	var st hireapi.Status
 	must(t, c, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &st)
@@ -283,7 +283,7 @@ func TestAHostedMachinesCredentialIsKnownToEveryServerAndEndsWithItsHosting(t *t
 	h, err := a.server.hostMachine(ctx, "acme", name, &fakeMachine{name: name})
 	requiretest.NoError(t, err)
 	list := func(o *org) error {
-		_, err := asHire(o, workerTurn{Token: h.Credential}).List(context.Background(), pool.Selector{All: true})
+		_, err := asHire(o, workerTurn{Token: h.Credential}).List(context.Background(), agentapi.Selector{All: true})
 		return err
 	}
 	for _, o := range []*org{a, b} {
@@ -295,7 +295,7 @@ func TestAHostedMachinesCredentialIsKnownToEveryServerAndEndsWithItsHosting(t *t
 
 func TestNoComputerJoinsUnderAHiresName(t *testing.T) {
 	o := newOrg(t)
-	_, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, hireapi.Machine("ops"))
+	_, err := agentapi.Join(context.Background(), nil, o.srv.URL, o.token, hireapi.Machine("ops"))
 	if err == nil || !strings.Contains(err.Error(), "kept for the org's hires") {
 		t.Fatalf("joining as %s: %v, want it refused as a hire's name", hireapi.Machine("ops"), err)
 	}
@@ -311,7 +311,7 @@ func TestOnATailnetTheHostedMachineReachesItsServerWithNoDevice(t *testing.T) {
 	name := hireapi.Machine("ops")
 	h, err := f.server.hostMachine(t.Context(), "acme", name, &fakeMachine{name: name})
 	requiretest.NoError(t, err)
-	requiretest.Equal(t, f.lists(nil, pool.JoinResponse{Org: "acme", Machine: name, Credential: h.Credential}), http.StatusOK)
+	requiretest.Equal(t, f.lists(nil, agentapi.JoinResponse{Org: "acme", Machine: name, Credential: h.Credential}), http.StatusOK)
 }
 
 // Behind a load balancer, two servers share one database, and a hire runs on one of them.
@@ -340,7 +340,7 @@ func TestTwoServersRunOneHireAndTheOtherTakesItOver(t *testing.T) {
 	}
 	running.stop()
 	waitFor(t, "the other server to take the hire", func() bool {
-		_, err := on(c, left).Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: "after the move"})
+		_, err := on(c, left).Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: agent}, Text: "after the move"})
 		return err == nil
 	})
 	finished(left, "after the move")
@@ -384,7 +384,7 @@ func TestUnknownGitOriginsKeepTheGrantedPath(t *testing.T) {
 	}
 	dir := t.TempDir()
 	requiretest.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0755))
-	shared := local.Shared{AllowStart: []string{pool.StartOrg}, Folders: func() []string { return []string{dir} }}
+	shared := local.Shared{AllowStart: []string{agentapi.StartOrg}, Folders: func() []string { return []string{dir} }}
 	for name, git := range map[string]string{
 		"missing git":             "",
 		"git error":               "echo 'error: corrupt config' >&2; exit 2",
@@ -396,22 +396,22 @@ func TestUnknownGitOriginsKeepTheGrantedPath(t *testing.T) {
 			if git != "" {
 				requiretest.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+git+"\n"), 0755))
 			}
-			place, err := shared.StartsIn(t.Context(), pool.LocalStartsIn{Origin: &pool.Origin{Machine: "agent-ops"}, Details: true})
+			place, err := shared.StartsIn(t.Context(), agentapi.LocalStartsIn{Origin: &agentapi.Origin{Machine: "agent-ops"}, Details: true})
 			requiretest.That(t, err == nil && slices.Equal(place.Folders, []string{dir}) && len(place.FolderDetails) == 1, "starts_in = %+v, %v", place, err)
-			requiretest.Equal(t, startFolderText(dir, map[string]pool.FolderInfo{dir: place.FolderDetails[0]}), dir)
+			requiretest.Equal(t, startFolderText(dir, map[string]agentapi.FolderInfo{dir: place.FolderDetails[0]}), dir)
 		})
 	}
 }
 
 type startPlacesMachine struct {
 	local.Shared
-	place   pool.StartPlace
+	place   agentapi.StartPlace
 	err     error
 	asks    atomic.Int32
 	details atomic.Int32
 }
 
-func (m *startPlacesMachine) StartsIn(_ context.Context, in pool.LocalStartsIn) (pool.StartPlace, error) {
+func (m *startPlacesMachine) StartsIn(_ context.Context, in agentapi.LocalStartsIn) (agentapi.StartPlace, error) {
 	m.asks.Add(1)
 	if in.Details {
 		m.details.Add(1)
@@ -424,10 +424,10 @@ func TestAHireListsOnlyItsMachinesAndSharedLiveMainAgents(t *testing.T) {
 	o.people(t) // Ada owns laptop, Bob owns desk.
 	ctx := context.Background()
 	online := map[string]bool{}
-	join := func(name string, m *startPlacesMachine, agents ...pool.Agent) (*startPlacesMachine, context.CancelFunc) {
+	join := func(name string, m *startPlacesMachine, agents ...agentapi.Agent) (*startPlacesMachine, context.CancelFunc) {
 		t.Helper()
 		m.Machine, m.Local = name, &fakeMachine{name: name, agents: agents}
-		membership, err := pool.Join(ctx, nil, o.srv.URL, o.token, name)
+		membership, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, name)
 		requiretest.NoError(t, err)
 		ctx, cancel := context.WithCancel(ctx)
 		o.cancel = append(o.cancel, cancel)
@@ -435,29 +435,29 @@ func TestAHireListsOnlyItsMachinesAndSharedLiveMainAgents(t *testing.T) {
 		online[name] = true
 		return m, cancel
 	}
-	lets := []string{pool.StartOrg}
+	lets := []string{agentapi.StartOrg}
 	mini, _ := join("mini", &startPlacesMachine{
-		Shared: local.Shared{Folders: func() []string { return []string{"/shared"} }, Accept: pool.AcceptNone, AllowStart: lets},
-		place: pool.StartPlace{Folders: []string{"/shared/repo", "/scratch", "/old", "/"}, FolderDetails: []pool.FolderInfo{
+		Shared: local.Shared{Folders: func() []string { return []string{"/shared"} }, Accept: agentapi.AcceptNone, AllowStart: lets},
+		place: agentapi.StartPlace{Folders: []string{"/shared/repo", "/scratch", "/old", "/"}, FolderDetails: []agentapi.FolderInfo{
 			{Path: "/shared/repo", Exists: true, Repo: "org/repo"}, {Path: "/scratch", Exists: true, NoOrigin: true}, {Path: "/old"},
 			{Path: "/", Exists: true}, {Path: "/not-granted", Exists: true, Repo: "private/hidden"},
 		}}},
-		pool.Agent{ID: "mini/cc-00000001", Role: pool.RoleMain, Status: "idle", Cwd: "/shared/repo"},
-		pool.Agent{ID: "mini/cc-00000002", Role: pool.RoleSubagent, Status: "working", Cwd: "/shared/repo"},
-		pool.Agent{ID: "mini/cc-00000003", Role: pool.RoleMain, Status: "working", Cwd: "/private"},
-		pool.Agent{ID: "mini/cc-00000004", Role: pool.RoleMain, Status: pool.StatusOffline, Cwd: "/shared/repo"})
+		agentapi.Agent{ID: "mini/cc-00000001", Role: agentapi.RoleMain, Status: "idle", Cwd: "/shared/repo"},
+		agentapi.Agent{ID: "mini/cc-00000002", Role: agentapi.RoleSubagent, Status: "working", Cwd: "/shared/repo"},
+		agentapi.Agent{ID: "mini/cc-00000003", Role: agentapi.RoleMain, Status: "working", Cwd: "/private"},
+		agentapi.Agent{ID: "mini/cc-00000004", Role: agentapi.RoleMain, Status: agentapi.StatusOffline, Cwd: "/shared/repo"})
 	all := local.Shared{All: true, AllowStart: lets}
-	join("legacy", &startPlacesMachine{Shared: all, place: pool.StartPlace{Folders: []string{"/old-build"}}})
-	join("empty", &startPlacesMachine{Shared: all, place: pool.StartPlace{Folders: []string{}}})
-	join("unknown", &startPlacesMachine{Shared: all, err: pool.Errorf("unsupported", "old daemon")})
-	join("refused", &startPlacesMachine{Shared: all, err: pool.Errorf("forbidden", "start grant was revoked")})
+	join("legacy", &startPlacesMachine{Shared: all, place: agentapi.StartPlace{Folders: []string{"/old-build"}}})
+	join("empty", &startPlacesMachine{Shared: all, place: agentapi.StartPlace{Folders: []string{}}})
+	join("unknown", &startPlacesMachine{Shared: all, err: agentapi.Errorf("unsupported", "old daemon")})
+	join("refused", &startPlacesMachine{Shared: all, err: agentapi.Errorf("forbidden", "start grant was revoked")})
 	hidden, _ := join("hidden", &startPlacesMachine{Shared: all})
 	denied, _ := join("no-start", &startPlacesMachine{Shared: local.Shared{All: true}})
-	gone, offline := join("gone", &startPlacesMachine{Shared: all}, pool.Agent{ID: "gone/cc-00000001", Role: pool.RoleMain, Status: "idle"})
+	gone, offline := join("gone", &startPlacesMachine{Shared: all}, agentapi.Agent{ID: "gone/cc-00000001", Role: agentapi.RoleMain, Status: "idle"})
 	waitFor(t, "the reported agents", func() bool {
 		list := o.server.agents("acme")
-		return slices.ContainsFunc(list, func(a pool.Agent) bool { return a.ID == "mini/cc-00000002" }) &&
-			slices.ContainsFunc(list, func(a pool.Agent) bool { return a.ID == "gone/cc-00000001" && a.Status != pool.StatusOffline })
+		return slices.ContainsFunc(list, func(a agentapi.Agent) bool { return a.ID == "mini/cc-00000002" }) &&
+			slices.ContainsFunc(list, func(a agentapi.Agent) bool { return a.ID == "gone/cc-00000001" && a.Status != agentapi.StatusOffline })
 	})
 	offline()
 	online["gone"] = false
@@ -534,7 +534,7 @@ func (l *startsLab) connected(t *testing.T, n int) {
 	t.Helper()
 	waitFor(t, "the machines to connect", func() bool {
 		list, err := l.c.Machines(context.Background())
-		return err == nil && len(list) >= n && !slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return !m.Online })
+		return err == nil && len(list) >= n && !slices.ContainsFunc(list, func(m agentapi.MachineInfo) bool { return !m.Online })
 	})
 }
 
@@ -557,7 +557,7 @@ func newStartsLab(t *testing.T) *startsLab {
 // agents had sessions of their own; a machine the agent was not given is never asked.
 func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 	l := newStartsLab(t)
-	desk, devbox, attic := l.lets("desk", nil, l.ops), l.lets("devbox", nil, pool.StartMine), l.lets("attic", nil, pool.StartMachine(hireapi.Machine("ops")))
+	desk, devbox, attic := l.lets("desk", nil, l.ops), l.lets("devbox", nil, agentapi.StartMine), l.lets("attic", nil, agentapi.StartMachine(hireapi.Machine("ops")))
 	l.connected(t, 4)
 	for _, tc := range []struct{ tool, text, want string }{
 		{"start_agent", "start claude on desk: fix the build", "a short Title Case name for the task, shown as the tab's label"},
@@ -578,11 +578,11 @@ func TestAHireStartsAgentsOnlyWhereAMachineLetsIt(t *testing.T) {
 		t.Fatalf("ops was told %q, want where the agent opened", got)
 	}
 	requiretest.Equal(t, desk.starts(), 2)
-	if got := desk.started[0]; got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != l.ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || got.Name != "Fix Login Bug" || !reflect.DeepEqual(got.StartOptions, pool.StartOptions{}) ||
+	if got := desk.started[0]; got.Origin == nil || got.Origin.Machine != "agent-ops" || got.ReplyTo != l.ops || got.Kind != "claude" || got.Prompt != "fix the login bug" || got.Name != "Fix Login Bug" || !reflect.DeepEqual(got.StartOptions, agentapi.StartOptions{}) ||
 		got.Dir != "/work" || !got.Unattended {
 		t.Fatalf("desk was asked to start %+v, want it from agent-ops, answering to %s, started the machine's own way in the folder it gave ops, asking nobody", got, l.ops)
 	}
-	if got := desk.started[1]; !reflect.DeepEqual(got.StartOptions, pool.StartOptions{Session: "evals"}) || got.Dir != "/work" || !got.Unattended {
+	if got := desk.started[1]; !reflect.DeepEqual(got.StartOptions, agentapi.StartOptions{Session: "evals"}) || got.Dir != "/work" || !got.Unattended {
 		t.Fatalf("desk was asked to start %+v, want only the session evals named, in the folder it gave ops, asking nobody", got)
 	}
 	// Kept to the laptop, it does not ask desk at all.
@@ -616,7 +616,7 @@ func TestAHireStartsAnAgentThroughALauncher(t *testing.T) {
 	// Arguments of its own reach the machine each word as written.
 	start(`"args": ["--name", "it's \"$HOME\"; rm -rf ~"]`, "Started desk/cc-0000000a")
 	requiretest.Equal(t, desk.starts(), 2)
-	for i, want := range []pool.StartOptions{{Launcher: "dari", LauncherArgs: []string{"--private"}}, {Args: []string{"--name", `it's "$HOME"; rm -rf ~`}}} {
+	for i, want := range []agentapi.StartOptions{{Launcher: "dari", LauncherArgs: []string{"--private"}}, {Args: []string{"--name", `it's "$HOME"; rm -rf ~`}}} {
 		if got := desk.started[i]; !reflect.DeepEqual(got.StartOptions, want) || got.Kind != "pi" || got.Dir != "/work" || !got.Unattended {
 			t.Fatalf("desk was asked to start %+v, want pi with %+v, in the folder it gave ops, asking nobody", got, want)
 		}

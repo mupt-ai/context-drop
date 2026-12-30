@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -35,35 +35,35 @@ func (e *Ext) AsApp(org, agent string) bool {
 	if !e.ready {
 		return false
 	}
-	machine, _, ok := pool.SplitID(agent)
-	if !ok || !pool.IsAgentMachine(machine) {
+	machine, _, ok := agentapi.SplitID(agent)
+	if !ok || !agentapi.IsAgentMachine(machine) {
 		return false
 	}
-	c := e.recent(org).Agents[strings.TrimPrefix(machine, pool.AgentPrefix)]
+	c := e.recent(org).Agents[strings.TrimPrefix(machine, agentapi.AgentPrefix)]
 	return c != nil && agent == c.id(org)
 }
 
 // Address implements sdk.Addresser: agent-<name> is the hire that has the name now, and a
 // full ID only the one it was made for. Neither reaches one that is gone, nor another made under its name since.
-func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
-	machine, session, full := pool.SplitID(address)
+func (e *Ext) Address(org, address string) (string, bool, *agentapi.Error) {
+	machine, session, full := agentapi.SplitID(address)
 	if !full {
 		machine = address
 	}
-	if !e.ready || !pool.IsAgentAddress(machine) {
+	if !e.ready || !agentapi.IsAgentAddress(machine) {
 		return "", false, nil
 	}
-	gone := pool.Errorf("not_found", "no agent %s in the org", address)
+	gone := agentapi.Errorf("not_found", "no agent %s in the org", address)
 	find := e.lookup
 	if full {
 		find = e.get
 	}
-	c, err := find(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	c, err := find(org, strings.TrimPrefix(machine, agentapi.AgentPrefix))
 	switch {
 	case errors.Is(err, errNoAgent):
 		return "", true, gone
 	case err != nil:
-		return "", true, pool.Errorf("internal", "%v", err)
+		return "", true, agentapi.Errorf("internal", "%v", err)
 	case full && session != c.session(org):
 		return "", true, gone
 	}
@@ -73,11 +73,11 @@ func (e *Ext) Address(org, address string) (string, bool, *pool.Error) {
 // Reached implements sdk.Fronter: a hire may answer where it was asked, whatever channels it was
 // given. This is told as a message is handed to it, before it can answer, and never of ones the app turned away.
 func (e *Ext) Reached(org, agent, channel string) {
-	machine, _, ok := pool.SplitID(agent)
-	if !e.ready || channel == "" || !ok || !pool.IsAgentMachine(machine) {
+	machine, _, ok := agentapi.SplitID(agent)
+	if !e.ready || channel == "" || !ok || !agentapi.IsAgentMachine(machine) {
 		return
 	}
-	name := strings.TrimPrefix(machine, pool.AgentPrefix)
+	name := strings.TrimPrefix(machine, agentapi.AgentPrefix)
 	if c := e.recent(org).Agents[name]; c == nil || c.id(org) != agent || slices.Contains(c.Convos, channel) {
 		return
 	}
@@ -123,10 +123,10 @@ func (e *Ext) Listeners(org string, from sdk.Sender) []sdk.Listener {
 // or someone invited its own bot to, the conversations people reached it in, and DMs, and posts in the thread
 // under a message its own bot overheard.
 func (e *Ext) MayReach(org, machine string, r sdk.Reach) error {
-	if !e.ready || !pool.IsAgentMachine(machine) || r.Kind == "" {
+	if !e.ready || !agentapi.IsAgentMachine(machine) || r.Kind == "" {
 		return nil
 	}
-	name := strings.TrimPrefix(machine, pool.AgentPrefix)
+	name := strings.TrimPrefix(machine, agentapi.AgentPrefix)
 	c, err := e.get(org, name)
 	if err != nil {
 		return fmt.Errorf("%s is not a hire here", name)

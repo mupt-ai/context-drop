@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/server/tailnet/tailnettest"
 )
 
@@ -88,7 +88,7 @@ func TestInATailnetTheServerIsReachedThereAndTheHostsOwnListenerKnowsNobody(t *t
 	}
 	defer who.Body.Close()
 	var e struct {
-		Error pool.Error `json:"error"`
+		Error agentapi.Error `json:"error"`
 	}
 	json.NewDecoder(who.Body).Decode(&e)
 	if who.StatusCode != http.StatusForbidden || e.Error.Code != "not_tailnet" {

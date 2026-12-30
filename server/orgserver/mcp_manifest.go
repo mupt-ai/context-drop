@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/mcpremote"
 )
@@ -297,12 +297,12 @@ func (t mcpTool) mcpInput(args []string, flags map[string]any) (json.RawMessage,
 	in := map[string]any{}
 	if s, _ := flags["input"].(string); s != "" {
 		if err := json.Unmarshal([]byte(s), &in); err != nil || in == nil {
-			return nil, pool.Errorf("bad_request", "--input is not a JSON object")
+			return nil, agentapi.Errorf("bad_request", "--input is not a JSON object")
 		}
 	}
 	if len(args) > 0 {
 		if t.arg == "" || len(args) > 1 {
-			return nil, pool.Errorf("bad_request", "unexpected argument %q", args[len(args)-1])
+			return nil, agentapi.Errorf("bad_request", "unexpected argument %q", args[len(args)-1])
 		}
 		in[t.arg] = args[0]
 	}
@@ -312,13 +312,13 @@ func (t mcpTool) mcpInput(args []string, flags map[string]any) (json.RawMessage,
 		if given {
 			for _, s := range words(v) {
 				if len(f.enum) > 0 && !slices.Contains(f.enum, s) {
-					return nil, pool.Errorf("bad_request", "--%s is one of %s, not %q", f.Name, strings.Join(f.enum, ", "), s)
+					return nil, agentapi.Errorf("bad_request", "--%s is one of %s, not %q", f.Name, strings.Join(f.enum, ", "), s)
 				}
 			}
 			if f.number {
 				s, _ := v.(string)
 				if _, err := strconv.ParseFloat(s, 64); err != nil || !json.Valid([]byte(s)) {
-					return nil, pool.Errorf("bad_request", "--%s: %q is not a number", f.Name, s)
+					return nil, agentapi.Errorf("bad_request", "--%s: %q is not a number", f.Name, s)
 				}
 				v = json.Number(s)
 			}
@@ -339,7 +339,7 @@ func (t mcpTool) mcpInput(args []string, flags map[string]any) (json.RawMessage,
 		}
 	}
 	if len(missing) > 0 {
-		return nil, pool.Errorf("bad_request", "missing %s", strings.Join(missing, ", "))
+		return nil, agentapi.Errorf("bad_request", "missing %s", strings.Join(missing, ", "))
 	}
 	return json.Marshal(in)
 }

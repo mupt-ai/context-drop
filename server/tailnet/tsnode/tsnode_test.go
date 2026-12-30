@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver"
 	"contextdrop.dev/context-drop/server/tailnet"
 	"contextdrop.dev/context-drop/server/tailnet/tailnettest"
@@ -80,9 +80,9 @@ func newDevice(t *testing.T, tn *tailnettest.Tailnet, base, name string, tags ..
 	return d
 }
 
-func (d *device) whoami() pool.TailnetWho {
+func (d *device) whoami() agentapi.TailnetWho {
 	d.t.Helper()
-	who, ok, err := pool.TailnetWhoami(context.Background(), d.HTTP, d.base)
+	who, ok, err := agentapi.TailnetWhoami(context.Background(), d.HTTP, d.base)
 	if err != nil || !ok {
 		d.t.Fatalf("whoami: %v %v", ok, err)
 	}
@@ -127,17 +127,17 @@ func TestTheServerKnowsEachDeviceByWhatTheTailnetSaysOfIt(t *testing.T) {
 	// Ada starts an org from her laptop with nothing but being on the tailnet, and the machine's
 	// credential is bound to that device: from Bob's, the same credential is refused.
 	code, body := laptop.post("/v1/signup", "", map[string]string{"org": "lab", "machine": "laptop"})
-	var m pool.JoinResponse
+	var m agentapi.JoinResponse
 	if json.Unmarshal([]byte(body), &m); code != http.StatusCreated || m.Credential == "" {
 		t.Fatalf("starting an org from Ada's laptop: %d %s", code, body)
 	}
-	if code, body := laptop.post("/v1/lab/list", m.Credential, pool.Selector{}); code != http.StatusOK {
+	if code, body := laptop.post("/v1/lab/list", m.Credential, agentapi.Selector{}); code != http.StatusOK {
 		t.Fatalf("the credential from the device it was given to: %d %s", code, body)
 	}
-	if code, _ := other.post("/v1/lab/list", m.Credential, pool.Selector{}); code != http.StatusUnauthorized {
+	if code, _ := other.post("/v1/lab/list", m.Credential, agentapi.Selector{}); code != http.StatusUnauthorized {
 		t.Fatalf("the credential from another device: %d", code)
 	}
-	if orgs := laptop.whoami().Orgs; len(orgs) != 1 || orgs[0] != (pool.TailnetOrg{ID: "lab", Role: "owner"}) {
+	if orgs := laptop.whoami().Orgs; len(orgs) != 1 || orgs[0] != (agentapi.TailnetOrg{ID: "lab", Role: "owner"}) {
 		t.Fatalf("Ada's orgs after starting lab: %+v", orgs)
 	}
 
@@ -146,22 +146,22 @@ func TestTheServerKnowsEachDeviceByWhatTheTailnetSaysOfIt(t *testing.T) {
 	tn.Grant(tailnet.Grant{Org: "acme", Role: "owner"})
 	other.Eventually("see the policy's grant", func() bool {
 		orgs := other.whoami().Orgs
-		return len(orgs) == 1 && orgs[0] == (pool.TailnetOrg{ID: "acme", Role: "owner"})
+		return len(orgs) == 1 && orgs[0] == (agentapi.TailnetOrg{ID: "acme", Role: "owner"})
 	})
 	// A tagged device joins the org the grant names, as nobody's machine.
 	ci.Eventually("see the policy's grant on a tagged device", func() bool {
 		orgs := ci.whoami().Orgs
 		return len(orgs) == 1 && orgs[0].ID == "acme"
 	})
-	code, body = ci.post("/v1/tailnet/join", "", pool.TailnetJoin{Machine: "ci"})
+	code, body = ci.post("/v1/tailnet/join", "", agentapi.TailnetJoin{Machine: "ci"})
 	if json.Unmarshal([]byte(body), &m); code != http.StatusCreated || m.Org != "acme" {
 		t.Fatalf("the tagged device joining the org it is granted: %d %s", code, body)
 	}
 	// Bob is in acme as well, but a credential is its own device's: the tailnet tells the two apart.
-	if code, body := ci.post("/v1/acme/list", m.Credential, pool.Selector{}); code != http.StatusOK {
+	if code, body := ci.post("/v1/acme/list", m.Credential, agentapi.Selector{}); code != http.StatusOK {
 		t.Fatalf("the tagged device's credential from the tagged device: %d %s", code, body)
 	}
-	if code, _ := other.post("/v1/acme/list", m.Credential, pool.Selector{}); code != http.StatusUnauthorized {
+	if code, _ := other.post("/v1/acme/list", m.Credential, agentapi.Selector{}); code != http.StatusUnauthorized {
 		t.Fatalf("the tagged device's credential from the device of someone else in the org: %d", code)
 	}
 }

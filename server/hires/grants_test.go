@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -123,7 +123,7 @@ func TestAHireActsForWhoSentTheMessage(t *testing.T) {
 		{job{ID: "m", Requester: "u_ada"}, "u_ada"},
 		{job{ID: "m", OrgKey: "key_1", KeyOwner: "u_ada"}, ""},
 		{job{ID: "m", OrgKey: "key_1", KeyOwner: "u_ada", Requester: "u_ada"}, "u_ada"},
-		{job{ID: "m", OrgKey: "key_2", App: &pool.App{Message: "1"}}, ""},
+		{job{ID: "m", OrgKey: "key_2", App: &agentapi.App{Message: "1"}}, ""},
 	} {
 		c.Pending = []job{tc.j}
 		if got := (&Ext{}).toolCaller("acme", c); got.Requester != tc.want || got.Keyed != (tc.j.OrgKey != "") {

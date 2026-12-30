@@ -3,7 +3,7 @@ package corehost
 import (
 	"context"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // MachineAccessTarget identifies a joined instance of a machine, not just its name.
@@ -38,5 +38,5 @@ type MachineAccessHost interface {
 type MachineAccess struct {
 	ID    string
 	Read  bool
-	Start *pool.AuthorizedHireStart
+	Start *agentapi.AuthorizedHireStart
 }

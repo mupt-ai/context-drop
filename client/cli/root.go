@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/clipboard"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/files"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -68,7 +68,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 				return err
 			}
 			if !cfg.Configured() {
-				if err := runMachineSetup(cmd, &machineFlags{server: pool.DefaultServer, share: shareFlags{accept: pool.AcceptOrg}}); !errors.Is(err, errSetupLeft) {
+				if err := runMachineSetup(cmd, &machineFlags{server: agentapi.DefaultServer, share: shareFlags{accept: agentapi.AcceptOrg}}); !errors.Is(err, errSetupLeft) {
 					return err
 				}
 			}

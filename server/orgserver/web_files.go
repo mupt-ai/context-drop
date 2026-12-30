@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	contextdrop "contextdrop.dev/context-drop"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/web"
 )
 
@@ -40,7 +40,7 @@ func agentPrompt(origin string) string {
 
 // serverFlag is the flag that names a server to setup, or nothing for the one it uses anyway.
 func serverFlag(origin string) string {
-	if origin == pool.DefaultServer {
+	if origin == agentapi.DefaultServer {
 		return ""
 	}
 	return " --server " + origin

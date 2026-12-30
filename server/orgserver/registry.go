@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/db"
@@ -389,7 +389,7 @@ func (s *Server) handleExtensionsList(w http.ResponseWriter, r *http.Request, c 
 	}
 	s.syncOrgExtensions(c.org)
 	list := s.registry().All(c.org)
-	out := make([]pool.ExtensionInfo, 0, len(list))
+	out := make([]agentapi.ExtensionInfo, 0, len(list))
 	for _, b := range list {
 		m := b.Manifest()
 		sum, _ := b.Summary(r.Context(), c.org)
@@ -406,7 +406,7 @@ func (s *Server) handleExtensionsList(w http.ResponseWriter, r *http.Request, c 
 				}
 			}
 		}
-		out = append(out, pool.ExtensionInfo{
+		out = append(out, agentapi.ExtensionInfo{
 			Name:        m.Name,
 			Kind:        kind,
 			Version:     m.Version,
@@ -627,8 +627,8 @@ func (s *Server) handleExtensionsCatalog(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, cat)
 }
 
-func (s *Server) extensionCatalog(ctx context.Context, org string, audience sdk.ToolAudience) pool.ExtensionCatalog {
-	cat := pool.ExtensionCatalog{
+func (s *Server) extensionCatalog(ctx context.Context, org string, audience sdk.ToolAudience) agentapi.ExtensionCatalog {
+	cat := agentapi.ExtensionCatalog{
 		Tools:       []sdk.RegisteredTool{},
 		SendTargets: []sdk.SendTargetInfo{},
 	}
@@ -690,15 +690,15 @@ func (s *Server) callExtensionTool(ctx context.Context, org string, c sdk.Caller
 	s.syncOrgExtensions(org)
 	bt, ok := s.registry().FindTool(org, toolName, "")
 	if !ok {
-		return "", pool.Errorf("not_found", "no extension tool named %q", toolName)
+		return "", agentapi.Errorf("not_found", "no extension tool named %q", toolName)
 	}
 	if bt.Tool.Capability != "" && !c.May(bt.Tool.Capability) {
-		return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, bt.Tool.Capability)
+		return "", agentapi.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, bt.Tool.Capability)
 	}
 	c.FollowUpRef = ""
 	if bt.Tool.FollowUpRead != "" {
 		if c.Org != org {
-			return "", pool.Errorf("forbidden", "wrong follow-up org")
+			return "", agentapi.Errorf("forbidden", "wrong follow-up org")
 		}
 		ref, err := (host{s: s, ext: bt.Extension}).bindFollowUp(c, bt, args)
 		if err != nil {
@@ -754,7 +754,7 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 	if !mayCall(w, b, c) {
 		return
 	}
-	ctx := sdk.WithApprovalHeader(r.Context(), r.Header.Get(pool.ApprovalHeader))
+	ctx := sdk.WithApprovalHeader(r.Context(), r.Header.Get(agentapi.ApprovalHeader))
 	resp, err := b.RunCommand(ctx, sdk.CommandRequest{
 		Org:          c.org,
 		Caller:       c.ext(),
@@ -766,7 +766,7 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 		Poll:         in.Poll,
 	})
 	if err != nil {
-		var perr *pool.Error
+		var perr *agentapi.Error
 		if errors.As(err, &perr) {
 			status := sdk.StatusFor(perr)
 			switch perr.Code {
@@ -775,7 +775,7 @@ func (s *Server) handleExtCommand(w http.ResponseWriter, r *http.Request, c call
 			case "expired":
 				status = http.StatusGone
 			}
-			writeJSON(w, status, map[string]*pool.Error{"error": perr})
+			writeJSON(w, status, map[string]*agentapi.Error{"error": perr})
 			return
 		}
 		writeError(w, http.StatusUnprocessableEntity, "failed", err.Error())

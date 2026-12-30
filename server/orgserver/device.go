@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -128,7 +128,7 @@ func (s *Store) CancelDevice(code string) error {
 
 // PollDevice answers the machine that started a request: approved is false while it waits, and once
 // a person approved it the machine is in the org and gets its credential, once, with who approved it.
-func (s *Store) PollDevice(poll string) (m pool.JoinResponse, userID string, approved bool, err error) {
+func (s *Store) PollDevice(poll string) (m agentapi.JoinResponse, userID string, approved bool, err error) {
 	err = s.db.QueryRow(`SELECT machine, org, user_id FROM device_codes WHERE poll_hash = ? AND expires > ?`,
 		hash(poll), time.Now().UnixMilli()).Scan(&m.Machine, &m.Org, &userID)
 	if db.NoRows(err) {
@@ -201,7 +201,7 @@ func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, pool.DeviceStart{Code: code, URL: s.consoleOrigin(r) + "/device?code=" + code, Poll: poll})
+	writeJSON(w, http.StatusCreated, agentapi.DeviceStart{Code: code, URL: s.consoleOrigin(r) + "/device?code=" + code, Poll: poll})
 }
 
 func (s *Server) handleDevicePoll(w http.ResponseWriter, r *http.Request) {
@@ -217,13 +217,13 @@ func (s *Server) handleDevicePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !approved {
-		writeJSON(w, http.StatusOK, pool.DevicePoll{})
+		writeJSON(w, http.StatusOK, agentapi.DevicePoll{})
 		return
 	}
 	s.bind(r, m.Org, m.Machine)
 	s.log.Info("machine joined", "org", m.Org, "machine", m.Machine, "by", "browser approval")
 	s.record(r, m.Org, Event{Event: evMachineJoined, Actor: s.store.nameOf(userID), Target: m.Machine, Detail: joinedByApproval})
-	writeJSON(w, http.StatusOK, pool.DevicePoll{Approved: true, JoinResponse: m})
+	writeJSON(w, http.StatusOK, agentapi.DevicePoll{Approved: true, JoinResponse: m})
 }
 
 // looked counts a person's lookups of codes, so nobody can go through them hunting for a live one.

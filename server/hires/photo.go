@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -132,7 +132,7 @@ func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c sdk.Web
 }
 
 func photoError(w http.ResponseWriter, err error) {
-	var perr *pool.Error
+	var perr *agentapi.Error
 	if errors.As(err, &perr) {
 		sdk.WriteError(w, sdk.StatusFor(perr), perr.Code, perr.Message)
 		return

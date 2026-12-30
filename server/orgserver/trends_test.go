@@ -4,20 +4,20 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestTrend(t *testing.T) {
 	store := testStore(t)
 	ago := func(d time.Duration) string { return time.Now().Add(-d).Format(time.RFC3339Nano) }
-	agents := []pool.Agent{
+	agents := []agentapi.Agent{
 		{ID: "m1/a", Role: "main", Status: "working"},
 		{ID: "m1/b", Role: "subagent", Status: "working", LastActive: ago(time.Minute)},
 		{ID: "m1/old", Role: "subagent", Status: "working", LastActive: ago(subagentShown + time.Minute)},
 		{ID: "m1/c", Role: "main", Status: "idle"},
 		{ID: "agent-ops/pi-00000001", Role: "main", Status: "working"},
 	}
-	machines := []pool.MachineInfo{{Name: "m1", Online: true}, {Name: "m2"}}
+	machines := []agentapi.MachineInfo{{Name: "m1", Online: true}, {Name: "m2"}}
 	p := countTrend(agents, machines)
 	if p.Agents != 3 || p.Working != 2 || p.Online != 1 {
 		t.Fatalf("counted %+v, want 3 agents, 2 working, 1 online: no old subagent and no hire", p)

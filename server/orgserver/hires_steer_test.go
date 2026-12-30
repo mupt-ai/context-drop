@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/server/hires"
 	"contextdrop.dev/context-drop/server/orgserver/workertest"
@@ -63,13 +63,13 @@ func tookNoSteer(t *testing.T, w *fakeWorker) {
 // seenNow asks the hire's machine, as a receipt does, whether it has taken in text, sent at sent.
 func seenNow(t *testing.T, o *org, agent, text string, sent int64) bool {
 	t.Helper()
-	machine, session, _ := pool.SplitID(agent)
+	machine, session, _ := agentapi.SplitID(agent)
 	raw, perr := o.server.callFor(context.Background(), 10*time.Second, "acme", machine, "seen",
-		pool.LocalSeen{ID: session, Messages: []pool.SeenMessage{{Text: text, At: sent}}})
+		agentapi.LocalSeen{ID: session, Messages: []agentapi.SeenMessage{{Text: text, At: sent}}})
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	var seen pool.SeenResult
+	var seen agentapi.SeenResult
 	requiretest.NoError(t, json.Unmarshal(raw, &seen))
 	return len(seen.At) == 1 && seen.At[0] > 0
 }

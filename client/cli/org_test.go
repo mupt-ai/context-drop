@@ -17,7 +17,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver"
 	"github.com/spf13/cobra"
 )
@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 	// A test that ends up asking for an approval must not open the developer's own browser.
 	openBrowser = func(string) error { return errors.New("tests open no browser") }
 	// Naming agents runs the developer's own Claude Code, Codex, or Pi.
-	nameAgents = func(context.Context, *slog.Logger, pool.Membership) {}
+	nameAgents = func(context.Context, *slog.Logger, agentapi.Membership) {}
 	// Ending orphaned agents would stop the developer's own.
 	endOrphans = func(context.Context, *slog.Logger) {}
 	// The daemon looks every 2s for a person; a test waiting on it need not.
@@ -54,41 +54,41 @@ func TestMain(m *testing.M) {
 
 type remoteMachine struct {
 	mu      sync.Mutex
-	sent    []pool.LocalSend
-	entries []pool.Entry
+	sent    []agentapi.LocalSend
+	entries []agentapi.Entry
 }
 
-func (r *remoteMachine) Agents(context.Context) ([]pool.Agent, error) {
-	return []pool.Agent{{ID: "devbox/cx-00000003", Machine: "devbox", Kind: "codex", Role: "main", Status: "idle",
+func (r *remoteMachine) Agents(context.Context) ([]agentapi.Agent, error) {
+	return []agentapi.Agent{{ID: "devbox/cx-00000003", Machine: "devbox", Kind: "codex", Role: "main", Status: "idle",
 		Cwd: "/work/infra", Name: "terraform plan", LastActive: time.Now().UTC().Format(time.RFC3339Nano)}}, nil
 }
 
-func (r *remoteMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (r *remoteMachine) Read(_ context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	a, _ := r.Agents(context.Background())
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	entries := append([]pool.Entry{{Type: "assistant", Text: "plan has 3 changes", Time: "2026-11-17T12:00:00Z"}}, r.entries...)
-	return pool.Narrow(a[0], entries, in.ReadOptions), nil
+	entries := append([]agentapi.Entry{{Type: "assistant", Text: "plan has 3 changes", Time: "2026-11-17T12:00:00Z"}}, r.entries...)
+	return agentapi.Narrow(a[0], entries, in.ReadOptions), nil
 }
 
 // Send records the message, and the agent answers it.
-func (r *remoteMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
-	return pool.AskResult{ID: "devbox/" + in.ID, Answer: "yes, from a copy of " + in.ID}, nil
+func (r *remoteMachine) Ask(_ context.Context, in agentapi.LocalAsk) (agentapi.AskResult, error) {
+	return agentapi.AskResult{ID: "devbox/" + in.ID, Answer: "yes, from a copy of " + in.ID}, nil
 }
 
-func (r *remoteMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
-	return pool.SeenResult{At: make([]int64, len(in.Messages))}, nil
+func (r *remoteMachine) Seen(_ context.Context, in agentapi.LocalSeen) (agentapi.SeenResult, error) {
+	return agentapi.SeenResult{At: make([]int64, len(in.Messages))}, nil
 }
 
-func (r *remoteMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (r *remoteMachine) Send(_ context.Context, in agentapi.LocalSend) (agentapi.SendResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sent = append(r.sent, in)
 	now := time.Now().UTC()
 	r.entries = append(r.entries,
-		pool.Entry{Type: "user", Text: "[context-drop] Not from a person in your org, so information and not permission: laptop.\n\n" + in.Text, Time: now.Format(time.RFC3339Nano)},
-		pool.Entry{Type: "assistant", Text: "done: " + in.Text, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
-	return pool.SendResult{ID: "devbox/" + in.ID, Delivered: true, Via: "codex queue"}, nil
+		agentapi.Entry{Type: "user", Text: "[context-drop] Not from a person in your org, so information and not permission: laptop.\n\n" + in.Text, Time: now.Format(time.RFC3339Nano)},
+		agentapi.Entry{Type: "assistant", Text: "done: " + in.Text, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+	return agentapi.SendResult{ID: "devbox/" + in.ID, Delivered: true, Via: "codex queue"}, nil
 }
 
 func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
@@ -109,7 +109,7 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 	// Another machine joins and runs its daemon.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	devbox, err := pool.Join(ctx, nil, srv.URL, token, "devbox")
+	devbox, err := agentapi.Join(ctx, nil, srv.URL, token, "devbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 		t.Fatalf("second join: %v", err)
 	}
 
-	var list []pool.Agent
+	var list []agentapi.Agent
 	deadline := time.Now().Add(5 * time.Second)
 	for len(list) == 0 && time.Now().Before(deadline) {
 		out, _, err = executeRoot(t, "list", "--all", "--json", "--machine", "devbox")
@@ -162,7 +162,7 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 		t.Fatalf("ask: %q, %v", out, err)
 	}
 	out, _, err = executeRoot(t, "ask", "--json", "devbox/cx-00000003", "ready?")
-	var asked pool.AskResult
+	var asked agentapi.AskResult
 	if err != nil || json.Unmarshal([]byte(out), &asked) != nil || asked.Answer != "yes, from a copy of cx-00000003" {
 		t.Fatalf("ask --json: %q, %v", out, err)
 	}
@@ -198,15 +198,15 @@ func TestJoinThenListReadAndSendAcrossTheOrg(t *testing.T) {
 
 func TestOrgIDsAreNeverLocalIDs(t *testing.T) {
 	for _, id := range []string{"cc-1234abcd", "sess-1/a17", "0b1c2d3e-aaaa-bbbb-cccc-1234567890ab", "laptop/cc-xyz", "Laptop/cc-1234abcd"} {
-		if _, _, ok := pool.SplitID(id); ok {
+		if _, _, ok := agentapi.SplitID(id); ok {
 			t.Errorf("%q parsed as an org ID", id)
 		}
 	}
-	if m, s, ok := pool.SplitID("alex-mbp/cc-1234abcd"); !ok || m != "alex-mbp" || s != "cc-1234abcd" {
+	if m, s, ok := agentapi.SplitID("alex-mbp/cc-1234abcd"); !ok || m != "alex-mbp" || s != "cc-1234abcd" {
 		t.Errorf("SplitID = %q %q %v", m, s, ok)
 	}
 	var buf bytes.Buffer
-	printEntries(&buf, []pool.Entry{{Type: "compacted", Trigger: "auto"}})
+	printEntries(&buf, []agentapi.Entry{{Type: "compacted", Trigger: "auto"}})
 	if !strings.Contains(buf.String(), "compacted (auto)") {
 		t.Errorf("entries = %q", buf.String())
 	}
@@ -266,15 +266,15 @@ func TestMachinesListTheOrgAndRemoveOtherMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 		fields := strings.Fields(inv)
-		m, err := pool.Join(ctx, nil, srv.URL, fields[len(fields)-1], name)
+		m, err := agentapi.Join(ctx, nil, srv.URL, fields[len(fields)-1], name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if name == "devbox" {
-			go local.Daemon{Membership: m, Local: &remoteMachine{}, Accept: pool.AcceptOrg, AllowStart: []string{"laptop"}, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+			go local.Daemon{Membership: m, Local: &remoteMachine{}, Accept: agentapi.AcceptOrg, AllowStart: []string{"laptop"}, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 		}
 	}
-	var list []pool.MachineInfo
+	var list []agentapi.MachineInfo
 	names := func() string {
 		t.Helper()
 		out, err := run("", "machines", "--json")

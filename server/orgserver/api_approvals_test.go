@@ -7,30 +7,30 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // askingMachine is a machine with one prompt up, which an answer takes down.
 type askingMachine struct {
 	*workMachine
-	decided []pool.LocalDecide
+	decided []agentapi.LocalDecide
 }
 
-func (m *askingMachine) Approvals(context.Context, pool.LocalApprovals) (pool.ApprovalsResult, error) {
+func (m *askingMachine) Approvals(context.Context, agentapi.LocalApprovals) (agentapi.ApprovalsResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := pool.ApprovalsResult{}
+	out := agentapi.ApprovalsResult{}
 	if len(m.decided) == 0 {
-		out.Approvals = []pool.AgentApproval{{Session: "cc-00000001", Asking: "ab12", Prompt: "Bash command\n npm test\nDo you want to proceed?"}}
+		out.Approvals = []agentapi.AgentApproval{{Session: "cc-00000001", Asking: "ab12", Prompt: "Bash command\n npm test\nDo you want to proceed?"}}
 	}
 	return out, nil
 }
 
-func (m *askingMachine) Decide(_ context.Context, in pool.LocalDecide) error {
+func (m *askingMachine) Decide(_ context.Context, in agentapi.LocalDecide) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if in.Asking != "ab12" || len(m.decided) > 0 {
-		return pool.Errorf(pool.CodeNotAsking, "it was already answered, or the agent moved on")
+		return agentapi.Errorf(agentapi.CodeNotAsking, "it was already answered, or the agent moved on")
 	}
 	m.decided = append(m.decided, in)
 	return nil
@@ -39,14 +39,14 @@ func (m *askingMachine) Decide(_ context.Context, in pool.LocalDecide) error {
 func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 	l := newLab(t)
 	desk := &askingMachine{workMachine: &workMachine{fakeMachine: &fakeMachine{name: "desk"}}}
-	m, err := pool.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "desk")
+	m, err := agentapi.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "desk")
 	if err != nil {
 		t.Fatal(err)
 	}
-	desk.run(named("Ship it", "blocked", agent("desk", "cc-00000001", "/app", pool.RoleMain, "", "")))
+	desk.run(named("Ship it", "blocked", agent("desk", "cc-00000001", "/app", agentapi.RoleMain, "", "")))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go local.Daemon{Membership: m, Local: local.Shared{Local: desk, All: true, Machine: "desk", Accept: pool.AcceptOrg}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	go local.Daemon{Membership: m, Local: local.Shared{Local: desk, All: true, Machine: "desk", Accept: agentapi.AcceptOrg}, Accept: agentapi.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	approver := func(b *browser) Key {
 		var k Key
 		if code := b.call("POST", "keys?org=lab", true, map[string]any{"label": "approver", "can": canRead, "approve": true}, &k); code != http.StatusCreated || !k.Approve {
@@ -103,7 +103,7 @@ func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 	if got := desk.decided[0]; got.Allow || got.Reason != "Not on the shared database" || !got.Origin.SameOwner {
 		t.Errorf("the machine was told %+v", got)
 	}
-	if status, _, code := l.do(k.Key, "POST", "/v1/approvals/"+id+"/answer", map[string]string{"choice": "allow"}); status != http.StatusConflict || code != pool.CodeNotAsking {
+	if status, _, code := l.do(k.Key, "POST", "/v1/approvals/"+id+"/answer", map[string]string{"choice": "allow"}); status != http.StatusConflict || code != agentapi.CodeNotAsking {
 		t.Errorf("answering twice: %d %s", status, code)
 	}
 	checkPrompt(l.ada, true, "")

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -289,10 +289,10 @@ func TestMachineKeySavesRequireOrgApproval(t *testing.T) {
 	ext.E2BKey = ""
 	l := newLab(t, ext)
 	ctx := t.Context()
-	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
 	requiretest.That(t, code(desk.Post(ctx, "agents/credentials/set", hireapi.SaveCredentials{Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, nil)) == "bad_request", "private key save allowed")
 	requiretest.That(t, code(desk.Post(ctx, "agents/credentials/connect", map[string]any{"kind": subChatGPT, "org": true}, nil)) == "bad_request", "org sub connect allowed")
-	ask, done := asking(t, desk.Client, func(c pool.Client) error {
+	ask, done := asking(t, desk.Client, func(c agentapi.Client) error {
 		return c.Post(ctx, "agents/credentials/set", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right"}, nil)
 	})
 	requiretest.That(t, decide(l.ada, ask, true) == http.StatusNoContent, "approve org key failed")

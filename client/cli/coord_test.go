@@ -18,7 +18,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
 
@@ -50,8 +50,8 @@ func newCoordHost(t *testing.T) *coordHost {
 	start := time.Date(2026, 11, 11, 9, 0, 0, 0, time.Local)
 	h := &coordHost{
 		repo: repo,
-		a:    pool.MakeID(pool.Pi, fmt.Sprintf("pid-42-%d", start.Unix())),
-		b:    pool.MakeID(pool.Pi, fmt.Sprintf("pid-43-%d", start.Unix())),
+		a:    agentapi.MakeID(agentapi.Pi, fmt.Sprintf("pid-42-%d", start.Unix())),
+		b:    agentapi.MakeID(agentapi.Pi, fmt.Sprintf("pid-43-%d", start.Unix())),
 		procs: map[int]agents.Process{
 			42:  {PID: 42, PPID: 1, TTY: "/dev/ttys001", Command: "pi", Start: start},
 			43:  {PID: 43, PPID: 1, TTY: "/dev/ttys002", Command: "pi", Start: start},
@@ -198,7 +198,7 @@ func (h *coordHost) startedFor(t *testing.T, id string, pid int, pane, by string
 		t.Fatal(err)
 	}
 	writeCoordJSON(t, filepath.Join(os.Getenv("CONTEXT_DROP_HOME"), "launched.json"), []map[string]any{{
-		"session": id, "agent": pool.Pi, "pid": pid, "started": h.procs[pid].Start, "mux": pool.MuxTmux, "pane": pane,
+		"session": id, "agent": agentapi.Pi, "pid": pid, "started": h.procs[pid].Start, "mux": agentapi.MuxTmux, "pane": pane,
 		"at": time.Now(), "started_by": by,
 	}})
 }
@@ -294,7 +294,7 @@ func TestStopSignalsAllTargetsBeforeRemovingWorktree(t *testing.T) {
 	h := newCoordHost(t)
 	path := h.addWorktree(t)
 	start := h.procs[42].Start
-	exited := agents.Session{ID: "pi-exited", Agent: pool.Pi, PID: 44, StartedAt: start, Status: pool.StatusIdle}
+	exited := agents.Session{ID: "pi-exited", Agent: agentapi.Pi, PID: 44, StartedAt: start, Status: agentapi.StatusIdle}
 	providers := allProviders
 	allProviders = func() []agents.Provider {
 		return append(providers(), listedProvider{sessions: []agents.Session{exited}})
@@ -335,7 +335,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 			dir := os.Getenv("CONTEXT_DROP_HOME")
 			journal := filepath.Join(dir, "launched.json")
 			start := h.procs[43].Start
-			writeCoordJSON(t, journal, []map[string]any{{"session": h.b, "pid": 43, "agent": pool.Pi, "started": start,
+			writeCoordJSON(t, journal, []map[string]any{{"session": h.b, "pid": 43, "agent": agentapi.Pi, "started": start,
 				"mux": "tmux", "pane": "%2", "worktree": path, "repo_root": h.repo, "at": start}})
 			piDir := filepath.Join(dir, "pi")
 			if err := os.Mkdir(piDir, 0700); err != nil {
@@ -368,7 +368,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 						if mode == "renamed Pi session" && closes == 1 {
 							writeCoordJSON(t, filepath.Join(piDir, "43.json"), map[string]any{"pid": 43, "sessionId": "changed",
 								"cwd": path, "status": "idle", "updatedAt": start.UnixMilli()})
-							retry = pool.MakeID(pool.Pi, "changed")
+							retry = agentapi.MakeID(agentapi.Pi, "changed")
 						}
 						return nil, nil
 					default:
@@ -418,7 +418,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 				// start, rather than treating the journal as a discovery source.
 				allProviders = func() []agents.Provider {
 					return []agents.Provider{listedProvider{sessions: []agents.Session{{
-						ID: retry, Agent: pool.Pi, PID: 43, StartedAt: start, Status: pool.StatusIdle,
+						ID: retry, Agent: agentapi.Pi, PID: 43, StartedAt: start, Status: agentapi.StatusIdle,
 					}}}}
 				}
 				if err := os.WriteFile(filepath.Join(path, "dirty"), []byte("unsaved"), 0600); err != nil {
@@ -435,7 +435,7 @@ func TestStopRetriesWorktreeCleanup(t *testing.T) {
 				}
 				allProviders = func() []agents.Provider {
 					return []agents.Provider{listedProvider{sessions: []agents.Session{{
-						ID: retry, Agent: pool.Pi, PID: 43, StartedAt: start, Status: pool.StatusIdle,
+						ID: retry, Agent: agentapi.Pi, PID: 43, StartedAt: start, Status: agentapi.StatusIdle,
 					}}}}
 				}
 				args = append(args, "--force")
@@ -490,11 +490,11 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// The staged sessions run on devbox and vault; this command's machine, laptop, only asks.
-	shares := func(name string, allow ...string) pool.Local {
+	shares := func(name string, allow ...string) agentapi.Local {
 		return local.Shared{Local: local.Machine{Name: name, NewEnv: newEnv, Providers: allProviders}, All: true, Machine: name, AllowStart: allow}
 	}
-	for name, answers := range map[string]pool.Local{"devbox": shares("devbox", pool.StartOrg), "vault": shares("vault")} {
-		m, err := pool.Join(ctx, nil, srv.URL, token, name)
+	for name, answers := range map[string]agentapi.Local{"devbox": shares("devbox", agentapi.StartOrg), "vault": shares("vault")} {
+		m, err := agentapi.Join(ctx, nil, srv.URL, token, name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -547,36 +547,36 @@ func TestStopReachesAgentsOnOtherMachines(t *testing.T) {
 
 // The machine that stops an agent for another keeps the guards of a stop there.
 func TestStopForAnotherMachineKeepsTheGuards(t *testing.T) {
-	working := agents.Session{ID: "pi-0000000a", Agent: pool.Pi, NativeID: "a", Status: pool.StatusWorking}
-	blocked := agents.Session{ID: "pi-0000000b", Agent: pool.Pi, NativeID: "b", Status: pool.StatusBlocked}
-	sub := agents.Session{ID: "pi-0000000c", Agent: pool.Pi, NativeID: "c", Status: pool.StatusIdle, ParentID: working.ID, ParentNativeID: "a", Subagent: true}
+	working := agents.Session{ID: "pi-0000000a", Agent: agentapi.Pi, NativeID: "a", Status: agentapi.StatusWorking}
+	blocked := agents.Session{ID: "pi-0000000b", Agent: agentapi.Pi, NativeID: "b", Status: agentapi.StatusBlocked}
+	sub := agents.Session{ID: "pi-0000000c", Agent: agentapi.Pi, NativeID: "c", Status: agentapi.StatusIdle, ParentID: working.ID, ParentNativeID: "a", Subagent: true}
 	withSessions(t, working, blocked, sub)
-	devbox := local.Shared{Local: here(pool.Membership{Machine: "devbox"}), All: true, Machine: "devbox", AllowStart: []string{pool.StartMine}}
+	devbox := local.Shared{Local: here(agentapi.Membership{Machine: "devbox"}), All: true, Machine: "devbox", AllowStart: []string{agentapi.StartMine}}
 	ctx := context.Background()
-	mine := &pool.Origin{Machine: "laptop", SameOwner: true}
-	code := func(in pool.LocalStop) string {
+	mine := &agentapi.Origin{Machine: "laptop", SameOwner: true}
+	code := func(in agentapi.LocalStop) string {
 		_, err := devbox.Stop(ctx, in)
 		if err == nil {
 			return ""
 		}
-		return pool.AsError(err).Code + ": " + err.Error()
+		return agentapi.AsError(err).Code + ": " + err.Error()
 	}
 	for _, id := range []string{working.ID, blocked.ID} {
-		if got := code(pool.LocalStop{ID: id, Origin: mine}); !strings.HasPrefix(got, "busy: ") || !strings.Contains(got, "--force") {
+		if got := code(agentapi.LocalStop{ID: id, Origin: mine}); !strings.HasPrefix(got, "busy: ") || !strings.Contains(got, "--force") {
 			t.Fatalf("stop %s without force: %q", id, got)
 		}
 		// Forced, it gets as far as the session's process, which this machine does not have.
-		if got := code(pool.LocalStop{ID: id, Force: true, Origin: mine}); !strings.Contains(got, "no running process") {
+		if got := code(agentapi.LocalStop{ID: id, Force: true, Origin: mine}); !strings.Contains(got, "no running process") {
 			t.Fatalf("stop %s with force: %q", id, got)
 		}
 	}
-	if got := code(pool.LocalStop{ID: sub.ID, Force: true, Origin: mine}); !strings.Contains(got, "is a subagent") {
+	if got := code(agentapi.LocalStop{ID: sub.ID, Force: true, Origin: mine}); !strings.Contains(got, "is a subagent") {
 		t.Fatalf("stop a subagent: %q", got)
 	}
-	if got := code(pool.LocalStop{ID: working.ID, Force: true, Origin: &pool.Origin{Machine: "bob-mbp"}}); !strings.HasPrefix(got, "forbidden: ") {
+	if got := code(agentapi.LocalStop{ID: working.ID, Force: true, Origin: &agentapi.Origin{Machine: "bob-mbp"}}); !strings.HasPrefix(got, "forbidden: ") {
 		t.Fatalf("stop from a machine that may not start agents: %q", got)
 	}
-	if got := code(pool.LocalStop{ID: "pi-0000000d", Origin: mine}); !strings.HasPrefix(got, "not_found: ") {
+	if got := code(agentapi.LocalStop{ID: "pi-0000000d", Origin: mine}); !strings.HasPrefix(got, "not_found: ") {
 		t.Fatalf("stop a session that is not there: %q", got)
 	}
 }
@@ -601,7 +601,7 @@ func TestQualifiedPaneCLIAlwaysUsesOrg(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	if err := pool.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), pool.Membership{Server: srv.URL, Machine: "self", Org: "acme", Credential: "credential"}); err != nil {
+	if err := agentapi.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), agentapi.Membership{Server: srv.URL, Machine: "self", Org: "acme", Credential: "credential"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, machine := range []string{"self", "remote"} {

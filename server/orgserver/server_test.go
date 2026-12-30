@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
@@ -27,11 +27,11 @@ import (
 type fakeMachine struct {
 	name   string
 	mu     sync.Mutex
-	agents []pool.Agent
-	sent   []pool.LocalSend
-	asked  []pool.LocalAsk
+	agents []agentapi.Agent
+	sent   []agentapi.LocalSend
+	asked  []agentapi.LocalAsk
 	// entries replaces the default transcript.
-	entries []pool.Entry
+	entries []agentapi.Entry
 	// confirms makes it tell when its agents take messages in, as a machine on this version does; one
 	// without predates seen calls. taken is what each agent has taken in, by a part of each message.
 	confirms bool
@@ -56,16 +56,16 @@ func (f *fakeMachine) sentCount() int {
 	return len(f.sent)
 }
 
-func (f *fakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+func (f *fakeMachine) Seen(_ context.Context, in agentapi.LocalSeen) (agentapi.SeenResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.confirms {
-		return pool.SeenResult{}, pool.Errorf("unsupported", "this machine's Context Drop does not support \"seen\"; update it")
+		return agentapi.SeenResult{}, agentapi.Errorf("unsupported", "this machine's Context Drop does not support \"seen\"; update it")
 	}
-	if !slices.ContainsFunc(f.agents, func(a pool.Agent) bool { return a.ID == f.name+"/"+in.ID }) {
-		return pool.SeenResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	if !slices.ContainsFunc(f.agents, func(a agentapi.Agent) bool { return a.ID == f.name+"/"+in.ID }) {
+		return agentapi.SeenResult{}, agentapi.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
-	out := pool.SeenResult{At: make([]int64, len(in.Messages))}
+	out := agentapi.SeenResult{At: make([]int64, len(in.Messages))}
 	for i, m := range in.Messages {
 		if slices.ContainsFunc(f.taken[in.ID], func(t string) bool { return strings.Contains(m.Text, t) }) {
 			out.At[i] = time.Now().UnixMilli()
@@ -74,25 +74,25 @@ func (f *fakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResul
 	return out, nil
 }
 
-func (f *fakeMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
+func (f *fakeMachine) Ask(_ context.Context, in agentapi.LocalAsk) (agentapi.AskResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, in)
-	return pool.AskResult{ID: f.name + "/" + in.ID, Answer: "a copy of " + in.ID + " says: " + in.Question}, nil
+	return agentapi.AskResult{ID: f.name + "/" + in.ID, Answer: "a copy of " + in.ID + " says: " + in.Question}, nil
 }
 
-func (f *fakeMachine) Agents(context.Context) ([]pool.Agent, error) {
+func (f *fakeMachine) Agents(context.Context) ([]agentapi.Agent, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]pool.Agent(nil), f.agents...), nil
+	return append([]agentapi.Agent(nil), f.agents...), nil
 }
 
-func (f *fakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (f *fakeMachine) Read(_ context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, a := range f.agents {
 		if a.ID == f.name+"/"+in.ID {
-			entries := []pool.Entry{
+			entries := []agentapi.Entry{
 				{Type: "user", Text: "fix the tests", Time: "2026-11-17T10:00:00Z"},
 				{Type: "compacted", Trigger: "auto", Time: "2026-11-17T11:00:00Z"},
 				{Type: "assistant", Text: "tests pass", Time: "2026-11-17T12:00:00Z"},
@@ -100,33 +100,33 @@ func (f *fakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResul
 			if f.entries != nil {
 				entries = f.entries
 			}
-			return pool.Narrow(a, entries, in.ReadOptions), nil
+			return agentapi.Narrow(a, entries, in.ReadOptions), nil
 		}
 	}
-	return pool.ReadResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	return agentapi.ReadResult{}, agentapi.Errorf("not_found", "no live agent %s on this machine", in.ID)
 }
 
-func (f *fakeMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (f *fakeMachine) Send(_ context.Context, in agentapi.LocalSend) (agentapi.SendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !slices.ContainsFunc(f.agents, func(a pool.Agent) bool { return a.ID == f.name+"/"+in.ID }) {
-		return pool.SendResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	if !slices.ContainsFunc(f.agents, func(a agentapi.Agent) bool { return a.ID == f.name+"/"+in.ID }) {
+		return agentapi.SendResult{}, agentapi.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
 	f.sent = append(f.sent, in)
 	if f.answers != "" {
 		now := time.Now().UTC()
-		f.entries = append(f.entries, pool.Entry{Type: "user", Text: in.Text, From: in.From, Time: now.Format(time.RFC3339Nano)},
-			pool.Entry{Type: "assistant", Text: f.answers, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+		f.entries = append(f.entries, agentapi.Entry{Type: "user", Text: in.Text, From: in.From, Time: now.Format(time.RFC3339Nano)},
+			agentapi.Entry{Type: "assistant", Text: f.answers, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}
-	res := pool.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}
+	res := agentapi.SendResult{ID: f.name + "/" + in.ID, Delivered: true, Via: "fake"}
 	if f.confirms {
 		res.At = time.Now().UnixMilli()
 	}
 	return res, nil
 }
 
-func agent(machine, session, cwd, role, root, active string) pool.Agent {
-	return pool.Agent{ID: machine + "/" + session, Machine: machine, Kind: "claude", Role: role, Root: root, Status: "idle", Cwd: cwd, LastActive: active}
+func agent(machine, session, cwd, role, root, active string) agentapi.Agent {
+	return agentapi.Agent{ID: machine + "/" + session, Machine: machine, Kind: "claude", Role: role, Root: root, Status: "idle", Cwd: cwd, LastActive: active}
 }
 
 type org struct {
@@ -244,22 +244,22 @@ func startOrg(t *testing.T, store *Store, name string, setup func(*Server)) *org
 }
 
 // join adds a machine and starts its daemon.
-func (o *org) join(local *fakeMachine) pool.Client {
+func (o *org) join(local *fakeMachine) agentapi.Client {
 	o.t.Helper()
 	return o.joinAs(local.name, local)
 }
 
 // joinAs joins a machine whose daemon answers with answers.
-func (o *org) joinAs(name string, answers pool.Local) pool.Client {
+func (o *org) joinAs(name string, answers agentapi.Local) agentapi.Client {
 	o.t.Helper()
-	m, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, name)
+	m, err := agentapi.Join(context.Background(), nil, o.srv.URL, o.token, name)
 	if err != nil {
 		o.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	o.cancel = append(o.cancel, cancel)
 	go local.Daemon{Membership: m, Local: answers, ScanEvery: 20 * time.Millisecond}.Run(ctx)
-	return pool.Client{Membership: m}
+	return agentapi.Client{Membership: m}
 }
 
 func waitFor(t *testing.T, what string, ok func() bool) {
@@ -275,54 +275,54 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 
 func TestMachinesShareOnePool(t *testing.T) {
 	o := newOrg(t)
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{
+	laptop := &fakeMachine{name: "laptop", agents: []agentapi.Agent{
 		agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z"),
 		agent("laptop", "cc-00000002", "/work/app", "subagent", "laptop/cc-00000001", "2026-11-17T12:00:00Z"),
 		// A machine cannot report agents under another machine's name.
 		agent("devbox", "cc-0000dead", "/x", "main", "", "2026-11-17T13:00:00Z"),
 	}}
-	devbox := &fakeMachine{name: "devbox", agents: []pool.Agent{
+	devbox := &fakeMachine{name: "devbox", agents: []agentapi.Agent{
 		agent("devbox", "cx-00000003", "/work/infra", "main", "", "2026-11-17T11:00:00Z"),
 	}}
 	c := o.join(laptop)
 	o.join(devbox)
 	ctx := context.Background()
 
-	var list []pool.Listed
+	var list []agentapi.Listed
 	waitFor(t, "both machines to report", func() bool {
-		list, _ = c.List(ctx, pool.Selector{})
+		list, _ = c.List(ctx, agentapi.Selector{})
 		return len(list) == 3
 	})
 	// The laptop's group is newest (its subagent was active at 12:00), so it sorts first.
 	if list[0].ID != "laptop/cc-00000001" || list[1].ID != "laptop/cc-00000002" || list[2].ID != "devbox/cx-00000003" {
 		t.Fatalf("list = %v", ids(list))
 	}
-	infra, _ := c.List(ctx, pool.Selector{Cwd: "/work/infra"})
+	infra, _ := c.List(ctx, agentapi.Selector{Cwd: "/work/infra"})
 	if len(infra) != 1 || infra[0].Machine != "devbox" {
 		t.Fatalf("cwd filter = %v", ids(infra))
 	}
 
 	// read is relayed to the owning machine; by default it starts at the last compaction.
-	res, err := c.Read(ctx, "devbox/cx-00000003", pool.ReadOptions{})
+	res, err := c.Read(ctx, "devbox/cx-00000003", agentapi.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Runs != 2 || res.Run != 2 || len(res.Entries) != 2 || res.Entries[0].Type != "compacted" || res.Cursor != "2026-11-17T12:00:00Z" {
 		t.Fatalf("read = %+v", res)
 	}
-	newer, err := c.Read(ctx, "devbox/cx-00000003", pool.ReadOptions{After: res.Cursor})
+	newer, err := c.Read(ctx, "devbox/cx-00000003", agentapi.ReadOptions{After: res.Cursor})
 	if err != nil || len(newer.Entries) != 0 {
 		t.Fatalf("read after cursor = %+v, %v", newer, err)
 	}
-	if _, err := c.Read(ctx, "devbox/cx-0000beef", pool.ReadOptions{}); code(err) != "not_found" {
+	if _, err := c.Read(ctx, "devbox/cx-0000beef", agentapi.ReadOptions{}); code(err) != "not_found" {
 		t.Fatalf("read of a missing agent: %v", err)
 	}
 
 	// send by ID, and to a group (main agents only).
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "rebase", From: "laptop"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "rebase", From: "laptop"}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{All: true}, Text: "standup in 5"})
+	out, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{All: true}, Text: "standup in 5"})
 	if err != nil || len(out.Results) != 2 {
 		t.Fatalf("send all = %+v, %v", out, err)
 	}
@@ -331,7 +331,7 @@ func TestMachinesShareOnePool(t *testing.T) {
 	}
 
 	// The sender is the calling machine, whatever name the caller claims.
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "deploy", From: "devbox"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "deploy", From: "devbox"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := devbox.sent[2].From; got != "devbox@laptop" {
@@ -339,7 +339,7 @@ func TestMachinesShareOnePool(t *testing.T) {
 	}
 	// A sending agent is named in the caller's namespace, so the reply goes back to it.
 	for agent, want := range map[string]string{"cc-0000aaaa": "laptop/cc-0000aaaa", "devbox/cx-00000003": ""} {
-		if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "ping", Agent: agent}); err != nil {
+		if _, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "ping", Agent: agent}); err != nil {
 			t.Fatal(err)
 		}
 		if got := devbox.sent[len(devbox.sent)-1].ReplyTo; got != want {
@@ -350,36 +350,36 @@ func TestMachinesShareOnePool(t *testing.T) {
 
 func TestDisconnectedMachineIsOfflineAndLeavingRevokes(t *testing.T) {
 	o := newOrg(t)
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/w", "main", "", "")}}
-	devbox := &fakeMachine{name: "devbox", agents: []pool.Agent{agent("devbox", "cx-00000003", "/w", "main", "", "")}}
+	laptop := &fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/w", "main", "", "")}}
+	devbox := &fakeMachine{name: "devbox", agents: []agentapi.Agent{agent("devbox", "cx-00000003", "/w", "main", "", "")}}
 	c := o.join(laptop)
 	dev := o.join(devbox)
 	ctx := context.Background()
-	waitFor(t, "both machines", func() bool { l, _ := c.List(ctx, pool.Selector{}); return len(l) == 2 })
+	waitFor(t, "both machines", func() bool { l, _ := c.List(ctx, agentapi.Selector{}); return len(l) == 2 })
 
 	o.cancel[1]() // the devbox daemon stops
 	waitFor(t, "devbox offline", func() bool {
-		l, _ := c.List(ctx, pool.Selector{Machine: "devbox"})
-		return len(l) == 1 && l[0].Status == pool.StatusOffline
+		l, _ := c.List(ctx, agentapi.Selector{Machine: "devbox"})
+		return len(l) == 1 && l[0].Status == agentapi.StatusOffline
 	})
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: "devbox/cx-00000003"}, Text: "hi"}); code(err) != "offline" {
+	if _, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "devbox/cx-00000003"}, Text: "hi"}); code(err) != "offline" {
 		t.Fatalf("send to an offline machine: %v", err)
 	}
 
 	if err := dev.Leave(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dev.List(ctx, pool.Selector{}); code(err) != "unauthorized" {
+	if _, err := dev.List(ctx, agentapi.Selector{}); code(err) != "unauthorized" {
 		t.Fatalf("a machine that left still lists: %v", err)
 	}
 	// Its name is free again.
-	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "devbox"); err != nil {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, "devbox"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, o.token, "laptop"); code(err) != "exists" {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, "laptop"); code(err) != "exists" {
 		t.Fatalf("joining under a taken name: %v", err)
 	}
-	if _, err := pool.Join(ctx, nil, o.srv.URL, "cdj_wrong", "other"); code(err) != "not_found" {
+	if _, err := agentapi.Join(ctx, nil, o.srv.URL, "cdj_wrong", "other"); code(err) != "not_found" {
 		t.Fatalf("joining with a bad token: %v", err)
 	}
 }
@@ -389,7 +389,7 @@ func TestCredentialOnlyWorksForItsOwnOrg(t *testing.T) {
 	c := o.join(&fakeMachine{name: "laptop"})
 	other := c
 	other.Org = "someone-else"
-	if _, err := other.List(context.Background(), pool.Selector{}); code(err) != "unauthorized" {
+	if _, err := other.List(context.Background(), agentapi.Selector{}); code(err) != "unauthorized" {
 		t.Fatalf("cross-org list: %v", err)
 	}
 	req, _ := http.NewRequest("POST", o.srv.URL+"/v1/orgs", bytes.NewReader([]byte(`{"name":"x"}`)))
@@ -406,12 +406,12 @@ func TestACredentialTheServerCannotCheckIsNotRefused(t *testing.T) {
 	// The store goes away, as Cloud SQL does for a while: a daemon told "unauthorized" would think its
 	// machine was removed.
 	o.server.store.Close()
-	if _, err := c.List(context.Background(), pool.Selector{}); code(err) != "unavailable" {
+	if _, err := c.List(context.Background(), agentapi.Selector{}); code(err) != "unavailable" {
 		t.Fatalf("a credential checked against a store that is down: %v", err)
 	}
 }
 
-func ids(list []pool.Listed) []string {
+func ids(list []agentapi.Listed) []string {
 	var out []string
 	for _, a := range list {
 		out = append(out, a.ID)
@@ -420,7 +420,7 @@ func ids(list []pool.Listed) []string {
 }
 
 func code(err error) string {
-	var e *pool.Error
+	var e *agentapi.Error
 	if errors.As(err, &e) {
 		return e.Code
 	}
@@ -429,20 +429,20 @@ func code(err error) string {
 
 func TestAskIsAnsweredOnTheMachineThatRunsTheAgent(t *testing.T) {
 	o := newOrg(t)
-	laptop := &fakeMachine{name: "laptop", agents: []pool.Agent{agent("laptop", "cc-00000001", "/w", "main", "", "")}}
+	laptop := &fakeMachine{name: "laptop", agents: []agentapi.Agent{agent("laptop", "cc-00000001", "/w", "main", "", "")}}
 	o.join(laptop)
 	dc := o.join(&fakeMachine{name: "devbox"})
 	ctx := context.Background()
-	waitFor(t, "laptop to report", func() bool { l, _ := dc.List(ctx, pool.Selector{}); return len(l) == 1 })
+	waitFor(t, "laptop to report", func() bool { l, _ := dc.List(ctx, agentapi.Selector{}); return len(l) == 1 })
 
-	res, err := dc.Ask(ctx, pool.AskRequest{ID: "laptop/cc-00000001", Question: "which parser?", Agent: "cc-00000009"})
+	res, err := dc.Ask(ctx, agentapi.AskRequest{ID: "laptop/cc-00000001", Question: "which parser?", Agent: "cc-00000009"})
 	if err != nil || res.Answer != "a copy of cc-00000001 says: which parser?" {
 		t.Fatalf("ask = %+v, %v", res, err)
 	}
 	if len(laptop.asked) != 1 || laptop.asked[0].From != "devbox" || laptop.asked[0].ReplyTo != "devbox/cc-00000009" {
 		t.Fatalf("laptop was asked %+v", laptop.asked)
 	}
-	if _, err := dc.Ask(ctx, pool.AskRequest{ID: "laptop/cc-00000001"}); code(err) != "bad_request" {
+	if _, err := dc.Ask(ctx, agentapi.AskRequest{ID: "laptop/cc-00000001"}); code(err) != "bad_request" {
 		t.Fatalf("empty question: %v", err)
 	}
 }
@@ -450,18 +450,18 @@ func TestAskIsAnsweredOnTheMachineThatRunsTheAgent(t *testing.T) {
 // startingMachine is a machine whose daemon starts agents.
 type startingMachine struct {
 	*fakeMachine
-	started []pool.LocalStart
+	started []agentapi.LocalStart
 }
 
-func (f *startingMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+func (f *startingMachine) Start(_ context.Context, in agentapi.LocalStart) (agentapi.StartResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, in)
-	return pool.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1", Session: in.Session}, nil
+	return agentapi.StartResult{ID: f.name + "/cc-0000000a", Status: "registered", Mux: "tmux", Pane: "%1", Session: in.Session}, nil
 }
 
-func (f *startingMachine) Sessions(context.Context, pool.LocalSessions) (pool.SessionsResult, error) {
-	return pool.SessionsResult{Mux: "tmux", Sessions: []pool.MuxSession{{Name: "evals", ID: "$0"}, {Name: "context-drop", ID: "$1"}}}, nil
+func (f *startingMachine) Sessions(context.Context, agentapi.LocalSessions) (agentapi.SessionsResult, error) {
+	return agentapi.SessionsResult{Mux: "tmux", Sessions: []agentapi.MuxSession{{Name: "evals", ID: "$0"}, {Name: "context-drop", ID: "$1"}}}, nil
 }
 
 func (f *startingMachine) starts() int {
@@ -478,10 +478,10 @@ func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
 	dc := o.join(&fakeMachine{name: "devbox"})
 	ctx := context.Background()
 
-	var res pool.StartResult
+	var res agentapi.StartResult
 	var err error
 	waitFor(t, "laptop to connect", func() bool {
-		res, err = dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", Dir: "/w", Prompt: "fix it", Agent: "cc-00000009"})
+		res, err = dc.Start(ctx, agentapi.StartRequest{Machine: "laptop", Kind: "claude", Dir: "/w", Prompt: "fix it", Agent: "cc-00000009"})
 		return code(err) != "offline"
 	})
 	if err != nil || res.ID != "laptop/cc-0000000a" {
@@ -493,25 +493,25 @@ func TestStartIsRelayedToTheTargetMachineWithItsOrigin(t *testing.T) {
 	}
 	// A daemon that cannot start agents says so.
 	waitFor(t, "old to connect", func() bool {
-		_, err = dc.Start(ctx, pool.StartRequest{Machine: "old", Kind: "claude"})
+		_, err = dc.Start(ctx, agentapi.StartRequest{Machine: "old", Kind: "claude"})
 		return code(err) != "offline"
 	})
-	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "old", Kind: "claude"}); code(err) != "unsupported" {
+	if _, err := dc.Start(ctx, agentapi.StartRequest{Machine: "old", Kind: "claude"}); code(err) != "unsupported" {
 		t.Fatalf("start on a machine without Start: %v", err)
 	}
-	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop"}); code(err) != "bad_request" {
+	if _, err := dc.Start(ctx, agentapi.StartRequest{Machine: "laptop"}); code(err) != "bad_request" {
 		t.Fatalf("start with no agent: %v", err)
 	}
 	// How to start it goes along, and the target's own config fills in the rest.
 	appear, hour := 5*time.Minute, time.Hour
-	opts := pool.StartOptions{Command: "dari {agent}", Pane: "%3", Args: []string{"--model", "opus"}, Timeout: &appear}
-	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: opts}); err != nil {
+	opts := agentapi.StartOptions{Command: "dari {agent}", Pane: "%3", Args: []string{"--model", "opus"}, Timeout: &appear}
+	if _, err := dc.Start(ctx, agentapi.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: opts}); err != nil {
 		t.Fatal(err)
 	}
 	if got := laptop.started[len(laptop.started)-1].StartOptions; !reflect.DeepEqual(got, opts) {
 		t.Fatalf("laptop was asked to start with %+v", got)
 	}
-	if _, err := dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: pool.StartOptions{Timeout: &hour}}); code(err) != "bad_request" {
+	if _, err := dc.Start(ctx, agentapi.StartRequest{Machine: "laptop", Kind: "claude", StartOptions: agentapi.StartOptions{Timeout: &hour}}); code(err) != "bad_request" {
 		t.Fatalf("start with an hour to appear: %v", err)
 	}
 }

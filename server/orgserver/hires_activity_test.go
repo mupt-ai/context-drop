@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/hires"
@@ -75,9 +75,9 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	ops := hireapi.Machine("ops")
 	tell(t, laptop.Client, ops, "first")
 	waitFor(t, "ops to answer", func() bool { return handledOnce(laptop.Client, ops, "first") })
-	res, err := laptop.Read(ctx, ops, pool.ReadOptions{})
+	res, err := laptop.Read(ctx, ops, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
-	_, session, _ := pool.SplitID(res.Agent.ID)
+	_, session, _ := agentapi.SplitID(res.Agent.ID)
 	logName := "agents-log/ops/" + session
 	var seq int64 // seed a pre-isolation journal without mixing current scopes
 
@@ -98,10 +98,10 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 	}
 
 	w := workerOf(t, l.org)
-	read := func() (raw json.RawMessage, entries []pool.Entry) {
+	read := func() (raw json.RawMessage, entries []agentapi.Entry) {
 		t.Helper()
 		requiretest.Equal(t, l.ada.call("POST", "read?org=lab", true, map[string]any{"id": ops, "last": 50}, &raw), http.StatusOK)
-		var out pool.ReadResult
+		var out agentapi.ReadResult
 		requiretest.NoError(t, json.Unmarshal(raw, &out))
 		return raw, out.Entries
 	}
@@ -118,8 +118,8 @@ func TestTheConsoleIsSentABoundedTailOfALongConversation(t *testing.T) {
 			messages, run = messages+1, 0
 			continue
 		}
-		if run++; run > pool.ToolsShown {
-			t.Fatalf("the console was sent a run of more than %d tool calls", pool.ToolsShown)
+		if run++; run > agentapi.ToolsShown {
+			t.Fatalf("the console was sent a run of more than %d tool calls", agentapi.ToolsShown)
 		}
 		requiretest.That(t, utf8.RuneCountInString(e.Input) == toolShown+1 && strings.HasSuffix(e.Input, "…"), "a tool call's input of %d characters was sent whole", len(e.Input))
 	}
@@ -160,9 +160,9 @@ func TestHireActivityMergesMixedSourcesAndPreservesBoundaries(t *testing.T) {
 		requiretest.That(t, perr == nil, "DeliverWatched: %v", perr)
 	}
 
-	readActivity := func(b *browser) []pool.Entry {
+	readActivity := func(b *browser) []agentapi.Entry {
 		t.Helper()
-		var res pool.ReadResult
+		var res agentapi.ReadResult
 		labCall(t, b, "POST", "read", map[string]any{"id": ops, "last": 200, "activity": true}, &res, http.StatusOK)
 		return res.Entries
 	}
@@ -185,7 +185,7 @@ func TestHireActivityMergesMixedSourcesAndPreservesBoundaries(t *testing.T) {
 	waitFor(t, "bob chat turn", func() bool { return len(w.Given()) >= 3 && consoleAgents(t, l.ada)["ops"].Waiting == 0 })
 
 	// 3. Console web chat from Ada + reply from ops via send tool, plus Bob's private web chat.
-	var webSent pool.SendResponse
+	var webSent agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "ada-web-ask"}, &webSent, http.StatusOK)
 	webID := webSent.Results[0].Message
 	waitFor(t, "ada web turn", func() bool { return len(w.Given()) >= 4 && consoleAgents(t, l.ada)["ops"].Waiting == 0 })
@@ -207,14 +207,14 @@ func TestHireActivityMergesMixedSourcesAndPreservesBoundaries(t *testing.T) {
 
 	// 5. Agent <-> hire message (org-readable), retained ask with separate AnswerAt, and failed delivery.
 	workerAgent := "laptop/cc-00000001"
-	_, err = l.server.keepMessage("lab", Message{Kind: kindSend, From: Member{ID: workerAgent, Name: "Builder", Kind: pool.Claude}, To: describe(ops), Text: "delegated-report"})
+	_, err = l.server.keepMessage("lab", Message{Kind: kindSend, From: Member{ID: workerAgent, Name: "Builder", Kind: agentapi.Claude}, To: describe(ops), Text: "delegated-report"})
 	requiretest.NoError(t, err)
 	askAt := time.Now().Add(20 * time.Millisecond)
 	answerAt := askAt.Add(5 * time.Second)
-	askID, err := l.server.keepMessage("lab", Message{Kind: kindAsk, From: describe(ops), To: Member{ID: workerAgent, Name: "Builder", Kind: pool.Claude}, Text: "is-build-green?"})
+	askID, err := l.server.keepMessage("lab", Message{Kind: kindAsk, From: describe(ops), To: Member{ID: workerAgent, Name: "Builder", Kind: agentapi.Claude}, Text: "is-build-green?"})
 	requiretest.NoError(t, err)
 	requiretest.NoError(t, l.server.store.exec(`UPDATE messages SET at = ?, answer = ?, answer_at = ? WHERE id = ?`, askAt.UnixMilli(), "build-is-green", answerAt.UnixMilli(), askID))
-	_, err = l.server.keepMessage("lab", Message{Kind: kindSend, From: describe(ops), To: Member{ID: workerAgent, Name: "Builder", Kind: pool.Claude}, Text: "failed-handoff", Error: pool.Errorf("offline", "agent offline")})
+	_, err = l.server.keepMessage("lab", Message{Kind: kindSend, From: describe(ops), To: Member{ID: workerAgent, Name: "Builder", Kind: agentapi.Claude}, Text: "failed-handoff", Error: agentapi.Errorf("offline", "agent offline")})
 	requiretest.NoError(t, err)
 
 	// Verify Ada's unified Activity feed.
@@ -301,26 +301,26 @@ func TestHireActivityMergesMixedSourcesAndPreservesBoundaries(t *testing.T) {
 	requiretest.Equal(t, w.Reads.Load(), readsBefore)
 
 	// Ordinary read without activity flag must not expose Activity source metadata or other scopes.
-	var plain pool.ReadResult
+	var plain agentapi.ReadResult
 	labCall(t, l.ada, "POST", "read", map[string]any{"id": ops, "last": 50}, &plain, http.StatusOK)
 	for _, e := range plain.Entries {
 		requiretest.That(t, e.From == "" && e.MessageID == "", "ordinary read leaked activity metadata: %+v", e)
 	}
 
 	// Machine / API key denial: reading via machine client or LocalRead with Activity=true never leaks private scopes.
-	machineRead, err := laptop.Read(context.Background(), ops, pool.ReadOptions{})
+	machineRead, err := laptop.Read(context.Background(), ops, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
 	mJSON, _ := json.Marshal(machineRead.Entries)
 	for _, forbidden := range []string{"ada-web-ask", "bob-secret-chat", "app-secret-msg"} {
 		requiretest.That(t, !strings.Contains(string(mJSON), forbidden), "machine read leaked %q", forbidden)
 	}
-	_, session, _ := pool.SplitID(ops)
-	for name, origin := range map[string]*pool.Origin{
+	_, session, _ := agentapi.SplitID(ops)
+	for name, origin := range map[string]*agentapi.Origin{
 		"machine": {Machine: "laptop", Owner: adaID, Sender: "machine/laptop/now", Human: false},
 		"api_key": {APIKey: appKey.ID, Owner: adaID, Human: true},
 	} {
 		t.Run("denied/"+name, func(t *testing.T) {
-			raw, perr := l.server.call(context.Background(), "lab", hireapi.Machine("ops"), "read", pool.LocalRead{ID: session, Activity: true, Origin: origin})
+			raw, perr := l.server.call(context.Background(), "lab", hireapi.Machine("ops"), "read", agentapi.LocalRead{ID: session, Activity: true, Origin: origin})
 			requiretest.That(t, perr == nil, "read: %v", perr)
 			for _, forbidden := range []string{"ada-web-ask", "ping-repeat", "bob-secret-chat"} {
 				requiretest.That(t, !strings.Contains(string(raw), forbidden), "%s activity read leaked %q", name, forbidden)
@@ -356,7 +356,7 @@ func TestHireActivityMergesMixedSourcesAndPreservesBoundaries(t *testing.T) {
 		requiretest.NoError(t, l.server.store.AppendLog(scopeLog, "lab", sdk.Entry{Seq: head, ID: fmt.Sprintf("act%d", head), Data: string(data)}))
 	}
 	appendLogEntry(entry{Role: "compacted", Text: "big summary"})
-	for i := range pool.ToolsShown + 2 {
+	for i := range agentapi.ToolsShown + 2 {
 		appendLogEntry(entry{Role: "tool", Name: "bash", Input: fmt.Sprintf("cmd-%d", i), Result: "ok"})
 	}
 	appendLogEntry(entry{Role: "assistant", Text: "post-compaction-done"})
@@ -373,17 +373,17 @@ func TestHireActivityMergesMixedSourcesAndPreservesBoundaries(t *testing.T) {
 			bashCount++
 		}
 	}
-	requiretest.That(t, sawPre && sawPost && bashCount == pool.ToolsShown+2,
+	requiretest.That(t, sawPre && sawPost && bashCount == agentapi.ToolsShown+2,
 		"activity dropped pre-compaction or tool calls: pre=%v post=%v bash=%d", sawPre, sawPost, bashCount)
 
 	// Reused hire name isolation: deleting and recreating a hire under the same name must not inherit old retained messages.
 	oldRobbie := hireOf(t, l.ada, "robbie").Agent
-	_, err = l.server.keepMessage("lab", Message{Kind: kindSend, From: Member{ID: workerAgent, Name: "Builder", Kind: pool.Claude}, To: describe(oldRobbie), Text: "old-robbie-history"})
+	_, err = l.server.keepMessage("lab", Message{Kind: kindSend, From: Member{ID: workerAgent, Name: "Builder", Kind: agentapi.Claude}, To: describe(oldRobbie), Text: "old-robbie-history"})
 	requiretest.NoError(t, err)
 	requiretest.Equal(t, l.ada.call("DELETE", "agents/robbie?org=lab", true, nil, nil), http.StatusOK)
 	newRobbie := makeHire(t, l.ada, hireapi.Settings{Name: "robbie", Key: "sk-ant-right"}).Agent
 	requiretest.That(t, newRobbie != oldRobbie, "recreated hire reused session ID")
-	var newRobbieRes pool.ReadResult
+	var newRobbieRes agentapi.ReadResult
 	labCall(t, l.ada, "POST", "read", map[string]any{"id": newRobbie, "last": 200, "activity": true}, &newRobbieRes, http.StatusOK)
 	newRobbieJSON, _ := json.Marshal(newRobbieRes.Entries)
 	requiretest.That(t, !strings.Contains(string(newRobbieJSON), "old-robbie-history"), "recreated hire inherited old retained messages: %s", newRobbieJSON)

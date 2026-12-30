@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // What the model is told of each tool, which the worker is sent with every message. Reading changes
@@ -44,9 +44,9 @@ var toolDefs = map[string]toolSpec{
 	"list_machines": {Name: "list_machines", Description: "List the machines you were given: who owns each, and which are owned by the person you are working for now, whether they are online, how many shared agents are running, " +
 		"and whether and where you can use start_agent, with each start folder's origin repo when known.", Schema: object(nil, map[string]any{})},
 	"peek_pane": {Name: "peek_pane", Description: "Read the last lines of a coding agent's terminal to see a startup error or an interactive prompt.",
-		Schema: object([]string{"id"}, map[string]any{"id": paneID, "lines": map[string]any{"type": "integer", "minimum": 1, "maximum": pool.MaxPeekLines, "default": pool.DefaultPeekLines}})},
+		Schema: object([]string{"id"}, map[string]any{"id": paneID, "lines": map[string]any{"type": "integer", "minimum": 1, "maximum": agentapi.MaxPeekLines, "default": agentapi.DefaultPeekLines}})},
 	"send_keys": {Name: "send_keys", Description: "Press one control key in a coding agent's terminal, on a machine that lets you start agents. Read its screen first to see what the key will do.",
-		Schema: object([]string{"id", "key"}, map[string]any{"id": paneID, "key": map[string]any{"type": "string", "enum": pool.PaneKeys()}})},
+		Schema: object([]string{"id", "key"}, map[string]any{"id": paneID, "key": map[string]any{"type": "string", "enum": agentapi.PaneKeys()}})},
 	"read_agent": {Name: "read_agent", Description: "Read an agent's latest messages as written: its prompts and replies in full, and the tool calls between " +
 		"them. Reading never interrupts the agent.",
 		Schema: object([]string{"id"}, map[string]any{"id": agentID, "last": number("How many of its latest messages (default 10)"),

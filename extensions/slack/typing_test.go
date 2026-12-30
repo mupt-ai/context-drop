@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -14,7 +14,7 @@ func TestSlackNativeThreadTypingLifecycle(t *testing.T) {
 	ext.TypingTTL = 150 * time.Millisecond
 
 	// 1. Agent opens a thread in #deploys, person replies -> native status set on that thread.
-	sent, err := c.Send(t.Context(), pool.SendRequest{To: "#deploys", Text: "starting", Agent: "cc-00000001"})
+	sent, err := c.Send(t.Context(), agentapi.SendRequest{To: "#deploys", Text: "starting", Agent: "cc-00000001"})
 	if err != nil || len(sent.Results) != 1 {
 		t.Fatalf("open thread: %+v %v", sent, err)
 	}
@@ -41,7 +41,7 @@ func TestSlackNativeThreadTypingLifecycle(t *testing.T) {
 	}
 
 	// 3. Top-level DM sets status on incoming ts and explicitly clears it when agent replies at top of DM.
-	if _, err := c.Send(t.Context(), pool.SendRequest{To: "@alex", Text: "hi alex", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(t.Context(), agentapi.SendRequest{To: "@alex", Text: "hi alex", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	beforeDM := len(fs.called("assistant.threads.setStatus"))
@@ -54,7 +54,7 @@ func TestSlackNativeThreadTypingLifecycle(t *testing.T) {
 		return len(sc) > beforeDM && sc[len(sc)-1]["channel_id"] == "D0000ALX" && sc[len(sc)-1]["thread_ts"] == "1700000020.000000" && sc[len(sc)-1]["status"] != ""
 	})
 	beforeReply := len(fs.called("assistant.threads.setStatus"))
-	if _, err := c.Send(t.Context(), pool.SendRequest{To: "slack:D0000ALX", Text: "all good", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(t.Context(), agentapi.SendRequest{To: "slack:D0000ALX", Text: "all good", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "DM native typing cleared on top-level reply", func() bool {
@@ -75,9 +75,9 @@ func TestSlackNativeThreadTypingLifecycle(t *testing.T) {
 		Watch:  sdk.Watch{Message: "C0000DEP/1700000030.000000", Conversation: "C0000DEP/" + rootTS},
 		Agent:  "laptop/cc-00000001",
 		State:  sdk.ReceiptSlow,
-		Status: pool.StatusIdle,
+		Status: agentapi.StatusIdle,
 	}})
-	if _, err := c.Send(t.Context(), pool.SendRequest{To: "#deploys", Text: "unrelated top-level update", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(t.Context(), agentapi.SendRequest{To: "#deploys", Text: "unrelated top-level update", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(fs.called("assistant.threads.setStatus")) != afterSet {

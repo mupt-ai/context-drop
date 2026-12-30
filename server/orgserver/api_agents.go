@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -64,8 +64,8 @@ func apiAgentRows(q querier, org string) ([]*apiAgentRow, error) {
 // APIAgents is the agents the API tells of, the most recently active first, with the API's ID of each by the
 // ID its machine gives it. They are the ones people's machines share and the org's hires, without subagents. also are agents known to run that their
 // machine may not have reported yet.
-func (s *Store) APIAgents(org string, also ...pool.Agent) ([]pool.Agent, map[string]string, error) {
-	var list []pool.Agent
+func (s *Store) APIAgents(org string, also ...agentapi.Agent) ([]agentapi.Agent, map[string]string, error) {
+	var list []agentapi.Agent
 	var ids map[string]string
 	read := func(q querier) (changed, gone []*apiAgentRow, err error) {
 		all, err := agentsOf(q, org)
@@ -73,12 +73,12 @@ func (s *Store) APIAgents(org string, also ...pool.Agent) ([]pool.Agent, map[str
 			return nil, nil, err
 		}
 		for _, a := range also {
-			if !slices.ContainsFunc(all, func(o pool.Agent) bool { return o.ID == a.ID }) {
+			if !slices.ContainsFunc(all, func(o agentapi.Agent) bool { return o.ID == a.ID }) {
 				all = append(all, a)
 			}
 		}
-		list = slices.DeleteFunc(byLastActive(all), func(a pool.Agent) bool {
-			return a.Role != pool.RoleMain
+		list = slices.DeleteFunc(byLastActive(all), func(a agentapi.Agent) bool {
+			return a.Role != agentapi.RoleMain
 		})
 		rows, err := apiAgentRows(q, org)
 		if err != nil {
@@ -144,7 +144,7 @@ func (s *Store) sessions(org string, ids []string) ([]string, error) {
 
 // settleIDs matches agents to the IDs given out, by session and then by process, and makes one for each agent
 // that has none. It returns each agent's ID, the rows that are new or differ, and the ones to forget.
-func settleIDs(list []pool.Agent, rows []*apiAgentRow, now time.Time) (ids map[string]string, changed, gone []*apiAgentRow) {
+func settleIDs(list []agentapi.Agent, rows []*apiAgentRow, now time.Time) (ids map[string]string, changed, gone []*apiAgentRow) {
 	live := map[string]bool{}
 	for _, a := range list {
 		live[a.ID] = true
@@ -158,7 +158,7 @@ func settleIDs(list []pool.Agent, rows []*apiAgentRow, now time.Time) (ids map[s
 	}
 	ids = map[string]string{}
 	for _, a := range list {
-		machine, session, ok := pool.SplitID(a.ID)
+		machine, session, ok := agentapi.SplitID(a.ID)
 		if !ok {
 			continue
 		}
@@ -178,7 +178,7 @@ func settleIDs(list []pool.Agent, rows []*apiAgentRow, now time.Time) (ids map[s
 		}
 		if r == nil {
 			prefix := agentPrefix
-			if pool.IsAgentMachine(machine) {
+			if agentapi.IsAgentMachine(machine) {
 				prefix = hirePrefix
 			}
 			r = &apiAgentRow{id: prefix + newID()[:12], machine: machine}

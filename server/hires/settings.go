@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // binding is what an owner's approval of a change is for: the settings, with keys as hashes.
@@ -119,8 +119,8 @@ func (e *Ext) applyChannels(org string, c *hire, in hireapi.Settings) error {
 	case len(in.ChannelNames) == 0:
 		ids, err := e.host.Places(context.Background(), "", org, in.Channels)
 		// A machine can still save bare IDs before a source is installed.
-		var problem *pool.Error
-		if errors.As(err, &problem) && problem.Code == "no_source" && !slices.ContainsFunc(in.Channels, pool.IsPeopleTarget) {
+		var problem *agentapi.Error
+		if errors.As(err, &problem) && problem.Code == "no_source" && !slices.ContainsFunc(in.Channels, agentapi.IsPeopleTarget) {
 			ids, err = in.Channels, nil
 		}
 		if err != nil {

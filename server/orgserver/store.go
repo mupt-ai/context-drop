@@ -675,7 +675,7 @@ func (s *Store) AcceptOf(org, machine string) string {
 }
 
 // SetAllowStart records who a machine's daemon says may start agents on it, joined with commas
-// (pool.StartNobody for nobody); empty is unknown.
+// (agentapi.StartNobody for nobody); empty is unknown.
 func (s *Store) SetAllowStart(org, machine, allow string) error {
 	_, err := s.db.Exec(`UPDATE machines SET allow_start = ? WHERE org = ? AND name = ? AND allow_start <> ?`, allow, org, machine, allow)
 	return err

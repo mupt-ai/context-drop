@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Approvals are the permission prompts agents wait at (docs/api.mdx). A key answers them only when it was
@@ -55,9 +55,9 @@ func (s *Server) handleAPIApprovals(w http.ResponseWriter, r *http.Request, c ap
 	}
 	// Ask only the person's own machines that have an agent which may be waiting. Codex says it is working
 	// while it asks.
-	waiting := map[string][]pool.Agent{}
+	waiting := map[string][]agentapi.Agent{}
 	for _, a := range list {
-		may := a.Status == pool.StatusBlocked || a.Kind == pool.Codex && a.Status == pool.StatusWorking
+		may := a.Status == agentapi.StatusBlocked || a.Kind == agentapi.Codex && a.Status == agentapi.StatusWorking
 		if may && s.store.Owns(c.org, c.user, a.Machine) {
 			waiting[a.Machine] = append(waiting[a.Machine], a)
 		}
@@ -69,11 +69,11 @@ func (s *Server) handleAPIApprovals(w http.ResponseWriter, r *http.Request, c ap
 	defer cancel()
 	for machine, on := range waiting {
 		wg.Go(func() {
-			raw, perr := s.callFor(ctx, apiApprovalWait, c.org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: s.apiOrigin(c, machine)})
-			var out pool.ApprovalsResult
+			raw, perr := s.callFor(ctx, apiApprovalWait, c.org, machine, agentapi.CallApprovals, agentapi.LocalApprovals{Origin: s.apiOrigin(c, machine)})
+			var out agentapi.ApprovalsResult
 			if perr == nil {
 				if err := json.Unmarshal(raw, &out); err != nil {
-					perr = pool.AsError(err)
+					perr = agentapi.AsError(err)
 				}
 			}
 			mu.Lock()
@@ -114,7 +114,7 @@ func (s *Server) handleAPIDecide(w http.ResponseWriter, r *http.Request, c apiCa
 	case len(in.Reason) > maxAPIText || !utf8.ValidString(in.Reason) || allow && in.Reason != "":
 		writeError(w, http.StatusBadRequest, "bad_request", "reason is what to tell the agent when you deny it")
 		return
-	case pool.RunsCommand(in.Reason):
+	case agentapi.RunsCommand(in.Reason):
 		// It is typed to the agent, where these would run a command.
 		writeError(w, http.StatusBadRequest, "bad_request", "reason cannot start with /, ! or #")
 		return
@@ -129,8 +129,8 @@ func (s *Server) handleAPIDecide(w http.ResponseWriter, r *http.Request, c apiCa
 		writeError(w, http.StatusForbidden, "not_allowed", "only "+a.Machine+"'s owner can answer its agents' prompts")
 		return
 	}
-	_, perr := s.call(r.Context(), c.org, a.Machine, pool.CallDecide,
-		pool.LocalDecide{ID: session, Asking: asking, Allow: allow, Reason: strings.TrimSpace(in.Reason), Origin: s.apiOrigin(c, a.Machine)})
+	_, perr := s.call(r.Context(), c.org, a.Machine, agentapi.CallDecide,
+		agentapi.LocalDecide{ID: session, Asking: asking, Allow: allow, Reason: strings.TrimSpace(in.Reason), Origin: s.apiOrigin(c, a.Machine)})
 	if perr != nil {
 		apiFail(w, perr)
 		return

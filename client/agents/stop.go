@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // launchRecord remembers a pane `start` opened for a session, so `stop` can
@@ -108,8 +108,8 @@ func (r launchRecord) matchesProcess(s Session, proc Process) bool {
 // Pi can acquire a session file after launch. Only accept a change from
 // the provisional ID derived from this exact live process, never another file.
 func (r launchRecord) matchesOwnLaunch(s Session, proc Process) bool {
-	if r.Session != s.ID && s.Agent == pool.Pi {
-		s.ID = pool.MakeID(pool.Pi, fmt.Sprintf("pid-%d-%d", s.PID, proc.Start.Unix()))
+	if r.Session != s.ID && s.Agent == agentapi.Pi {
+		s.ID = agentapi.MakeID(agentapi.Pi, fmt.Sprintf("pid-%d-%d", s.PID, proc.Start.Unix()))
 	}
 	return r.matchesProcess(s, proc)
 }
@@ -157,7 +157,7 @@ func (e *Env) takeLaunch(ctx context.Context, s Session, opts StopOptions, proc 
 				if r.Session != s.ID {
 					// Pi can replace its session ID while the same process runs.
 					// After closing the pane, only a positive process identity proves a rename.
-					if r.Agent != pool.Pi || s.Agent != pool.Pi || !alive ||
+					if r.Agent != agentapi.Pi || s.Agent != agentapi.Pi || !alive ||
 						(r.Pane != "" && !inPane(r)) || (r.Pane == "" && r.Started.IsZero()) {
 						continue
 					}
@@ -279,8 +279,8 @@ type StopOptions struct {
 // there is to do. It returns what it did.
 func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopAction, error) {
 	var action StopAction
-	if opts.StartedBy != "" && (opts.Force || opts.RemoveWorktree || s.Status != pool.StatusIdle || asleep(s)) {
-		return action, pool.Errorf("forbidden", "only idle launches can be stopped without force or cleanup")
+	if opts.StartedBy != "" && (opts.Force || opts.RemoveWorktree || s.Status != agentapi.StatusIdle || asleep(s)) {
+		return action, agentapi.Errorf("forbidden", "only idle launches can be stopped without force or cleanup")
 	}
 	if s.Subagent {
 		return action, fmt.Errorf("%s is a subagent; stop its parent %s instead", s.ID, s.ParentID)
@@ -326,7 +326,7 @@ func Stop(ctx context.Context, env *Env, s Session, opts StopOptions) (StopActio
 	}
 
 	if opts.StartedBy != "" {
-		return action, pool.Errorf("forbidden", "cannot verify this hire launched the session in this pane")
+		return action, agentapi.Errorf("forbidden", "cannot verify this hire launched the session in this pane")
 	}
 	if !alive {
 		return action, fmt.Errorf("%s has no running process to stop", s.ID)

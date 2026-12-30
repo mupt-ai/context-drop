@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Everyone and everything in an org that can be messaged is a member of it: its people, the agents its machines share,
@@ -73,7 +73,7 @@ var memberCalls = map[string][]struct{ call, need string }{
 
 // apiMembers are an org's members as the API lists them: its people, its groups, then its agents and hires, those who
 // need someone first. also is an agent known to run that its machine may not have reported yet.
-func (s *Server) apiMembers(c apiCaller, also ...pool.Agent) ([]apiMember, error) {
+func (s *Server) apiMembers(c apiCaller, also ...agentapi.Agent) ([]apiMember, error) {
 	people, err := s.people(c.org)
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (s *Server) apiMembers(c apiCaller, also ...pool.Agent) ([]apiMember, error
 	for _, a := range shared {
 		m := apiAgentMember(a, ids[a.ID], owner(a))
 		m.Can = c.calls(m.Kind)
-		if m.Status == pool.StatusOffline {
+		if m.Status == agentapi.StatusOffline {
 			m.Can = []string{}
 		}
 		agents = append(agents, m)
@@ -121,14 +121,14 @@ func (c apiCaller) calls(kind string) []string {
 	return out
 }
 
-func apiAgentMember(a pool.Agent, id string, owner *pool.Owner) apiMember {
+func apiAgentMember(a agentapi.Agent, id string, owner *agentapi.Owner) apiMember {
 	m := apiMember{ID: id, Name: a.ID, Kind: kindAgent, Title: a.Name, Status: apiStatus(a.Status), Agent: &apiAgent{
 		Harness: a.Kind, Machine: a.Machine, Path: a.Cwd, OpenIn: openIn(a.Location), StartedAt: a.StartedAt, ActiveAt: a.LastActive}}
 	if a.Cwd != "" {
 		m.Agent.Folder = path.Base(a.Cwd)
 	}
-	if pool.IsAgentMachine(a.Machine) {
-		m.Name, m.Kind, m.Title, m.Agent = strings.TrimPrefix(a.Address(), pool.AgentPrefix), kindHire, "", nil
+	if agentapi.IsAgentMachine(a.Machine) {
+		m.Name, m.Kind, m.Title, m.Agent = strings.TrimPrefix(a.Address(), agentapi.AgentPrefix), kindHire, "", nil
 	}
 	if owner != nil {
 		m.Owner = &apiPerson{ID: owner.ID, Name: owner.Name}
@@ -136,7 +136,7 @@ func apiAgentMember(a pool.Agent, id string, owner *pool.Owner) apiMember {
 	return m
 }
 
-func openIn(l *pool.Location) string {
+func openIn(l *agentapi.Location) string {
 	switch {
 	case l == nil:
 		return ""

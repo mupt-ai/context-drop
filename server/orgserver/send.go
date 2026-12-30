@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -40,7 +40,7 @@ type author struct {
 	// recipients maps each app address in a send (possibly to a group) to its intended org person.
 	recipients map[string]string
 	// origin is what the machine that runs an agent is told of them, to take the message or refuse it.
-	origin func(machine string) *pool.Origin
+	origin func(machine string) *agentapi.Origin
 	// request is the one that asked, for the activity log; nil for a hire's tool.
 	request *http.Request
 	// via is what message_sent counts a message to a member as sent with.
@@ -52,7 +52,7 @@ type author struct {
 // same credential its person does.
 func (s *Server) author(r *http.Request, c caller, label, agent string) author {
 	a := author{org: c.org, from: c.sender(label), caller: c.ext(), request: r, via: viaCdrop,
-		origin: func(string) *pool.Origin { return &pool.Origin{} }}
+		origin: func(string) *agentapi.Origin { return &agentapi.Origin{} }}
 	if c.mod != nil {
 		a.Member = Member{ID: a.from, Name: a.from, Kind: kindMod}
 		return a
@@ -62,9 +62,9 @@ func (s *Server) author(r *http.Request, c caller, label, agent string) author {
 	} else {
 		a.Member = Member{ID: c.machine, Name: a.from, Kind: kindMachine}
 	}
-	a.origin = func(machine string) *pool.Origin {
-		o := &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
-		if pool.IsAgentMachine(machine) {
+	a.origin = func(machine string) *agentapi.Origin {
+		o := &agentapi.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+		if agentapi.IsAgentMachine(machine) {
 			// A hire binds the person behind the sending agent to the turn the message starts.
 			o.Requester, o.StarterRecorded = s.starterOf(c.org, c.machine, a.replyTo)
 			o.Sender = c.machineSource()
@@ -93,9 +93,9 @@ func (s *Server) personAuthor(r *http.Request, org, userID string) (author, erro
 		return author{}, err
 	}
 	return author{org: org, Member: Member{ID: userID, Name: name, Kind: kindPerson}, from: name, human: true, replyTo: handles[userID],
-		caller: sdk.NewCaller(org, "", "", nil), request: r, via: viaCdrop, origin: func(machine string) *pool.Origin {
-			o := &pool.Origin{Person: name, Owner: userID, SameOwner: s.store.Owns(org, userID, machine), Human: true}
-			if pool.IsAgentMachine(machine) {
+		caller: sdk.NewCaller(org, "", "", nil), request: r, via: viaCdrop, origin: func(machine string) *agentapi.Origin {
+			o := &agentapi.Origin{Person: name, Owner: userID, SameOwner: s.store.Owns(org, userID, machine), Human: true}
+			if agentapi.IsAgentMachine(machine) {
 				o.Requester, o.MemberSince = userID, since
 			}
 			return o
@@ -106,12 +106,12 @@ func (s *Server) personAuthor(r *http.Request, org, userID string) (author, erro
 var threadShape = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // checkText refuses a message with nothing in it, or too much.
-func checkText(text string) *pool.Error {
+func checkText(text string) *agentapi.Error {
 	switch {
 	case strings.TrimSpace(text) == "":
-		return pool.Errorf("bad_request", "message is empty")
+		return agentapi.Errorf("bad_request", "message is empty")
 	case len(text) > maxAPIText || !utf8.ValidString(text):
-		return pool.Errorf("bad_request", "a message is at most %d KB of text", maxAPIText>>10)
+		return agentapi.Errorf("bad_request", "a message is at most %d KB of text", maxAPIText>>10)
 	}
 	return nil
 }
@@ -120,26 +120,26 @@ func checkText(text string) *pool.Error {
 // to whoever sent that one to a. One member of a group that cannot be sent to does not
 // stop the others: each has a result. once, when set, makes the same message safe to send again: it says
 // which one it is to the credential it came with. An app's key sends to its hire alone, whatever it names.
-func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, once string) (sent pool.SendResponse, perr *pool.Error) {
+func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, once string) (sent agentapi.SendResponse, perr *agentapi.Error) {
 	if perr := checkText(m.Text); perr != nil {
 		return sent, perr
 	}
 	if m.Thread != "" && (a.only == "" || !threadShape.MatchString(m.Thread)) {
-		return sent, pool.Errorf("bad_request", "thread is an app's name for a conversation with a hire, sent with a key to that hire: up to 128 letters, digits, and . _ : -")
+		return sent, agentapi.Errorf("bad_request", "thread is an app's name for a conversation with a hire, sent with a key to that hire: up to 128 letters, digits, and . _ : -")
 	}
 	if m.ReplyTo != "" {
 		if typed+m.Thread != "" {
-			return sent, pool.Errorf("bad_request", "an answer goes to whoever sent the message, where they sent it: leave out who it is for")
+			return sent, agentapi.Errorf("bad_request", "an answer goes to whoever sent the message, where they sent it: leave out who it is for")
 		}
 		if s.store.db.QueryRow(`SELECT sender, thread FROM messages WHERE org = ? AND id = ? AND recipient = ? AND sender <> ''`, a.org, m.ReplyTo, a.ID).Scan(&typed, &m.Thread) != nil ||
-			!pool.IsPersonID(typed) && !isAgent(typed) {
-			return sent, pool.Errorf("not_found", "nobody to answer: no member sent you a message %s", m.ReplyTo)
+			!agentapi.IsPersonID(typed) && !isAgent(typed) {
+			return sent, agentapi.Errorf("not_found", "nobody to answer: no member sent you a message %s", m.ReplyTo)
 		}
 	}
 	ids, perr := s.resolve(a.org, s.personOf(a), cmp.Or(typed, a.only))
 	if a.only != "" {
 		if perr != nil || len(ids) != 1 || s.fullID(a.org, ids[0]) != a.only {
-			return sent, pool.Errorf("forbidden", "this key messages one hire, and nobody else")
+			return sent, agentapi.Errorf("forbidden", "this key messages one hire, and nobody else")
 		}
 	}
 	// Refused before it is told that nobody goes by the name, which is what a mod with no send may not learn.
@@ -151,8 +151,8 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 	}
 	contentHash := ""
 	if m.web && m.ClientID != "" {
-		if len(ids) != 1 || ids[0] != typed || (!pool.IsPersonID(typed) && !isAgent(typed)) {
-			return sent, pool.Errorf("bad_request", "choose one member by ID")
+		if len(ids) != 1 || ids[0] != typed || (!agentapi.IsPersonID(typed) && !isAgent(typed)) {
+			return sent, agentapi.Errorf("bad_request", "choose one member by ID")
 		}
 		once = webOnce(a.ID, m.ClientID)
 		contentHash = webSendHash(m)
@@ -168,7 +168,7 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 			return sent, perr
 		} else if !send {
 			for _, id := range ids {
-				sent.Results = append(sent.Results, pool.SendResult{ID: id, Message: message, Delivered: !pool.IsPersonID(id)})
+				sent.Results = append(sent.Results, agentapi.SendResult{ID: id, Message: message, Delivered: !agentapi.IsPersonID(id)})
 			}
 			sent.Duplicate = true
 			return sent, nil
@@ -183,7 +183,7 @@ func (s *Server) sendTo(ctx context.Context, a author, typed string, m Message, 
 	}
 	sent.Results = s.sendEach(ctx, a, ids, m)
 	if len(sent.Results) == 0 {
-		perr = pool.Errorf("not_found", "nobody is in %s", typed)
+		perr = agentapi.Errorf("not_found", "nobody is in %s", typed)
 	}
 	// It may be sent again only when it is known to have reached nobody: not when one of them never answered.
 	for _, r := range sent.Results {
@@ -222,21 +222,21 @@ func (s *Server) personOf(a author) string {
 
 // maySend refuses a mod that lacks the capability its recipients take: send for the org's members, and for a
 // place its extension's own.
-func (s *Server) maySend(a author, ids []string) *pool.Error {
+func (s *Server) maySend(a author, ids []string) *agentapi.Error {
 	need := "send"
-	if len(ids) == 1 && !pool.IsPersonID(ids[0]) && !isAgent(ids[0]) {
+	if len(ids) == 1 && !agentapi.IsPersonID(ids[0]) && !isAgent(ids[0]) {
 		if ext, ok := s.registry().Owns(a.org, ids[0]); ok {
 			need = ext.Manifest().Name
 		}
 	}
 	if !a.caller.May(need) {
-		return pool.Errorf("forbidden", "mod %s needs %q in its can list", a.caller.Mod, need)
+		return agentapi.Errorf("forbidden", "mod %s needs %q in its can list", a.caller.Mod, need)
 	}
 	return nil
 }
 
 // sendEach sends m to each of ids at once, but never to its author, and keeps what is to be kept of it.
-func (s *Server) sendEach(ctx context.Context, a author, ids []string, m Message) []pool.SendResult {
+func (s *Server) sendEach(ctx context.Context, a author, ids []string, m Message) []agentapi.SendResult {
 	m.Kind, m.From, m.Human = kindSend, a.Member, a.human
 	if len(ids) > 1 {
 		ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == a.ID })
@@ -244,7 +244,7 @@ func (s *Server) sendEach(ctx context.Context, a author, ids []string, m Message
 	if len(ids) > 1 {
 		m.Batch, m.BatchSize = newID(), len(ids)
 	}
-	results := make([]pool.SendResult, len(ids))
+	results := make([]agentapi.SendResult, len(ids))
 	var wg sync.WaitGroup
 	describe := s.members(a.org) // a subagent may end while its message is delivered
 	for i, id := range ids {
@@ -258,7 +258,7 @@ func (s *Server) sendEach(ctx context.Context, a author, ids []string, m Message
 		case results[i].Error != nil:
 		case isAgent(id):
 			reached[sent{partyAgent, a.via}]++
-		case pool.IsPersonID(id):
+		case agentapi.IsPersonID(id):
 			reached[sent{partyHuman, a.via}]++
 		default:
 			reached[sent{partyHuman, s.via(results[i].Via)}]++
@@ -271,29 +271,29 @@ func (s *Server) sendEach(ctx context.Context, a author, ids []string, m Message
 }
 
 // sendOne sends m to one member or place, and says how it went.
-func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, describe func(string) Member) pool.SendResult {
-	var res pool.SendResult
+func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, describe func(string) Member) agentapi.SendResult {
+	var res agentapi.SendResult
 	switch {
 	case id == a.ID:
-		return pool.SendResult{ID: id, Error: pool.Errorf("bad_request", "that is you")}
-	case pool.IsPersonID(id):
+		return agentapi.SendResult{ID: id, Error: agentapi.Errorf("bad_request", "that is you")}
+	case agentapi.IsPersonID(id):
 		if s.store.Role(a.org, id) == "" {
-			return pool.SendResult{ID: id, Error: pool.Errorf("not_found", "they are no longer in %s", a.org)}
+			return agentapi.SendResult{ID: id, Error: agentapi.Errorf("not_found", "they are no longer in %s", a.org)}
 		}
 		m.To = describe(id)
 		res = s.sendToPerson(ctx, a, m)
 	case isAgent(id):
 		full, machine, session, err := s.resolveAgent(a.org, id)
 		if err != nil {
-			return pool.SendResult{ID: id, Error: pool.AsError(err)}
+			return agentapi.SendResult{ID: id, Error: agentapi.AsError(err)}
 		}
 		if full == a.ID {
-			return pool.SendResult{ID: full, Error: pool.Errorf("bad_request", "that is you")}
+			return agentapi.SendResult{ID: full, Error: agentapi.Errorf("bad_request", "that is you")}
 		}
 		m.To, id = describe(full), full
 		origin := a.origin(machine)
 		origin.ReportRoute = a.reportRoute
-		if a.human && pool.IsAgentMachine(machine) {
+		if a.human && agentapi.IsAgentMachine(machine) {
 			source := "web"
 			if origin.APIKey != "" {
 				source = "api"
@@ -304,56 +304,56 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		if a.only != "" {
 			// The hire answers the message by its ID, which it has whether or not the message is kept.
 			m.ID = messageID(time.Now())
-			origin.App = &pool.App{Thread: m.Thread, Message: m.ID}
+			origin.App = &agentapi.App{Thread: m.Thread, Message: m.ID}
 		}
-		in := pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
-		if reply, ok := ctx.Value(corehost.AgentReplyKey{}).(corehost.AgentReply); ok && !pool.IsAgentMachine(machine) {
+		in := agentapi.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
+		if reply, ok := ctx.Value(corehost.AgentReplyKey{}).(corehost.AgentReply); ok && !agentapi.IsAgentMachine(machine) {
 			route, err := reply(full)
 			if err != nil {
-				return pool.SendResult{ID: full, Error: pool.AsError(err)}
+				return agentapi.SendResult{ID: full, Error: agentapi.AsError(err)}
 			}
 			if route != "" {
 				in.ReplyTo = "report:" + a.replyTo + ":" + route
 			}
 		}
-		codingWeb := m.web && !pool.IsAgentMachine(machine)
+		codingWeb := m.web && !agentapi.IsAgentMachine(machine)
 		wasWorking := false
 		if m.web {
 			if !s.keepsMessages() {
-				return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "web chat requires message retention")}
+				return agentapi.SendResult{ID: id, Error: agentapi.Errorf("unsupported", "web chat requires message retention")}
 			}
 			if codingWeb {
 				live := false
 				for _, agent := range s.agents(a.org) {
-					if agent.ID == full && agent.Role == pool.RoleMain && agent.Status != pool.StatusOffline {
+					if agent.ID == full && agent.Role == agentapi.RoleMain && agent.Status != agentapi.StatusOffline {
 						live = true
-						wasWorking = agent.Status == pool.StatusWorking
+						wasWorking = agent.Status == agentapi.StatusWorking
 						break
 					}
 				}
 				if !live {
-					return pool.SendResult{ID: id, Error: pool.Errorf("offline", "this agent is no longer available")}
+					return agentapi.SendResult{ID: id, Error: agentapi.Errorf("offline", "this agent is no longer available")}
 				}
 				if perr := s.machineAcceptsPerson(a.org, machine, a.ID); perr != nil {
-					return pool.SendResult{ID: id, Error: perr}
+					return agentapi.SendResult{ID: id, Error: perr}
 				}
 				for _, f := range m.uploads {
 					if f.Type != "text/plain" {
-						return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "coding sessions accept text attachments only")}
+						return agentapi.SendResult{ID: id, Error: agentapi.Errorf("unsupported", "coding sessions accept text attachments only")}
 					}
 					in.Text += "\n\n[Attachment " + f.Name + "]\n" + string(f.Data)
 				}
 				if perr := checkText(in.Text); perr != nil {
-					return pool.SendResult{ID: id, Error: perr}
+					return agentapi.SendResult{ID: id, Error: perr}
 				}
 			} else if g, ok := s.keeper().(interface{ ConsoleEnabled(org, agent string) bool }); ok && !g.ConsoleEnabled(a.org, full) {
-				return pool.SendResult{ID: id, Error: pool.Errorf("forbidden", "console messaging is disabled for this hire")}
+				return agentapi.SendResult{ID: id, Error: agentapi.Errorf("forbidden", "console messaging is disabled for this hire")}
 			}
 			// Persist before delivery so even a synchronous reply can be addressed.
 			m.Receipt = receiptSending
 			m.ID, err = s.keepMessage(a.org, m)
 			if err != nil {
-				return pool.SendResult{ID: id, Error: pool.Errorf("failed", "could not save your message")}
+				return agentapi.SendResult{ID: id, Error: agentapi.Errorf("failed", "could not save your message")}
 			}
 			m.deliverWeb(&in)
 			if codingWeb {
@@ -372,13 +372,13 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		}
 	default:
 		if len(m.uploads) > 0 {
-			return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "files require a web conversation")}
+			return agentapi.SendResult{ID: id, Error: agentapi.Errorf("unsupported", "files require a web conversation")}
 		}
 		ext, ok := s.registry().Owns(a.org, id)
 		if !ok {
-			return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "no extension on this server sends to %q", id)}
+			return agentapi.SendResult{ID: id, Error: agentapi.Errorf("unsupported", "no extension on this server sends to %q", id)}
 		}
-		var perr *pool.Error
+		var perr *agentapi.Error
 		a.caller.Recipient = a.recipients[id]
 		res, perr = ext.Send(ctx, a.caller, id, m.Text, s.shownAs(a), a.agent())
 		res.Error = perr
@@ -397,13 +397,13 @@ func (a author) logged() string {
 
 // machineAcceptsPerson checks the server's recorded accept policy for a machine before persisting a web DM.
 // The machine daemon itself remains the authoritative check on delivery.
-func (s *Server) machineAcceptsPerson(org, machine, userID string) *pool.Error {
+func (s *Server) machineAcceptsPerson(org, machine, userID string) *agentapi.Error {
 	switch s.store.AcceptOf(org, machine) {
-	case pool.AcceptNone:
-		return pool.Errorf("forbidden", "%s does not accept messages; the org can only read its agents", machine)
-	case pool.AcceptMine:
+	case agentapi.AcceptNone:
+		return agentapi.Errorf("forbidden", "%s does not accept messages; the org can only read its agents", machine)
+	case agentapi.AcceptMine:
 		if !s.store.Owns(org, userID, machine) {
-			return pool.Errorf("forbidden", "%s only accepts messages from the person who added it and their machines", machine)
+			return agentapi.Errorf("forbidden", "%s only accepts messages from the person who added it and their machines", machine)
 		}
 	}
 	return nil
@@ -411,10 +411,10 @@ func (s *Server) machineAcceptsPerson(org, machine, userID string) *pool.Error {
 
 // handOver hands an agent's machine a message for it. A machine that takes one and says something unreadable
 // about how has taken it all the same.
-func (s *Server) handOver(ctx context.Context, org, machine string, in pool.LocalSend) (res pool.SendResult) {
+func (s *Server) handOver(ctx context.Context, org, machine string, in agentapi.LocalSend) (res agentapi.SendResult) {
 	raw, perr := s.call(ctx, org, machine, "send", in)
 	if perr == nil && json.Unmarshal(raw, &res) != nil {
-		res = pool.SendResult{Delivered: true}
+		res = agentapi.SendResult{Delivered: true}
 	}
 	res.Error = perr
 	return res

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 	"contextdrop.dev/context-drop/server/db"
@@ -28,7 +28,7 @@ const hostedPrefix = "cdh_"
 type reservedName string
 
 func (n reservedName) Error() string {
-	return fmt.Sprintf("names that start with %s are kept for the org's hires; choose another with --name", pool.AgentPrefix)
+	return fmt.Sprintf("names that start with %s are kept for the org's hires; choose another with --name", agentapi.AgentPrefix)
 }
 
 // Is makes a reserved name a bad name, for the status it is refused with.
@@ -36,10 +36,10 @@ func (reservedName) Is(target error) bool { return target == ErrBadName }
 
 // joinName checks the name a machine asks to join under.
 func joinName(name string) error {
-	if !pool.ValidMachineName(name) {
+	if !agentapi.ValidMachineName(name) {
 		return ErrBadName
 	}
-	if pool.IsAgentMachine(name) {
+	if agentapi.IsAgentMachine(name) {
 		return reservedName(name)
 	}
 	return nil
@@ -51,7 +51,7 @@ func joinName(name string) error {
 // is between messages: then this server takes it. A replaced server lives on for as long as its open
 // connections do, an hour on Cloud Run, and until it is gone a machine left on it runs the old code,
 // with whatever this build fixed or added missing for the agent there.
-func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.Local) (corehost.Hosting, error) {
+func (s *Server) hostMachine(ctx context.Context, org, name string, local agentapi.Local) (corehost.Hosting, error) {
 	if !s.store.HasOrg(org) {
 		return corehost.Hosting{}, ErrNotFound
 	}
@@ -113,7 +113,7 @@ func (s *Server) hostMachine(ctx context.Context, org, name string, local pool.L
 
 // reportHosted keeps a hosted machine's agents in presence, as a daemon does for a computer's, until
 // ctx ends. It reports true when it stopped because another server took the machine.
-func (s *Server) reportHosted(ctx context.Context, k key, conn string, local pool.Local) (taken bool) {
+func (s *Server) reportHosted(ctx context.Context, k key, conn string, local agentapi.Local) (taken bool) {
 	var last []byte
 	var sent time.Time
 	for {
@@ -175,7 +175,7 @@ func (s *Server) hostedCredential(tok string) (key, string, bool) {
 
 // address returns the full ID of the agent an address names, which an extension that keeps agents of its own
 // finds (an sdk.Addresser); any other address is returned as it is.
-func (s *Server) address(org, address string) (string, *pool.Error) {
+func (s *Server) address(org, address string) (string, *agentapi.Error) {
 	for _, e := range s.Extensions {
 		if a, ok := e.(sdk.Addresser); ok {
 			if id, mine, perr := a.Address(org, address); mine {
@@ -186,7 +186,9 @@ func (s *Server) address(org, address string) (string, *pool.Error) {
 	return address, nil
 }
 
-func (h host) Address(org, address string) (string, *pool.Error) { return h.s.address(org, address) }
+func (h host) Address(org, address string) (string, *agentapi.Error) {
+	return h.s.address(org, address)
+}
 
 // front returns the front agent for what a person said to the org's app, from the extension that
 // gives the org one.
@@ -274,7 +276,7 @@ func (h host) CallTool(ctx context.Context, org string, c sdk.ToolCaller, name s
 func (h host) AgentMachines(ctx context.Context, org string, c sdk.ToolCaller) []corehost.AgentMachine {
 	return h.s.AgentMachines(ctx, Caller{org, c}, true)
 }
-func (h host) HostMachine(ctx context.Context, org, machine string, local pool.Local) (corehost.Hosting, error) {
+func (h host) HostMachine(ctx context.Context, org, machine string, local agentapi.Local) (corehost.Hosting, error) {
 	return h.s.hostMachine(ctx, org, machine, local)
 }
 func (h host) HasMachine(org, machine string) bool {

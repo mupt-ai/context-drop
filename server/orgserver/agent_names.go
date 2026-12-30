@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // A machine's daemon names its agents for what they are doing (see agents.Namer). On a server with a
@@ -23,7 +23,7 @@ func (s *Server) handleName(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, "unsupported", "this server has no model to name agents with (OPENAI_API_KEY)")
 		return
 	}
-	var in pool.NameRequest
+	var in agentapi.NameRequest
 	if !decode(w, r, &in) {
 		return
 	}
@@ -34,11 +34,11 @@ func (s *Server) handleName(w http.ResponseWriter, r *http.Request, c caller) {
 	ctx, cancel := context.WithTimeout(r.Context(), nameWait)
 	defer cancel()
 	// The server gives the instructions, so a machine can have a name of it and nothing else.
-	reply, err := s.Model.Complete(ctx, pool.NameSystem, in.Prompt)
+	reply, err := s.Model.Complete(ctx, agentapi.NameSystem, in.Prompt)
 	if err != nil {
 		s.log.Warn("naming an agent failed", "org", c.org, "machine", c.machine, "err", err)
 		writeError(w, http.StatusBadGateway, "unavailable", "the server's model did not answer")
 		return
 	}
-	writeJSON(w, http.StatusOK, pool.NameResult{Name: reply})
+	writeJSON(w, http.StatusOK, agentapi.NameResult{Name: reply})
 }

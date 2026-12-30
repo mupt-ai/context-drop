@@ -43,9 +43,9 @@ is in `testkit_test.go`. A new file keeps to these names.
 
 ## Who uses whom
 
-`core/` is what both sides share, above all what goes over the wire: `core/pool` for agents and
+`core/` is what both sides share, above all what goes over the wire: `core/agentapi` for agents and
 `core/hireapi` for hires. `client/` runs on a person's machine (`client/local` is the daemon's side of
-`core/pool`) and `server/` on the server. Both use `core/`, `mods` and `extensions/sdk`, and never each
+`core/agentapi`) and `server/` on the server. Both use `core/`, `mods` and `extensions/sdk`, and never each
 other; an extension uses only `core/` and `extensions/sdk`. That is for code: a test may drive a real
 client against a real server. `cdrop` is built with nothing of the server's, and with SQLite only for
 `client/agents` to read Antigravity CLI's files. `folders_test.go` at the root holds all of it, and

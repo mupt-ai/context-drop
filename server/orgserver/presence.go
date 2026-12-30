@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -120,7 +120,7 @@ func (s *Store) Forget(org, machine string) error {
 }
 
 // Report replaces a machine's agents, for connection conn.
-func (s *Store) Report(org, machine, conn string, agents []pool.Agent) error {
+func (s *Store) Report(org, machine, conn string, agents []agentapi.Agent) error {
 	raw, err := json.Marshal(agents)
 	if err != nil {
 		return err
@@ -181,29 +181,29 @@ func (s *Store) Holding(server string) (map[string]bool, error) {
 
 // Agents returns every agent the org's machines last reported; agents of a machine with no live
 // connection are offline.
-func (s *Store) Agents(org string) ([]pool.Agent, error) { return agentsOf(s.db, org) }
+func (s *Store) Agents(org string) ([]agentapi.Agent, error) { return agentsOf(s.db, org) }
 
-func agentsOf(q querier, org string) ([]pool.Agent, error) {
+func agentsOf(q querier, org string) ([]agentapi.Agent, error) {
 	rows, err := q.Query(`SELECT p.agents, CASE WHEN v.seen > ? THEN 1 ELSE 0 END FROM presence p
 		LEFT JOIN servers v ON v.id = p.server WHERE p.org = ?`, time.Now().Add(-serverTTL).UnixMilli(), org)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []pool.Agent
+	var out []agentapi.Agent
 	for rows.Next() {
 		var raw string
 		var live int
 		if err := rows.Scan(&raw, &live); err != nil {
 			return nil, err
 		}
-		var list []pool.Agent
+		var list []agentapi.Agent
 		if err := json.Unmarshal([]byte(raw), &list); err != nil {
 			continue
 		}
 		for _, a := range list {
 			if live == 0 {
-				a.Status = pool.StatusOffline
+				a.Status = agentapi.StatusOffline
 			}
 			out = append(out, a)
 		}

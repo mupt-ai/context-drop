@@ -9,22 +9,22 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/server/hires"
 )
 
 // must calls an org endpoint as c, and fails the test when it is refused.
-func must(t *testing.T, c pool.Client, route string, in, out any) {
+func must(t *testing.T, c agentapi.Client, route string, in, out any) {
 	t.Helper()
 	requiretest.NoError(t, c.Post(context.Background(), route, in, out))
 }
 
 // tell hands a hire a message from c's machine.
-func tell(t *testing.T, c pool.Client, agent, text string) {
+func tell(t *testing.T, c agentapi.Client, agent, text string) {
 	t.Helper()
-	_, err := c.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: agent}, Text: text})
+	_, err := c.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: agent}, Text: text})
 	requiretest.NoError(t, err)
 }
 
@@ -49,16 +49,16 @@ func rejoined(t *testing.T, l lab, name, epoch string) {
 }
 
 // asHire is the client a worker calls the server with while it runs a turn of the org's hire, ops.
-func asHire(o *org, turn workerTurn) pool.Client {
-	return pool.Client{Membership: pool.Membership{Server: o.srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
+func asHire(o *org, turn workerTurn) agentapi.Client {
+	return agentapi.Client{Membership: agentapi.Membership{Server: o.srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
 }
 
 // said returns the hire's transcript entry that holds text, once there is one.
-func said(t *testing.T, c pool.Client, agent, text string) string {
+func said(t *testing.T, c agentapi.Client, agent, text string) string {
 	t.Helper()
 	var got string
 	waitFor(t, "the hire's "+text, func() bool {
-		res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
+		res, err := c.Read(context.Background(), agent, agentapi.ReadOptions{})
 		if err != nil {
 			return false
 		}
@@ -73,17 +73,17 @@ func said(t *testing.T, c pool.Client, agent, text string) string {
 }
 
 // holds reports whether an agent's transcript holds text, after its queue has had a moment to empty.
-func holds(t *testing.T, c pool.Client, agent, text string) bool {
+func holds(t *testing.T, c agentapi.Client, agent, text string) bool {
 	t.Helper()
 	time.Sleep(200 * time.Millisecond)
-	res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
+	res, err := c.Read(context.Background(), agent, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
-	return slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, text) })
+	return slices.ContainsFunc(res.Entries, func(e agentapi.Entry) bool { return strings.Contains(e.Text, text) })
 }
 
 // handledOnce reports whether the hire's transcript holds a message once, and its answer.
-func handledOnce(c pool.Client, agent, text string) bool {
-	res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
+func handledOnce(c agentapi.Client, agent, text string) bool {
+	res, err := c.Read(context.Background(), agent, agentapi.ReadOptions{})
 	if err != nil {
 		return false
 	}
@@ -98,7 +98,7 @@ func handledOnce(c pool.Client, agent, text string) bool {
 }
 
 // waiting is how many messages the org's hire has not finished with.
-func waiting(c pool.Client) int {
+func waiting(c agentapi.Client) int {
 	var l hireapi.List
 	if c.Post(context.Background(), "agents/list", struct{}{}, &l) != nil || len(l.Agents) == 0 {
 		return -1
@@ -116,8 +116,8 @@ type scopedEntry struct {
 // not receive messages sent by another person or through another channel.
 func scopedEntries(t *testing.T, o *org, orgName, agent string) []scopedEntry {
 	t.Helper()
-	machine, session, ok := pool.SplitID(agent)
-	name, managed := strings.CutPrefix(machine, pool.AgentPrefix)
+	machine, session, ok := agentapi.SplitID(agent)
+	name, managed := strings.CutPrefix(machine, agentapi.AgentPrefix)
 	requiretest.That(t, ok && managed && session != "", "not a hire session: %q", agent)
 	prefix := hires.Name + "-log/" + name + "/" + session + "/scope/"
 	rows, err := o.server.store.db.Query(`SELECT name, data FROM extension_log WHERE org = ? AND name LIKE ? ORDER BY name, seq`, orgName, prefix+"%")

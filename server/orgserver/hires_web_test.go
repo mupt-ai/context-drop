@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
@@ -33,17 +33,17 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	t.Helper()
 	ext = newFakeExt("chat", "TeamChat")
 	l = newLab(t, ext, newAgents(t, ""))
-	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	desk = l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
+	desk = l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
 	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
 	l.approved(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Machines: []string{"desk"}})
 	return l, ext, struct{}{}, laptop, desk
 }
 
 // approved has a machine of the lab's change its hires, once Ada, who owns the org, approves it.
-func (l lab) approved(t *testing.T, c pool.Client, route string, in any) {
+func (l lab) approved(t *testing.T, c agentapi.Client, route string, in any) {
 	t.Helper()
-	ask, done := asking(t, c, func(c pool.Client) error { return c.Post(t.Context(), route, in, nil) })
+	ask, done := asking(t, c, func(c agentapi.Client) error { return c.Post(t.Context(), route, in, nil) })
 	requiretest.Equal(t, decide(l.ada, ask, true), http.StatusNoContent)
 	requiretest.NoError(t, finished(t, route, done))
 }
@@ -131,7 +131,7 @@ func TestConsoleShowsWhereHireStartsAgents(t *testing.T) {
 	opsID := hireOf(t, l.ada, "ops").Agent
 
 	lets := func(b *browser, name string, shared []string, named map[string][]string, who ...string) {
-		m, err := pool.Join(ctx, nil, l.srv.URL, l.invite(b), name)
+		m, err := agentapi.Join(ctx, nil, l.srv.URL, l.invite(b), name)
 		requiretest.NoError(t, err)
 		answers := local.Shared{
 			Local: &fakeMachine{name: name}, All: true, Machine: name, AllowStart: who,
@@ -140,8 +140,8 @@ func TestConsoleShowsWhereHireStartsAgents(t *testing.T) {
 		go local.Daemon{Membership: m, Local: answers, AllowStart: who, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}
 	lets(l.ada, "devbox", []string{"/home/ada"}, map[string][]string{opsID: {"/src/app"}}, opsID)
-	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, pool.StartOrg)
-	lets(l.bob, "attic", []string{"/Users/bob"}, nil, pool.StartMine)
+	lets(l.bob, "mini", []string{"/Users/bob/code"}, nil, agentapi.StartOrg)
+	lets(l.bob, "attic", []string{"/Users/bob"}, nil, agentapi.StartMine)
 
 	machines := func(name string) map[string]corehost.AgentMachine {
 		var rows []corehost.AgentMachine
@@ -160,7 +160,7 @@ func TestConsoleShowsWhereHireStartsAgents(t *testing.T) {
 	requiretest.That(t, ops["attic"].Given && !ops["attic"].Lets && ops["attic"].Folders == nil, "ops/attic: %+v", ops["attic"])
 	requiretest.That(t, bob["mini"].Lets && !bob["mini"].Named && slices.Equal(bob["mini"].Folders, []string{"/Users/bob/code"}) && !bob["mini"].Given && !bob["attic"].Lets && !bob["devbox"].Lets, "robbie machines: %+v", bob)
 	for name := range ops {
-		requiretest.That(t, !strings.HasPrefix(name, pool.AgentPrefix), "hire's own machine listed: %v", ops)
+		requiretest.That(t, !strings.HasPrefix(name, agentapi.AgentPrefix), "hire's own machine listed: %v", ops)
 	}
 	labCall(t, l.ada, "PUT", "agents/ops", map[string]any{"machines": []string{"laptop"}}, nil, 200)
 	requiretest.That(t, !machines("ops")["devbox"].Given && machines("ops")["devbox"].Lets, "ops/devbox after restrict: %+v", machines("ops")["devbox"])
@@ -180,16 +180,16 @@ func TestConsoleMessagingAndMachineIsolation(t *testing.T) {
 		return fixtureHandledOnce(t, l.org, "lab", bobAgents["ops"].Agent, "what is deploying?") &&
 			fixtureHandledOnce(t, l.org, "lab", bobAgents["robbie"].Agent, "summarize my day")
 	})
-	res, err := desk.Read(t.Context(), hireapi.Machine("robbie"), pool.ReadOptions{})
+	res, err := desk.Read(t.Context(), hireapi.Machine("robbie"), agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
-	requiretest.That(t, !slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "what is Bob doing?") }), "Ada's message was shown to Bob")
+	requiretest.That(t, !slices.ContainsFunc(res.Entries, func(e agentapi.Entry) bool { return strings.Contains(e.Text, "what is Bob doing?") }), "Ada's message was shown to Bob")
 
 	// Who messages it is apart from the machines it was given.
 	in := hireapi.Settings{Machines: []string{"laptop"}}
 	labCall(t, l.ada, "PUT", "agents/ops", in, nil, 200)
 	a := hireOf(t, l.bob, "ops")
 	requiretest.That(t, a.CanMessage && !a.CanEdit && slices.Equal(a.Machines, in.Machines), "restricted ops: %+v", a)
-	_, err = desk.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: a.Agent}, Text: "from machine"})
+	_, err = desk.Send(t.Context(), agentapi.SendRequest{Target: agentapi.Selector{ID: a.Agent}, Text: "from machine"})
 	requiretest.NoError(t, err)
 	requiretest.Equal(t, l.bob.call("POST", "agents/ops/messages?org=other", true, map[string]string{"text": "hello from Bob"}, nil), 403)
 	labCall(t, l.bob, "POST", "agents/ops/messages", map[string]string{"text": "hello from Bob"}, nil, 202)
@@ -207,7 +207,7 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	ext := &followExt{newFakeExt("demo", "Demo")}
 	ext.connected["lab"] = true
 	l := newLab(t, ext, newAgents(t, ""))
-	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
 	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil, 201)
 	check := func(on bool) {
 		a := hireOf(t, l.bob, "robbie")
@@ -247,7 +247,7 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 
 func TestOnlyAnOwnerMakesAHireAndItStartsWithNoMachines(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
-	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
 	for _, key := range []string{"", " \t\n", "sk-ant-right"} {
 		err := desk.Post(t.Context(), "agents/create", hireapi.Settings{Name: "scout", Key: key}, nil)
 		requiretest.That(t, code(err) == "approval_required", "key %q: %v", key, err)
@@ -378,7 +378,7 @@ func (s dispatchSource) Apps(_ context.Context, org, agent string) sdk.AgentSour
 func TestHireMessagingSource(t *testing.T) {
 	source := dispatchSource{newFakeExt("dispatch", "Dispatch")}
 	l := newLab(t, source, newAgents(t, ""))
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"})
 	hire := consoleAgents(t, l.ada)["ops"]
 	if len(hire.Sources) != 1 {
@@ -413,7 +413,7 @@ func TestHireChannelsStayWithTheirMessagingSource(t *testing.T) {
 		src.places[src.name+":deploy"] = "same"
 	}
 	l := newLab(t, b, a, newAgents(t, ""))
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Channels: []string{"dispatch:deploy"}})
 	hire := consoleAgents(t, l.ada)["ops"]
 	check := func(src dispatchSource, channel string, allowed bool) {

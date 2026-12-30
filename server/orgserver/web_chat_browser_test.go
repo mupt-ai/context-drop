@@ -6,7 +6,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestWebChatBrowser(t *testing.T) {
@@ -19,7 +19,7 @@ func TestWebChatBrowser(t *testing.T) {
 	if _, err := l.server.keepMessage("lab", Message{From: describe(ops), To: describe(hireOf(t, l.ada, "robbie").Agent), Kind: kindSend, Text: "agent message"}); err != nil {
 		t.Fatal(err)
 	}
-	var sent pool.SendResponse
+	var sent agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "first message"}, &sent, 200)
 	u, _ := url.Parse(l.ada.base)
 	cmd := exec.Command("node", "testdata/chat.cjs", u.String())

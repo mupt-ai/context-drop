@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
 )
 
@@ -197,7 +197,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	// A hire has no deploy tool, and its write grants hold only while it cannot deploy a mod that gets around them.
-	if pool.IsAgentMachine(c.machine) {
+	if agentapi.IsAgentMachine(c.machine) {
 		writeError(w, http.StatusForbidden, "forbidden", "hires cannot deploy mods")
 		return
 	}
@@ -258,7 +258,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	case in.Agent != "":
 		who = mods.Caller{Kind: "agent", Machine: c.machine, Agent: c.machine + "/" + in.Agent}
 	}
-	if pool.IsAgentMachine(c.machine) {
+	if agentapi.IsAgentMachine(c.machine) {
 		who.OriginHost, who.OriginMachine = c.host, c.machine
 	}
 	s.callMod(w, r, c.org, in.Input, who, depth)

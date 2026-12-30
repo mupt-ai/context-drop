@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -159,7 +159,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		note = e.elsewhere(ctx, cl, org, ev.Text, b.BotUserID)
 	}
 	var msg string
-	var files []pool.Attachment
+	var files []agentapi.Attachment
 	if e.host.AsApp(org, b.Agent) {
 		// A hire answers with its own tools, not a command: it is given what they take, as
 		// through the org's app, so a DM at the top comes with no thread to answer in. One said to it is
@@ -176,7 +176,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		msg = fmt.Sprintf("Slack message from %s, in %s:\n\n%s\n\n%s",
 			who.known(), where, text, replyLine(replyRef, dm && !threaded, ev))
 		// A hire has its own instructions for how to write; any other agent is told the org's.
-		msg = pool.WithStyle(msg, e.host.Style(org))
+		msg = agentapi.WithStyle(msg, e.host.Style(org))
 	}
 	if !dm {
 		if err := e.botRoute(org, appID, ev.Channel, root, b.Agent); err != nil {

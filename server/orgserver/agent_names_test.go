@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/llm"
 )
 
@@ -16,13 +16,13 @@ import (
 // none says so, and the machine names them itself.
 func TestTheServersModelNamesAMachinesAgents(t *testing.T) {
 	o := newOrg(t)
-	m, err := pool.Join(context.Background(), nil, o.srv.URL, o.token, "laptop")
+	m, err := agentapi.Join(context.Background(), nil, o.srv.URL, o.token, "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	laptop := pool.Client{Membership: m}
+	laptop := agentapi.Client{Membership: m}
 
-	var perr *pool.Error
+	var perr *agentapi.Error
 	if _, err := laptop.Name(context.Background(), "what the agent is doing"); !errors.As(err, &perr) || perr.Code != "unsupported" {
 		t.Fatalf("with no model: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestTheServersModelNamesAMachinesAgents(t *testing.T) {
 	if err != nil || name != "Slack read receipts" {
 		t.Fatalf("named %q, %v", name, err)
 	}
-	if len(asked) != 2 || asked[0]["content"] != pool.NameSystem || asked[1]["content"] != "what the agent is doing" {
+	if len(asked) != 2 || asked[0]["content"] != agentapi.NameSystem || asked[1]["content"] != "what the agent is doing" {
 		t.Fatalf("the model was asked %v", asked)
 	}
 }

@@ -277,7 +277,7 @@ func addPerson(tx *db.Tx, org, userID string) error {
 
 // RemovePerson takes a member out of an org. An owner is made a member first. The machines they
 // added stay, but are no longer theirs: they vouch for nothing in the org now, so those machines stop
-// counting as one owner's (see pool.AcceptMine). The invites they made that nobody used and their API keys stop
+// counting as one owner's (see agentapi.AcceptMine). The invites they made that nobody used and their API keys stop
 // working, they are notified nowhere, and their handle is free.
 func (s *Store) RemovePerson(org, userID string) error {
 	return s.inOrg(org, func(tx *db.Tx) error {

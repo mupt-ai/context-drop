@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestAllowStartIsNobodyByDefaultAndSurvivesTheServiceArgs(t *testing.T) {
@@ -14,12 +14,12 @@ func TestAllowStartIsNobodyByDefaultAndSurvivesTheServiceArgs(t *testing.T) {
 		}
 	}
 	// Who may start agents does not depend on who may message them.
-	f := shareFlags{accept: pool.AcceptNone, allowStart: []string{pool.StartMine, "u_ada", "devbox", "machine:nobody"}}
+	f := shareFlags{accept: agentapi.AcceptNone, allowStart: []string{agentapi.StartMine, "u_ada", "devbox", "machine:nobody"}}
 	args, err := f.daemonArgs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back := shareFromArgs(args); !slices.Equal(back.starters(), f.allowStart) || back.acceptance() != pool.AcceptNone {
+	if back := shareFromArgs(args); !slices.Equal(back.starters(), f.allowStart) || back.acceptance() != agentapi.AcceptNone {
 		t.Fatalf("args %q read back as %+v", args, back)
 	}
 	for _, bad := range [][]string{{"nobody", "devbox"}, {"Dev Box"}} {
@@ -27,7 +27,7 @@ func TestAllowStartIsNobodyByDefaultAndSurvivesTheServiceArgs(t *testing.T) {
 			t.Fatalf("--allow-start %q was taken", bad)
 		}
 	}
-	if got := startersPhrase([]string{pool.StartMine, "u_ada", "machine:org"}, map[string]string{"u_ada": "Ada"}); got != "your machines, Ada and org" {
+	if got := startersPhrase([]string{agentapi.StartMine, "u_ada", "machine:org"}, map[string]string{"u_ada": "Ada"}); got != "your machines, Ada and org" {
 		t.Fatalf("phrase = %q", got)
 	}
 }

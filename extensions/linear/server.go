@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -173,21 +173,21 @@ func (e *Ext) install(org string) (Install, bool) {
 }
 
 // client is the org's Linear client, refreshing an OAuth token that is about to expire.
-func (e *Ext) client(ctx context.Context, org string) (Client, *pool.Error) {
+func (e *Ext) client(ctx context.Context, org string) (Client, *agentapi.Error) {
 	in, ok := e.install(org)
 	if !ok {
-		return Client{}, pool.Errorf("not_found", "%v", ErrNotInstalled)
+		return Client{}, agentapi.Errorf("not_found", "%v", ErrNotInstalled)
 	}
 	if in.KeySealed != "" {
 		key, err := e.host.Unseal(in.KeySealed)
 		if err != nil {
-			return Client{}, pool.Errorf("internal", "%v", err)
+			return Client{}, agentapi.Errorf("internal", "%v", err)
 		}
 		return Client{Auth: key, URL: e.API}, nil
 	}
 	tok, err := e.token(ctx, org)
 	if err != nil {
-		return Client{}, pool.Errorf("forbidden", "Linear sign-in expired; run `cdrop linear install` again: %v", err)
+		return Client{}, agentapi.Errorf("forbidden", "Linear sign-in expired; run `cdrop linear install` again: %v", err)
 	}
 	return Client{Auth: "Bearer " + tok, URL: e.API}, nil
 }
@@ -274,50 +274,50 @@ func (e *Ext) saveInstall(inst Install) error {
 	return err
 }
 
-func asPoolError(err error) *pool.Error {
-	var perr *pool.Error
+func asPoolError(err error) *agentapi.Error {
+	var perr *agentapi.Error
 	if errors.As(err, &perr) {
 		return perr
 	}
 	var le *Error
 	if errors.As(err, &le) {
 		if strings.Contains(strings.ToLower(le.Message), "not found") || strings.HasPrefix(le.Message, "no issue") {
-			return pool.Errorf("not_found", "%v", err)
+			return agentapi.Errorf("not_found", "%v", err)
 		}
-		return pool.Errorf("bad_request", "%v", err)
+		return agentapi.Errorf("bad_request", "%v", err)
 	}
-	return pool.Errorf("internal", "%v", err)
+	return agentapi.Errorf("internal", "%v", err)
 }
 
 // ── install ─────────────────────────────────────────────────────────────────
 
-func (e *Ext) installWithKey(ctx context.Context, c sdk.Caller, key string) (Workspace, *pool.Error) {
+func (e *Ext) installWithKey(ctx context.Context, c sdk.Caller, key string) (Workspace, *agentapi.Error) {
 	cl := Client{Auth: key, URL: e.API}
 	who, err := cl.Whoami(ctx)
 	if err != nil {
-		return Workspace{}, pool.Errorf("bad_request", "Linear refused the key: %v", err)
+		return Workspace{}, agentapi.Errorf("bad_request", "Linear refused the key: %v", err)
 	}
 	if owner, ok, _ := e.host.Owner(Name, who.OrgID); ok && owner != c.Org {
-		return Workspace{}, pool.Errorf("exists", "Linear workspace %s is already connected to another org", who.OrgName)
+		return Workspace{}, agentapi.Errorf("exists", "Linear workspace %s is already connected to another org", who.OrgName)
 	}
 	old, _ := e.install(c.Org)
 
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return Workspace{}, pool.Errorf("failed", "%v", err)
+		return Workspace{}, agentapi.Errorf("failed", "%v", err)
 	}
 	secret := hex.EncodeToString(buf)
 	keySealed, err := e.host.Seal(key)
 	if err != nil {
-		return Workspace{}, pool.Errorf("failed", "%v", err)
+		return Workspace{}, agentapi.Errorf("failed", "%v", err)
 	}
 	secretSealed, err := e.host.Seal(secret)
 	if err != nil {
-		return Workspace{}, pool.Errorf("failed", "%v", err)
+		return Workspace{}, agentapi.Errorf("failed", "%v", err)
 	}
 	hook, err := cl.CreateWebhook(ctx, e.publicURL()+"/v1/linear/events", secret)
 	if err != nil {
-		return Workspace{}, pool.Errorf("bad_request", "Linear did not create the webhook (the key must belong to a workspace admin): %v", err)
+		return Workspace{}, agentapi.Errorf("bad_request", "Linear did not create the webhook (the key must belong to a workspace admin): %v", err)
 	}
 	// saveInstall checks again: another org may have connected this workspace meanwhile.
 	err = e.saveInstall(Install{Org: c.Org, LinearOrg: who.OrgID, Name: who.OrgName, UserID: who.UserID, UserName: who.UserName,
@@ -325,9 +325,9 @@ func (e *Ext) installWithKey(ctx context.Context, c sdk.Caller, key string) (Wor
 	if err != nil {
 		_ = cl.DeleteWebhook(ctx, hook)
 		if errors.Is(err, sdk.ErrTaken) {
-			return Workspace{}, pool.Errorf("exists", "Linear workspace %s is already connected to another org", who.OrgName)
+			return Workspace{}, agentapi.Errorf("exists", "Linear workspace %s is already connected to another org", who.OrgName)
 		}
-		return Workspace{}, pool.Errorf("failed", "%v", err)
+		return Workspace{}, agentapi.Errorf("failed", "%v", err)
 	}
 	e.deleteWebhook(ctx, old)
 	e.host.Log().Info("linear connected", "org", c.Org, "workspace", who.OrgID, "by", c.Machine)
@@ -366,14 +366,14 @@ func (e *Ext) Disconnect(ctx context.Context, org string) (bool, error) {
 // ── send and read ───────────────────────────────────────────────────────────
 
 // Send comments on an issue. When an agent sends, later comments on the issue are pushed to it.
-func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
+func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyTo string) (agentapi.SendResult, *agentapi.Error) {
 	cl, perr := e.client(ctx, c.Org)
 	if perr != nil {
-		return pool.SendResult{}, perr
+		return agentapi.SendResult{}, perr
 	}
 	issue, err := cl.Issue(ctx, strings.TrimPrefix(target, Prefix))
 	if err != nil {
-		return pool.SendResult{}, asPoolError(err)
+		return agentapi.SendResult{}, asPoolError(err)
 	}
 	if replyTo != "" {
 		text += "\n\n_— agent `" + replyTo + "`; " + footer + "_"
@@ -382,7 +382,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	}
 	cm, err := cl.Comment(ctx, issue.ID, text)
 	if err != nil {
-		return pool.SendResult{}, asPoolError(err)
+		return agentapi.SendResult{}, asPoolError(err)
 	}
 	e.host.Once(Name, cm.ID) // its webhook is nobody's news
 	if replyTo != "" {
@@ -390,7 +390,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 			e.host.Log().Warn("linear route", "err", err)
 		}
 	}
-	return pool.SendResult{ID: Prefix + issue.Identifier, Delivered: true, Via: Name}, nil
+	return agentapi.SendResult{ID: Prefix + issue.Identifier, Delivered: true, Via: Name}, nil
 }
 
 func (e *Ext) route(org string, issue Issue, agent string) error {
@@ -492,7 +492,7 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	}
 	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: cdrop send %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
-	styled := pool.WithStyle(text, e.host.Style(org))
+	styled := agentapi.WithStyle(text, e.host.Style(org))
 	// One comment, however many agents it is handed to.
 	ctx = sdk.WithMessage(ctx, "linear:"+hook.Data.ID)
 	ctx = sdk.WithWords(ctx, hook.Data.Body)

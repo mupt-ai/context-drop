@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -96,7 +96,7 @@ func setName(tx *db.Tx, org, name, member string) error {
 // mayBeNamed says why a person or group may not have a name, if it is not that another person or group has it.
 func (s *Server) mayBeNamed(org, name string) error {
 	switch {
-	case !nameShape.MatchString(name), pool.IsAgentMachine(name), pool.ValidSessionID(name):
+	case !nameShape.MatchString(name), agentapi.IsAgentMachine(name), agentapi.ValidSessionID(name):
 		return fmt.Errorf("%w: a name is up to 39 lowercase letters, digits, and dashes, and none that an agent could have", errBadRequest)
 	case name == "me", name == "all":
 		return fmt.Errorf("%w: %s means something else", errBadRequest, name)
@@ -120,9 +120,9 @@ func (s *Server) mayTake(org, name string) error {
 }
 
 // hireNamed is the full ID of the hire that goes by a name (ops), or "" when none does.
-func (s *Server) hireNamed(org, name string) (string, *pool.Error) {
-	address := pool.AgentPrefix + name
-	if !pool.IsAgentAddress(address) {
+func (s *Server) hireNamed(org, name string) (string, *agentapi.Error) {
+	address := agentapi.AgentPrefix + name
+	if !agentapi.IsAgentAddress(address) {
 		return "", nil
 	}
 	id, perr := s.address(org, address)
@@ -211,7 +211,7 @@ func newHandle(email string) string {
 	before, _, _ := strings.Cut(strings.ToLower(email), "@")
 	name := strings.Trim(notInNames.ReplaceAllString(before, "-"), "-")
 	name = strings.TrimRight(name[:min(len(name), handleLength)], "-")
-	if name == "" || pool.IsAgentMachine(name+"-") { // agent-2 is no name for a person either
+	if name == "" || agentapi.IsAgentMachine(name+"-") { // agent-2 is no name for a person either
 		return "person"
 	}
 	return name
@@ -269,7 +269,7 @@ func (s *Server) SetGroup(org, me, name string, members []string) (Group, error)
 				}
 				id = lasting[full]
 			}
-			if id == "" || !pool.IsPersonID(id) && !isAgent(id) {
+			if id == "" || !agentapi.IsPersonID(id) && !isAgent(id) {
 				return Group{}, fmt.Errorf("%w: %s is no person or main agent", errBadRequest, typed)
 			}
 			if !slices.Contains(g.Members, id) {
@@ -327,37 +327,37 @@ func (s *Store) DeleteGroup(org, name string) error {
 // group. me is the person who asks, or "". It is tried in turn as a member's ID, the name of a person or a
 // group, a hire's name, an agent's address, and a place one of the org's extensions sends to, which is
 // returned as it is. An agent may be gone all the same: resolveAgent says so.
-func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
+func (s *Server) resolve(org, me, typed string) ([]string, *agentapi.Error) {
 	typed = strings.TrimSpace(typed)
 	id, name := typed, strings.ToLower(typed)
 	if name == "me" && me == "" {
-		return nil, pool.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
+		return nil, agentapi.Errorf("not_found", "nobody in %s added this machine, so it is nobody's", org)
 	} else if name == "me" {
 		id = me
 	} else if member, err := s.named(org, name); err != nil {
-		return nil, pool.AsError(err)
+		return nil, agentapi.AsError(err)
 	} else if member != "" {
 		id = member
 	}
 	switch {
-	case pool.IsPersonID(id) && s.store.Role(org, id) != "":
+	case agentapi.IsPersonID(id) && s.store.Role(org, id) != "":
 		return []string{id}, nil
 	case strings.HasPrefix(id, groupPrefix):
 		groups, err := s.store.Groups(org)
 		if err != nil {
-			return nil, pool.AsError(err)
+			return nil, agentapi.AsError(err)
 		}
 		if i := slices.IndexFunc(groups, func(g Group) bool { return g.ID == id }); i >= 0 {
 			members, err := s.store.sessions(org, groups[i].Members)
 			if err != nil {
-				return nil, pool.AsError(err)
+				return nil, agentapi.AsError(err)
 			}
 			return members, nil
 		}
 	case isAgent(id):
 		at, err := s.store.sessions(org, []string{id})
 		if err != nil {
-			return nil, pool.AsError(err)
+			return nil, agentapi.AsError(err)
 		}
 		return at, nil
 	}
@@ -368,13 +368,13 @@ func (s *Server) resolve(org, me, typed string) ([]string, *pool.Error) {
 	if _, ok := s.registry().Owns(org, id); ok {
 		return []string{id}, nil
 	}
-	return nil, pool.Errorf("not_found", "nobody and nothing in %s is called %q; `cdrop list` shows who is", org, typed)
+	return nil, agentapi.Errorf("not_found", "nobody and nothing in %s is called %q; `cdrop list` shows who is", org, typed)
 }
 
 // isAgent reports whether id is an agent's: its org ID, the API's, or a hire's address.
 func isAgent(id string) bool {
-	_, _, ok := pool.SplitID(id)
-	return ok || pool.IsAgentAddress(id) || isLasting(id)
+	_, _, ok := agentapi.SplitID(id)
+	return ok || agentapi.IsAgentAddress(id) || isLasting(id)
 }
 
 func (s *Server) registerNames(mux *http.ServeMux) {

@@ -13,7 +13,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // claude runs a Claude Code session as process pid, or, for a pid that already runs one, gives that
@@ -41,7 +41,7 @@ func (f *fakeMachine) claudeUnder(t *testing.T, pid, parent int, native, cwd str
 	if err := os.WriteFile(path, reg, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return pool.MakeID(pool.Claude, native)
+	return agentapi.MakeID(agentapi.Claude, native)
 }
 
 func TestASharedAgentStaysSharedWhenItStartsANewConversation(t *testing.T) {
@@ -81,7 +81,7 @@ func TestASharedAgentStaysSharedWhenItStartsANewConversation(t *testing.T) {
 	}
 	third := f.claude(t, 50, "44444444-dddd", "/work/app")
 	time.Sleep(10 * daemonScanEvery) // several of the daemon's scans
-	if list, err := org.List(context.Background(), pool.Selector{Machine: "laptop"}); err != nil || len(list) != 0 {
+	if list, err := org.List(context.Background(), agentapi.Selector{Machine: "laptop"}); err != nil || len(list) != 0 {
 		t.Fatalf("after unshare the org lists %+v (%v); %s was never shared", list, err, third)
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
 
@@ -20,7 +20,7 @@ func removedBy(t *testing.T, name string, d daemon, wait time.Duration) string {
 	t.Helper()
 	select {
 	case err := <-d.done:
-		var removed *pool.RemovedError
+		var removed *agentapi.RemovedError
 		if !errors.As(err, &removed) {
 			t.Fatalf("%s's daemon stopped with %v", name, err)
 		}
@@ -53,29 +53,29 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	machine := func(name string) *fakeMachine {
-		return &fakeMachine{name: name, agents: []pool.Agent{agent(name, "cc-00000001", "/w", "main", "", "")}}
+		return &fakeMachine{name: name, agents: []agentapi.Agent{agent(name, "cc-00000001", "/w", "main", "", "")}}
 	}
 	// Ada added laptop, devbox, and quiet, and laptop invited mini, which makes mini Ada's too. Bob added
 	// bobbox. Nobody added ci: it joined with the org's own join token.
-	laptop := l.add(l.invite(l.ada), machine("laptop"), pool.AcceptOrg)
-	devbox := l.add(l.invite(l.ada), machine("devbox"), pool.AcceptMine)
-	quiet := l.add(l.invite(l.ada), machine("quiet"), pool.AcceptNone)
-	bobbox := l.add(l.invite(l.bob), machine("bobbox"), pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), machine("laptop"), agentapi.AcceptOrg)
+	devbox := l.add(l.invite(l.ada), machine("devbox"), agentapi.AcceptMine)
+	quiet := l.add(l.invite(l.ada), machine("quiet"), agentapi.AcceptNone)
+	bobbox := l.add(l.invite(l.bob), machine("bobbox"), agentapi.AcceptOrg)
 	fromLaptop, err := laptop.Invite(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined, err := pool.Join(ctx, nil, l.srv.URL, fromLaptop.Token, "mini") // its daemon never ran
+	joined, err := agentapi.Join(ctx, nil, l.srv.URL, fromLaptop.Token, "mini") // its daemon never ran
 	if err != nil {
 		t.Fatal(err)
 	}
-	mini := pool.Client{Membership: joined}
+	mini := agentapi.Client{Membership: joined}
 	labToken, err := l.server.store.RotateJoinToken("lab") // as the server's admin would
 	if err != nil {
 		t.Fatal(err)
 	}
-	ci := l.add(labToken, machine("ci"), pool.AcceptOrg)
-	waitFor(t, "every daemon", func() bool { a, _ := laptop.List(ctx, pool.Selector{}); return len(a) == 5 })
+	ci := l.add(labToken, machine("ci"), agentapi.AcceptOrg)
+	waitFor(t, "every daemon", func() bool { a, _ := laptop.List(ctx, agentapi.Selector{}); return len(a) == 5 })
 
 	list, err := bobbox.Machines(ctx)
 	if err != nil {
@@ -117,7 +117,7 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 		t.Fatalf("refused removals removed something: %+v", left)
 	}
 
-	ask, done := asking(t, bobbox.Client, func(c pool.Client) error { return c.RemoveMachine(ctx, "devbox") })
+	ask, done := asking(t, bobbox.Client, func(c agentapi.Client) error { return c.RemoveMachine(ctx, "devbox") })
 	if ask.why != "removing devbox, which chose whose messages it takes, needs approval from an owner of lab" {
 		t.Fatalf("Bob's machine asking to remove Ada's devbox shows %q", ask.why)
 	}
@@ -142,7 +142,7 @@ func TestMachinesListTheOrgAndRemoveEachOther(t *testing.T) {
 		if reason := removedBy(t, name, d, 5*time.Second); reason != by+" removed it" {
 			t.Errorf("%s's daemon was told %q", name, reason)
 		}
-		if _, err := d.List(ctx, pool.Selector{}); code(err) != "unauthorized" {
+		if _, err := d.List(ctx, agentapi.Selector{}); code(err) != "unauthorized" {
 			t.Errorf("%s's credential after removal: %v", name, err)
 		}
 	}
@@ -167,9 +167,9 @@ func TestAMachinesConsoleSessionRemovesWhatItsMachineMay(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
 	laptop := o.join(&fakeMachine{name: "laptop"})
-	o.add(o.token, &fakeMachine{name: "devbox"}, pool.AcceptMine)
-	o.add(o.token, &fakeMachine{name: "quiet"}, pool.AcceptNone)
-	joined, err := pool.Join(ctx, nil, o.srv.URL, o.token, "old")
+	o.add(o.token, &fakeMachine{name: "devbox"}, agentapi.AcceptMine)
+	o.add(o.token, &fakeMachine{name: "quiet"}, agentapi.AcceptNone)
+	joined, err := agentapi.Join(ctx, nil, o.srv.URL, o.token, "old")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestAMachinesConsoleSessionRemovesWhatItsMachineMay(t *testing.T) {
 	waitFor(t, "the daemons to say what they accept", func() bool {
 		st = webState{} // decoding into the last answer would keep what this one leaves out
 		b.call("GET", "state", true, nil, &st)
-		return len(st.Machines) == 4 && st.Machines[0].Accept == pool.AcceptMine && st.Machines[3].Accept == pool.AcceptNone
+		return len(st.Machines) == 4 && st.Machines[0].Accept == agentapi.AcceptMine && st.Machines[3].Accept == agentapi.AcceptNone
 	})
 	for i, removable := range []bool{false, false, true, false} { // devbox, laptop, old, quiet
 		if st.Machines[i].Removable != removable {
@@ -206,7 +206,7 @@ func TestAMachinesConsoleSessionRemovesWhatItsMachineMay(t *testing.T) {
 			t.Errorf("laptop's session removing %s: %d", name, code)
 		}
 	}
-	if _, err := (pool.Client{Membership: joined}).List(ctx, pool.Selector{}); code(err) != "unauthorized" {
+	if _, err := (agentapi.Client{Membership: joined}).List(ctx, agentapi.Selector{}); code(err) != "unauthorized" {
 		t.Fatalf("old's credential after removal: %v", err)
 	}
 	if lines, _ := removals(t, b, ""); len(lines) != 1 || lines[0] != "laptop | old | " {
@@ -226,7 +226,7 @@ func TestADaemonHearsWhoRemovedItHoweverLongTheirName(t *testing.T) {
 	if code := jules.call("POST", "join/"+path.Base(link.URL), true, nil, nil); code != http.StatusOK {
 		t.Fatalf("joining lab: %d", code)
 	}
-	nautilus := l.add(l.invite(jules), &fakeMachine{name: "nautilus"}, pool.AcceptOrg)
+	nautilus := l.add(l.invite(jules), &fakeMachine{name: "nautilus"}, agentapi.AcceptOrg)
 	waitFor(t, "nautilus online", func() bool { st := l.state(l.ada); return len(st.Machines) == 1 && st.Machines[0].Online })
 	if code := jules.call("DELETE", "machines/nautilus?org=lab", true, nil, nil); code != http.StatusNoContent {
 		t.Fatalf("removing nautilus: %d", code)
@@ -238,15 +238,15 @@ func TestADaemonHearsWhoRemovedItHoweverLongTheirName(t *testing.T) {
 }
 
 func TestAMachineIsToldWhereItMayStartAgents(t *testing.T) {
-	machines := []pool.MachineInfo{
+	machines := []agentapi.MachineInfo{
 		{Name: "laptop", AddedByID: "u_ada"},
-		{Name: "desk", AddedByID: "u_ada", AllowStart: []string{pool.StartMine}},
-		{Name: "bob", AddedByID: "u_bob", AllowStart: []string{pool.StartMine, "u_ada"}},
+		{Name: "desk", AddedByID: "u_ada", AllowStart: []string{agentapi.StartMine}},
+		{Name: "bob", AddedByID: "u_bob", AllowStart: []string{agentapi.StartMine, "u_ada"}},
 		{Name: "ci", AllowStart: []string{"desk"}},
-		{Name: "open", AllowStart: []string{pool.StartOrg}},
+		{Name: "open", AllowStart: []string{agentapi.StartOrg}},
 		{Name: "closed", AddedByID: "u_ada"}, // nobody may, or its daemon never said
 	}
-	by := map[string]pool.MachineInfo{}
+	by := map[string]agentapi.MachineInfo{}
 	for _, m := range machines {
 		by[m.Name] = m
 	}

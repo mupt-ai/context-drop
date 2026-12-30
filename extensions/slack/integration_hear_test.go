@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -25,12 +25,12 @@ func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
 	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
 	laptop.Mu.Unlock()
 	waitFor(t, "second agent", func() bool { return len(o.Server.Agents("acme")) == 2 })
-	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	out, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	thread, ts := out.Results[0].ID, strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
 	other := map[string]string{"cc-00000001": "cc-00000002", "cc-00000002": "cc-00000001"}
 	post := func(a, text string) {
-		_, err := c.Send(ctx, pool.SendRequest{To: thread, Text: text, Agent: a})
+		_, err := c.Send(ctx, agentapi.SendRequest{To: thread, Text: text, Agent: a})
 		requiretest.NoError(t, err)
 	}
 

@@ -1,4 +1,4 @@
-package pool
+package agentapi
 
 import "contextdrop.dev/context-drop/extensions/sdk"
 

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -25,13 +25,13 @@ type followUpAuthorizer interface {
 }
 
 func (h host) bindFollowUp(c sdk.Caller, bt sdk.BoundTool, args json.RawMessage) (string, error) {
-	machine, _, ok := pool.SplitID(c.ReplyTo)
-	if !ok || machine != c.Machine || !pool.IsAgentMachine(machine) || c.Mod != "" || c.OriginHost == "" {
-		return "", pool.Errorf("forbidden", "only a hire can request follow-up")
+	machine, _, ok := agentapi.SplitID(c.ReplyTo)
+	if !ok || machine != c.Machine || !agentapi.IsAgentMachine(machine) || c.Mod != "" || c.OriginHost == "" {
+		return "", agentapi.Errorf("forbidden", "only a hire can request follow-up")
 	}
 	var in struct{ Repo, Resource string }
 	if json.Unmarshal(args, &in) != nil {
-		return "", pool.Errorf("bad_request", "missing follow-up resource")
+		return "", agentapi.Errorf("bad_request", "missing follow-up resource")
 	}
 	f := followUp{Org: c.Org, Extension: h.ext, Agent: c.ReplyTo, Tool: bt.Tool.Name, Read: bt.Tool.FollowUpRead, Repos: bt.Tool.RequiresRepos, Resource: in.Resource}
 	if f.Repos {
@@ -42,7 +42,7 @@ func (h host) bindFollowUp(c sdk.Caller, bt sdk.BoundTool, args json.RawMessage)
 		f.Resource = repo
 	}
 	if !h.allowedFollowUp(&f, c.OriginHost, bt.Binding) {
-		return "", pool.Errorf("forbidden", "follow-up not permitted")
+		return "", agentapi.Errorf("forbidden", "follow-up not permitted")
 	}
 	raw, err := json.Marshal(f)
 	if err != nil {
@@ -123,7 +123,7 @@ func (h host) redeem(ctx context.Context, in sdk.FollowUpRequest, remote bool) e
 	raw, err := h.s.store.unseal(in.Ref, followUpPurpose)
 	var f followUp
 	if err != nil || json.Unmarshal([]byte(raw), &f) != nil || f.Org != in.Org || f.Extension != h.ext || f.Read != in.Action || f.Resource != in.Resource {
-		return pool.Errorf("forbidden", "invalid follow-up")
+		return agentapi.Errorf("forbidden", "invalid follow-up")
 	}
 	h.s.syncOrgExtensions(f.Org)
 	// Resolve the sealed owner, not the first extension with a matching tool name.
@@ -138,7 +138,7 @@ func (h host) redeem(ctx context.Context, in sdk.FollowUpRequest, remote bool) e
 		}
 		return nil
 	}
-	return pool.Errorf("forbidden", "follow-up no longer permitted")
+	return agentapi.Errorf("forbidden", "follow-up no longer permitted")
 }
 
 func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g sdk.HostGrant) {
@@ -152,7 +152,7 @@ func (s *Server) handleFollowUp(w http.ResponseWriter, r *http.Request, g sdk.Ho
 	}
 	in.Org = org
 	if err := (host{s: s, ext: g.Extension}).redeem(r.Context(), in, true); err != nil {
-		fail(w, pool.AsError(err))
+		fail(w, agentapi.AsError(err))
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

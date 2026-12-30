@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
@@ -27,7 +27,7 @@ func TestAHireReactsOnlyWhenAllowedAndAsTheSelectedApp(t *testing.T) {
 		return release
 	}
 	react := func(ch, ts, as string) (string, error) {
-		call := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
+		call := agentapi.Client{Membership: agentapi.Membership{Server: o.Srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
 		var out struct{ Text string }
 		err := call.Post(t.Context(), "agents/tool", map[string]any{"tool": "react_slack", "turn": turn.ID, "scope": turn.Scope,
 			"args": map[string]string{"channel": ch, "ts": ts, "emoji": ":thumbsup:", "as": as}}, &out)
@@ -92,14 +92,14 @@ func TestAHireCannotCallSlackWhenTheExtensionIsDisabled(t *testing.T) {
 	var hire hireapi.Status
 	requiretest.NoError(t, c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-fake"}, &hire))
 	waitFor(t, "hire online", func() bool {
-		return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == hire.Agent && a.Status != pool.StatusOffline })
+		return slices.ContainsFunc(o.Server.Agents("acme"), func(a agentapi.Agent) bool { return a.ID == hire.Agent && a.Status != agentapi.StatusOffline })
 	})
 	defer w.HoldTurns()()
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: hire.Agent}, Text: "fixture"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: hire.Agent}, Text: "fixture"}); err != nil {
 		t.Fatal(err)
 	}
 	turn := turnOf(t, w, "fixture")
-	call := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
+	call := agentapi.Client{Membership: agentapi.Membership{Server: o.Srv.URL, Org: "acme", Machine: hireapi.Machine("ops"), Credential: turn.Token}}
 	for _, tool := range []string{"react_slack", "send_to_slack", "read_slack"} {
 		err := call.Post(ctx, "agents/tool", map[string]string{"tool": tool, "turn": turn.ID, "scope": turn.Scope}, nil)
 		requiretest.That(t, err != nil && strings.Contains(err.Error(), "not given "+tool), "tool %s with Slack disabled: %v", tool, err)

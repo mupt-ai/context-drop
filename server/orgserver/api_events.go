@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // GET /v1/members/{id}/events is what an agent has said and done: a page of it as JSON, or as a stream that
@@ -34,7 +34,7 @@ const (
 // agent that clears its context goes on in another.
 type apiAgentEvent struct {
 	ID string `json:"id"`
-	pool.Event
+	agentapi.Event
 	// Seq hides the event's own: the place is in the ID.
 	Seq any `json:"seq,omitempty"`
 }
@@ -44,17 +44,17 @@ func eventID(session string, seq int64) string { return session + "." + strconv.
 func splitEventID(id string) (session string, seq int64, ok bool) {
 	session, n, ok := strings.Cut(id, ".")
 	seq, err := strconv.ParseInt(n, 10, 64)
-	return session, seq, ok && err == nil && seq >= 0 && pool.ValidSessionID(session)
+	return session, seq, ok && err == nil && seq >= 0 && agentapi.ValidSessionID(session)
 }
 
-func (s *Server) machineEvents(ctx context.Context, org, machine string, in pool.LocalEvents) (pool.EventsResult, *pool.Error) {
-	var out pool.EventsResult
-	raw, perr := s.callFor(ctx, time.Duration(in.WaitMS)*time.Millisecond+30*time.Second, org, machine, pool.CallEvents, in)
+func (s *Server) machineEvents(ctx context.Context, org, machine string, in agentapi.LocalEvents) (agentapi.EventsResult, *agentapi.Error) {
+	var out agentapi.EventsResult
+	raw, perr := s.callFor(ctx, time.Duration(in.WaitMS)*time.Millisecond+30*time.Second, org, machine, agentapi.CallEvents, in)
 	if perr != nil {
 		return out, perr
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, pool.Errorf("bad_reply", "the machine's answer could not be read")
+		return out, agentapi.Errorf("bad_reply", "the machine's answer could not be read")
 	}
 	return out, nil
 }
@@ -66,11 +66,11 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request, c apiCa
 	if !ok {
 		return
 	}
-	in := pool.LocalEvents{ID: session, Limit: pool.MaxEvents, Full: q.Get("full") == "true", Origin: s.apiOrigin(c, a.Machine)}
+	in := agentapi.LocalEvents{ID: session, Limit: agentapi.MaxEvents, Full: q.Get("full") == "true", Origin: s.apiOrigin(c, a.Machine)}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > pool.MaxEvents {
-			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("limit is 1 to %d", pool.MaxEvents))
+		if err != nil || n < 1 || n > agentapi.MaxEvents {
+			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("limit is 1 to %d", agentapi.MaxEvents))
 			return
 		}
 		in.Limit = n
@@ -122,14 +122,14 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request, c apiCa
 
 // apiNow is how a stream's agent is now: the session it is on and its status; ok is false when its machine
 // no longer lists it.
-func (s *Server) apiNow(org, id string) (a pool.Agent, session string, ok bool, err error) {
+func (s *Server) apiNow(org, id string) (a agentapi.Agent, session string, ok bool, err error) {
 	list, ids, err := s.store.APIAgents(org)
 	if err != nil {
 		return a, "", false, err
 	}
 	for _, a := range list {
 		if ids[a.ID] == id {
-			_, session, _ := pool.SplitID(a.ID)
+			_, session, _ := agentapi.SplitID(a.ID)
 			return a, session, true, nil
 		}
 	}
@@ -138,10 +138,10 @@ func (s *Server) apiNow(org, id string) (a pool.Agent, session string, ok bool, 
 
 // streamEvents writes an agent's events as they happen until the caller goes away, the agent ends, or the key
 // stops working. fresh starts from now rather than from in.
-func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, c apiCaller, a pool.Agent, in pool.LocalEvents, cleared, fresh bool) {
+func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, c apiCaller, a agentapi.Agent, in agentapi.LocalEvents, cleared, fresh bool) {
 	id, key := r.PathValue("id"), bearer(r)
 	if fresh {
-		at, perr := s.machineEvents(r.Context(), c.org, a.Machine, pool.LocalEvents{ID: in.ID, Limit: 1, Origin: in.Origin})
+		at, perr := s.machineEvents(r.Context(), c.org, a.Machine, agentapi.LocalEvents{ID: in.ID, Limit: 1, Origin: in.Origin})
 		if perr != nil {
 			apiFail(w, perr)
 			return
@@ -183,8 +183,8 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, c apiCalle
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
 	type answer struct {
-		out     pool.EventsResult
-		perr    *pool.Error
+		out     agentapi.EventsResult
+		perr    *agentapi.Error
 		session string
 	}
 	answers := make(chan answer, 1)
@@ -277,7 +277,7 @@ func apiStatus(status string) string {
 	if slices.Contains(apiStatuses, status) {
 		return status
 	}
-	return pool.StatusUnknown
+	return agentapi.StatusUnknown
 }
 
 // handleAgentEvents is `cdrop read --full` and `--follow`: an agent's events, as the API has them, for a
@@ -286,7 +286,7 @@ func (s *Server) handleAgentEvents(w http.ResponseWriter, r *http.Request, c cal
 	if !machinesOnly(w, c) {
 		return
 	}
-	var in pool.LocalEvents
+	var in agentapi.LocalEvents
 	if !decode(w, r, &in) {
 		return
 	}
@@ -297,9 +297,9 @@ func (s *Server) handleAgentEvents(w http.ResponseWriter, r *http.Request, c cal
 	}
 	in.ID = session
 	// Who asks is the server's to say, whatever the call says.
-	in.Origin = &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
-	if in.Limit < 1 || in.Limit > pool.MaxEvents {
-		in.Limit = pool.MaxEvents
+	in.Origin = &agentapi.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine)}
+	if in.Limit < 1 || in.Limit > agentapi.MaxEvents {
+		in.Limit = agentapi.MaxEvents
 	}
 	in.WaitMS = max(0, min(in.WaitMS, int(apiEventsWait.Milliseconds())))
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(apiEventsWait + time.Minute))

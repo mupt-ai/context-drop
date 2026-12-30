@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
@@ -66,13 +66,13 @@ func (s *Store) finishWebSend(once string, timedOut bool) {
 
 func webOnce(sender, id string) string { return "web\x00" + sender + "\x00" + id }
 
-func (s *Store) orderWebSend(ctx context.Context, org, sender, recipient string, m Message) *pool.Error {
+func (s *Store) orderWebSend(ctx context.Context, org, sender, recipient string, m Message) *agentapi.Error {
 	previous := m.after
 	if previous == "" && isAgent(recipient) {
 		var err error
 		previous, err = s.pendingWebSend(org, sender, recipient, m.ClientID)
 		if err != nil {
-			return pool.Errorf("unavailable", "could not check pending messages")
+			return agentapi.Errorf("unavailable", "could not check pending messages")
 		}
 	}
 	if previous == "" {
@@ -103,7 +103,7 @@ func (s *Store) pendingWebSend(org, sender, recipient, current string) (string, 
 
 // Concurrent POSTs can reach different replicas in reverse order. Only overlapping
 // sends carry a predecessor. Wait for queue admission, never for a turn or reply.
-func (s *Store) awaitWebSend(ctx context.Context, key string) *pool.Error {
+func (s *Store) awaitWebSend(ctx context.Context, key string) *agentapi.Error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	wake, stop := s.signals.watch("web/" + key)
@@ -115,11 +115,11 @@ func (s *Store) awaitWebSend(ctx context.Context, key string) *pool.Error {
 			return nil
 		}
 		if err != nil && !db.NoRows(err) {
-			return pool.Errorf("unavailable", "could not check the earlier message")
+			return agentapi.Errorf("unavailable", "could not check the earlier message")
 		}
 		select {
 		case <-ctx.Done():
-			return pool.Errorf("busy", "Earlier message not confirmed. Retry in order.")
+			return agentapi.Errorf("busy", "Earlier message not confirmed. Retry in order.")
 		case <-wake:
 		}
 	}
@@ -154,7 +154,7 @@ func decodeWebSend(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-func webMessage(text string, files []webFile) (Message, *pool.Error) {
+func webMessage(text string, files []webFile) (Message, *agentapi.Error) {
 	m := Message{Text: text, web: true, uploads: files}
 	names := map[string]bool{}
 	total := 0
@@ -166,7 +166,7 @@ func webMessage(text string, files []webFile) (Message, *pool.Error) {
 		}
 		total += len(f.Data)
 		if names[f.Name] || len(files) > maxWebFiles || total > maxWebFileBytes || len(f.Data) == 0 || f.Text != "" || len(f.Name) > 200 || strings.TrimSpace(f.Name) == "" || strings.ContainsAny(f.Name, "/\\\r\n\x00") {
-			return Message{}, pool.Errorf("bad_request", "attach up to four nonempty files with simple names, %d MB total", maxWebFileBytes>>20)
+			return Message{}, agentapi.Errorf("bad_request", "attach up to four nonempty files with simple names, %d MB total", maxWebFileBytes>>20)
 		}
 		names[f.Name] = true
 		f.Type = http.DetectContentType(f.Data)
@@ -260,26 +260,26 @@ func (s *Store) saveWebMessage(org string, m Message, reader, other string) (id 
 }
 
 // webReply resolves only a web message addressed to this exact agent session.
-func (s *Server) webReply(org, agent, user, id string) *pool.Error {
-	if pool.IsPersonID(user) && messageIDShape.MatchString(id) {
+func (s *Server) webReply(org, agent, user, id string) *agentapi.Error {
+	if agentapi.IsPersonID(user) && messageIDShape.MatchString(id) {
 		m, err := s.store.Message(org, webPrefix+user, id)
 		if err == nil && m.From.ID == user && m.To.ID == agent && m.Human && m.Error == nil {
 			return nil
 		}
 	}
-	return pool.Errorf("not_found", "no web message to answer here")
+	return agentapi.Errorf("not_found", "no web message to answer here")
 }
 
 // webReplyUser resolves the person who sent a web DM message to this exact coding agent session.
-func (s *Server) webReplyUser(org, agent, id string) (string, *pool.Error) {
+func (s *Server) webReplyUser(org, agent, id string) (string, *agentapi.Error) {
 	if agent == "" || !messageIDShape.MatchString(id) {
-		return "", pool.Errorf("not_found", "no web message to answer here")
+		return "", agentapi.Errorf("not_found", "no web message to answer here")
 	}
 	var user string
 	err := s.store.db.QueryRow(`SELECT sender FROM messages WHERE org = ? AND id = ? AND recipient = ? AND id IN (SELECT message_id FROM web_messages)`,
 		org, id, agent).Scan(&user)
 	if err != nil {
-		return "", pool.Errorf("not_found", "no web message to answer here")
+		return "", agentapi.Errorf("not_found", "no web message to answer here")
 	}
 	if perr := s.webReply(org, agent, user, id); perr != nil {
 		return "", perr
@@ -317,7 +317,7 @@ func (s *Store) ClearMachineWebTyping(org, machine string) {
 }
 
 // SyncWebTyping advances or clears thread-specific coding agent typing state on each presence report.
-func (s *Store) SyncWebTyping(org, machine string, agents []pool.Agent) {
+func (s *Store) SyncWebTyping(org, machine string, agents []agentapi.Agent) {
 	rows, err := s.db.Query(`SELECT agent, started_at, seen_working FROM web_typing WHERE org = ? AND agent LIKE ?`, org, machine+"/%")
 	if err != nil {
 		return
@@ -346,7 +346,7 @@ func (s *Store) SyncWebTyping(org, machine string, agents []pool.Agent) {
 	for _, e := range tracked {
 		st, present := status[e.agent]
 		switch {
-		case present && st == pool.StatusWorking:
+		case present && st == agentapi.StatusWorking:
 			if !e.seenWorking {
 				_, _ = s.db.Exec(`UPDATE web_typing SET seen_working = TRUE WHERE org = ? AND agent = ?`, org, e.agent)
 			}
@@ -369,7 +369,7 @@ func (s *Store) WebTypingFor(org, userID string, liveStatus map[string]string) m
 	var out map[string]string
 	for rows.Next() {
 		var agent, conv, msgID string
-		if rows.Scan(&agent, &conv, &msgID) == nil && liveStatus[agent] == pool.StatusWorking {
+		if rows.Scan(&agent, &conv, &msgID) == nil && liveStatus[agent] == agentapi.StatusWorking {
 			if out == nil {
 				out = map[string]string{}
 			}
@@ -418,7 +418,7 @@ func (s *Server) handleWebFiles(w http.ResponseWriter, r *http.Request, c webCal
 	_, _ = w.Write(raw)
 }
 
-func (s *Server) webAttachment(org, agent string, a pool.Attachment) (sdk.File, error) {
+func (s *Server) webAttachment(org, agent string, a agentapi.Attachment) (sdk.File, error) {
 	user, id, _ := strings.Cut(a.Ref, "/")
 	if err := s.webReply(org, agent, user, id); err != nil {
 		return sdk.File{}, err
@@ -435,12 +435,12 @@ func (s *Server) webAttachment(org, agent string, a pool.Attachment) (sdk.File, 
 	return sdk.File{}, errors.New("attachment unavailable")
 }
 
-func (m Message) deliverWeb(in *pool.LocalSend) {
+func (m Message) deliverWeb(in *agentapi.LocalSend) {
 	in.Origin.Sender = "website"
 	in.Origin.Direct = true
 	in.WebPlan = m.plan
 	in.ReplyTo = webPrefix + m.ID
 	for _, f := range m.uploads {
-		in.Attachments = append(in.Attachments, pool.Attachment{Source: "website", Ref: m.From.ID + "/" + m.ID, Name: f.Name, Type: f.Type, Size: int64(f.Size)})
+		in.Attachments = append(in.Attachments, agentapi.Attachment{Source: "website", Ref: m.From.ID + "/" + m.ID, Name: f.Name, Type: f.Type, Size: int64(f.Size)})
 	}
 }

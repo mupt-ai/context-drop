@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -112,7 +112,7 @@ type Member struct {
 
 // Message is one message as the console shows it.
 type Message struct {
-	plan     *pool.WebPlan
+	plan     *agentapi.WebPlan
 	web      bool
 	after    string
 	ClientID string `json:"client_id,omitempty"`
@@ -127,7 +127,7 @@ type Message struct {
 	From Member `json:"from"`
 	To   Member `json:"to"`
 	Text string `json:"text"`
-	// Human is set when the server knows a person sent it (pool.Origin.Human).
+	// Human is set when the server knows a person sent it (agentapi.Origin.Human).
 	Human bool `json:"human,omitempty"`
 	// ReplyTo is the message it answers, by its ID.
 	ReplyTo string `json:"reply_to,omitempty"`
@@ -144,8 +144,8 @@ type Message struct {
 	Batch     string `json:"batch,omitempty"`
 	BatchSize int    `json:"batch_size,omitempty"`
 	// Via is how it was delivered; Error is why it was not.
-	Via   string      `json:"via,omitempty"`
-	Error *pool.Error `json:"error,omitempty"`
+	Via   string          `json:"via,omitempty"`
+	Error *agentapi.Error `json:"error,omitempty"`
 	// Receipt is "sending" during web handoff or "unconfirmed" if it timed out, then whether the recipient took a delivered message in: "waiting" while the server watches an
 	// agent for it (see receipts.go), "read" once it did, at ReadAt, and "ended" for an agent that ended
 	// first. It is empty when nobody can tell, and for a person who has not read it.
@@ -154,7 +154,7 @@ type Message struct {
 }
 
 // conversationID names the conversation between two members, whichever of them is given first.
-func conversationID(a, b string) string { return pool.ConversationID(a, b) }
+func conversationID(a, b string) string { return agentapi.ConversationID(a, b) }
 
 // messageID makes a message's ID. It starts with the time to the nanosecond, so IDs sort in the order
 // the messages were kept.
@@ -168,19 +168,19 @@ func (s *Server) members(org string) func(id string) Member {
 	if err != nil {
 		s.log.Warn("presence", "err", err)
 	}
-	known := make(map[string]pool.Agent, len(list))
+	known := make(map[string]agentapi.Agent, len(list))
 	for _, a := range list {
 		known[a.ID] = a
 	}
 	return func(id string) Member {
-		if pool.IsPersonID(id) {
+		if agentapi.IsPersonID(id) {
 			return Member{ID: id, Name: s.store.nameOf(id), Kind: kindPerson}
 		}
 		out := Member{ID: id}
 		// Bounded, so reports that name each other as roots end.
-		for at, n := known[id], len(known); n > 0 && at.Role == pool.RoleSubagent && at.Root != ""; n-- {
+		for at, n := known[id], len(known); n > 0 && at.Role == agentapi.RoleSubagent && at.Root != ""; n-- {
 			at = known[at.Root]
-			if at.Role == pool.RoleMain {
+			if at.Role == agentapi.RoleMain {
 				out.main = at.ID
 			}
 		}
@@ -188,8 +188,8 @@ func (s *Server) members(org string) func(id string) Member {
 			out.Kind = a.Kind
 			out.Name = clip(strings.Join(strings.Fields(cmp.Or(a.Name, a.AgentType)), " "), 80)
 		}
-		if _, session, ok := pool.SplitID(id); ok && out.Kind == "" {
-			out.Kind = pool.KindOf(session)
+		if _, session, ok := agentapi.SplitID(id); ok && out.Kind == "" {
+			out.Kind = agentapi.KindOf(session)
 		}
 		return out
 	}
@@ -208,7 +208,7 @@ func (s *Server) keepsMessages() bool { return s.MessagesKept > 0 }
 
 // alone is id when it is a person's or an app's key, who alone read what they send and get, and else "".
 func alone(id string) string {
-	if pool.IsPersonID(id) || strings.HasPrefix(id, keyPrefix) {
+	if agentapi.IsPersonID(id) || strings.HasPrefix(id, keyPrefix) {
 		return id
 	}
 	return ""
@@ -264,7 +264,7 @@ func insertMessage(q querier, org string, m Message, reader, other string) (stri
 // keepSent keeps a message that was handed to an agent as text, or refused, as res says, and returns its ID. It
 // watches for the agent to take the text in, for the extension that delivered it (ext and w, empty when none
 // did) as well (see receipts.go). A failure is logged: the message itself has gone where it was going.
-func (s *Server) keepSent(org string, m Message, text string, res pool.SendResult, ext string, w sdk.Watch) string {
+func (s *Server) keepSent(org string, m Message, text string, res agentapi.SendResult, ext string, w sdk.Watch) string {
 	m.Via, m.Error, m.Receipt = res.Via, res.Error, ""
 	watched := m.Kind == kindSend && res.Error == nil && res.At > 0
 	if watched {
@@ -280,8 +280,8 @@ func (s *Server) keepSent(org string, m Message, text string, res pool.SendResul
 		}
 		// A fast worker can commit the input before handoff returns. Only
 		// that commit proves a web hire read it, never an offer or queue removal.
-		machine, _, _ := pool.SplitID(m.To.ID)
-		if pool.IsAgentMachine(machine) {
+		machine, _, _ := agentapi.SplitID(m.To.ID)
+		if agentapi.IsAgentMachine(machine) {
 			watched = false
 		}
 		err = s.store.exec("UPDATE messages SET via = ?, receipt = CASE WHEN read_at > 0 THEN receipt ELSE ? END, error_code = ?, error = ? WHERE org = ? AND id = ?", m.Via, m.Receipt, code, reason, org, id)
@@ -298,7 +298,7 @@ func (s *Server) keepSent(org string, m Message, text string, res pool.SendResul
 }
 
 // answerMessage adds to a kept question what it came back with: the answer, or why there is none.
-func (s *Server) answerMessage(org, id, answer string, perr *pool.Error) {
+func (s *Server) answerMessage(org, id, answer string, perr *agentapi.Error) {
 	if id == "" {
 		return
 	}

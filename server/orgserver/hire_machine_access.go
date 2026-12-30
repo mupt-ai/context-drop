@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/corehost"
 	"contextdrop.dev/context-drop/server/db"
 )
@@ -44,7 +44,7 @@ func (s *Store) machineAccessTargets(org string) ([]corehost.MachineAccessTarget
 		if err != nil {
 			return nil, err
 		}
-		if !pool.IsAgentMachine(t.Name) {
+		if !agentapi.IsAgentMachine(t.Name) {
 			out = append(out, t)
 		}
 	}
@@ -122,7 +122,7 @@ func (h host) UpdateLegacyMachineAccess(ctx context.Context, name, org string, v
 				if err := rows.Scan(&machine, &joinedAt); err != nil {
 					return nil, nil, err
 				}
-				if !pool.IsAgentMachine(machine) {
+				if !agentapi.IsAgentMachine(machine) {
 					joined = append(joined, corehost.MachineAccessTarget{ID: machineAccessID(machine, joinedAt), Name: machine})
 				}
 			}
@@ -134,7 +134,7 @@ func (h host) UpdateLegacyMachineAccess(ctx context.Context, name, org string, v
 // hirePolicy is resolved from the live hire, machine instance and owner rather than from a worker's
 // tool inputs or the copy of the caller saved with a per-start approval.
 func (s *Server) hirePolicy(c Caller, machine string) corehost.MachineAccess {
-	if pool.IsAgentMachine(machine) {
+	if agentapi.IsAgentMachine(machine) {
 		return corehost.MachineAccess{}
 	}
 	for _, ext := range s.Extensions {
@@ -162,7 +162,7 @@ func (s *Server) mayStart(c Caller, machine string, given func(string) bool, p c
 		return s.mayControl(c, machine, given)
 	}
 	if !c.Starts || p.Start == nil {
-		return pool.Errorf("forbidden", "%s does not have approved start access on %s; request it in Hire Settings", c.Name, machine)
+		return agentapi.Errorf("forbidden", "%s does not have approved start access on %s; request it in Hire Settings", c.Name, machine)
 	}
 	return nil
 }

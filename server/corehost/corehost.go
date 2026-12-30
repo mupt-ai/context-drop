@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -38,7 +38,7 @@ type AgentMachine struct {
 	Folders []string `json:"folders"`
 	Named   bool     `json:"named,omitempty"`
 	// FolderDetails is for list_machines, not the Console's machines response.
-	FolderDetails []pool.FolderInfo `json:"-"`
+	FolderDetails []agentapi.FolderInfo `json:"-"`
 }
 
 // Hosting is a machine the server runs itself, for an agent that lives on the server.
@@ -78,7 +78,7 @@ type Held interface {
 	Current(userID, since, keyID string) (bool, error)
 	// Answer keeps a message from agent, called name, to the program whose key is keyID, as the answer to at. It
 	// fails with ErrKeyRevoked once the key is.
-	Answer(agent, name, keyID string, at pool.App, a Answer) error
+	Answer(agent, name, keyID string, at agentapi.App, a Answer) error
 }
 
 // Answer is what an agent tells a program: its words, or that it is Done with the program's message, with Error
@@ -113,7 +113,7 @@ type CoreHost interface {
 	// HostMachine makes this server the one running a machine of the org's that lives on the server
 	// rather than on someone's computer: its agents are listed with the org's, and local answers the
 	// calls made to them, until ctx ends. It fails with ErrHeld while another server runs the machine.
-	HostMachine(ctx context.Context, org, machine string, local pool.Local) (Hosting, error)
+	HostMachine(ctx context.Context, org, machine string, local agentapi.Local) (Hosting, error)
 	// EntriesPage is Entries a page at a time: a log's entries from from on, as many as fit in maxBytes of
 	// data (the first always does) and no more than maxEntries, and whether the log has more after them.
 	EntriesPage(name, org string, from int64, maxBytes, maxEntries int) (entries []sdk.Entry, more bool, err error)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -94,12 +94,12 @@ func extHostCheckOrg(w http.ResponseWriter, g sdk.HostGrant, org string) (string
 
 func (s *Server) handleExtHostDeliver(w http.ResponseWriter, r *http.Request, g sdk.HostGrant) {
 	var in struct {
-		Org         string            `json:"org"`
-		Agent       string            `json:"agent"`
-		Text        string            `json:"text"`
-		From        string            `json:"from"`
-		Watch       *sdk.Watch        `json:"watch,omitempty"`
-		Attachments []pool.Attachment `json:"attachments,omitempty"`
+		Org         string                `json:"org"`
+		Agent       string                `json:"agent"`
+		Text        string                `json:"text"`
+		From        string                `json:"from"`
+		Watch       *sdk.Watch            `json:"watch,omitempty"`
+		Attachments []agentapi.Attachment `json:"attachments,omitempty"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -109,7 +109,7 @@ func (s *Server) handleExtHostDeliver(w http.ResponseWriter, r *http.Request, g 
 		return
 	}
 	h := host{s: s, ext: g.Extension}
-	var perr *pool.Error
+	var perr *agentapi.Error
 	if in.Watch != nil || len(in.Attachments) > 0 {
 		var watch sdk.Watch
 		if in.Watch != nil {
@@ -218,7 +218,7 @@ func (s *Server) handleExtHostApprovalCheck(w http.ResponseWriter, r *http.Reque
 	cloned := r.Clone(r.Context())
 	if in.ApprovalHeader != "" {
 		cloned.Header = r.Header.Clone()
-		cloned.Header.Set(pool.ApprovalHeader, in.ApprovalHeader)
+		cloned.Header.Set(agentapi.ApprovalHeader, in.ApprovalHeader)
 	}
 	if !s.approved(w, cloned, org, in.Machine, change{action: action, subject: in.Subject, binding: hash(in.What)}) {
 		return

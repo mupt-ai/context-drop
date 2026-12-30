@@ -21,7 +21,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/orgserver"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 	"github.com/spf13/cobra"
@@ -160,7 +160,7 @@ func (f *fakeMachine) agent(pid int, cwd string) string {
 	defer f.mu.Unlock()
 	f.procs[pid] = agents.Process{PID: pid, PPID: 1, TTY: fmt.Sprintf("/dev/ttys%03d", pid), Command: "pi", Start: start}
 	f.cwds[pid] = cwd
-	return pool.MakeID(pool.Pi, fmt.Sprintf("pid-%d-%d", pid, start.Unix()))
+	return agentapi.MakeID(agentapi.Pi, fmt.Sprintf("pid-%d-%d", pid, start.Unix()))
 }
 
 // inside makes this command run in a shell under the agent that is process pid, as when an agent runs it.
@@ -534,13 +534,13 @@ func TestAChangeThatNeedsAnOwnerWaitsForApprovalInTheBrowser(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ci, err := pool.Join(ctx, nil, srv, token, "ci")
+	ci, err := agentapi.Join(ctx, nil, srv, token, "ci")
 	if err != nil {
 		t.Fatal(err)
 	}
 	stopped := make(chan error, 1)
 	go func() {
-		stopped <- local.Daemon{Membership: ci, Local: &remoteMachine{}, Accept: pool.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+		stopped <- local.Daemon{Membership: ci, Local: &remoteMachine{}, Accept: agentapi.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		out, _, err := executeRoot(t, "machines")

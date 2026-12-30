@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // ── Fake Linear HTTP API (OAuth + GraphQL) ──────────────────────────────────
@@ -435,7 +435,7 @@ func (f *fakeSlackAPI) signEvent(secret, eventID string, event map[string]any) (
 	return raw, hdr
 }
 
-// ── Fake Local Machine (pool.Local backed by real local.Daemon WebSocket) ────
+// ── Fake Local Machine (agentapi.Local backed by real local.Daemon WebSocket) ────
 
 type deliveredMessage struct {
 	Session string
@@ -447,16 +447,16 @@ type deliveredMessage struct {
 type fakeLocalMachine struct {
 	name   string
 	mu     sync.Mutex
-	agents []pool.Agent
+	agents []agentapi.Agent
 	sent   []deliveredMessage
 }
 
-var _ pool.Local = (*fakeLocalMachine)(nil)
+var _ agentapi.Local = (*fakeLocalMachine)(nil)
 
 func newFakeLocalMachine(name string, sessionIDs ...string) *fakeLocalMachine {
-	ags := make([]pool.Agent, 0, len(sessionIDs))
+	ags := make([]agentapi.Agent, 0, len(sessionIDs))
 	for _, sid := range sessionIDs {
-		ags = append(ags, pool.Agent{
+		ags = append(ags, agentapi.Agent{
 			ID:         name + "/" + sid,
 			Machine:    name,
 			Kind:       "claude",
@@ -470,24 +470,24 @@ func newFakeLocalMachine(name string, sessionIDs ...string) *fakeLocalMachine {
 	return &fakeLocalMachine{name: name, agents: ags}
 }
 
-func (m *fakeLocalMachine) Agents(_ context.Context) ([]pool.Agent, error) {
+func (m *fakeLocalMachine) Agents(_ context.Context) ([]agentapi.Agent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.agents), nil
 }
 
-func (m *fakeLocalMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (m *fakeLocalMachine) Read(_ context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, a := range m.agents {
 		if a.ID == m.name+"/"+in.ID || a.ID == in.ID {
-			return pool.ReadResult{Agent: a, Entries: []pool.Entry{}}, nil
+			return agentapi.ReadResult{Agent: a, Entries: []agentapi.Entry{}}, nil
 		}
 	}
-	return pool.ReadResult{}, pool.Errorf("not_found", "no session %s", in.ID)
+	return agentapi.ReadResult{}, agentapi.Errorf("not_found", "no session %s", in.ID)
 }
 
-func (m *fakeLocalMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (m *fakeLocalMachine) Send(_ context.Context, in agentapi.LocalSend) (agentapi.SendResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sent = append(m.sent, deliveredMessage{
@@ -496,15 +496,15 @@ func (m *fakeLocalMachine) Send(_ context.Context, in pool.LocalSend) (pool.Send
 		From:    in.From,
 		At:      time.Now(),
 	})
-	return pool.SendResult{ID: m.name + "/" + in.ID, Delivered: true}, nil
+	return agentapi.SendResult{ID: m.name + "/" + in.ID, Delivered: true}, nil
 }
 
-func (m *fakeLocalMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
-	return pool.AskResult{ID: in.ID, Answer: "answer to: " + in.Question}, nil
+func (m *fakeLocalMachine) Ask(_ context.Context, in agentapi.LocalAsk) (agentapi.AskResult, error) {
+	return agentapi.AskResult{ID: in.ID, Answer: "answer to: " + in.Question}, nil
 }
 
-func (m *fakeLocalMachine) Seen(_ context.Context, _ pool.LocalSeen) (pool.SeenResult, error) {
-	return pool.SeenResult{}, nil
+func (m *fakeLocalMachine) Seen(_ context.Context, _ agentapi.LocalSeen) (agentapi.SeenResult, error) {
+	return agentapi.SeenResult{}, nil
 }
 
 func (m *fakeLocalMachine) deliveries() []deliveredMessage {

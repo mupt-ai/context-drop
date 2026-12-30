@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
@@ -122,11 +122,11 @@ func TestPreMoveBundledSlackStateUnchanged(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	m, err := pool.Join(context.Background(), nil, srv.URL, token, "laptop")
+	m, err := agentapi.Join(context.Background(), nil, srv.URL, token, "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := pool.Client{Membership: m}
+	c := agentapi.Client{Membership: m}
 	var st slack.Status
 	if err := c.Post(context.Background(), "slack/status", struct{}{}, &st); err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestPreMoveBundledSlackStateUnchanged(t *testing.T) {
 	if !st.Installed || st.Team != "Acme PreMove" {
 		t.Fatalf("status from pre-move state = %+v, want Installed=true Team=Acme PreMove", st)
 	}
-	if _, err := c.Send(context.Background(), pool.SendRequest{To: "#deploys", Text: "hello from moved ext"}); err != nil {
+	if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "#deploys", Text: "hello from moved ext"}); err != nil {
 		t.Fatal(err)
 	}
 	auths := fs.auths("chat.postMessage")

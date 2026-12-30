@@ -8,17 +8,17 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
 
-func (o *staffed) people(t *testing.T) pool.Client {
+func (o *staffed) people(t *testing.T) agentapi.Client {
 	t.Helper()
-	desk := &fakeMachine{Name: "desk", AgentList: []pool.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
+	desk := &fakeMachine{Name: "desk", AgentList: []agentapi.Agent{agent("desk", "cc-00000002", "/work/site", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(desk)
 	db := o.Server.Store().DB()
 	exec := func(q string, args ...any) {
@@ -52,7 +52,7 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 
 	// An explicit send opens a DM. Replies belong to the sender even with a front hire.
 	slackMode(t, o.c, slack.ModeSend)
-	out, err := o.c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	out, err := o.c.Send(ctx, agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	o.slackEvent(t, "E5", threadEvent("U0000ALX", "D0000ALX", ts, "us-east", "1700000041.000000"))
@@ -85,9 +85,9 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 	fresh := o.ops(t)
 	o.slackEvent(t, "E7", threadEvent("U0000ALX", "C0000DEP", thread, "still on the old thread?", "1700000033.000000"))
 	time.Sleep(300 * time.Millisecond)
-	res, err := o.c.Read(ctx, fresh, pool.ReadOptions{})
+	res, err := o.c.Read(ctx, fresh, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
-	requiretest.That(t, !slices.ContainsFunc(res.Entries, func(e pool.Entry) bool { return strings.Contains(e.Text, "still on the old thread?") }), "recreated hire inherited old thread")
+	requiretest.That(t, !slices.ContainsFunc(res.Entries, func(e agentapi.Entry) bool { return strings.Contains(e.Text, "still on the old thread?") }), "recreated hire inherited old thread")
 }
 
 func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
@@ -112,7 +112,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 
 	// Denying send_to_agents prevents messaging machine agents while still answering Slack.
 	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_agents"}}, nil)
-	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "ping", Agent: "cc-00000001"}); err != nil {
+	if _, err := o.c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "ping", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	priorRoute(t, o.Server.Store(), "acme", ops, "D0000ALX", "")
@@ -144,16 +144,16 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	o.slack.mu.Unlock()
 	o.sendTo(t, mine, "post in @bob: hello")
 	waitFor(t, "DM to Bob", func() bool { return len(o.posts()) == before+1 })
-	_, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: mine}, Text: "do this for me"})
+	_, err := desk.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: mine}, Text: "do this for me"})
 	requiretest.NoError(t, err)
 
 	// DMs follow the most recent sender.
 	o.dm(t, "E5", "what am I on today?", "1700000070.000000")
-	if got := turnOf(t, w, "ts: 1700000070.000000"); pool.AgentPrefix+got.Agent != ops || !strings.Contains(got.Text, "what am I on today?") {
+	if got := turnOf(t, w, "ts: 1700000070.000000"); agentapi.AgentPrefix+got.Agent != ops || !strings.Contains(got.Text, "what am I on today?") {
 		t.Fatalf("Ada DM went to %s (%q)", got.Agent, got.Text)
 	}
 	o.slackEvent(t, "E6", msgEvent("U0000BOB", "D0000BOB", "who is on call?", "1700000071.000000"))
-	if got := turnOf(t, w, "ts: 1700000071.000000"); pool.AgentPrefix+got.Agent != mine || !strings.Contains(got.Text, "who is on call?") {
+	if got := turnOf(t, w, "ts: 1700000071.000000"); agentapi.AgentPrefix+got.Agent != mine || !strings.Contains(got.Text, "who is on call?") {
 		t.Fatalf("Bob DM went to %s (%q)", got.Agent, got.Text)
 	}
 }
@@ -314,7 +314,7 @@ func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
 	ext := &slack.Ext{API: newFakeSlackServer(t, fs)}
 	agents := newAgents(t, "")
 	l := newLab(t, ext, agents)
-	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
+	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, agentapi.AcceptOrg)
 	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), Key: "sk-ant-right", Machines: []string{hireapi.All}})
 	connect(t, l.Org, ext, "lab")
 	adaID := l.Ada.Me().User.ID
@@ -371,7 +371,7 @@ func TestHireSendAppSlackVsConsole(t *testing.T) {
 	ext := &slack.Ext{API: newFakeSlackServer(t, fs)}
 	agents := newAgents(t, "")
 	l := newLab(t, ext, agents)
-	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, pool.AcceptOrg)
+	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, agentapi.AcceptOrg)
 	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{
 		Name: "ops", Front: new(true), Key: "sk-ant-right",
 		Machines: []string{hireapi.All}, Channels: []string{"C0000DEP"}, ChannelNames: []string{"#deploys"},
@@ -420,7 +420,7 @@ func TestHireSendAppSlackVsConsole(t *testing.T) {
 			} `json:"files"`
 		} `json:"messages"`
 	}
-	requiretest.Equal(t, l.Ada.Call("GET", "messages?org=lab&conv="+pool.ConversationID(opsID, adaID), true, nil, &webMsgs), http.StatusOK)
+	requiretest.Equal(t, l.Ada.Call("GET", "messages?org=lab&conv="+agentapi.ConversationID(opsID, adaID), true, nil, &webMsgs), http.StatusOK)
 	requiretest.Equal(t, len(webMsgs.Messages), 1)
 	requiretest.Equal(t, webMsgs.Messages[0].Text, "console status update")
 	requiretest.That(t, len(webMsgs.Messages[0].Files) == 1 && webMsgs.Messages[0].Files[0].Name == "notes.txt", "files: %+v", webMsgs.Messages[0].Files)
@@ -435,7 +435,7 @@ func TestHireSendAppSlackVsConsole(t *testing.T) {
 	var webMsgsAfter struct {
 		Messages []struct{ Text string } `json:"messages"`
 	}
-	requiretest.Equal(t, l.Ada.Call("GET", "messages?org=lab&conv="+pool.ConversationID(opsID, adaID), true, nil, &webMsgsAfter), http.StatusOK)
+	requiretest.Equal(t, l.Ada.Call("GET", "messages?org=lab&conv="+agentapi.ConversationID(opsID, adaID), true, nil, &webMsgsAfter), http.StatusOK)
 	requiretest.Equal(t, len(webMsgsAfter.Messages), 1)
 
 	// 3. app: "slack" with bare channel name and #channel posts to granted #deploys, and refuses ungranted channel.

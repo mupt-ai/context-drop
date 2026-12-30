@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/server/orgserver"
 )
@@ -35,10 +35,10 @@ func TestThreadReceiptsTrackDeliverySlowAndEndedAgents(t *testing.T) {
 	laptop.Confirms = true
 	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
 	laptop.Mu.Unlock()
-	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	out, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	threadID := out.Results[0].ID
-	if _, err := c.Send(ctx, pool.SendRequest{To: threadID, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: threadID, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "both agents and initial relay", func() bool { return len(o.Server.Agents("acme")) == 2 && laptop.SentCount() == 1 })
@@ -117,7 +117,7 @@ func TestAMachineThatCannotTellLeavesAMessageDelivered(t *testing.T) {
 	laptop.Mu.Lock()
 	laptop.AgentList[0].Status = "working"
 	laptop.Mu.Unlock()
-	_, err := c.Send(t.Context(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	_, err := c.Send(t.Context(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	const ts = "1700000041.000000"
 	o.slackEvent(t, "E2", msgEvent("U0000ALX", "D0000ALX", "us-east", ts))

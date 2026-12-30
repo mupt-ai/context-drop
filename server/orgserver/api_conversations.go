@@ -6,12 +6,12 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // apiConversation is two agents that have written to each other: an edge of the graph whose nodes are
 // GET /v1/members.
-type apiConversation = pool.Conversation
+type apiConversation = agentapi.Conversation
 
 func (s *Server) handleAPIConversations(w http.ResponseWriter, r *http.Request, c apiCaller) {
 	if !s.keepsMessages() {
@@ -105,7 +105,7 @@ func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request, c c
 	if !machinesOnly(w, c) {
 		return
 	}
-	var in pool.ConversationsRequest
+	var in agentapi.ConversationsRequest
 	if !decode(w, r, &in) {
 		return
 	}
@@ -130,5 +130,5 @@ func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request, c c
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pool.ConversationsResult{Conversations: out})
+	writeJSON(w, http.StatusOK, agentapi.ConversationsResult{Conversations: out})
 }

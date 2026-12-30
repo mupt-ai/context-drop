@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -23,12 +23,12 @@ func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	start := func(agent string) pool.StartResult {
+	start := func(agent string) agentapi.StartResult {
 		t.Helper()
-		var res pool.StartResult
+		var res agentapi.StartResult
 		var err error
 		waitFor(t, "laptop to connect", func() bool {
-			res, err = dc.Start(ctx, pool.StartRequest{Machine: "laptop", Kind: "claude", Agent: agent})
+			res, err = dc.Start(ctx, agentapi.StartRequest{Machine: "laptop", Kind: "claude", Agent: agent})
 			return code(err) != "offline"
 		})
 		if err != nil {
@@ -78,10 +78,10 @@ func TestAnAgentStartedFromAnotherMachineIsWhoeverAskedFor(t *testing.T) {
 // that is a failed start, as on a real machine.
 type launchingMachine struct{ *fakeMachine }
 
-func (f *launchingMachine) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
-	out := pool.StartResult{Status: "launched", Mux: "tmux", Pane: "%3"}
+func (f *launchingMachine) Start(_ context.Context, in agentapi.LocalStart) (agentapi.StartResult, error) {
+	out := agentapi.StartResult{Status: "launched", Mux: "tmux", Pane: "%3"}
 	if in.Prompt != "" {
-		e := pool.Errorf("start_failed", "it did not appear; the prompt was not sent")
+		e := agentapi.Errorf("start_failed", "it did not appear; the prompt was not sent")
 		e.Mux, e.Pane = out.Mux, out.Pane
 		return out, e
 	}
@@ -98,21 +98,21 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 	if _, err := store.db.Exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES (?, ?, ?)`, org, "devbox", "u_alex"); err != nil {
 		t.Fatal(err)
 	}
-	inPane := func(session, pane string, began time.Time) pool.Agent {
+	inPane := func(session, pane string, began time.Time) agentapi.Agent {
 		a := agent("laptop", session, "/w", "main", "", began.UTC().Format(time.RFC3339))
 		a.StartedAt = began.UTC().Format(time.RFC3339Nano)
-		a.Location = &pool.Location{Mux: "tmux", Pane: &pool.Named{ID: pane}}
+		a.Location = &agentapi.Location{Mux: "tmux", Pane: &agentapi.Named{ID: pane}}
 		return a
 	}
 	// An agent that was in the pane before the start is not the one it made.
 	laptop.mu.Lock()
-	laptop.agents = []pool.Agent{inPane("cc-0000000b", "%3", time.Now().Add(-time.Hour))}
+	laptop.agents = []agentapi.Agent{inPane("cc-0000000b", "%3", time.Now().Add(-time.Hour))}
 	laptop.mu.Unlock()
 
-	var res pool.StartResult
+	var res agentapi.StartResult
 	var err error
 	waitFor(t, "laptop to connect", func() bool {
-		res, err = dc.Start(context.Background(), pool.StartRequest{Machine: "laptop", Kind: "codex", Agent: "cc-00000009"})
+		res, err = dc.Start(context.Background(), agentapi.StartRequest{Machine: "laptop", Kind: "codex", Agent: "cc-00000009"})
 		return code(err) != "offline"
 	})
 	if err != nil || res.ID != "" {
@@ -143,7 +143,7 @@ func TestAStartWithoutAnIDIsMatchedToTheAgentThatShowsUpInItsPane(t *testing.T) 
 	}
 
 	// A start that failed after opening its pane is remembered the same way.
-	if _, err := dc.Start(context.Background(), pool.StartRequest{Machine: "laptop", Kind: "claude", Prompt: "hi"}); code(err) != "start_failed" {
+	if _, err := dc.Start(context.Background(), agentapi.StartRequest{Machine: "laptop", Kind: "claude", Prompt: "hi"}); code(err) != "start_failed" {
 		t.Fatalf("start with a prompt: %v", err)
 	}
 	if p, _ := store.pendingStarts(org); len(p) != 1 || p[0].pane != "%3" || p[0].by != (Started{Person: "u_alex", From: "devbox"}) {
@@ -184,12 +184,12 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 		subsChild    = "mini/cc-0000000b"
 	)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	var live []pool.Agent
+	var live []agentapi.Agent
 	for _, id := range []string{main, sub, helper, behindHidden, oldChild, machineChild, cycleA, cycleB, subsChild} {
-		machine, session, _ := pool.SplitID(id)
-		a := agent(machine, session, "/work", pool.RoleMain, "", now)
+		machine, session, _ := agentapi.SplitID(id)
+		a := agent(machine, session, "/work", agentapi.RoleMain, "", now)
 		if id == sub {
-			a.Role, a.Root, a.Cwd = pool.RoleSubagent, main, "/elsewhere"
+			a.Role, a.Root, a.Cwd = agentapi.RoleSubagent, main, "/elsewhere"
 		}
 		live = append(live, a)
 	}
@@ -220,7 +220,7 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 		got := map[string]string{}
 		for _, line := range strings.Split(text, "\n") {
 			id, _, _ := strings.Cut(strings.TrimPrefix(line, "  └ "), " · ")
-			if _, _, ok := pool.SplitID(id); ok {
+			if _, _, ok := agentapi.SplitID(id); ok {
 				_, by, _ := strings.Cut(line, " · started by ")
 				got[id] = strings.Replace(by, "agent-ops", self, 1)
 			}
@@ -253,11 +253,11 @@ func TestListAgentsFollowsOnlyReadableStarters(t *testing.T) {
 
 func TestListAgentsSummarizesSubagentOnlyMatches(t *testing.T) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	main := agent("mini", "cc-00000001", "/work", pool.RoleMain, "", now)
-	working := agent("mini", "cx-00000002", "/work", pool.RoleSubagent, main.ID, now)
-	blocked := agent("mini", "cx-00000003", "/work", pool.RoleSubagent, main.ID, now)
+	main := agent("mini", "cc-00000001", "/work", agentapi.RoleMain, "", now)
+	working := agent("mini", "cx-00000002", "/work", agentapi.RoleSubagent, main.ID, now)
+	blocked := agent("mini", "cx-00000003", "/work", agentapi.RoleSubagent, main.ID, now)
 	working.Status, blocked.Status = "working", "blocked"
-	snapshot := []pool.Agent{main, working, blocked}
+	snapshot := []agentapi.Agent{main, working, blocked}
 	for _, tc := range []struct {
 		members map[string]bool
 		header  string
@@ -266,7 +266,7 @@ func TestListAgentsSummarizesSubagentOnlyMatches(t *testing.T) {
 		{map[string]bool{working.ID: true, blocked.ID: true}, "2 subagents in acme (1 working, 1 blocked)."},
 		{nil, "1 agent in acme (0 working, 0 blocked)."},
 	} {
-		text := listAgents("acme", snapshot, pool.Selector{}, func(string) bool { return true }, fleet{members: tc.members}, func(pool.Agent) *pool.Owner { return nil })
+		text := listAgents("acme", snapshot, agentapi.Selector{}, func(string) bool { return true }, fleet{members: tc.members}, func(agentapi.Agent) *agentapi.Owner { return nil })
 		if !strings.HasPrefix(text, tc.header) {
 			t.Errorf("want header %q, got %q", tc.header, text)
 		}

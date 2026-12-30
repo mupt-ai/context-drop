@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 	"contextdrop.dev/context-drop/server/tailnet"
 )
@@ -299,7 +299,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("org created", "org", in.Org, "machine", in.Machine)
 	s.record(r, in.Org, Event{Event: evOrgCreated, Actor: in.Machine, Detail: joinedByInit})
 	s.record(r, in.Org, Event{Event: evMachineJoined, Actor: in.Machine, Target: in.Machine, Detail: joinedByInit})
-	writeJSON(w, http.StatusCreated, pool.JoinResponse{Org: in.Org, Machine: in.Machine, Credential: cred})
+	writeJSON(w, http.StatusCreated, agentapi.JoinResponse{Org: in.Org, Machine: in.Machine, Credential: cred})
 }
 
 func (s *Server) handleInvite(w http.ResponseWriter, r *http.Request, c caller) {
@@ -322,7 +322,7 @@ func (s *Server) writeInvite(w http.ResponseWriter, r *http.Request, org, by str
 		return
 	}
 	s.record(r, org, Event{Event: evInviteCreated, Actor: s.store.nameOf(by), Detail: "machine"})
-	writeJSON(w, http.StatusCreated, pool.Invite{Token: tok, Command: joinCommand(s.origin(r), tok), Expires: expires.UTC()})
+	writeJSON(w, http.StatusCreated, agentapi.Invite{Token: tok, Command: joinCommand(s.origin(r), tok), Expires: expires.UTC()})
 }
 
 // client names where a request came from, for rate limits, the activity log, and the approval page.

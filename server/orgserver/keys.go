@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
@@ -99,7 +99,7 @@ func (s *Store) CreateKey(ring keyring, label, can string, approve bool) (Key, e
 			} else if err != nil {
 				return err
 			} else if can == canManage && role != roleOwner {
-				return pool.Errorf("forbidden", "only an owner of %s makes a key that manages it", ring.org)
+				return agentapi.Errorf("forbidden", "only an owner of %s makes a key that manages it", ring.org)
 			}
 		}
 		var n int
@@ -298,7 +298,7 @@ func (s *Server) webKeys(w http.ResponseWriter, r *http.Request, c webCaller) (r
 	}
 	hire, perr := s.hireNamed(org, name)
 	if perr == nil && hire == "" {
-		perr = pool.Errorf("not_found", "no hire in %s is called %s", org, name)
+		perr = agentapi.Errorf("not_found", "no hire in %s is called %s", org, name)
 	}
 	if perr != nil {
 		fail(w, perr)

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/storage"
 )
 
@@ -85,13 +85,13 @@ func personNamed(st webState, name string) Person {
 	return Person{}
 }
 
-func machineNamed(st webState, name string) pool.MachineInfo {
+func machineNamed(st webState, name string) agentapi.MachineInfo {
 	for _, m := range st.Machines {
 		if m.Name == name {
 			return m
 		}
 	}
-	return pool.MachineInfo{}
+	return agentapi.MachineInfo{}
 }
 
 func TestPeoplePutUpAndTakeDownTheirOwnPhoto(t *testing.T) {
@@ -197,8 +197,8 @@ func TestPeoplePutUpAndTakeDownTheirOwnPhoto(t *testing.T) {
 func TestAMachinesPhotoIsChosenByWhoeverManagesIt(t *testing.T) {
 	l := newLab(t)
 	stranger, _ := signInAs(t, l.org, l.p, mallory)
-	l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	l.add(l.invite(l.bob), &fakeMachine{name: "devbox"}, pool.AcceptOrg)
+	l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
+	l.add(l.invite(l.bob), &fakeMachine{name: "devbox"}, agentapi.AcceptOrg)
 	waitFor(t, "both machines", func() bool { return len(l.state(l.ada).Machines) == 2 })
 	bobID := personNamed(l.state(l.ada), "Bob").ID
 	strangerID := stranger.me().User.ID
@@ -435,8 +435,8 @@ func TestOwnersChooseTheOrgsPhoto(t *testing.T) {
 func TestAMachineCanShowALaptopOrAServer(t *testing.T) {
 	l := newLab(t)
 	stranger, _ := signInAs(t, l.org, l.p, mallory)
-	l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	l.add(l.invite(l.ada), &fakeMachine{name: "rack"}, pool.AcceptOrg)
+	l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
+	l.add(l.invite(l.ada), &fakeMachine{name: "rack"}, agentapi.AcceptOrg)
 	waitFor(t, "both machines", func() bool { return len(l.state(l.ada).Machines) == 2 })
 	pick := func(b *browser, machine string, in any) (int, map[string]string) {
 		var out map[string]string

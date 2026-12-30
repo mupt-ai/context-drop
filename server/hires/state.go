@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.
@@ -180,16 +180,16 @@ type job struct {
 	// Tries counts the times the worker was given it, which tells one attempt from another. It is no limit.
 	Tries int `json:"tries,omitempty"`
 	// App is set for a message an app sent with a key to this hire alone (OrgKey): where its answers go.
-	App *pool.App `json:"api,omitempty"`
+	App *agentapi.App `json:"api,omitempty"`
 	// Files are the files it came with, which its server fetches when it starts on it (see attachments.go):
 	// which files they are, never their bytes.
-	Files []pool.Attachment `json:"files,omitempty"`
+	Files []agentapi.Attachment `json:"files,omitempty"`
 	// Requester is the ID of the person it is from, as the server knew them when it arrived
-	// (pool.Origin.Requester), never as its text says: whose request the turn it starts works on. Empty
+	// (agentapi.Origin.Requester), never as its text says: whose request the turn it starts works on. Empty
 	// when the server knew of nobody in particular.
 	Requester   string `json:"requester,omitempty"`
 	MemberSince string `json:"member_since,omitempty"`
-	// Sender is where it came from, as whoever took it authenticated that (pool.Origin.Sender). It keeps
+	// Sender is where it came from, as whoever took it authenticated that (agentapi.Origin.Sender). It keeps
 	// conversations apart, and grants nothing.
 	Sender string `json:"sender,omitempty"`
 	// OrgKey is the ID of the org API key it was sent with, and KeyOwner whose key that is, empty for an app's.
@@ -228,8 +228,8 @@ func (e *Ext) get(org, name string) (hire, error) {
 
 // byID is the hire with this full ID, or errNoAgent, even when another has its name now.
 func (e *Ext) byID(org, id string) (hire, error) {
-	machine, _, _ := pool.SplitID(id)
-	c, err := e.get(org, strings.TrimPrefix(machine, pool.AgentPrefix))
+	machine, _, _ := agentapi.SplitID(id)
+	c, err := e.get(org, strings.TrimPrefix(machine, agentapi.AgentPrefix))
 	if err == nil && c.id(org) != id {
 		return hire{}, errNoAgent
 	}
@@ -297,7 +297,7 @@ func (c hire) session(org string) string {
 	if c.Session != "" {
 		return c.Session
 	}
-	return pool.MakeID(pool.Pi, Name+"/"+org+"/"+c.Name)
+	return agentapi.MakeID(agentapi.Pi, Name+"/"+org+"/"+c.Name)
 }
 
 // id is the hire's full agent ID, which stays its own: an answer or a route to it reaches nothing
@@ -329,7 +329,7 @@ func (c hire) matchesHost(fingerprint string) bool {
 }
 
 // newSession makes a hire's session.
-func newSession() string { return pool.MakeID(pool.Pi, newID()) }
+func newSession() string { return agentapi.MakeID(agentapi.Pi, newID()) }
 
 // logName is the log a hire's conversation is kept in, apart from the org's state so that reading its
 // hires does not read their conversations. Each has a log of its own, which one made again under its

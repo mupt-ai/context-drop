@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/db"
@@ -138,10 +138,10 @@ type key struct{ org, name string }
 type machine struct {
 	conn *websocket.Conn
 	// local answers the calls of a machine the server hosts itself (see hosted.go), which has no conn.
-	local   pool.Local
+	local   agentapi.Local
 	id      string    // the connection's ID in the presence table
 	since   time.Time // when the connection was made
-	pending map[string]chan pool.Frame
+	pending map[string]chan agentapi.Frame
 }
 
 // New makes a server. adminToken guards org creation; empty disables it.
@@ -299,7 +299,7 @@ var (
 func storeError(w http.ResponseWriter, err error) {
 	var gone *goneError
 	var refused *refusedError
-	var perr *pool.Error
+	var perr *agentapi.Error
 	switch {
 	case errors.As(err, &perr):
 		fail(w, perr)
@@ -383,7 +383,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.record(r, org, Event{Event: evMachineJoined, Actor: in.Machine, Target: in.Machine, Detail: joinedByJoinToken})
 	}
-	writeJSON(w, http.StatusCreated, pool.JoinResponse{Org: org, Machine: in.Machine, Credential: cred})
+	writeJSON(w, http.StatusCreated, agentapi.JoinResponse{Org: org, Machine: in.Machine, Credential: cred})
 }
 
 // caller is who made a request: a machine, or a running mod with the capabilities its token grants.
@@ -399,7 +399,7 @@ type caller struct {
 // session is the full ID of the agent on the caller's machine that a request says it is from, or empty.
 func (c caller) session(agent string) string {
 	id := c.machine + "/" + agent
-	if _, _, ok := pool.SplitID(id); !ok {
+	if _, _, ok := agentapi.SplitID(id); !ok {
 		return ""
 	}
 	return id
@@ -407,8 +407,8 @@ func (c caller) session(agent string) string {
 
 // originOn is who machine is told asks to start or stop agents on it, for it to decide: the caller's
 // machine, the person who added it, and whether they added both.
-func (s *Server) originOn(c caller, machine string) *pool.Origin {
-	return &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
+func (s *Server) originOn(c caller, machine string) *agentapi.Origin {
+	return &agentapi.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
 }
 
 // sender is the name the caller's messages arrive under, with the label it gave itself.
@@ -534,7 +534,7 @@ func (c caller) actor(agent string) string {
 
 // recordMessage logs a message by who sent it, to whom, and how (send, ask, or reply), and whether it
 // was refused or failed; never what it said.
-func (s *Server) recordMessage(r *http.Request, org, from, to, kind string, perr *pool.Error) {
+func (s *Server) recordMessage(r *http.Request, org, from, to, kind string, perr *agentapi.Error) {
 	detail := kind
 	if perr != nil {
 		detail += ": " + perr.Code
@@ -579,9 +579,9 @@ func writeAgentError(w http.ResponseWriter, err error) {
 	failAs(w, err, http.StatusBadRequest, "bad_request")
 }
 
-// failAs answers with err: as it says when it is a pool.Error, else as status and code.
+// failAs answers with err: as it says when it is a agentapi.Error, else as status and code.
 func failAs(w http.ResponseWriter, err error, status int, code string) {
-	var perr *pool.Error
+	var perr *agentapi.Error
 	if errors.As(err, &perr) {
 		fail(w, perr)
 		return

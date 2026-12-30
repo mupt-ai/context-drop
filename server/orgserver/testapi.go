@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -14,12 +14,12 @@ import (
 // Test helpers exported to other packages' tests.
 
 func (s *Server) Store() *Store                        { return s.store }
-func (s *Server) Agents(org string) []pool.Agent       { return s.agents(org) }
+func (s *Server) Agents(org string) []agentapi.Agent   { return s.agents(org) }
 func (s *Server) AgentStatus(org, agent string) string { return s.agentStatus(org, agent) }
 func (s *Server) PublicMachinePhoto(org, machine string) string {
 	return s.publicMachinePhoto(org, machine)
 }
-func (s *Server) HostMachine(ctx context.Context, org, name string, local pool.Local) (corehost.Hosting, error) {
+func (s *Server) HostMachine(ctx context.Context, org, name string, local agentapi.Local) (corehost.Hosting, error) {
 	return s.hostMachine(ctx, org, name, local)
 }
 

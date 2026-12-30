@@ -14,8 +14,8 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/localhome"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -26,7 +26,7 @@ import (
 // network is what this machine shares, read the way its daemon does: whether the installed service
 // shares every agent, and the added agents and shared folders.
 type network struct {
-	member pool.Membership
+	member agentapi.Membership
 	home   string
 	shared local.Shared
 	// added is the added list as this command read it, with its own changes made to it: what the
@@ -282,7 +282,7 @@ func shareTarget(cmd *cobra.Command, env *agents.Env, idx agents.Index, machine,
 		}
 		return s, err
 	}
-	if m, session, ok := pool.SplitID(target); ok {
+	if m, session, ok := agentapi.SplitID(target); ok {
 		if m != machine {
 			return agents.Session{}, fmt.Errorf("%s is on %s; an agent is shared from its own machine, so run this there", target, m)
 		}

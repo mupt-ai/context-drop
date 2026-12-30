@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/orgserver/logintest"
 )
@@ -16,7 +16,7 @@ import (
 type hiresExt struct{ *fakeExt }
 
 func (e *hiresExt) Address(_, address string) (string, bool, *sdk.Error) {
-	if !pool.IsAgentAddress(address) {
+	if !agentapi.IsAgentAddress(address) {
 		return "", false, nil
 	}
 	if address != "agent-ops" {
@@ -70,14 +70,14 @@ func TestAGroupIsSentToMemberByMember(t *testing.T) {
 	ctx := context.Background()
 	desk := &fakeMachine{name: "desk"}
 	run := func(session string) {
-		a := agent("desk", session, "/app", pool.RoleMain, "", "")
+		a := agent("desk", session, "/app", agentapi.RoleMain, "", "")
 		a.Process = "42"
 		desk.run(a)
 	}
 	run("cc-00000001")
-	c := l.add(l.invite(l.ada), desk, pool.AcceptOrg)
-	away := l.add(l.invite(l.ada), &fakeMachine{name: "away", agents: []pool.Agent{agent("away", "cc-00000009", "/app", pool.RoleMain, "", "")}}, pool.AcceptNone)
-	waitFor(t, "the agents", func() bool { a, _ := c.List(ctx, pool.Selector{}); return len(a) == 2 })
+	c := l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
+	away := l.add(l.invite(l.ada), &fakeMachine{name: "away", agents: []agentapi.Agent{agent("away", "cc-00000009", "/app", agentapi.RoleMain, "", "")}}, agentapi.AcceptNone)
+	waitFor(t, "the agents", func() bool { a, _ := c.List(ctx, agentapi.Selector{}); return len(a) == 2 })
 
 	put := func(b *browser, name string, members ...string) int {
 		return b.call("PUT", "groups/"+name+"?org=lab", true, map[string]any{"members": members}, nil)
@@ -97,17 +97,17 @@ func TestAGroupIsSentToMemberByMember(t *testing.T) {
 
 	run("cc-00000002")
 	waitFor(t, "the agent's next session", func() bool {
-		a, _ := c.List(ctx, pool.Selector{Machine: "desk"})
+		a, _ := c.List(ctx, agentapi.Selector{Machine: "desk"})
 		return len(a) == 1 && a[0].ID == "desk/cc-00000002"
 	})
-	res, err := away.Send(ctx, pool.SendRequest{To: "eng", Text: "standup", Agent: "cc-00000009"})
+	res, err := away.Send(ctx, agentapi.SendRequest{To: "eng", Text: "standup", Agent: "cc-00000009"})
 	if err != nil || len(res.Results) != 3 {
 		t.Fatalf("send to the group: %+v, %v", res, err)
 	}
 	if desk.sentCount() != 1 || desk.sent[0].ID != "cc-00000002" {
 		t.Errorf("the agent got %+v", desk.sent)
 	}
-	res, err = c.Send(ctx, pool.SendRequest{To: "eng", Text: "and you?", Agent: "cc-00000002"})
+	res, err = c.Send(ctx, agentapi.SendRequest{To: "eng", Text: "and you?", Agent: "cc-00000002"})
 	if err != nil || len(res.Results) != 3 {
 		t.Fatalf("send to the group: %+v, %v", res, err)
 	}
@@ -139,7 +139,7 @@ func TestAGroupIsSentToMemberByMember(t *testing.T) {
 	if code := l.ada.call("DELETE", "groups/eng?org=lab", true, nil, nil); code != http.StatusNoContent {
 		t.Errorf("delete the group: %d", code)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{To: "eng", Text: "anyone?"}); code(err) != "not_found" {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "eng", Text: "anyone?"}); code(err) != "not_found" {
 		t.Errorf("send to a deleted group: %v", err)
 	}
 }

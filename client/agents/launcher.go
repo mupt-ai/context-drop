@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // A launcher is a program that starts an agent for it, named before the agent: `dari pi --local` runs Pi
@@ -33,7 +33,7 @@ var localModelName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // launcher's default. rest are the launcher arguments after those, which the launcher passes to the
 // agent.
 func LocalInference(launcher string, args []string) (flag, model string, rest []string) {
-	if launcher != pool.Dari || len(args) == 0 || (args[0] != DariLocal && args[0] != DariPrivate) {
+	if launcher != agentapi.Dari || len(args) == 0 || (args[0] != DariLocal && args[0] != DariPrivate) {
 		return "", "", args
 	}
 	flag, rest = args[0], args[1:]
@@ -90,13 +90,13 @@ func OnLocalInference(ctx context.Context, env *Env, pid int) bool {
 func localLaunch(command string) bool {
 	words := strings.Fields(command)
 	// A launcher that is a script runs under its interpreter: `node /path/dari pi --local`.
-	for len(words) > 0 && filepath.Base(words[0]) != pool.Dari && isInterpreter(words[0]) {
+	for len(words) > 0 && filepath.Base(words[0]) != agentapi.Dari && isInterpreter(words[0]) {
 		words = words[1:]
 	}
-	if len(words) < 3 || filepath.Base(words[0]) != pool.Dari || !slices.Contains(pool.Kinds, words[1]) {
+	if len(words) < 3 || filepath.Base(words[0]) != agentapi.Dari || !slices.Contains(agentapi.Kinds, words[1]) {
 		return false
 	}
-	flag, _, _ := LocalInference(pool.Dari, words[2:])
+	flag, _, _ := LocalInference(agentapi.Dari, words[2:])
 	return flag != ""
 }
 

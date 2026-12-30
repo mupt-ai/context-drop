@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -40,12 +40,12 @@ func (s *Server) handleRecordMessages(w http.ResponseWriter, r *http.Request, c 
 	if !machinesOnly(w, c) {
 		return
 	}
-	var in pool.SentReport
+	var in agentapi.SentReport
 	if !decode(w, r, &in) {
 		return
 	}
 	from := c.machine + "/" + in.Agent
-	if _, _, ok := pool.SplitID(from); !ok {
+	if _, _, ok := agentapi.SplitID(from); !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not an agent's session ID like cc-1234abcd", in.Agent))
 		return
 	}
@@ -69,7 +69,7 @@ func (s *Server) handleRecordMessages(w http.ResponseWriter, r *http.Request, c 
 	kept, reached := 0, 0
 	for _, to := range in.To {
 		id := c.machine + "/" + to.ID
-		if _, _, ok := pool.SplitID(id); !ok || id == from {
+		if _, _, ok := agentapi.SplitID(id); !ok || id == from {
 			continue
 		}
 		m := Message{Kind: in.Kind, From: describe(from), To: describe(id), Text: in.Text}
@@ -144,20 +144,20 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 	liveCodingStatus := map[string]string{}
 	for _, a := range agents {
 		if c.user != nil && reader != "" {
-			if pool.IsAgentMachine(a.Machine) {
+			if agentapi.IsAgentMachine(a.Machine) {
 				// Working and blocked describe the entire hire, including other people's turns.
-				if a.Status != pool.StatusOffline {
+				if a.Status != agentapi.StatusOffline {
 					status[a.ID] = "online"
 				}
-			} else if a.Status != pool.StatusOffline {
+			} else if a.Status != agentapi.StatusOffline {
 				status[a.ID] = a.Status
 				liveCoding[a.ID] = true
 				liveCodingStatus[a.ID] = a.Status
 			}
 			continue
 		}
-		if c.user != nil && pool.IsAgentMachine(a.Machine) {
-			if a.Status != pool.StatusOffline {
+		if c.user != nil && agentapi.IsAgentMachine(a.Machine) {
+			if a.Status != agentapi.StatusOffline {
 				status[a.ID] = "online"
 			}
 			continue
@@ -197,7 +197,7 @@ func (s *Server) handleWebConversations(w http.ResponseWriter, r *http.Request, 
 			if other.ID == userID {
 				other = cv.A
 			}
-			if machine, _, ok := pool.SplitID(other.ID); ok && !pool.IsAgentMachine(machine) {
+			if machine, _, ok := agentapi.SplitID(other.ID); ok && !agentapi.IsAgentMachine(machine) {
 				if agentsErr == nil && !liveCoding[other.ID] {
 					unread = max(0, unread-cv.Unread)
 					continue
@@ -321,13 +321,13 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	var in struct {
-		ClientID string        `json:"client_id"`
-		After    string        `json:"after"`
-		To       string        `json:"to"`
-		Text     string        `json:"text"`
-		ReplyTo  string        `json:"reply_to"`
-		Plan     *pool.WebPlan `json:"plan"`
-		Files    []webFile     `json:"files"`
+		ClientID string            `json:"client_id"`
+		After    string            `json:"after"`
+		To       string            `json:"to"`
+		Text     string            `json:"text"`
+		ReplyTo  string            `json:"reply_to"`
+		Plan     *agentapi.WebPlan `json:"plan"`
+		Files    []webFile         `json:"files"`
 	}
 	if !decodeWebSend(w, r, &in) {
 		return
@@ -343,7 +343,7 @@ func (s *Server) handleWebSend(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	if in.Plan != nil {
-		if in.Plan.Agent != in.To || !pool.IsAgentMachine(strings.SplitN(in.To, "/", 2)[0]) {
+		if in.Plan.Agent != in.To || !agentapi.IsAgentMachine(strings.SplitN(in.To, "/", 2)[0]) {
 			writeError(w, 400, "bad_request", "confirm the hire for this subscription")
 			return
 		}

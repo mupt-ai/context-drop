@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -87,7 +87,7 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 	}
 	m.Cut = cutText+cutAnswer > 0
 	if code != "" {
-		m.Error = &pool.Error{Code: code, Message: msg}
+		m.Error = &agentapi.Error{Code: code, Message: msg}
 	}
 	// A crash can interrupt delivery after saving but before recording the result.
 	if m.Receipt == receiptSending && time.Since(time.UnixMilli(m.At)) >= handoffShown {
@@ -99,7 +99,7 @@ func scanMessage(row scanner, before ...any) (Message, error) {
 
 // askShown is how long a question nobody has answered shows as still being answered: as long as the
 // server waits for an answer. One left unanswered after that, as when the server stopped, never got one.
-const askShown = pool.AskWait + time.Minute
+const askShown = agentapi.AskWait + time.Minute
 
 const handoffShown = 2 * time.Minute
 

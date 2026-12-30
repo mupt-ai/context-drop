@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -105,8 +105,8 @@ func (e *Ext) Name() string { return Name }
 func (e *Ext) Owns(string) bool { return false }
 
 // Send implements sdk.Extension.
-func (e *Ext) Send(context.Context, sdk.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{}, pool.Errorf("unsupported", "message a hire by its agent ID")
+func (e *Ext) Send(context.Context, sdk.Caller, string, string, string, string) (agentapi.SendResult, *agentapi.Error) {
+	return agentapi.SendResult{}, agentapi.Errorf("unsupported", "message a hire by its agent ID")
 }
 
 // Register implements sdk.Extension.
@@ -294,12 +294,12 @@ func (e *Ext) ActiveWebTyping(org, userID string) map[string]string {
 		if out == nil {
 			out = map[string]string{}
 		}
-		out[pool.ConversationID(userID, c.id(org))] = j.WebMessage
+		out[agentapi.ConversationID(userID, c.id(org))] = j.WebMessage
 	}
 	return out
 }
 
-func isConsoleOrigin(o *pool.Origin) bool {
+func isConsoleOrigin(o *agentapi.Origin) bool {
 	if o == nil || !o.Human || o.APIKey != "" || o.Machine != "" {
 		return false
 	}

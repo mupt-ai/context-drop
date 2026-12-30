@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
 
 // A hire works for whoever sent the message it is on: the server binds that person to the turn
-// when the message arrives (pool.Origin.Requester), from how they signed in or linked their account, never
+// when the message arrives (agentapi.Origin.Requester), from how they signed in or linked their account, never
 // from what the message says. It starts an agent on a machine at once only for the person who owns the machine. For
 // anyone else, or for nobody the server knows, the machine's owner approves that one start first, in the
 // console, as an org's owner approves a machine's change (approvals.go). A machine nobody owns, in an org
@@ -30,27 +30,27 @@ import (
 // startDetail is a start that waits on a machine owner, as they see it before deciding.
 type startDetail struct {
 	// Requester names the person the start is for, "" when the server knows of nobody.
-	Requester string             `json:"requester,omitempty"`
-	Harness   string             `json:"harness"`
-	Name      string             `json:"name"`
-	Cwd       string             `json:"cwd,omitempty"`
-	Session   string             `json:"session,omitempty"`
-	Worktree  *pool.WorktreeSpec `json:"worktree,omitempty"`
-	Launcher  string             `json:"launcher,omitempty"`
-	Words     []string           `json:"words,omitempty"`
-	Prompt    string             `json:"prompt"`
+	Requester string                 `json:"requester,omitempty"`
+	Harness   string                 `json:"harness"`
+	Name      string                 `json:"name"`
+	Cwd       string                 `json:"cwd,omitempty"`
+	Session   string                 `json:"session,omitempty"`
+	Worktree  *agentapi.WorktreeSpec `json:"worktree,omitempty"`
+	Launcher  string                 `json:"launcher,omitempty"`
+	Words     []string               `json:"words,omitempty"`
+	Prompt    string                 `json:"prompt"`
 }
 
 // pendingStartRun holds what the server needs to execute a pending start automatically once the owner
 // approves it on /approve, and to deliver the outcome back to the requesting hire. It is stored
 // inside approvals.detail alongside startDetail and never returned by Store.Approval.
 type pendingStartRun struct {
-	CallerName string            `json:"caller_name,omitempty"`
-	ReplyTo    string            `json:"reply_to,omitempty"`
-	ByName     bool              `json:"by_name,omitempty"`
-	Requester  string            `json:"requester_id,omitempty"`
-	Request    pool.StartRequest `json:"request"`
-	Grant      string            `json:"machine_access_generation,omitempty"`
+	CallerName string                `json:"caller_name,omitempty"`
+	ReplyTo    string                `json:"reply_to,omitempty"`
+	ByName     bool                  `json:"by_name,omitempty"`
+	Requester  string                `json:"requester_id,omitempty"`
+	Request    agentapi.StartRequest `json:"request"`
+	Grant      string                `json:"machine_access_generation,omitempty"`
 }
 
 // storedStart is what approvals.detail stores for an agents.start request.
@@ -60,10 +60,10 @@ type storedStart struct {
 }
 
 // startBinding is what one approval is for: whose start it is, and all of what it starts.
-func startBinding(requester string, req pool.StartRequest) string {
+func startBinding(requester string, req agentapi.StartRequest) string {
 	raw, _ := json.Marshal(struct {
 		Requester string
-		Request   pool.StartRequest
+		Request   agentapi.StartRequest
 	}{requester, req})
 	return hash(string(raw))
 }
@@ -84,8 +84,8 @@ const (
 const startClaimedPrefix = "claimed:"
 
 // startExecTimeout bounds both the execution context of an auto-started agent and its claimed row's TTL.
-func startExecTimeout(req pool.StartRequest) time.Duration {
-	return min(approvalTTL, pool.StartWaitFor(req.AppearWithin())+30*time.Second)
+func startExecTimeout(req agentapi.StartRequest) time.Duration {
+	return min(approvalTTL, agentapi.StartWaitFor(req.AppearWithin())+30*time.Second)
 }
 
 // startRequest finds where the live requests a hire made for a start stand. There may be more
@@ -294,7 +294,7 @@ func (s *Store) machineOwners(org, machine string) ([]string, error) {
 // machine is the requester's, or nobody's, or its owner approved this start, which is then spent; restore
 // gives a spent approval back, for a start that never began. Otherwise it returns what to tell the agent,
 // having asked the owner if nobody had yet.
-func (s *Server) startApproval(c Caller, req pool.StartRequest, generation string) (restore func(), err error) {
+func (s *Server) startApproval(c Caller, req agentapi.StartRequest, generation string) (restore func(), err error) {
 	restore = func() {}
 	asker, requester := c.hire(), c.Requester
 	owner := s.store.Owner(c.Org, req.Machine)
@@ -433,7 +433,7 @@ func (s *Server) decideStart(w http.ResponseWriter, r *http.Request, owner *User
 }
 
 func isNotFound(err error) bool {
-	var perr *pool.Error
+	var perr *agentapi.Error
 	return errors.As(err, &perr) && perr.Code == "not_found"
 }
 
@@ -505,7 +505,7 @@ func (s *Server) notifyStartAgent(base context.Context, org string, run pendingS
 		s.log.Warn("start approval notice not delivered", "org", org, "agent", run.ReplyTo, "err", err)
 		return
 	}
-	msg := pool.LocalSend{ID: session, Text: text, From: from, Origin: &pool.Origin{Requester: run.Requester}}
+	msg := agentapi.LocalSend{ID: session, Text: text, From: from, Origin: &agentapi.Origin{Requester: run.Requester}}
 	if _, perr := s.call(ctx, org, machine, "send", msg); perr != nil {
 		s.log.Warn("start approval notice not delivered", "org", org, "agent", run.ReplyTo, "err", perr)
 	}

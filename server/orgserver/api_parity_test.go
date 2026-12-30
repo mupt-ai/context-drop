@@ -11,19 +11,19 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 )
 
 func TestAKeyAsksAgentsReadsTheirScreensAndListsPeople(t *testing.T) {
 	l := newLab(t)
 	box := &paneMachine{fakeMachine: &fakeMachine{name: "box"}}
-	box.run(named("lead", "idle", agent("box", "cc-00000001", "/app", pool.RoleMain, "", "")))
-	m, err := pool.Join(t.Context(), nil, l.srv.URL, l.invite(l.ada), "box")
+	box.run(named("lead", "idle", agent("box", "cc-00000001", "/app", agentapi.RoleMain, "", "")))
+	m, err := agentapi.Join(t.Context(), nil, l.srv.URL, l.invite(l.ada), "box")
 	if err != nil {
 		t.Fatal(err)
 	}
-	go local.Daemon{Membership: m, Local: local.Shared{Local: box, All: true, Machine: "box", Accept: pool.AcceptMine}, Accept: pool.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
+	go local.Daemon{Membership: m, Local: local.Shared{Local: box, All: true, Machine: "box", Accept: agentapi.AcceptMine}, Accept: agentapi.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(t.Context())
 	see, message := l.makeKeyTo(l.ada, "see", canRead).Key, l.makeKeyTo(l.ada, "message", canMessage).Key
 	path := "/v1/members/" + l.idOn(see, "box")
 
@@ -67,21 +67,21 @@ func TestAKeyAsksAgentsReadsTheirScreensAndListsPeople(t *testing.T) {
 
 func TestAMachineReadsEventsAndConversationsAndSendsOnce(t *testing.T) {
 	l := newLab(t)
-	desk := l.work(l.ada, "desk", pool.AcceptOrg)
+	desk := l.work(l.ada, "desk", agentapi.AcceptOrg)
 	desk.say("cc-00000001", "first", "second", "third")
 	laptop := &fakeMachine{name: "laptop"}
-	laptop.run(named("me", "idle", agent("laptop", "cc-00000009", "/app", pool.RoleMain, "", "")))
-	c := l.add(l.invite(l.ada), laptop, pool.AcceptOrg)
+	laptop.run(named("me", "idle", agent("laptop", "cc-00000009", "/app", agentapi.RoleMain, "", "")))
+	c := l.add(l.invite(l.ada), laptop, agentapi.AcceptOrg)
 	ctx := context.Background()
 	const there = "desk/cc-00000001"
-	waitFor(t, "both machines", func() bool { list, _ := c.List(ctx, pool.Selector{}); return len(list) == 2 })
+	waitFor(t, "both machines", func() bool { list, _ := c.List(ctx, agentapi.Selector{}); return len(list) == 2 })
 
-	var events pool.EventsResult
-	if err := c.Post(ctx, "events", pool.LocalEvents{ID: there, Limit: 2}, &events); err != nil || len(events.Events) != 2 || events.Events[1].Text != "third" || !events.More {
+	var events agentapi.EventsResult
+	if err := c.Post(ctx, "events", agentapi.LocalEvents{ID: there, Limit: 2}, &events); err != nil || len(events.Events) != 2 || events.Events[1].Text != "third" || !events.More {
 		t.Fatalf("events: %+v, %v", events, err)
 	}
 
-	send := pool.SendRequest{Target: pool.Selector{ID: there}, Text: "go", Agent: "cc-00000009", IdempotencyKey: "k"}
+	send := agentapi.SendRequest{Target: agentapi.Selector{ID: there}, Text: "go", Agent: "cc-00000009", IdempotencyKey: "k"}
 	for i := range 2 {
 		out, err := c.Send(ctx, send)
 		if err != nil || out.Duplicate != (i == 1) {
@@ -95,16 +95,16 @@ func TestAMachineReadsEventsAndConversationsAndSendsOnce(t *testing.T) {
 	if _, err := c.Send(ctx, send); code(err) != "conflict" {
 		t.Errorf("another message under a used key: %v", err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{All: true}, Text: "go", IdempotencyKey: "k"}); code(err) != "bad_request" {
+	if _, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{All: true}, Text: "go", IdempotencyKey: "k"}); code(err) != "bad_request" {
 		t.Errorf("a key on a message to all: %v", err)
 	}
 
-	var talk pool.ConversationsResult
-	if err := c.Post(ctx, "conversations", pool.ConversationsRequest{}, &talk); err != nil || len(talk.Conversations) != 1 ||
+	var talk agentapi.ConversationsResult
+	if err := c.Post(ctx, "conversations", agentapi.ConversationsRequest{}, &talk); err != nil || len(talk.Conversations) != 1 ||
 		talk.Conversations[0].Agents != [2]string{there, "laptop/cc-00000009"} {
 		t.Fatalf("conversations: %+v, %v", talk, err)
 	}
-	if err := c.Post(ctx, "conversations", pool.ConversationsRequest{Since: time.Now().Add(time.Hour).UnixMilli()}, &talk); err != nil || len(talk.Conversations) != 0 {
+	if err := c.Post(ctx, "conversations", agentapi.ConversationsRequest{Since: time.Now().Add(time.Hour).UnixMilli()}, &talk); err != nil || len(talk.Conversations) != 0 {
 		t.Fatalf("conversations from later: %+v, %v", talk, err)
 	}
 }

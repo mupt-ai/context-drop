@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // The API (docs/api.mdx) lets a person's own programs do what they do in the console and with cdrop, with a key they
@@ -207,7 +207,7 @@ type apiMachine struct {
 }
 
 // apiStatuses are an agent's statuses, in the order a list has them: who needs someone, then who is busy.
-var apiStatuses = []string{pool.StatusBlocked, pool.StatusWorking, pool.StatusIdle, pool.StatusUnknown, pool.StatusOffline}
+var apiStatuses = []string{agentapi.StatusBlocked, agentapi.StatusWorking, agentapi.StatusIdle, agentapi.StatusUnknown, agentapi.StatusOffline}
 
 func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c apiCaller) {
 	list, err := s.store.Machines(c.org)
@@ -226,7 +226,7 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 	}
 	out := []apiMachine{}
 	for _, m := range list {
-		if pool.IsAgentMachine(m.Name) {
+		if agentapi.IsAgentMachine(m.Name) {
 			continue // a hire's is not a computer
 		}
 		am := apiMachine{ID: m.Name, Status: "offline", Agents: count[m.Name]}
@@ -248,11 +248,11 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 // handleAPIScreen is the last lines of the terminal an agent runs in, which shows what never reaches its
 // transcript.
 func (s *Server) handleAPIScreen(w http.ResponseWriter, r *http.Request, c apiCaller) {
-	lines := pool.DefaultPeekLines
+	lines := agentapi.DefaultPeekLines
 	if v := r.URL.Query().Get("lines"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > pool.MaxPeekLines {
-			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("lines is 1 to %d", pool.MaxPeekLines))
+		if err != nil || n < 1 || n > agentapi.MaxPeekLines {
+			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("lines is 1 to %d", agentapi.MaxPeekLines))
 			return
 		}
 		lines = n
@@ -261,11 +261,11 @@ func (s *Server) handleAPIScreen(w http.ResponseWriter, r *http.Request, c apiCa
 	if !ok {
 		return
 	}
-	if pool.IsAgentMachine(a.Machine) {
+	if agentapi.IsAgentMachine(a.Machine) {
 		writeError(w, http.StatusConflict, "hire", "a hire runs in no terminal, so it has no screen")
 		return
 	}
-	out, perr := s.peek(r.Context(), c.org, a.Machine, session, pool.PeekLines(lines))
+	out, perr := s.peek(r.Context(), c.org, a.Machine, session, agentapi.PeekLines(lines))
 	switch {
 	case perr != nil && perr.Code == "no_pane":
 		writeError(w, http.StatusConflict, "no_pane", perr.Message)

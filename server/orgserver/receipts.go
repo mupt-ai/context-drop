@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -76,7 +76,7 @@ func checkAfter(waited time.Duration) time.Duration {
 // watch starts watching for agent to take in a message the server delivered, when its machine can
 // tell (res.At is set). ext names the extension that delivered it, which hears what came of it; message
 // is the message's ID, when the server kept it. It reports whether it is watching.
-func (s *Server) watch(org, agent, body string, res pool.SendResult, ext string, w sdk.Watch, message string) bool {
+func (s *Server) watch(org, agent, body string, res agentapi.SendResult, ext string, w sdk.Watch, message string) bool {
 	if res.At == 0 || res.Error != nil {
 		return false
 	}
@@ -260,20 +260,20 @@ type told struct {
 // checkAgent asks an agent's machine whether the agent has taken in its receipts' messages, records
 // what it says, and returns what the extensions that delivered them should hear.
 func (s *Server) checkAgent(ctx context.Context, now time.Time, org, agent string, rs []receipt) []told {
-	machine, session, ok := pool.SplitID(agent)
+	machine, session, ok := agentapi.SplitID(agent)
 	if !ok {
 		return nil
 	}
-	in := pool.LocalSeen{ID: session}
+	in := agentapi.LocalSeen{ID: session}
 	for _, r := range rs {
-		in.Messages = append(in.Messages, pool.SeenMessage{Text: r.body, At: r.delivered})
+		in.Messages = append(in.Messages, agentapi.SeenMessage{Text: r.body, At: r.delivered})
 	}
 	// A machine that does not answer soon is asked again later; the other receipts wait on this pass.
 	raw, perr := s.callFor(ctx, 10*time.Second, org, machine, "seen", in)
-	var seen pool.SeenResult
+	var seen agentapi.SeenResult
 	if perr == nil {
 		if err := json.Unmarshal(raw, &seen); err != nil {
-			perr = pool.AsError(err)
+			perr = agentapi.AsError(err)
 		}
 	}
 	var out []told
@@ -320,11 +320,11 @@ func (s *Server) settle(r receipt, state string, at int64) []told {
 		if _, err := s.store.db.Exec(`UPDATE messages SET receipt = ?, read_at = ? WHERE org = ? AND id = ?`, shown, at, r.org, r.message); err != nil {
 			s.log.Warn("receipts", "err", err)
 		}
-		if machine, _, ok := pool.SplitID(r.agent); ok && !pool.IsAgentMachine(machine) {
+		if machine, _, ok := agentapi.SplitID(r.agent); ok && !agentapi.IsAgentMachine(machine) {
 			switch state {
 			case receiptRead:
 				if user, perr := s.webReplyUser(r.org, r.agent, r.message); perr == nil {
-					s.store.SetWebTyping(r.org, r.agent, conversationID(user, r.agent), user, r.message, s.agentStatus(r.org, r.agent) == pool.StatusWorking)
+					s.store.SetWebTyping(r.org, r.agent, conversationID(user, r.agent), user, r.message, s.agentStatus(r.org, r.agent) == agentapi.StatusWorking)
 				}
 			case receiptEnded:
 				s.store.ClearWebTyping(r.org, r.agent, "")

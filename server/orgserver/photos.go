@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/server/db"
 	"contextdrop.dev/context-drop/server/storage"
 )
@@ -488,7 +488,7 @@ func (s *Server) registerPhotos(mux *http.ServeMux) {
 
 // machinePhotosFor fills in, on the console's list of an org's machines, the picture each shows and
 // whether the session may change it.
-func (s *Server) machinePhotosFor(org string, c webCaller, role string, machines []pool.MachineInfo) error {
+func (s *Server) machinePhotosFor(org string, c webCaller, role string, machines []agentapi.MachineInfo) error {
 	refs, err := s.store.machinePhotos(org)
 	if err != nil {
 		return err
@@ -586,7 +586,7 @@ func (s *Server) photoManager(w http.ResponseWriter, r *http.Request, c webCalle
 }
 
 // managesMachine reports whether a session may change a machine's photo.
-func managesMachine(c webCaller, role string, m pool.MachineInfo) bool {
+func managesMachine(c webCaller, role string, m agentapi.MachineInfo) bool {
 	if c.user == nil {
 		return c.machine == m.Name
 	}

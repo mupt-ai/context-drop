@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/server/orgserver"
@@ -32,8 +32,8 @@ func (g *sigtermGateExt) Owns(string) bool       { return false }
 func (g *sigtermGateExt) Register(*http.ServeMux, sdk.Host) error {
 	return nil
 }
-func (g *sigtermGateExt) Send(context.Context, sdk.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{}, pool.Errorf("unsupported", "no send")
+func (g *sigtermGateExt) Send(context.Context, sdk.Caller, string, string, string, string) (agentapi.SendResult, *agentapi.Error) {
+	return agentapi.SendResult{}, agentapi.Errorf("unsupported", "no send")
 }
 func (g *sigtermGateExt) HandleMethod(w http.ResponseWriter, r *http.Request, c sdk.Caller, method string) bool {
 	if method != "wait" {

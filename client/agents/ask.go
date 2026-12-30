@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // AskTimeout bounds one Ask.
@@ -77,15 +77,15 @@ type asker struct {
 // other way to run read-only. Antigravity CLI neither copies a session nor runs without the MCP servers it
 // is set up with, Context Drop's among them, so another agent's program reads its transcripts.
 var askers = map[string]asker{
-	pool.Claude:   {copy: claudeAskCopy, read: claudeAskRead},
-	pool.Codex:    {copy: codexAskCopy, read: codexAskRead},
-	pool.Pi:       {copy: piAskCopy, read: piAskRead},
-	pool.OpenCode: {copy: openCodeAskCopy, blind: true},
+	agentapi.Claude:   {copy: claudeAskCopy, read: claudeAskRead},
+	agentapi.Codex:    {copy: codexAskCopy, read: codexAskRead},
+	agentapi.Pi:       {copy: piAskCopy, read: piAskRead},
+	agentapi.OpenCode: {copy: openCodeAskCopy, blind: true},
 }
 
 // askReaders read a transcript for a kind of agent that cannot: each takes its prompt on standard
 // input, runs with read-only tools, and saves nothing.
-var askReaders = []string{pool.Claude, pool.Codex, pool.Pi}
+var askReaders = []string{agentapi.Claude, agentapi.Codex, agentapi.Pi}
 
 // Ask answers a question about a session without interrupting it: the session never sees the question.
 // It refuses a session started on local inference (OnLocalInference).
@@ -249,8 +249,8 @@ func (e *Env) agentBin(ctx context.Context, kind string, s Session) (string, boo
 	base := filepath.Base(own)
 	switch {
 	case own == "":
-	case kind == pool.Claude && strings.Contains(strings.ToLower(own), "claude"),
-		kind == pool.Codex && strings.HasPrefix(base, kind):
+	case kind == agentapi.Claude && strings.Contains(strings.ToLower(own), "claude"),
+		kind == agentapi.Codex && strings.HasPrefix(base, kind):
 		return own, true
 	}
 	return bin, false
@@ -273,18 +273,18 @@ func claudeAskCopy(ctx context.Context, env *Env, s Session, a asking, prompt st
 	if s.Subagent || s.NativeID == "" {
 		return "", errNoCopy
 	}
-	return a.run(ctx, env, s, askRun{kind: pool.Claude, stdin: prompt, args: claudeAskArgs(a, "--resume", s.NativeID, "--fork-session")})
+	return a.run(ctx, env, s, askRun{kind: agentapi.Claude, stdin: prompt, args: claudeAskArgs(a, "--resume", s.NativeID, "--fork-session")})
 }
 
 func claudeAskRead(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
-	return a.run(ctx, env, s, askRun{kind: pool.Claude, stdin: prompt, args: claudeAskArgs(a, "--model", askModel)})
+	return a.run(ctx, env, s, askRun{kind: agentapi.Claude, stdin: prompt, args: claudeAskArgs(a, "--model", askModel)})
 }
 
 // codexAskRun is a Codex run that answers and exits. It is sandboxed read-only and asks for no
 // approval, is not saved (--ephemeral), and has no MCP servers or apps: the sandbox does not hold those
 // back, and one could message the session or act somewhere else. The prompt is on standard input.
 func codexAskRun(ctx context.Context, env *Env, s Session, a asking, prompt string, how ...string) (string, error) {
-	bin, ok := env.agentBin(ctx, pool.Codex, s)
+	bin, ok := env.agentBin(ctx, agentapi.Codex, s)
 	if !ok {
 		return "", errNoCLI
 	}
@@ -299,7 +299,7 @@ func codexAskRun(ctx context.Context, env *Env, s Session, a asking, prompt stri
 	for _, name := range servers {
 		args = append(args, "-c", "mcp_servers."+name+".enabled=false")
 	}
-	return a.run(ctx, env, s, askRun{kind: pool.Codex, stdin: prompt, out: out, args: append(args, "-o", out, "-")})
+	return a.run(ctx, env, s, askRun{kind: agentapi.Codex, stdin: prompt, out: out, args: append(args, "-o", out, "-")})
 }
 
 var tomlBareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -358,11 +358,11 @@ func piAskCopy(ctx context.Context, env *Env, s Session, a asking, prompt string
 	if s.Transcript == "" {
 		return "", errNoCopy
 	}
-	return a.run(ctx, env, s, askRun{kind: pool.Pi, stdin: prompt, args: piAskArgs(a, "--fork", s.Transcript)})
+	return a.run(ctx, env, s, askRun{kind: agentapi.Pi, stdin: prompt, args: piAskArgs(a, "--fork", s.Transcript)})
 }
 
 func piAskRead(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
-	return a.run(ctx, env, s, askRun{kind: pool.Pi, stdin: prompt, args: piAskArgs(a)})
+	return a.run(ctx, env, s, askRun{kind: agentapi.Pi, stdin: prompt, args: piAskArgs(a)})
 }
 
 // openCodeAskCopy has OpenCode answer from the session's context, which it does without adding to the
@@ -433,11 +433,11 @@ func askPrompt(s Session, branch string, now time.Time, msgs []Message, question
 	t.WriteString("[context-drop] " + who + " has a question for agent " + s.ID + ".\n\n")
 	t.WriteString("The time now is " + now.Local().Format(askTime+" MST") + ".")
 	switch s.Status {
-	case pool.StatusWorking:
+	case agentapi.StatusWorking:
 		t.WriteString(" The agent is working: the tool calls after its last reply are what it is doing now.")
-	case pool.StatusIdle:
+	case agentapi.StatusIdle:
 		t.WriteString(" The agent is idle, waiting for its user.")
-	case pool.StatusBlocked:
+	case agentapi.StatusBlocked:
 		t.WriteString(" The agent is blocked, waiting for its user to answer a question or approve a tool call.")
 	}
 	if s.Cwd != "" {

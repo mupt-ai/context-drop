@@ -7,19 +7,19 @@ import (
 	"strconv"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
-// A hire's events are its conversation as the API tells any agent's (pool.EventReader).
+// A hire's events are its conversation as the API tells any agent's (agentapi.EventReader).
 
 // eventsLook is how often a caller waiting for a hire's next event looks again. The log is read again only
 // once it has grown.
 var eventsLook = 500 * time.Millisecond
 
-// Events implements pool.EventReader.
-func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsResult, error) {
+// Events implements agentapi.EventReader.
+func (r *runner) Events(ctx context.Context, in agentapi.LocalEvents) (agentapi.EventsResult, error) {
 	if err := r.mine(in.ID); err != nil {
-		return pool.EventsResult{}, err
+		return agentapi.EventsResult{}, err
 	}
 	deadline := time.Now().Add(time.Duration(in.WaitMS) * time.Millisecond)
 	for {
@@ -28,11 +28,11 @@ func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsRe
 		r.active = time.Now()
 		r.mu.Unlock()
 		if !hosting {
-			return pool.EventsResult{}, pool.Errorf("offline", "the hire is starting; try again in a moment")
+			return agentapi.EventsResult{}, agentapi.Errorf("offline", "the hire is starting; try again in a moment")
 		}
 		msgs, err := r.transcriptFor(ctx, token, in.Origin, false)
 		if err != nil {
-			return pool.EventsResult{}, err
+			return agentapi.EventsResult{}, err
 		}
 		all := eventsOf(msgs, busy)
 		if !in.Full {
@@ -54,29 +54,29 @@ func (r *runner) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsRe
 }
 
 // shorten cuts a tool's long input or output, as any agent's event is.
-func shorten(e *pool.Event) {
+func shorten(e *agentapi.Event) {
 	var in, out bool
-	e.Input, in = pool.Shorten(e.Input)
-	e.Output, out = pool.Shorten(e.Output)
+	e.Input, in = agentapi.Shorten(e.Input)
+	e.Output, out = agentapi.Shorten(e.Output)
 	e.Cut = in || out
 }
 
 // pageEvents is the part of all a call asks for: what comes after an event, or else the latest, before one
 // if it names one.
-func pageEvents(all []pool.Event, in pool.LocalEvents) pool.EventsResult {
+func pageEvents(all []agentapi.Event, in agentapi.LocalEvents) agentapi.EventsResult {
 	limit := in.Limit
-	if limit <= 0 || limit > pool.MaxEvents {
-		limit = pool.MaxEvents
+	if limit <= 0 || limit > agentapi.MaxEvents {
+		limit = agentapi.MaxEvents
 	}
-	out := pool.EventsResult{Events: []pool.Event{}, Next: in.After}
+	out := agentapi.EventsResult{Events: []agentapi.Event{}, Next: in.After}
 	if in.After > 0 || in.FromStart {
-		from := slices.IndexFunc(all, func(e pool.Event) bool { return e.Seq > in.After })
+		from := slices.IndexFunc(all, func(e agentapi.Event) bool { return e.Seq > in.After })
 		if from >= 0 {
 			out.Events = all[from:min(from+limit, len(all))]
 		}
 	} else {
 		if in.Before > 0 {
-			if at := slices.IndexFunc(all, func(e pool.Event) bool { return e.Seq >= in.Before }); at >= 0 {
+			if at := slices.IndexFunc(all, func(e agentapi.Event) bool { return e.Seq >= in.Before }); at >= 0 {
 				all = all[:at]
 			}
 		}
@@ -91,14 +91,14 @@ func pageEvents(all []pool.Event, in pool.LocalEvents) pool.EventsResult {
 // eventsOf is a transcript as events, in an order that only grows at its end. An event is numbered by when it
 // happened, since the transcript a hire reads back is only its latest entries. While the hire is busy,
 // what may still change is held back: a reply being written, and everything after a tool still running.
-func eventsOf(msgs []transcriptEntry, busy bool) []pool.Event {
+func eventsOf(msgs []transcriptEntry, busy bool) []agentapi.Event {
 	// A full read starts wherever the window does. Entries of its first moment may be only the end of those
 	// that share it, which would be numbered differently once more fell out, so they are left out.
 	if len(msgs) >= transcriptEntries {
 		first := msgs[0].Time.UnixMilli()
 		msgs = msgs[max(0, slices.IndexFunc(msgs, func(m transcriptEntry) bool { return m.Time.UnixMilli() != first })):]
 	}
-	var out []pool.Event
+	var out []agentapi.Event
 	var last, same int64
 	lastWords := -1 // the last entry that is not a tool call
 	for i, m := range msgs {
@@ -113,11 +113,11 @@ func eventsOf(msgs []transcriptEntry, busy bool) []pool.Event {
 		} else {
 			last, same = at, 0
 		}
-		e := pool.Event{Seq: at*1000 + same*2, At: stamp(m.Time)}
+		e := agentapi.Event{Seq: at*1000 + same*2, At: stamp(m.Time)}
 		switch {
 		case m.Role == "tool":
 			call := e
-			call.Type, call.Call, call.Name, call.State, call.Input = pool.EventTool, "t"+strconv.FormatInt(e.Seq, 10), m.Name, "started", m.Input
+			call.Type, call.Call, call.Name, call.State, call.Input = agentapi.EventTool, "t"+strconv.FormatInt(e.Seq, 10), m.Name, "started", m.Input
 			out = append(out, call)
 			// Words after a call mean it is over, whatever it answered.
 			if busy && m.Result == "" && !m.Failed && lastWords < i {
@@ -130,15 +130,15 @@ func eventsOf(msgs []transcriptEntry, busy bool) []pool.Event {
 			}
 			out = append(out, done)
 		case m.Role == "compacted":
-			e.Type = pool.EventCompaction
+			e.Type = agentapi.EventCompaction
 			out = append(out, e)
 		case m.Role == "assistant" && busy && i == len(msgs)-1:
 			return out
 		case m.Role == "error":
-			e.Type, e.Text = pool.EventError, m.Text
+			e.Type, e.Text = agentapi.EventError, m.Text
 			out = append(out, e)
 		case m.Text != "":
-			e.Type, e.Text, e.From = pool.EventMessage, m.Text, "self"
+			e.Type, e.Text, e.From = agentapi.EventMessage, m.Text, "self"
 			if m.Role == "user" {
 				e.From, e.Agent, e.Text = said(m.Text)
 			}

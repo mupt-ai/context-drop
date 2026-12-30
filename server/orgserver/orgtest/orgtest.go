@@ -28,8 +28,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	modsserver "contextdrop.dev/context-drop/mods/service"
@@ -49,12 +49,12 @@ func Hash(s string) string {
 type FakeMachine struct {
 	Name         string
 	Mu           sync.Mutex
-	AgentList    []pool.Agent
-	Sent         []pool.LocalSend
-	Asked        []pool.LocalAsk
-	Entries      []pool.Entry
+	AgentList    []agentapi.Agent
+	Sent         []agentapi.LocalSend
+	Asked        []agentapi.LocalAsk
+	Entries      []agentapi.Entry
 	WithoutTools bool
-	Reads        []pool.ReadOptions
+	Reads        []agentapi.ReadOptions
 	Confirms     bool
 	Taken        map[string][]string
 	Answers      string
@@ -81,10 +81,10 @@ func (f *FakeMachine) AskedCount() int {
 	return len(f.Asked)
 }
 
-func (f *FakeMachine) Heard(session, text string) []pool.LocalSend {
+func (f *FakeMachine) Heard(session, text string) []agentapi.LocalSend {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
-	var out []pool.LocalSend
+	var out []agentapi.LocalSend
 	for _, s := range f.Sent {
 		if s.ID == session && strings.Contains(s.Text, text) {
 			out = append(out, s)
@@ -93,16 +93,16 @@ func (f *FakeMachine) Heard(session, text string) []pool.LocalSend {
 	return out
 }
 
-func (f *FakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+func (f *FakeMachine) Seen(_ context.Context, in agentapi.LocalSeen) (agentapi.SeenResult, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	if !f.Confirms {
-		return pool.SeenResult{}, pool.Errorf("unsupported", "this machine's Context Drop does not support \"seen\"; update it")
+		return agentapi.SeenResult{}, agentapi.Errorf("unsupported", "this machine's Context Drop does not support \"seen\"; update it")
 	}
-	if !slices.ContainsFunc(f.AgentList, func(a pool.Agent) bool { return a.ID == f.Name+"/"+in.ID }) {
-		return pool.SeenResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	if !slices.ContainsFunc(f.AgentList, func(a agentapi.Agent) bool { return a.ID == f.Name+"/"+in.ID }) {
+		return agentapi.SeenResult{}, agentapi.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
-	out := pool.SeenResult{At: make([]int64, len(in.Messages))}
+	out := agentapi.SeenResult{At: make([]int64, len(in.Messages))}
 	for i, m := range in.Messages {
 		if slices.ContainsFunc(f.Taken[in.ID], func(t string) bool { return strings.Contains(m.Text, t) }) {
 			out.At[i] = time.Now().UnixMilli()
@@ -111,26 +111,26 @@ func (f *FakeMachine) Seen(_ context.Context, in pool.LocalSeen) (pool.SeenResul
 	return out, nil
 }
 
-func (f *FakeMachine) Ask(_ context.Context, in pool.LocalAsk) (pool.AskResult, error) {
+func (f *FakeMachine) Ask(_ context.Context, in agentapi.LocalAsk) (agentapi.AskResult, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	f.Asked = append(f.Asked, in)
-	return pool.AskResult{ID: f.Name + "/" + in.ID, Answer: "a copy of " + in.ID + " says: " + in.Question}, nil
+	return agentapi.AskResult{ID: f.Name + "/" + in.ID, Answer: "a copy of " + in.ID + " says: " + in.Question}, nil
 }
 
-func (f *FakeMachine) Agents(context.Context) ([]pool.Agent, error) {
+func (f *FakeMachine) Agents(context.Context) ([]agentapi.Agent, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
-	return append([]pool.Agent(nil), f.AgentList...), nil
+	return append([]agentapi.Agent(nil), f.AgentList...), nil
 }
 
-func (f *FakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (f *FakeMachine) Read(_ context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	f.Reads = append(f.Reads, in.ReadOptions)
 	for _, a := range f.AgentList {
 		if a.ID == f.Name+"/"+in.ID {
-			entries := []pool.Entry{
+			entries := []agentapi.Entry{
 				{Type: "user", Text: "fix the tests", Time: "2026-11-17T10:00:00Z"},
 				{Type: "compacted", Trigger: "auto", Time: "2026-11-17T11:00:00Z"},
 				{Type: "assistant", Text: "tests pass", Time: "2026-11-17T12:00:00Z"},
@@ -141,34 +141,34 @@ func (f *FakeMachine) Read(_ context.Context, in pool.LocalRead) (pool.ReadResul
 			if f.WithoutTools {
 				in.Tools = 0
 			}
-			return pool.Narrow(a, entries, in.ReadOptions), nil
+			return agentapi.Narrow(a, entries, in.ReadOptions), nil
 		}
 	}
-	return pool.ReadResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	return agentapi.ReadResult{}, agentapi.Errorf("not_found", "no live agent %s on this machine", in.ID)
 }
 
-func (f *FakeMachine) Send(_ context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (f *FakeMachine) Send(_ context.Context, in agentapi.LocalSend) (agentapi.SendResult, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
-	if !slices.ContainsFunc(f.AgentList, func(a pool.Agent) bool { return a.ID == f.Name+"/"+in.ID }) {
-		return pool.SendResult{}, pool.Errorf("not_found", "no live agent %s on this machine", in.ID)
+	if !slices.ContainsFunc(f.AgentList, func(a agentapi.Agent) bool { return a.ID == f.Name+"/"+in.ID }) {
+		return agentapi.SendResult{}, agentapi.Errorf("not_found", "no live agent %s on this machine", in.ID)
 	}
 	f.Sent = append(f.Sent, in)
 	if f.Answers != "" {
 		now := time.Now().UTC()
 		f.Entries = append(f.Entries,
-			pool.Entry{Type: "user", Text: in.Text, From: in.From, Time: now.Format(time.RFC3339Nano)},
-			pool.Entry{Type: "assistant", Text: f.Answers, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
+			agentapi.Entry{Type: "user", Text: in.Text, From: in.From, Time: now.Format(time.RFC3339Nano)},
+			agentapi.Entry{Type: "assistant", Text: f.Answers, Time: now.Add(time.Millisecond).Format(time.RFC3339Nano)})
 	}
-	res := pool.SendResult{ID: f.Name + "/" + in.ID, Delivered: true, Via: "fake"}
+	res := agentapi.SendResult{ID: f.Name + "/" + in.ID, Delivered: true, Via: "fake"}
 	if f.Confirms {
 		res.At = time.Now().UnixMilli()
 	}
 	return res, nil
 }
 
-func Agent(machine, session, cwd, role, root, active string) pool.Agent {
-	return pool.Agent{ID: machine + "/" + session, Machine: machine, Kind: "claude", Role: role, Root: root, Status: "idle", Cwd: cwd, LastActive: active}
+func Agent(machine, session, cwd, role, root, active string) agentapi.Agent {
+	return agentapi.Agent{ID: machine + "/" + session, Machine: machine, Kind: "claude", Role: role, Root: root, Status: "idle", Cwd: cwd, LastActive: active}
 }
 
 type Org struct {
@@ -240,13 +240,13 @@ func BuiltOn(t *testing.T, store *orgserver.Store, build string, exts ...sdk.Ext
 	return o
 }
 
-func (o *Org) Join(fake *FakeMachine) pool.Client {
-	return o.JoinWith(fake, pool.AcceptOrg)
+func (o *Org) Join(fake *FakeMachine) agentapi.Client {
+	return o.JoinWith(fake, agentapi.AcceptOrg)
 }
 
-func (o *Org) JoinWith(fake *FakeMachine, accept string) pool.Client {
+func (o *Org) JoinWith(fake *FakeMachine, accept string) agentapi.Client {
 	o.T.Helper()
-	m, err := pool.Join(context.Background(), nil, o.Srv.URL, o.Token, fake.Name)
+	m, err := agentapi.Join(context.Background(), nil, o.Srv.URL, o.Token, fake.Name)
 	if err != nil {
 		o.T.Fatalf("join %s: %v", fake.Name, err)
 	}
@@ -255,7 +255,7 @@ func (o *Org) JoinWith(fake *FakeMachine, accept string) pool.Client {
 	d := &local.Daemon{Membership: m, Local: fake, ScanEvery: 20 * time.Millisecond, Accept: accept}
 	go func() { _ = d.Run(ctx) }()
 	WaitFor(o.T, "machine "+fake.Name+" online", func() bool {
-		machines, err := (pool.Client{Membership: m}).Machines(context.Background())
+		machines, err := (agentapi.Client{Membership: m}).Machines(context.Background())
 		if err != nil {
 			return false
 		}
@@ -266,7 +266,7 @@ func (o *Org) JoinWith(fake *FakeMachine, accept string) pool.Client {
 		}
 		return false
 	})
-	return pool.Client{Membership: m}
+	return agentapi.Client{Membership: m}
 }
 
 func (o *Org) RunMods() {
@@ -316,14 +316,14 @@ func WithMods(t *testing.T, exts ...sdk.Extension) *Org {
 	return o
 }
 
-func Deploy(t *testing.T, c pool.Client, source string) (mods.Summary, error) {
+func Deploy(t *testing.T, c agentapi.Client, source string) (mods.Summary, error) {
 	t.Helper()
 	var res mods.Summary
 	err := c.Post(context.Background(), "mods/deploy", map[string]any{"source": source}, &res)
 	return res, err
 }
 
-func Call(c pool.Client, name string, input any) (json.RawMessage, error) {
+func Call(c agentapi.Client, name string, input any) (json.RawMessage, error) {
 	var out struct {
 		Output json.RawMessage `json:"output"`
 	}
@@ -494,7 +494,7 @@ func SignInAs(t *testing.T, o *Org, p *logintest.Provider, who logintest.Person)
 }
 
 type Daemon struct {
-	pool.Client
+	agentapi.Client
 	Stop func()
 }
 
@@ -549,7 +549,7 @@ func (l Lab) Invite(b *Browser) string {
 
 func (l Lab) Add(token string, fake *FakeMachine, accept string) Daemon {
 	l.T.Helper()
-	m, err := pool.Join(context.Background(), nil, l.Srv.URL, token, fake.Name)
+	m, err := agentapi.Join(context.Background(), nil, l.Srv.URL, token, fake.Name)
 	if err != nil {
 		l.T.Fatalf("join %s: %v", fake.Name, err)
 	}
@@ -558,7 +558,7 @@ func (l Lab) Add(token string, fake *FakeMachine, accept string) Daemon {
 	d := &local.Daemon{Membership: m, Local: fake, ScanEvery: 20 * time.Millisecond, Accept: accept}
 	go func() { _ = d.Run(ctx) }()
 	WaitFor(l.T, "machine "+fake.Name+" online", func() bool {
-		machines, err := (pool.Client{Membership: m}).Machines(context.Background())
+		machines, err := (agentapi.Client{Membership: m}).Machines(context.Background())
 		if err != nil {
 			return false
 		}
@@ -569,7 +569,7 @@ func (l Lab) Add(token string, fake *FakeMachine, accept string) Daemon {
 		}
 		return false
 	})
-	return Daemon{Client: pool.Client{Membership: m}, Stop: cancel}
+	return Daemon{Client: agentapi.Client{Membership: m}, Stop: cancel}
 }
 
 func Logged(t *testing.T, b *Browser, org, event string) []string {
@@ -649,11 +649,11 @@ func ConsoleAgents(t *testing.T, b *Browser) map[string]ConsoleAgent {
 	return out
 }
 
-func Asking(t *testing.T, c pool.Client, run func(pool.Client) error) (pool.Approval, <-chan error) {
+func Asking(t *testing.T, c agentapi.Client, run func(agentapi.Client) error) (agentapi.Approval, <-chan error) {
 	t.Helper()
-	asked := make(chan pool.Approval, 1)
+	asked := make(chan agentapi.Approval, 1)
 	done := make(chan error, 1)
-	c.AskOwner = func(_ string, a pool.Approval) {
+	c.AskOwner = func(_ string, a agentapi.Approval) {
 		select {
 		case asked <- a:
 		default:
@@ -665,14 +665,14 @@ func Asking(t *testing.T, c pool.Client, run func(pool.Client) error) (pool.Appr
 		return a, done
 	case err := <-done:
 		t.Fatalf("ended before asking an owner: %v", err)
-		return pool.Approval{}, done
+		return agentapi.Approval{}, done
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for approval request")
-		return pool.Approval{}, done
+		return agentapi.Approval{}, done
 	}
 }
 
-func Decide(b *Browser, a pool.Approval, approve bool) int {
+func Decide(b *Browser, a agentapi.Approval, approve bool) int {
 	return b.Call("POST", "approval", true, map[string]any{"code": a.Code, "approve": approve}, nil)
 }
 
@@ -687,11 +687,11 @@ func Finished(t *testing.T, what string, done <-chan error) error {
 	}
 }
 
-func Said(t *testing.T, c pool.Client, agent, prefix string) string {
+func Said(t *testing.T, c agentapi.Client, agent, prefix string) string {
 	t.Helper()
 	var got string
 	WaitFor(t, "the hire's "+prefix, func() bool {
-		res, err := c.Read(context.Background(), agent, pool.ReadOptions{})
+		res, err := c.Read(context.Background(), agent, agentapi.ReadOptions{})
 		if err != nil {
 			return false
 		}
@@ -774,7 +774,7 @@ func (f *FakeTailnet) Console(id tailnet.Identity) *Browser {
 	return b
 }
 
-func (f *FakeTailnet) Start(id tailnet.Identity, org, machine string) pool.Client {
+func (f *FakeTailnet) Start(id tailnet.Identity, org, machine string) agentapi.Client {
 	f.T.Helper()
 	b := f.Console(id)
 	raw, _ := json.Marshal(map[string]string{"org": org, "machine": machine})
@@ -789,9 +789,9 @@ func (f *FakeTailnet) Start(id tailnet.Identity, org, machine string) pool.Clien
 		body, _ := io.ReadAll(resp.Body)
 		f.T.Fatalf("%s starting %s: %d %s", id.Node, org, resp.StatusCode, body)
 	}
-	var m pool.JoinResponse
+	var m agentapi.JoinResponse
 	_ = json.NewDecoder(resp.Body).Decode(&m)
-	return pool.Client{Membership: pool.Membership{Server: f.Srv.URL, Org: m.Org, Machine: m.Machine, Credential: m.Credential}}
+	return agentapi.Client{Membership: agentapi.Membership{Server: f.Srv.URL, Org: m.Org, Machine: m.Machine, Credential: m.Credential}}
 }
 
 func (f *FakeTailnet) Logged(b *Browser, org, event, actor, target string) bool {

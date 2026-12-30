@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -22,12 +22,12 @@ type numberedStarter struct {
 	ids []string
 }
 
-func (f *numberedStarter) Start(_ context.Context, in pool.LocalStart) (pool.StartResult, error) {
+func (f *numberedStarter) Start(_ context.Context, in agentapi.LocalStart) (agentapi.StartResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	id := fmt.Sprintf("%s/cc-%08x", f.name, len(f.ids)+1)
 	f.ids = append(f.ids, id)
-	return pool.StartResult{ID: id, Status: "registered", Mux: "tmux", Pane: fmt.Sprintf("%%%d", len(f.ids)), Session: in.Session}, nil
+	return agentapi.StartResult{ID: id, Status: "registered", Mux: "tmux", Pane: fmt.Sprintf("%%%d", len(f.ids)), Session: in.Session}, nil
 }
 
 func verifyLink(t *testing.T, l lab, userID, ext, addr string) {
@@ -38,9 +38,9 @@ func verifyLink(t *testing.T, l lab, userID, ext, addr string) {
 	requiretest.NoError(t, err)
 }
 
-func consoleReadHire(t *testing.T, b *browser, agent string) pool.ReadResult {
+func consoleReadHire(t *testing.T, b *browser, agent string) agentapi.ReadResult {
 	t.Helper()
-	var res pool.ReadResult
+	var res agentapi.ReadResult
 	labCall(t, b, "POST", "read", map[string]string{"id": agent}, &res, http.StatusOK)
 	return res
 }
@@ -62,8 +62,8 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 	w := fakeWorkerOf(t, agents)
 	ext := newFakeExt("chat", "TeamChat")
 	l := newLab(t, ext, agents)
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
+	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
 	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
 	ops := hireOf(t, l.ada, "ops").Agent
 	ada := l.ada.me().User.ID
@@ -104,7 +104,7 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 	requiretest.Contains(t, tDMRecall.Said, "hello from slack")
 	requiretest.Contains(t, tDMRecall.Said, "hello from console")
 
-	var web1 pool.SendResponse
+	var web1 agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "hello from web"}, &web1, http.StatusOK)
 	id1 := web1.Results[0].Message
 	tWeb1 := waitTurnCount(t, w, 4)
@@ -123,7 +123,7 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 		requiretest.That(t, !strings.Contains(e.Text, "hello from web"), "Web message leaked into console read: %s", e.Text)
 		requiretest.That(t, !strings.Contains(e.Text, "<message "), "XML envelope leaked into console read: %s", e.Text)
 	}
-	var adaActivity pool.ReadResult
+	var adaActivity agentapi.ReadResult
 	labCall(t, l.ada, "POST", "read", map[string]any{"id": ops, "last": 200, "activity": true}, &adaActivity, http.StatusOK)
 	activityRaw, _ := json.Marshal(adaActivity.Entries)
 	for _, want := range []string{"hello from slack", "hello from console", "hello from web"} {
@@ -151,7 +151,7 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 
 	// 3. Web reply routing: website turn may reply to web:<id1>, whereas DM and console turns cannot reply to web:.
 	webReplyArgs, _ := json.Marshal(map[string]any{"to": webPrefix + id1, "text": "web thread reply"})
-	var web2 pool.SendResponse
+	var web2 agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "call send " + string(webReplyArgs)}, &web2, http.StatusOK)
 	tWebReply := waitTurnCount(t, w, 6)
 	requiretest.That(t, !strings.Contains(tWebReply.Said, "refused:"), "website reply failed: %s", tWebReply.Said)
@@ -194,7 +194,7 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 	tell(t, laptop.Client, ops, "recall")
 	tMachine := waitTurnCount(t, w, 13)
 	requiretest.That(t, tMachine.Scope != tDM1.Scope && !strings.Contains(tMachine.Said, "hello from"), "machine shared direct scope: %+v", tMachine)
-	laptopRead, err := laptop.Client.Read(context.Background(), ops, pool.ReadOptions{})
+	laptopRead, err := laptop.Client.Read(context.Background(), ops, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
 	for _, e := range laptopRead.Entries {
 		requiretest.That(t, !strings.Contains(e.Text, "hello from"), "machine read exposed direct history: %q", e.Text)
@@ -282,7 +282,7 @@ func TestHireLegacyHistoryImportOnceAndArchiveIsolation(t *testing.T) {
 	requiretest.That(t, !strings.Contains(afterArchive.Text, "<previous_messages>"), "archived direct conversation imported legacy history: %s", afterArchive.Text)
 }
 
-func delegationLab(t *testing.T) (lab, *fakeWorker, string, *numberedStarter, pool.Client) {
+func delegationLab(t *testing.T) (lab, *fakeWorker, string, *numberedStarter, agentapi.Client) {
 	t.Helper()
 	agents := newAgents(t, "")
 	w := fakeWorkerOf(t, agents)
@@ -292,21 +292,21 @@ func delegationLab(t *testing.T) (lab, *fakeWorker, string, *numberedStarter, po
 	verifyLink(t, l, ada, "chat", "@U_ADA")
 
 	mini2 := &numberedStarter{fakeMachine: &fakeMachine{name: "mini2"}}
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
 	ops := hireOf(t, l.ada, "ops").Agent
-	m, err := pool.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "mini2")
+	m, err := agentapi.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "mini2")
 	requiretest.NoError(t, err)
 	dctx, dcancel := context.WithCancel(context.Background())
 	t.Cleanup(dcancel)
-	shared := local.Shared{Local: mini2, All: true, Machine: "mini2", Accept: pool.AcceptOrg, AllowStart: []string{ops}, StartIn: func(string) []string { return []string{"/work"} }}
+	shared := local.Shared{Local: mini2, All: true, Machine: "mini2", Accept: agentapi.AcceptOrg, AllowStart: []string{ops}, StartIn: func(string) []string { return []string{"/work"} }}
 	go func() {
-		_ = (local.Daemon{Membership: m, Local: shared, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}).Run(dctx)
+		_ = (local.Daemon{Membership: m, Local: shared, Accept: agentapi.AcceptOrg, ScanEvery: 20 * time.Millisecond}).Run(dctx)
 	}()
-	mini2Client := pool.Client{Membership: m}
+	mini2Client := agentapi.Client{Membership: m}
 	waitFor(t, "mini2 online", func() bool {
 		list, err := l.server.store.Machines("lab")
-		return err == nil && slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return m.Name == "mini2" && m.Online })
+		return err == nil && slices.ContainsFunc(list, func(m agentapi.MachineInfo) bool { return m.Name == "mini2" && m.Online })
 	})
 
 	return l, w, ops, mini2, mini2Client
@@ -317,16 +317,16 @@ func TestHireInterruptedWebReply(t *testing.T) {
 	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
 	consoleSend(t, l.ada, "ops", "start claude on mini2 as Background: check build")
 	requiretest.Contains(t, waitTurnCount(t, w, 1).Said, "Started mini2/")
-	_, child, _ := pool.SplitID(mini.ids[0])
+	_, child, _ := agentapi.SplitID(mini.ids[0])
 
-	var question pool.SendResponse
+	var question agentapi.SendResponse
 	stalledOn(t, w, func() {
 		labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "stall once"}, &question, http.StatusOK)
 	})
 	id := question.Results[0].Message
 	report := func() {
 		args, _ := json.Marshal(map[string]string{"to": webPrefix + id, "text": "answer to A"})
-		_, err := client.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: ops}, Agent: child, Text: "call send " + string(args)})
+		_, err := client.Send(t.Context(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Agent: child, Text: "call send " + string(args)})
 		requiretest.NoError(t, err)
 	}
 	report()
@@ -335,7 +335,7 @@ func TestHireInterruptedWebReply(t *testing.T) {
 	requiretest.Contains(t, callback.Text, `report_to="console"`)
 	requiretest.That(t, !strings.Contains(callback.Said, "refused:"), "interrupted reply failed: %s", callback.Said)
 	var page messagesPage
-	conv := pool.ConversationID(l.ada.me().User.ID, ops)
+	conv := agentapi.ConversationID(l.ada.me().User.ID, ops)
 	labCall(t, l.ada, "GET", "messages?conv="+conv+"&after="+id, nil, &page, http.StatusOK)
 	requiretest.Equal(t, len(page.Messages), 1)
 	requiretest.Equal(t, page.Messages[0].ReplyTo, id)
@@ -367,14 +367,14 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	tStart := waitTurnCount(t, w, 1)
 	requiretest.Contains(t, tStart.Said, "Started mini2/")
 	child1 := mini2.ids[0]
-	_, child1Sess, ok := pool.SplitID(child1)
+	_, child1Sess, ok := agentapi.SplitID(child1)
 	requiretest.That(t, ok, "unexpected child ID %q", child1)
 
 	consoleSend(t, l.bob, "ops", "bob interleaved message")
 	tBob := waitTurnCount(t, w, 2)
 	requiretest.That(t, tBob.Scope != tStart.Scope, "Bob shared Ada's scope")
 
-	_, err = mini2Client.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "recall", Agent: child1Sess})
+	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "recall", Agent: child1Sess})
 	requiretest.NoError(t, err)
 	tCallback := waitTurnCount(t, w, 3)
 	requiretest.Equal(t, tCallback.Scope, tStart.Scope)
@@ -387,7 +387,7 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	}
 
 	// 2. Unrecorded agent on Ada's machine (machine ownership alone, never started via start_agent) must NOT enter direct scope.
-	_, err = mini2Client.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "recall", Agent: "cc-unrecorded"})
+	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "recall", Agent: "cc-unrecorded"})
 	requiretest.NoError(t, err)
 	tUnrecorded := waitTurnCount(t, w, 4)
 	requiretest.That(t, tUnrecorded.Scope != tStart.Scope && !strings.Contains(tUnrecorded.Said, "check build"), "unrecorded machine agent entered direct scope: %+v", tUnrecorded)
@@ -397,8 +397,8 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	tConsoleStart := waitTurnCount(t, w, 5)
 	requiretest.Equal(t, tConsoleStart.Scope, tStart.Scope)
 	child2 := mini2.ids[1]
-	_, child2Sess, _ := pool.SplitID(child2)
-	_, err = mini2Client.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "console child finished", Agent: child2Sess})
+	_, child2Sess, _ := agentapi.SplitID(child2)
+	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "console child finished", Agent: child2Sess})
 	requiretest.NoError(t, err)
 	tConsoleCB := waitTurnCount(t, w, 6)
 	requiretest.Equal(t, tConsoleCB.Scope, tStart.Scope)
@@ -414,29 +414,29 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	for _, e := range consoleReadHire(t, l.bob, ops).Entries {
 		requiretest.That(t, !strings.Contains(e.Text, "console child finished"), "Ada console callback leaked to Bob: %q", e.Text)
 	}
-	miniRead, err := mini2Client.Read(context.Background(), ops, pool.ReadOptions{})
+	miniRead, err := mini2Client.Read(context.Background(), ops, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
 	for _, e := range miniRead.Entries {
 		requiretest.That(t, !strings.Contains(e.Text, "console child finished"), "Ada console callback leaked to mini2: %q", e.Text)
 	}
 
 	// 4. Web-origin child callback may reply ONLY to its exact originating web:<id> address.
-	var webOther, webOrigin pool.SendResponse
+	var webOther, webOrigin agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "other web thread msg"}, &webOther, http.StatusOK)
 	_ = waitTurnCount(t, w, 7)
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "start claude on mini2 as Web Task: web task"}, &webOrigin, http.StatusOK)
 	_ = waitTurnCount(t, w, 8)
 	child3 := mini2.ids[2]
-	_, child3Sess, _ := pool.SplitID(child3)
+	_, child3Sess, _ := agentapi.SplitID(child3)
 
 	wrongWebArgs, _ := json.Marshal(map[string]any{"to": webPrefix + webOther.Results[0].Message, "text": "wrong web reply"})
-	_, err = mini2Client.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "call send " + string(wrongWebArgs), Agent: child3Sess})
+	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "call send " + string(wrongWebArgs), Agent: child3Sess})
 	requiretest.NoError(t, err)
 	tWrongWebCB := waitTurnCount(t, w, 9)
 	requiretest.Contains(t, tWrongWebCB.Said, "refused:")
 
 	exactWebArgs, _ := json.Marshal(map[string]any{"to": webPrefix + webOrigin.Results[0].Message, "text": "exact callback web reply"})
-	_, err = mini2Client.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "call send " + string(exactWebArgs), Agent: child3Sess})
+	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "call send " + string(exactWebArgs), Agent: child3Sess})
 	requiretest.NoError(t, err)
 	tExactWebCB := waitTurnCount(t, w, 10)
 	requiretest.That(t, !strings.Contains(tExactWebCB.Said, "refused:"), "exact callback web reply failed: %s", tExactWebCB.Said)
@@ -444,7 +444,7 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	// Reuse the DM child for two outstanding requests. Use the actual return
 	// addresses the daemon receives, in reverse order, then report again.
 	mini2.mu.Lock()
-	mini2.agents = append(mini2.agents, pool.Agent{ID: child1, Role: pool.RoleMain})
+	mini2.agents = append(mini2.agents, agentapi.Agent{ID: child1, Role: agentapi.RoleMain})
 	mini2.mu.Unlock()
 	sendChild := fmt.Sprintf(`call send {"to":%q,"text":"another task"}`, child1)
 	replyAddress := func(n int) string {
@@ -457,19 +457,19 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	}
 	consoleSend(t, l.ada, "ops", sendChild)
 	consoleRoute := replyAddress(11)
-	var webReuse pool.SendResponse
+	var webReuse agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": sendChild}, &webReuse, http.StatusOK)
 	webRoute := replyAddress(12)
 	report := func(n int, to, body, address string) {
 		t.Helper()
-		sent, err := mini2Client.Send(t.Context(), pool.SendRequest{To: to, Text: body, Agent: child1Sess})
+		sent, err := mini2Client.Send(t.Context(), agentapi.SendRequest{To: to, Text: body, Agent: child1Sess})
 		requiretest.NoError(t, err)
 		requiretest.That(t, len(sent.Results) == 1 && sent.Results[0].Delivered, "report failed: %+v", sent)
 		turn := waitTurnCount(t, w, n)
 		requiretest.Equal(t, turn.Scope, tStart.Scope)
 		requiretest.Contains(t, turn.Text, `<agent_report agent="`+child1+`" report_to="`+address+`">`)
 	}
-	spoof, err := mini2Client.Send(t.Context(), pool.SendRequest{To: webRoute, Text: "wrong child", Agent: child2Sess})
+	spoof, err := mini2Client.Send(t.Context(), agentapi.SendRequest{To: webRoute, Text: "wrong child", Agent: child2Sess})
 	requiretest.That(t, err != nil || len(spoof.Results) == 1 && spoof.Results[0].Error != nil, "another child used the web route")
 	webID := webReuse.Results[0].Message
 	report(13, webRoute, "call send "+string(wrongWebArgs), webPrefix+webID)
@@ -496,7 +496,7 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	// Stall a turn so the queued callback stays unclaimed until after the policy edit.
 	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
 	stalledOn(t, w, func() { consoleSend(t, l.bob, "ops", "stall once") })
-	_, err = mini2Client.Send(context.Background(), pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "after policy change", Agent: child1Sess})
+	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "after policy change", Agent: child1Sess})
 	requiretest.NoError(t, err)
 	labCall(t, l.ada, "PUT", "agents/ops", map[string][]string{"deny": {"bash"}}, nil, http.StatusOK)
 	close(w.Resume)

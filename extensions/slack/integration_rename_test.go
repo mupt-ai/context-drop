@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/slack"
 )
 
 type renamed struct{ Name, Agent, Apps string }
 
-func renameAgent(t *testing.T, c pool.Client, from, to string) renamed {
+func renameAgent(t *testing.T, c agentapi.Client, from, to string) renamed {
 	t.Helper()
 	var out renamed
 	requiretest.NoError(t, c.Post(context.Background(), "agents/rename", map[string]string{"name": from, "new_name": to}, &out))
@@ -21,7 +21,7 @@ func renameAgent(t *testing.T, c pool.Client, from, to string) renamed {
 }
 
 // botNames are the org's bots' names, by app ID.
-func botNames(t *testing.T, c pool.Client) map[string]string {
+func botNames(t *testing.T, c agentapi.Client) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, b := range bots(t, c, slack.BotsRequest{Op: "list"}).Bots {
@@ -74,7 +74,7 @@ func TestASlackRefusalLeavesTheAgentRenamedWithAWarning(t *testing.T) {
 	if got.Name != "dispatch" || !strings.Contains(got.Apps, "its Slack bot is still called ops") || !strings.Contains(got.Apps, "invalid_manifest") {
 		t.Fatalf("rename answered %+v, want the agent renamed and why its bot was not", got)
 	}
-	if res, err := o.c.Read(ctx, "agent-dispatch", pool.ReadOptions{}); err != nil || res.Agent.ID != ops {
+	if res, err := o.c.Read(ctx, "agent-dispatch", agentapi.ReadOptions{}); err != nil || res.Agent.ID != ops {
 		t.Fatalf("agent-dispatch is %+v (%v), want %s", res.Agent, err, ops)
 	}
 	requiretest.Equal(t, botNames(t, o.c)[own.AppID], "ops")

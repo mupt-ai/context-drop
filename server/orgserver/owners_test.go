@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // logged are an org's events of the kinds named, oldest first, as "event | actor | target | detail".
@@ -49,11 +49,11 @@ func roles(st webState) string {
 func TestOwnersChooseOwnersAndAnyoneLeaves(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
-	l.add(l.invite(l.ada), &fakeMachine{name: "quiet"}, pool.AcceptNone)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
+	l.add(l.invite(l.ada), &fakeMachine{name: "quiet"}, agentapi.AcceptNone)
 	waitFor(t, "quiet's daemon to say what it accepts", func() bool {
 		st := l.state(l.ada)
-		return len(st.Machines) == 2 && st.Machines[1].Accept == pool.AcceptNone
+		return len(st.Machines) == 2 && st.Machines[1].Accept == agentapi.AcceptNone
 	})
 	var adaID, bobID string
 	for _, p := range l.state(l.ada).People {
@@ -71,7 +71,7 @@ func TestOwnersChooseOwnersAndAnyoneLeaves(t *testing.T) {
 		t.Fatalf("a member making himself an owner: %d", code)
 	}
 	var refused struct {
-		Error pool.Error `json:"error"`
+		Error agentapi.Error `json:"error"`
 	}
 	if code := l.ada.call("POST", "people/"+adaID+"/role?org=lab", true, map[string]string{"role": "member"}, &refused); code != http.StatusConflict ||
 		refused.Error.Message != "this is the only owner of lab; make someone else an owner first" {
@@ -140,7 +140,7 @@ func TestOwnersChooseOwnersAndAnyoneLeaves(t *testing.T) {
 func TestDeletingAnOrgLeavesNothingUnderItsName(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
-	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	unused := l.invite(l.ada)
 	waitFor(t, "laptop online", func() bool { st := l.state(l.ada); return len(st.Machines) == 1 && st.Machines[0].Online })
 	// What an extension keeps for the org, and the workspace it holds so no other org connects it.
@@ -168,10 +168,10 @@ func TestDeletingAnOrgLeavesNothingUnderItsName(t *testing.T) {
 	if reason := removedBy(t, "laptop", laptop, 5*time.Second); reason != "Ada Lovelace deleted the org" {
 		t.Errorf("laptop's daemon was told %q", reason)
 	}
-	if _, err := laptop.List(ctx, pool.Selector{}); code(err) != "unauthorized" {
+	if _, err := laptop.List(ctx, agentapi.Selector{}); code(err) != "unauthorized" {
 		t.Errorf("laptop's credential after the org was deleted: %v", err)
 	}
-	if _, err := pool.Join(ctx, nil, l.srv.URL, unused, "late"); code(err) != "not_found" {
+	if _, err := agentapi.Join(ctx, nil, l.srv.URL, unused, "late"); code(err) != "not_found" {
 		t.Errorf("an invite to the deleted org: %v", err)
 	}
 	for name, b := range map[string]*browser{"Ada": l.ada, "Bob": l.bob} {
@@ -207,15 +207,15 @@ func TestDeletingAnOrgLeavesNothingUnderItsName(t *testing.T) {
 // shown is what a machine's CLI shows when a change waits for an owner.
 type shown struct {
 	why string
-	pool.Approval
+	agentapi.Approval
 }
 
 // asking makes a change from a machine the way its CLI does, and returns what it shows while it waits
 // for an owner; done gets what the change came to.
-func asking(t *testing.T, c pool.Client, change func(pool.Client) error) (ask shown, done chan error) {
+func asking(t *testing.T, c agentapi.Client, change func(agentapi.Client) error) (ask shown, done chan error) {
 	t.Helper()
 	asks := make(chan shown, 1)
-	c.AskOwner = func(why string, a pool.Approval) { asks <- shown{why, a} }
+	c.AskOwner = func(why string, a agentapi.Approval) { asks <- shown{why, a} }
 	done = make(chan error, 1)
 	go func() { done <- change(c) }()
 	select {
@@ -246,13 +246,13 @@ func finished(t *testing.T, what string, done chan error) error {
 }
 
 // post calls an org endpoint as a machine with its own approval header, as no CLI does.
-func post(t *testing.T, c pool.Client, path, approval string, in any) (int, pool.Error) {
+func post(t *testing.T, c agentapi.Client, path, approval string, in any) (int, agentapi.Error) {
 	t.Helper()
 	body, _ := json.Marshal(in)
 	req, _ := http.NewRequest("POST", c.Server+"/v1/"+c.Org+"/"+path, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+c.Credential)
 	if approval != "" {
-		req.Header.Set(pool.ApprovalHeader, approval)
+		req.Header.Set(agentapi.ApprovalHeader, approval)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -260,7 +260,7 @@ func post(t *testing.T, c pool.Client, path, approval string, in any) (int, pool
 	}
 	defer resp.Body.Close()
 	var out struct {
-		Error pool.Error `json:"error"`
+		Error agentapi.Error `json:"error"`
 	}
 	json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out.Error
@@ -274,7 +274,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	l := newLab(t, chat, tracker)
 	ctx := context.Background()
 	l.server.ClientIP = func(r *http.Request) string { host, _, _ := net.SplitHostPort(r.RemoteAddr); return host }
-	laptop := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, pool.AcceptOrg).Client
+	laptop := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg).Client
 	trackerOn := func() bool {
 		var st struct{ Installed bool }
 		if err := laptop.Post(ctx, "tracker/status", struct{}{}, &st); err != nil {
@@ -285,7 +285,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 
 	// `chat setup` runs only once an owner approves. A member can see the request, and who can approve
 	// it, but not approve it.
-	setup := func(c pool.Client) error {
+	setup := func(c agentapi.Client) error {
 		return c.Post(ctx, "chat/setup", map[string]any{"key": "tok-1"}, nil)
 	}
 	ask, done := asking(t, laptop, setup)
@@ -321,11 +321,11 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	}
 
 	// What could not go ahead anyway asks nobody.
-	if status, e := post(t, laptop, "tracker/setup", pool.ApprovalAsk, map[string]any{}); status != http.StatusBadRequest || e.Code != "bad_request" {
+	if status, e := post(t, laptop, "tracker/setup", agentapi.ApprovalAsk, map[string]any{}); status != http.StatusBadRequest || e.Code != "bad_request" {
 		t.Fatalf("tracker setup with no key: %d %+v", status, e)
 	}
 	// A request an owner turns down changes nothing.
-	connect := func(c pool.Client) error {
+	connect := func(c agentapi.Client) error {
 		return c.Post(ctx, "tracker/setup", map[string]string{"key": "trk_api_x"}, nil)
 	}
 	ask, done = asking(t, laptop, connect)
@@ -352,7 +352,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	}
 
 	// An approval is for the one change it was asked for, once.
-	status, e := post(t, laptop, "chat/uninstall", pool.ApprovalAsk, nil)
+	status, e := post(t, laptop, "chat/uninstall", agentapi.ApprovalAsk, nil)
 	if status != http.StatusForbidden || e.Code != "approval_required" || e.Approval == nil {
 		t.Fatalf("asking to disconnect chat: %d %+v", status, e)
 	}
@@ -372,7 +372,7 @@ func TestWithAnOwnerMachinesChangesWaitForApproval(t *testing.T) {
 	}
 
 	// An approval stands only while whoever gave it is an owner, and only for the bound request.
-	status, e = post(t, laptop, "chat/install", pool.ApprovalAsk, nil)
+	status, e = post(t, laptop, "chat/install", agentapi.ApprovalAsk, nil)
 	if status != http.StatusForbidden || e.Approval == nil {
 		t.Fatalf("asking to install chat: %d %+v", status, e)
 	}
@@ -429,7 +429,7 @@ func TestAMachineDeploysAModWithoutApproval(t *testing.T) {
 	l := newLab(t)
 	l.runMods()
 	ctx := context.Background()
-	laptop := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, pool.AcceptOrg).Client
+	laptop := l.add(l.invite(l.bob), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg).Client
 	mods := func() int {
 		var list []json.RawMessage
 		if err := laptop.Post(ctx, "mods", struct{}{}, &list); err != nil {
@@ -438,7 +438,7 @@ func TestAMachineDeploysAModWithoutApproval(t *testing.T) {
 		return len(list)
 	}
 
-	if status, e := post(t, laptop, "mods/deploy", pool.ApprovalAsk, map[string]string{"source": stuckMod}); status != http.StatusOK || mods() != 1 {
+	if status, e := post(t, laptop, "mods/deploy", agentapi.ApprovalAsk, map[string]string{"source": stuckMod}); status != http.StatusOK || mods() != 1 {
 		t.Fatalf("deploy in an org with an owner: %d %+v, %d mods", status, e, mods())
 	}
 	if got := logged(t, l.ada, "lab", evModDeployed); strings.Join(got, "\n") != "mod.deployed | laptop | stuck | " {
@@ -452,7 +452,7 @@ func TestAMachineDeploysAModWithoutApproval(t *testing.T) {
 	if code := l.ada.call("POST", "orgs", true, map[string]string{"name": "lab"}, nil); code != http.StatusCreated {
 		t.Fatalf("making lab again: %d", code)
 	}
-	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg).Client
+	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg).Client
 	if n := mods(); n != 0 {
 		t.Fatalf("the new lab has %d mods", n)
 	}

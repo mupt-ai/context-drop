@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -41,20 +41,20 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	if m.conn != nil {
 		go m.conn.Close(websocket.StatusPolicyViolation, "replaced by a newer connection") // closing waits on the daemon
 		for id, ch := range m.pending {
-			ch <- pool.Frame{Type: "result", ID: id, Error: pool.Errorf("offline", "%s reconnected", c.machine)}
+			ch <- agentapi.Frame{Type: "result", ID: id, Error: agentapi.Errorf("offline", "%s reconnected", c.machine)}
 		}
 	}
 	connID := newID()
-	m.conn, m.id, m.since, m.pending = conn, connID, time.Now(), map[string]chan pool.Frame{}
+	m.conn, m.id, m.since, m.pending = conn, connID, time.Now(), map[string]chan agentapi.Frame{}
 	s.mu.Unlock()
-	accept := r.Header.Get(pool.AcceptHeader)
-	if !pool.ValidAccept(accept) {
+	accept := r.Header.Get(agentapi.AcceptHeader)
+	if !agentapi.ValidAccept(accept) {
 		accept = ""
 	}
 	if err := s.store.SetAccept(c.org, c.machine, accept); err != nil {
 		s.log.Warn("accept", "err", err)
 	}
-	if err := s.store.SetAllowStart(c.org, c.machine, allowStartSaid(r.Header.Get(pool.AllowStartHeader))); err != nil {
+	if err := s.store.SetAllowStart(c.org, c.machine, allowStartSaid(r.Header.Get(agentapi.AllowStartHeader))); err != nil {
 		s.log.Warn("allow start", "err", err)
 	}
 	if err := s.store.Connected(c.org, c.machine, s.ID, connID); err != nil {
@@ -73,7 +73,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 		go s.keepBound(ctx, c, connID)
 	}
 	for {
-		var f pool.Frame
+		var f agentapi.Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {
 			break
 		}
@@ -97,7 +97,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request, c caller)
 	if m.conn == conn {
 		m.conn = nil
 		for id, ch := range m.pending {
-			ch <- pool.Frame{Type: "result", ID: id, Error: pool.Errorf("offline", "%s disconnected", c.machine)}
+			ch <- agentapi.Frame{Type: "result", ID: id, Error: agentapi.Errorf("offline", "%s disconnected", c.machine)}
 		}
 		m.pending = nil
 	}
@@ -125,10 +125,10 @@ func (s *Server) keepAlive(ctx context.Context, conn *websocket.Conn) {
 
 // report replaces a machine's agents, forcing IDs into its namespace so a
 // machine can only speak for its own agents.
-func (s *Server) report(k key, conn string, list []pool.Agent) {
-	kept := make([]pool.Agent, 0, len(list))
+func (s *Server) report(k key, conn string, list []agentapi.Agent) {
+	kept := make([]agentapi.Agent, 0, len(list))
 	for _, a := range list {
-		if machine, _, ok := pool.SplitID(a.ID); !ok || machine != k.name {
+		if machine, _, ok := agentapi.SplitID(a.ID); !ok || machine != k.name {
 			continue
 		}
 		a.Machine = k.name
@@ -140,15 +140,15 @@ func (s *Server) report(k key, conn string, list []pool.Agent) {
 }
 
 // call relays one call to a machine and waits for its result.
-func (s *Server) call(ctx context.Context, org, name, method string, input any) (json.RawMessage, *pool.Error) {
+func (s *Server) call(ctx context.Context, org, name, method string, input any) (json.RawMessage, *agentapi.Error) {
 	return s.callFor(ctx, cmp.Or(s.CallTimeout, time.Minute), org, name, method, input)
 }
 
 // callFor is call with its own time limit. A machine connected to another server is reached through it.
-func (s *Server) callFor(ctx context.Context, timeout time.Duration, org, name, method string, input any) (json.RawMessage, *pool.Error) {
+func (s *Server) callFor(ctx context.Context, timeout time.Duration, org, name, method string, input any) (json.RawMessage, *agentapi.Error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
-		return nil, pool.AsError(err)
+		return nil, agentapi.AsError(err)
 	}
 	// Presence decides, not a local socket: after the machine reconnects to another server, this
 	// server's old socket can stay open until its keepalive fails.
@@ -161,7 +161,7 @@ func (s *Server) callFor(ctx context.Context, timeout time.Duration, org, name, 
 			// A socket here without presence is one whose presence write failed, unless the
 			// machine left through another server.
 			if member, err := s.store.Member(org, name); err == nil && !member {
-				return nil, pool.Errorf("offline", "machine %s is not connected", name)
+				return nil, agentapi.Errorf("offline", "machine %s is not connected", name)
 			}
 		case server != s.ID:
 			return s.relay.forward(ctx, server, timeout, org, name, method, raw)
@@ -171,29 +171,29 @@ func (s *Server) callFor(ctx context.Context, timeout time.Duration, org, name, 
 }
 
 // callLocal relays a call to a machine connected to this server.
-func (s *Server) callLocal(ctx context.Context, timeout time.Duration, org, name, method string, raw json.RawMessage) (json.RawMessage, *pool.Error) {
+func (s *Server) callLocal(ctx context.Context, timeout time.Duration, org, name, method string, raw json.RawMessage) (json.RawMessage, *agentapi.Error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	id := strconv.FormatUint(s.seq.Add(1), 36)
-	ch := make(chan pool.Frame, 1)
+	ch := make(chan agentapi.Frame, 1)
 	s.mu.Lock()
 	m := s.machines[key{org, name}]
 	if m != nil && m.local != nil {
 		local := m.local
 		s.mu.Unlock()
-		out, err := pool.Dispatch(ctx, local, method, raw)
+		out, err := agentapi.Dispatch(ctx, local, method, raw)
 		if err != nil {
-			return nil, pool.AsError(err)
+			return nil, agentapi.AsError(err)
 		}
 		res, err := json.Marshal(out)
 		if err != nil {
-			return nil, pool.AsError(err)
+			return nil, agentapi.AsError(err)
 		}
 		return res, nil
 	}
 	if m == nil || m.conn == nil {
 		s.mu.Unlock()
-		return nil, pool.Errorf("offline", "machine %s is not connected", name)
+		return nil, agentapi.Errorf("offline", "machine %s is not connected", name)
 	}
 	conn := m.conn
 	m.pending[id] = ch
@@ -202,16 +202,16 @@ func (s *Server) callLocal(ctx context.Context, timeout time.Duration, org, name
 	// whoever asked goes away.
 	write, stop := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer stop()
-	if err := wsjson.Write(write, conn, pool.Frame{Type: "call", ID: id, Name: method, Input: raw}); err != nil {
+	if err := wsjson.Write(write, conn, agentapi.Frame{Type: "call", ID: id, Name: method, Input: raw}); err != nil {
 		s.forget(org, name, id)
-		return nil, pool.Errorf("offline", "machine %s: %v", name, err)
+		return nil, agentapi.Errorf("offline", "machine %s: %v", name, err)
 	}
 	select {
 	case f := <-ch:
 		return f.Output, f.Error
 	case <-ctx.Done():
 		s.forget(org, name, id)
-		return nil, pool.Errorf("timeout", "machine %s did not answer within %s", name, timeout)
+		return nil, agentapi.Errorf("timeout", "machine %s did not answer within %s", name, timeout)
 	}
 }
 
@@ -232,7 +232,7 @@ func (s *Server) disconnect(org, name, reason string) {
 	delete(s.machines, key{org, name})
 	s.mu.Unlock()
 	if m != nil && m.conn != nil {
-		go m.conn.Close(pool.CloseRemoved, closeReason(reason)) // closing waits on the daemon
+		go m.conn.Close(agentapi.CloseRemoved, closeReason(reason)) // closing waits on the daemon
 	}
 }
 
@@ -281,7 +281,7 @@ func (s *Server) dropStale() {
 			}
 		default:
 			s.log.Info("dropping the connection of a machine that left", "org", c.k.org, "machine", c.k.name)
-			go c.conn.Close(pool.CloseRemoved, closeReason(s.goneReason(c.k.org, c.k.name)))
+			go c.conn.Close(agentapi.CloseRemoved, closeReason(s.goneReason(c.k.org, c.k.name)))
 		}
 	}
 }

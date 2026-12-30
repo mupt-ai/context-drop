@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func paneAgent(id string) (machine, session string, err error) {
-	machine, session, ok := pool.SplitID(id)
-	if !ok || pool.IsAgentMachine(machine) {
-		return "", "", pool.Errorf("bad_request", "name a coding agent by its full machine/session ID from members")
+	machine, session, ok := agentapi.SplitID(id)
+	if !ok || agentapi.IsAgentMachine(machine) {
+		return "", "", agentapi.Errorf("bad_request", "name a coding agent by its full machine/session ID from members")
 	}
 	return machine, session, nil
 }
@@ -21,7 +21,7 @@ func paneCaller(w http.ResponseWriter, c caller) bool {
 	if !machinesOnly(w, c) {
 		return false
 	}
-	if pool.IsAgentMachine(c.machine) {
+	if agentapi.IsAgentMachine(c.machine) {
 		writeError(w, http.StatusForbidden, "forbidden", "use the terminal tools granted to your hire")
 		return false
 	}
@@ -29,7 +29,7 @@ func paneCaller(w http.ResponseWriter, c caller) bool {
 }
 
 func (s *Server) handlePeek(w http.ResponseWriter, r *http.Request, c caller) {
-	var in pool.PeekRequest
+	var in agentapi.PeekRequest
 	if !paneCaller(w, c) || !decode(w, r, &in) {
 		return
 	}
@@ -46,20 +46,20 @@ func (s *Server) handlePeek(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) peek(ctx context.Context, org, machine, session string, lines pool.PeekLines) (pool.PeekResult, *pool.Error) {
-	var out pool.PeekResult
-	raw, perr := s.call(ctx, org, machine, pool.CallPeek, pool.PeekRequest{ID: session, Lines: lines})
+func (s *Server) peek(ctx context.Context, org, machine, session string, lines agentapi.PeekLines) (agentapi.PeekResult, *agentapi.Error) {
+	var out agentapi.PeekResult
+	raw, perr := s.call(ctx, org, machine, agentapi.CallPeek, agentapi.PeekRequest{ID: session, Lines: lines})
 	if perr != nil {
 		return out, perr
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, pool.Errorf("failed", "the machine's answer could not be read")
+		return out, agentapi.Errorf("failed", "the machine's answer could not be read")
 	}
 	return out, nil
 }
 
 func (s *Server) handleKeys(w http.ResponseWriter, r *http.Request, c caller) {
-	var in pool.KeysRequest
+	var in agentapi.KeysRequest
 	if !paneCaller(w, c) || !decode(w, r, &in) {
 		return
 	}
@@ -77,10 +77,10 @@ func (s *Server) handleKeys(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
-func (s *Server) press(ctx context.Context, org, machine, session, key string, origin *pool.Origin) *pool.Error {
-	if err := pool.ValidatePaneKey(key); err != nil {
-		return pool.Errorf("bad_request", "%v", err)
+func (s *Server) press(ctx context.Context, org, machine, session, key string, origin *agentapi.Origin) *agentapi.Error {
+	if err := agentapi.ValidatePaneKey(key); err != nil {
+		return agentapi.Errorf("bad_request", "%v", err)
 	}
-	_, perr := s.call(ctx, org, machine, pool.CallKeys, pool.LocalKeys{KeysRequest: pool.KeysRequest{ID: session, Key: key}, Origin: origin})
+	_, perr := s.call(ctx, org, machine, agentapi.CallKeys, agentapi.LocalKeys{KeysRequest: agentapi.KeysRequest{ID: session, Key: key}, Origin: origin})
 	return perr
 }

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -183,7 +183,7 @@ var (
 
 func (f *fakeExt) SetupForm(_ context.Context, org, _ string, values map[string]string) error {
 	if values["token"] == "bad" {
-		return pool.Errorf("bad_request", "invalid token")
+		return agentapi.Errorf("bad_request", "invalid token")
 	}
 	f.mu.Lock()
 	f.setupCount++
@@ -231,7 +231,7 @@ func (f *fakeExt) Places(_ context.Context, _ string, names []string) ([]string,
 	for _, n := range names {
 		id, ok := f.places[n]
 		if !ok {
-			return nil, pool.Errorf("not_found", "unknown place %s", n)
+			return nil, agentapi.Errorf("not_found", "unknown place %s", n)
 		}
 		out = append(out, id)
 	}

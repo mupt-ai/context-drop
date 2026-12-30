@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/corehost"
 )
@@ -41,11 +41,11 @@ const deferSendText = "A newer message from this conversation arrived before thi
 
 // agentOf is the hire a call by its worker is made as; when it is none's, it has answered.
 func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c sdk.Caller) (hire, bool) {
-	if !pool.IsAgentMachine(c.Machine) {
+	if !agentapi.IsAgentMachine(c.Machine) {
 		sdk.WriteError(w, http.StatusForbidden, "forbidden", "only a hire's own worker calls this")
 		return hire{}, false
 	}
-	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, pool.AgentPrefix))
+	a, err := e.get(c.Org, strings.TrimPrefix(c.Machine, agentapi.AgentPrefix))
 	switch {
 	case err == nil && a.hosts(r.Header.Get("Authorization")):
 		return a, true

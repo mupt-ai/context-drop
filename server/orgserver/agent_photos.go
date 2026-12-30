@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
@@ -140,7 +140,7 @@ func (h host) SetAgentPhoto(org, name, instance string, raw []byte) (string, err
 	p, err := cleanPhoto(raw)
 	var bad *errPhoto
 	if errors.As(err, &bad) {
-		return "", pool.Errorf("bad_request", "%s", bad.msg)
+		return "", agentapi.Errorf("bad_request", "%s", bad.msg)
 	}
 	if err != nil {
 		return "", err
@@ -161,18 +161,18 @@ func (h host) RemoveAgentPhoto(org, name, instance string) error {
 func (h host) AgentPhotoTo(ctx context.Context, kind, org, name, instance, agent, app string) error {
 	src, err := h.source(kind)
 	if err != nil {
-		return pool.Errorf("not_found", "%s", err.Error())
+		return agentapi.Errorf("not_found", "%s", err.Error())
 	}
 	iconer, ok := src.(sdk.AgentIconer)
 	if !ok {
-		return pool.Errorf("not_found", "this server cannot change an app's icon on %s", kind)
+		return agentapi.Errorf("not_found", "this server cannot change an app's icon on %s", kind)
 	}
 	p, found, err := h.s.store.agentPhoto(org, name, instance)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return pool.Errorf("not_found", "%s has no picture to give its app", name)
+		return agentapi.Errorf("not_found", "%s has no picture to give its app", name)
 	}
 	return iconer.SetAgentIcon(ctx, org, agent, app, p.Data)
 }

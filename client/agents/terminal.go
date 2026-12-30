@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/creack/pty"
 )
 
@@ -224,15 +224,15 @@ func submit(ctx context.Context, term terminal, text string) error {
 // means nothing was typed. A submit error must not fall back: the terminal may already have the text.
 func typeClaude(ctx context.Context, env *Env, s Session, text string) (fallback string, err error) {
 	text = pasted(text)
-	if s.Status != pool.StatusIdle {
-		return pool.FallbackClaudeNotIdle, nil
+	if s.Status != agentapi.StatusIdle {
+		return agentapi.FallbackClaudeNotIdle, nil
 	}
-	if text == "" || pool.RunsCommand(text) {
-		return pool.FallbackClaudeTextNotTypable, nil
+	if text == "" || agentapi.RunsCommand(text) {
+		return agentapi.FallbackClaudeTextNotTypable, nil
 	}
 	term := emptyBox(ctx, env, s)
 	if term == nil {
-		return pool.FallbackClaudeInputUnavailable, nil
+		return agentapi.FallbackClaudeInputUnavailable, nil
 	}
 	defer term.close()
 	return "", submit(ctx, term, text)

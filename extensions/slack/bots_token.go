@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // BotConfig is the configuration token the server makes and deletes bots' apps with, sealed. Slack
@@ -135,7 +135,7 @@ func (e *Ext) lost(org string, c BotConfig, cause error) (string, error) {
 	if errors.As(cause, &se) {
 		code = " (" + se.Code + ")"
 	}
-	return "", pool.Errorf(TokenLost, "Slack no longer takes the configuration token the server held for this org%s. The org's Slack app and its bots are as they were, "+
+	return "", agentapi.Errorf(TokenLost, "Slack no longer takes the configuration token the server held for this org%s. The org's Slack app and its bots are as they were, "+
 		"but the server makes and changes them with that token: run `cdrop slack setup` to give it a new one, which keeps the app the org has", code)
 }
 

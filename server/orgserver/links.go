@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/server/db"
 )
@@ -163,7 +163,7 @@ func (s *Store) verifyLink(token, userID string) (l Link, err error) {
 // one person.
 func (s *Server) testLink(r *http.Request, userID string, l Link) error {
 	if !s.devices.allow("test:"+userID, approvalStarts) {
-		return pool.Errorf("rate_limited", "too many test messages; try again in an hour")
+		return agentapi.Errorf("rate_limited", "too many test messages; try again in an hour")
 	}
 	token := secret()
 	if err := s.store.exec(`UPDATE links SET token_hash = ?, token_expires = ? WHERE org = ? AND user_id = ? AND id = ?`,
@@ -177,7 +177,7 @@ func (s *Server) testLink(r *http.Request, userID string, l Link) error {
 		return err
 	}
 	if err := s.notify(r.Context(), l, sdk.NewCaller(l.org, "", "", nil), notice{From: "Context Drop", Text: text, Open: page}); err != nil {
-		return pool.Errorf("failed", "the test message was not taken: %v", err)
+		return agentapi.Errorf("failed", "the test message was not taken: %v", err)
 	}
 	return nil
 }
@@ -227,12 +227,12 @@ func (s *Server) notify(ctx context.Context, l Link, c sdk.Caller, n notice) err
 
 // sendToPerson keeps a message for a person, and notifies them over the first of their links that takes it,
 // the one they prefer first. Reaching none is no error: the message waits for them, and the result says why.
-func (s *Server) sendToPerson(ctx context.Context, a author, m Message) pool.SendResult {
-	res := pool.SendResult{ID: m.To.ID}
+func (s *Server) sendToPerson(ctx context.Context, a author, m Message) agentapi.SendResult {
+	res := agentapi.SendResult{ID: m.To.ID}
 	id, err := s.keepMessage(a.org, m)
 	if err != nil {
 		s.log.Warn("keeping a message", "org", a.org, "err", err)
-		res.Error = pool.Errorf("failed", "the message could not be saved for %s", m.To.Name)
+		res.Error = agentapi.Errorf("failed", "the message could not be saved for %s", m.To.Name)
 		return res
 	}
 	res.Message = id

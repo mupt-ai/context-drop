@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -87,7 +87,7 @@ func TestAColdWorkerReadsALongConversationAPageAtATime(t *testing.T) {
 		must(t, as, "agents/log/open", map[string]any{"seq": seq, "id": id}, &out)
 		return out
 	}
-	_, session, _ := pool.SplitID(ops)
+	_, session, _ := agentapi.SplitID(ops)
 	var log []sdk.Entry
 	add := func(data string) {
 		t.Helper()

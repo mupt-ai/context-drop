@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/mupt-ai/dari/transcripts"
 )
 
@@ -21,7 +21,7 @@ type fileTranscript struct{}
 // OpenTranscript opens a session's transcript as events; nil when nothing has been written yet.
 func OpenTranscript(s Session, redact bool) (*transcripts.Reader, error) {
 	file := transcripts.File{Harness: transcripts.Harness(s.Agent), Path: s.Transcript}
-	if s.Agent == pool.OpenCode {
+	if s.Agent == agentapi.OpenCode {
 		root, err := transcripts.Root(transcripts.OpenCode)
 		if err != nil {
 			return nil, err
@@ -91,7 +91,7 @@ func (fileTranscript) messagesSince(s Session, since time.Time) ([]Message, erro
 			msgs = appendTool(msgs, pending, e.Call, newTool(e.Tool, input), e.Time)
 		case transcripts.KindToolResult:
 			output := e.Text
-			if s.Agent == pool.Codex {
+			if s.Agent == agentapi.Codex {
 				output = codexOutput(output)
 			}
 			attachResult(msgs, pending, e.Call, output, e.Failed)
