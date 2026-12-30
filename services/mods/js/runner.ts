@@ -75,6 +75,7 @@ export async function main(def: ModDefinition<unknown>) {
         ok: true,
         output: {
           name: def.name,
+          panel: def.panel,
           description: def.description ?? "",
           input: def.input ? def.input.toJSON() : { type: "object", properties: {}, required: [] },
           can: def.can ?? [],

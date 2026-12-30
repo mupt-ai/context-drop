@@ -53,6 +53,7 @@ export interface InputSchema<I> {
 export type ModDefinition<I> = {
   name: string
   description: string
+  panel?: { title: string }
   input?: InputSchema<I>
   can?: Capability[]
   requires?: Record<string, string>

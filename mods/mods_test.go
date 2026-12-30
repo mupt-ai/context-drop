@@ -1,6 +1,10 @@
 package mods
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestCheckAllowsOnlyNamedCapabilities(t *testing.T) {
 	allowed := append(append([]string{}, CoreCapabilities...), "chat", "tracker", "repo:read", "repo:write")
@@ -34,5 +38,25 @@ func TestCheckRefusesAModNamedAfterAHarness(t *testing.T) {
 	}
 	if err := Check(Meta{Name: "claude-review"}, nil); err != nil {
 		t.Errorf("claude-review: %v", err)
+	}
+}
+
+func TestPanelValidation(t *testing.T) {
+	m := Meta{Name: "briefing", Panel: &Panel{}, Input: json.RawMessage(`{"type":"object","required":[]}`)}
+	for _, title := range []string{"", " ", " trailing ", "two\nlines", "two\u2028lines", strings.Repeat("界", 81)} {
+		m.Panel.Title = title
+		if Check(m, nil) == nil {
+			t.Errorf("accepted panel title %q", title)
+		}
+	}
+	m.Panel.Title = strings.Repeat("界", 80)
+	if err := Check(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{`{"type":"string"}`, `{"type":"object","required":["name"]}`} {
+		m.Input = json.RawMessage(input)
+		if Check(m, nil) == nil {
+			t.Errorf("accepted panel input %s", input)
+		}
 	}
 }

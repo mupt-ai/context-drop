@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/plugin"
 	"contextdrop.dev/context-drop/mods"
 )
@@ -89,5 +92,44 @@ func TestModsPluginPreservesFailures(t *testing.T) {
 	cancel()
 	if _, err := s.runMod(ctx, "acme", "child", nil, who, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled call = %v", err)
+	}
+}
+
+func TestModMorningBriefing(t *testing.T) {
+	o := withMods(t)
+	blocked := agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")
+	blocked.Status = "blocked"
+	idle := agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z")
+	c := o.join(&fakeMachine{name: "laptop", agents: []agentapi.Agent{blocked, idle}})
+	ctx := t.Context()
+	waitFor(t, "agents to report", func() bool { agents, _ := c.List(ctx, agentapi.Selector{}); return len(agents) == 2 })
+	src, err := os.ReadFile("../../mods/examples/briefing.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := deploy(t, c, string(src))
+	if err != nil || m.Name != "briefing" || m.Panel == nil || m.Panel.Title != "Morning briefing" || !reflect.DeepEqual(m.Can, []string{"list"}) {
+		t.Fatalf("deploy = %+v, %v", m, err)
+	}
+	details, err := o.server.Mods.Details(ctx, "acme")
+	if err != nil || len(details) != 1 || !reflect.DeepEqual(details[0].Panel, m.Panel) || details[0].Calls != 0 {
+		t.Fatalf("details = %+v, %v", details, err)
+	}
+	if other, err := o.server.Mods.List(ctx, "other"); err != nil || len(other) != 0 {
+		t.Fatalf("other org = %+v, %v", other, err)
+	}
+	out, err := call(c, m.Name, map[string]any{})
+	var panel struct {
+		Lines []string `json:"lines"`
+	}
+	if err != nil || json.Unmarshal(out, &panel) != nil || !reflect.DeepEqual(panel.Lines, []string{"1 of 2 agents waiting for input", blocked.ID}) {
+		t.Fatalf("briefing = %s, %v", out, err)
+	}
+	// Declaring a panel does not grant list access.
+	if _, err := deploy(t, c, strings.Replace(string(src), `can: ["list"]`, `can: []`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(c, m.Name, nil); err == nil || !strings.Contains(err.Error(), `needs "list"`) {
+		t.Fatalf("briefing without list = %v", err)
 	}
 }

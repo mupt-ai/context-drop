@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // CoreCapabilities are the built-in capabilities any org server supports.
@@ -39,10 +41,16 @@ var (
 // ValidName reports whether name can name a mod.
 func ValidName(name string) bool { return nameRE.MatchString(name) }
 
+// Panel gives a mod a console page with an explicit run button.
+type Panel struct {
+	Title string `json:"title"`
+}
+
 // Meta is what a mod says about itself.
 type Meta struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
+	Panel       *Panel            `json:"panel,omitempty"`
 	Input       json.RawMessage   `json:"input"`
 	Can         []string          `json:"can"`
 	Requires    map[string]string `json:"requires,omitempty"`
@@ -59,6 +67,7 @@ type Mod struct {
 type Summary struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
+	Panel       *Panel            `json:"panel,omitempty"`
 	Can         []string          `json:"can"`
 	Requires    map[string]string `json:"requires,omitempty"`
 	Input       json.RawMessage   `json:"input"`
@@ -140,6 +149,21 @@ func Check(m Meta, allowed []string) error {
 	}
 	if slices.Contains(Reserved, m.Name) {
 		return Errorf("bad_request", "a mod can't be called %s: `cdrop %s` starts that agent. Give it another name.", m.Name, m.Name)
+	}
+	if m.Panel != nil {
+		title := m.Panel.Title
+		if title == "" || title != strings.TrimSpace(title) || utf8.RuneCountInString(title) > 80 ||
+			strings.IndexFunc(title, unicode.IsControl) >= 0 || strings.ContainsAny(title, "\u2028\u2029") {
+			return Errorf("bad_request", "panel title must be a single trimmed line of 1 to 80 characters")
+		}
+		// The console runs a panel with {}.
+		var schema struct {
+			Type     string   `json:"type"`
+			Required []string `json:"required"`
+		}
+		if json.Unmarshal(m.Input, &schema) != nil || schema.Type != "object" || len(schema.Required) != 0 {
+			return Errorf("bad_request", "panel input must be an object with no required fields")
+		}
 	}
 	if allowed == nil {
 		allowed = CoreCapabilities
