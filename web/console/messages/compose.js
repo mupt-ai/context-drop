@@ -9,7 +9,9 @@ import { composer } from "./composer.js";
 import { closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
 import { dropdown } from "../components/select.js";
 import { members } from "../members.js";
-import { me, state } from "../session.js";
+import { api } from "../api.js";
+import { showPermission } from "./permission.js";
+import { inOrg, me, state } from "../session.js";
 import { canAnswer, canMessageAgent, chat, chatHref, conversation, isAgent, known, otherThanMe, plainName, readChat } from "./chat.js";
 import { jump } from "./conversation.js";
 import { toBottom } from "./thread.js";
@@ -105,6 +107,10 @@ function replyBlocked(other) {
   const now = known(other.id);
   if (!now || now.status === "offline") return plainName(other) + " has ended. History is preserved here.";
   if (now.role !== "main") return "Subagents are read-only.";
+  if (now.status === "blocked" || (chat.trace?.agentID === other.id && (chat.trace.blocked || chat.trace.prompt)))
+    return "Messages paused. Answer the prompt in the agent’s terminal.";
+  if (chat.trace?.agentID === other.id && chat.trace.unchecked)
+    return "Can’t check the agent’s screen. Messages will resume when the screen is readable.";
   if (!canMessageAgent(now)) return "This machine does not accept messages from you.";
   return "";
 }
@@ -114,6 +120,9 @@ export function drawReply() {
   const open = !!other && canAnswer(other);
   show("chat-reply", open);
   if (!open) { $("chat-reply").replaceChildren(); return; }
+  if (chat.trace?.agentID === other.id && chat.trace.prompt && chat.trace.asking) {
+    return showPermission($("chat-reply"), chat.trace, (body) => api("POST", inOrg("approvals/answer"), body));
+  }
   const blocked = replyBlocked(other);
   if (blocked) {
     const note = $("chat-reply").querySelector(".chat-readonly");

@@ -115,6 +115,7 @@ var apiCallFor = map[string]string{
 	"GET /api/conversations":           "GET /v1/messages/graph",
 	"GET /api/messages":                "GET /v1/messages",
 	"POST /api/messages":               "POST /v1/messages",
+	"POST /api/approvals/answer":       "POST /v1/approvals/{id}/answer",
 	"POST /api/read":                   "GET /v1/members/{id}/events",
 	"PUT /api/handle":                  "PATCH /v1/members/{id}",
 	"PUT /api/groups/{name}":           "POST /v1/members",

@@ -1878,7 +1878,7 @@
         "tags": [
           "Approvals"
         ],
-        "description": "Allow or deny one prompt. The answer counts only while the agent is still asking it. You can still answer at the computer; whoever is first wins. Needs a key with **Approve**.",
+        "description": "Allow once or deny one prompt on your own machine with an **Approve** key. Use the complete ID from the list. Current daemons issue single-use IDs valid for five minutes. On 409, list and review again.",
         "parameters": [
           {
             "name": "id",

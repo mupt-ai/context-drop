@@ -25,6 +25,11 @@ func (s Shared) Approvals(ctx context.Context, in agentapi.LocalApprovals) (agen
 	if err != nil {
 		return agentapi.ApprovalsResult{}, err
 	}
+	if in.Session != "" {
+		if err := s.admit(ctx, in.Session); err != nil {
+			return agentapi.ApprovalsResult{}, err
+		}
+	}
 	out, err := a.Approvals(ctx, in)
 	if err != nil {
 		return out, err
@@ -50,6 +55,10 @@ func (s Shared) Decide(ctx context.Context, in agentapi.LocalDecide) error {
 	return a.Decide(ctx, in)
 }
 
+func mayBeAsking(s agents.Session) bool {
+	return s.Status == agentapi.StatusBlocked || s.Agent == agentapi.Codex && s.Status == agentapi.StatusWorking
+}
+
 // Approvals looks at the screen of each agent that may be waiting. Codex says it is working while it asks.
 func (m Machine) Approvals(ctx context.Context, in agentapi.LocalApprovals) (agentapi.ApprovalsResult, error) {
 	env, _, idx, err := m.discover(ctx)
@@ -61,11 +70,18 @@ func (m Machine) Approvals(ctx context.Context, in agentapi.LocalApprovals) (age
 		if in.Session != "" && s.ID != in.Session {
 			continue
 		}
-		if s.Status != agentapi.StatusBlocked && (s.Agent != agentapi.Codex || s.Status != agentapi.StatusWorking) {
+		if !mayBeAsking(s) {
 			continue
 		}
 		// One agent that cannot be read leaves the others to be answered.
-		if a, err := agents.PendingApproval(ctx, env, s); err == nil && a != nil {
+		a, err := agents.PendingApproval(ctx, env, s)
+		if err != nil && in.Session != "" {
+			if errors.Is(err, agents.ErrNotAsking) {
+				return out, agentapi.Errorf(agentapi.CodeNotAsking, "prompt unavailable")
+			}
+			return out, err
+		}
+		if err == nil && a != nil {
 			out.Approvals = append(out.Approvals, agentapi.AgentApproval{Session: s.ID, Asking: a.ID, Prompt: a.Prompt})
 		}
 	}
@@ -80,6 +96,9 @@ func (m Machine) Decide(ctx context.Context, in agentapi.LocalDecide) error {
 	s, err := resolve(idx, in.ID)
 	if err != nil {
 		return err
+	}
+	if s.ID != in.ID || !mayBeAsking(s) {
+		return agentapi.Errorf(agentapi.CodeNotAsking, "the agent moved on")
 	}
 	switch err := agents.Decide(ctx, env, s, in.Asking, in.Allow, in.Reason); {
 	case errors.Is(err, agents.ErrNotAsking):
