@@ -154,3 +154,35 @@ func TestExtensionPluginsVisibility(t *testing.T) {
 		t.Fatalf("wrong org projection %+v", other)
 	}
 }
+
+func TestMachineExtensionPlugins(t *testing.T) {
+	s := newOrg(t, postExt{newFakeExt("chat", "Chat")}).server
+	m := sdk.Manifest{Name: "demo", Title: "Demo", APIVersion: sdk.ManifestAPIVersion, Version: "1.0.0",
+		Features: []sdk.Feature{sdk.FeatureTools, sdk.FeatureSummary}, Tools: []sdk.ToolSpec{
+			{Name: "post_chat", Description: "shadowed"},
+			{Name: "demo_send", Description: "Send", Capability: "demo:write", InputSchema: json.RawMessage(`{"type":"object","description":"private"}`)},
+			{Name: "hire_read", Description: "Read", Audience: []sdk.ToolAudience{sdk.AudienceHires}},
+			{Name: "watch", Description: "Watch", FollowUpRead: "hire_read"},
+		}}
+	if err := s.store.PutOrgExtension(StoredOrgExtension{Org: "acme", Name: m.Name, URL: "https://example.invalid", Manifest: m, HostTokenHash: hash("demo")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []caller{
+		{org: "acme"}, {machine: "desktop"}, {org: "acme", machine: "desktop", mod: &mods.Grant{Mod: "test"}},
+		{org: "acme", machine: "desktop", host: "hosted"}, {org: "acme", machine: hireapi.Machine("ops")},
+	} {
+		if got := s.machineExtensionPlugins(c); len(got) != 0 {
+			t.Fatalf("unexpected machine catalog for %+v: %+v", c, got)
+		}
+	}
+	got := s.machineExtensionPlugins(caller{org: "acme", machine: "desktop"})
+	if len(got) != 2 || got[0].ID != "extension.chat" || len(got[0].Actions) != 2 || got[1].ID != "extension.demo" || len(got[1].Actions) != 1 {
+		t.Fatalf("unexpected machine catalog %+v", got)
+	}
+	if a := got[1].Actions[0]; a.ID != "demo_send" || string(a.Input) != `{"type":"object"}` {
+		t.Fatalf("unexpected action %+v", a)
+	}
+	if other := s.machineExtensionPlugins(caller{org: "other", machine: "desktop"}); len(other) != 1 || other[0].ID != "extension.chat" {
+		t.Fatalf("wrong org catalog %+v", other)
+	}
+}

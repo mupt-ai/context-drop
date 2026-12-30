@@ -41,6 +41,23 @@ var extensionCall = plugin.Bind(extensionsPlugin, plugin.Action{
 // extensionPlugins describes installations, not connectivity. The console is
 // also readable with a read key. Never call Summary or refresh MCP tools here.
 func (s *Server) extensionPlugins(org string) []plugin.Manifest {
+	return s.installedExtensionPlugins(org, func(t sdk.ToolSpec) bool {
+		return t.Safe && !t.Sends && t.Capability == "" && !t.DefaultDenied && !t.RequiresRepos
+	})
+}
+
+// machineExtensionPlugins is for joined computers. A hire or mod needs its
+// own grant checks and must not inherit a joined computer's tool list.
+func (s *Server) machineExtensionPlugins(c caller) []plugin.Manifest {
+	if c.machine == "" || c.mod != nil || c.host != "" || agentapi.IsAgentMachine(c.machine) {
+		return nil
+	}
+	return s.installedExtensionPlugins(c.org, func(t sdk.ToolSpec) bool {
+		return t.Capability == "" || c.may(t.Capability)
+	})
+}
+
+func (s *Server) installedExtensionPlugins(org string, visible func(sdk.ToolSpec) bool) []plugin.Manifest {
 	if org == "" {
 		return nil
 	}
@@ -63,8 +80,7 @@ func (s *Server) extensionPlugins(org string) []plugin.Manifest {
 				continue
 			}
 			seen[t.Name] = true
-			if !t.HasAudience(sdk.AudienceAgents) || !t.Safe || t.Sends || t.FollowUpRead != "" ||
-				t.Capability != "" || t.DefaultDenied || t.RequiresRepos {
+			if !t.HasAudience(sdk.AudienceAgents) || t.FollowUpRead != "" || !visible(t) {
 				continue
 			}
 			p.Actions = append(p.Actions, plugin.Action{ID: t.Name, Input: extensionInputShape(t.InputSchema), Event: "called"})
