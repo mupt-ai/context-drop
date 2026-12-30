@@ -441,6 +441,57 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 	tExactWebCB := waitTurnCount(t, w, 10)
 	requiretest.That(t, !strings.Contains(tExactWebCB.Said, "refused:"), "exact callback web reply failed: %s", tExactWebCB.Said)
 
+	// Reuse the DM child for two outstanding requests. Use the actual return
+	// addresses the daemon receives, in reverse order, then report again.
+	mini2.mu.Lock()
+	mini2.agents = append(mini2.agents, pool.Agent{ID: child1, Role: pool.RoleMain})
+	mini2.mu.Unlock()
+	sendChild := fmt.Sprintf(`call send {"to":%q,"text":"another task"}`, child1)
+	replyAddress := func(n int) string {
+		t.Helper()
+		turn := waitTurnCount(t, w, n)
+		requiretest.Contains(t, turn.Said, "Delivered to "+child1)
+		mini2.mu.Lock()
+		defer mini2.mu.Unlock()
+		return mini2.sent[len(mini2.sent)-1].ReplyTo
+	}
+	consoleSend(t, l.ada, "ops", sendChild)
+	consoleRoute := replyAddress(11)
+	var webReuse pool.SendResponse
+	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": sendChild}, &webReuse, http.StatusOK)
+	webRoute := replyAddress(12)
+	report := func(n int, to, body, address string) {
+		t.Helper()
+		sent, err := mini2Client.Send(t.Context(), pool.SendRequest{To: to, Text: body, Agent: child1Sess})
+		requiretest.NoError(t, err)
+		requiretest.That(t, len(sent.Results) == 1 && sent.Results[0].Delivered, "report failed: %+v", sent)
+		turn := waitTurnCount(t, w, n)
+		requiretest.Equal(t, turn.Scope, tStart.Scope)
+		requiretest.Contains(t, turn.Text, `<agent_report agent="`+child1+`" report_to="`+address+`">`)
+	}
+	spoof, err := mini2Client.Send(t.Context(), pool.SendRequest{To: webRoute, Text: "wrong child", Agent: child2Sess})
+	requiretest.That(t, err != nil || len(spoof.Results) == 1 && spoof.Results[0].Error != nil, "another child used the web route")
+	webID := webReuse.Results[0].Message
+	report(13, webRoute, "call send "+string(wrongWebArgs), webPrefix+webID)
+	requiretest.Contains(t, w.Given()[12].Said, "refused:")
+	report(14, webRoute, fmt.Sprintf(`call send {"to":%q,"text":"web reuse finished"}`, webPrefix+webID), webPrefix+webID)
+	var page messagesPage
+	path := "messages?conv=" + conversationID(ada, ops) + "&after=" + webID
+	labCall(t, l.ada, "GET", path, nil, &page, http.StatusOK)
+	requiretest.Equal(t, len(page.Messages), 1)
+	requiretest.Equal(t, page.Messages[0].ReplyTo, webID)
+	requiretest.Equal(t, page.Messages[0].Text, "web reuse finished")
+	labCall(t, l.bob, "GET", "messages/"+page.Messages[0].ID, nil, nil, http.StatusNotFound)
+	report(15, consoleRoute, "console reuse progress", "console")
+	report(16, ops, "original DM finished", "chat:D_ADA")
+	report(17, consoleRoute, "console reuse finished", "console")
+	var shown []string
+	for _, entry := range consoleReadHire(t, l.ada, ops).Entries {
+		shown = append(shown, entry.Text)
+	}
+	requiretest.Contains(t, strings.Join(shown, "\n"), "console reuse finished")
+	requiretest.That(t, !strings.Contains(strings.Join(shown, "\n"), "original DM finished"), "DM leaked into console")
+
 	// 5. Policy change between callback enqueue and claim drops the direct binding cleanly.
 	// Stall a turn so the queued callback stays unclaimed until after the policy edit.
 	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})

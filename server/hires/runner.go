@@ -484,8 +484,12 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 			return errQueueFull
 		}
 		if o := in.Origin; o != nil && !o.Human && o.Machine != "" && o.StarterRecorded && j.OrgKey == "" && j.Grant == nil {
+			j.ReportRoute = o.ReportRoute
 			j.ReplyAgent = in.ReplyTo
 			c.resume(&j, in.ReplyTo)
+		}
+		if o := in.Origin; o != nil && o.ReportRoute != "" && j.Callback == "" {
+			return pool.Errorf("forbidden", "invalid or expired report address")
 		}
 		c.Pending = append(c.Pending, j)
 		return nil

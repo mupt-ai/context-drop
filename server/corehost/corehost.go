@@ -18,6 +18,10 @@ type ConsoleMembership struct{}
 type StartedAgentKey struct{}
 type StartedAgent func(agent, source string) error
 
+// AgentReplyKey lets a hire assign a return route after resolving the recipient to a full session ID.
+type AgentReplyKey struct{}
+type AgentReply func(agent string) (string, error)
+
 // AgentMachine is one of the org's machines as a hire has it.
 type AgentMachine struct {
 	Name    string `json:"name"`

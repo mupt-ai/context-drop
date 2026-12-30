@@ -21,12 +21,32 @@ import (
 // did not take goes back to waiting when the turn is finished, for a turn of its own. The worker submits a message
 // under its ID either way, and pi-durable takes a request ID once.
 
+// Web messages in one conversation each carry a new reply ID. Reports,
+// even from the same child, must keep their exact destination.
+func sameSource(a, b job) bool {
+	return a.Sender == b.Sender && a.Callback == b.Callback &&
+		(a.Address == b.Address || a.Callback == "" && (a.Sender == "website" || a.Sender == ""))
+}
+
+// A web follow-up may have joined the model's input since the turn began.
+// An offer still in flight cannot change the destination of an earlier call.
+func (c hire) delegationInput(turn job, seen []string) job {
+	if turn.Direct && turn.Sender == "website" && turn.Callback == "" {
+		for _, j := range c.Pending {
+			if c.steered(j) && j.Scope == turn.Scope && j.Address != "" && slices.Contains(seen, j.ID) {
+				turn.Address = j.Address
+			}
+		}
+	}
+	return turn
+}
+
 // steerable reports whether waiting may join the turn the hire is on, for all that is known of who sent the two.
 func steerable(turn, waiting job) bool {
 	return turn.Grant == nil && waiting.Grant == nil && turn.App == nil && waiting.App == nil &&
 		waiting.OrgKey == turn.OrgKey && waiting.KeyOwner == turn.KeyOwner &&
 		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince &&
-		waiting.Callback == turn.Callback && waiting.Direct == turn.Direct && waiting.Sender == turn.Sender && waiting.Tries == 0 &&
+		sameSource(turn, waiting) && waiting.Direct == turn.Direct && waiting.Tries == 0 &&
 		(turn.OrgKey != "" || turn.Requester != "" || turn.Sender != "")
 }
 

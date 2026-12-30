@@ -460,6 +460,19 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
 			once = "machine\x00" + c.machine + "\x00" + in.IdempotencyKey
 		}
 		m := Message{Text: in.Text}
+		if dest, ok := strings.CutPrefix(to, "report:"); ok {
+			hire, route, _ := strings.Cut(dest, ":")
+			machine, _, valid := pool.SplitID(hire)
+			if !valid || !pool.IsAgentMachine(machine) || route == "" || a.replyTo == "" || c.mod != nil {
+				fail(w, pool.Errorf("bad_request", "invalid report address"))
+				return
+			}
+			a.reportRoute = route
+			if once != "" {
+				once += "\x00" + route
+			}
+			to = hire
+		}
 		if strings.HasPrefix(to, webPrefix) {
 			if c.mod != nil || a.replyTo == "" {
 				fail(w, pool.Errorf("not_found", "no web message to answer here"))
