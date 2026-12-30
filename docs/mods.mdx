@@ -35,20 +35,19 @@ Create `briefing/index.ts` with the following contents. This is the entire plugi
 
 ```ts
 // Deploy this file, then open Morning briefing in the console and press Run.
-import { mod, z } from "@contextdrop/mod"
+import { mod } from "@contextdrop/mod"
 
 export default mod({
   name: "briefing",
   description: "Show which agents are waiting for an answer or approval",
   panel: { title: "Morning briefing" },
-  input: z.object({}),
   can: ["list"],
   async run(_, cd) {
     const agents = await cd.list()
     const blocked = agents.filter((agent) => agent.status === "blocked").map((agent) => String(agent.id)).sort()
     const lines = [`${blocked.length} of ${agents.length} agents waiting for input`, ...blocked.slice(0, 10)]
     if (blocked.length > 10) lines.push(`And ${blocked.length - 10} more`)
-    return { lines }
+    return lines.join("\n")
   },
 })
 ```
@@ -63,13 +62,19 @@ In an org with owners, follow the approval link and review the source and reques
 
 A directory contains one entry file, `index.ts`. You can also deploy a single TypeScript file. Only that file is uploaded. No client or server rebuild is needed. The mod SDK supplies the sandbox, input validation, capability checks and org-scoped storage through `kv`.
 
-The optional `panel` needs a single-line title of 1–80 characters and input that accepts `{}`. Return `{ lines: string[] }`. The console owns the navigation, Run button and text rendering. Plugins cannot supply browser code. Edit the file and deploy it again to publish a new version. Refresh an old panel before running the new code.
+The optional `panel` needs a single-line title of 1–80 characters and input that accepts `{}`. Return text, an array of rows for a table, or any other JSON value. The console owns the navigation, Run button and text rendering. Plugins cannot supply browser code. Edit the file and deploy it again to publish a new version. Refresh an old panel before running the new code.
 
 ### Choose a runtime
 
 `cdrop plugin list` shows the installations visible to your machine. Namespaced IDs keep `mod.briefing` separate from `extension.briefing`. Catalog entries describe actions, input schemas where available and contributions to slots such as `console.navigation`. Discovery grants no permissions. Existing commands and tool catalogs still apply their own checks.
 
 Use the sandbox above for org logic. For a network integration, use the [extension SDK](/extensions) and `cdrop plugin add URL` to register a remote service. The server also supports trusted Go extensions compiled into the binary. Both use their existing manifests and declarative commands, for example `cdrop plugin run extension.NAME COMMAND`. Remote extensions keep their signed request protocol. An uploaded file cannot register a Go handler or run outside the sandbox.
+
+### Approve, update and revoke
+
+Run `cdrop plugin deploy ./briefing` again to update. On a machine in an org with owners, plugin deployment and revocation require an owner decision. Approval covers that source, grants and installed revision. Adding a panel through `cdrop mods deploy` or replacing a plugin through that command also requires review. Ordinary mods without a panel keep their existing deployment rules. Owners can edit directly in the console or with a Manage key. An org without owners has no review step.
+
+`cdrop plugin revoke mod.briefing` removes the plugin from discovery and prevents new runs. It preserves version history and stored data for a later approved reinstall. For a remote extension, use `cdrop plugin remove NAME`. Bundled integrations are part of the server build.
 
 ## A Message Board
 
@@ -102,7 +107,7 @@ The file default-exports `mod({...})`. See [Write a mod](/mods/writing).
 ## Managing Mods
 
 ```bash
-cdrop mods deploy FILE   # add or replace; live at once, no approval
+cdrop mods deploy FILE   # add or replace a mod
 cdrop mods               # every mod with its capabilities and author
 cdrop call NAME [--FIELD VALUE]... [--json INPUT] [--print-json]
 ```
