@@ -34,7 +34,7 @@ func (s *Server) runMod(ctx context.Context, org, name string, input json.RawMes
 	case kindPerson:
 		actor = who.Person
 	}
-	return modCall.Run(ctx, s.installedHost(org, actor, "mod."+name, "run"), modCallInput{
+	return modCall.Run(ctx, s.pluginHost(org, actor, "mod."+name, "run"), modCallInput{
 		client: s.Mods, name: name, input: input, who: who, depth: depth,
 	})
 }

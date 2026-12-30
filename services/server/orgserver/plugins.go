@@ -1,10 +1,11 @@
 package orgserver
 
 import (
-	"contextdrop.dev/context-drop/core/plugin"
-	"contextdrop.dev/context-drop/mods"
 	"encoding/json"
 	"net/http"
+
+	"contextdrop.dev/context-drop/core/plugin"
+	"contextdrop.dev/context-drop/mods"
 )
 
 var builtins plugin.Registry
@@ -14,33 +15,25 @@ func init() {
 	builtins = plugin.Register(plugin.New("console", "Console", "navigation"), extensionsPlugin, modsPlugin)
 }
 
-func (s *Server) pluginHost(org, actor string) plugin.Host {
-	return plugin.Host{Registry: builtins, Call: plugin.Call{Org: org, Actor: actor}, Audit: s.auditAction, Publish: s.publishAction}
-}
-
-func (s *Server) auditAction(e plugin.Event, err error) {
-	s.log.Info("plugin action", "org", e.Org, "actor", e.Actor, "plugin", e.Plugin, "action", e.Action, "success", err == nil)
-}
-
-func (s *Server) publishAction(e plugin.Event) {
-	if s.PluginEvent != nil {
-		s.PluginEvent(e)
+// The resolved installation identifies both the audit and the success event.
+func (s *Server) pluginHost(org, actor, id, action string) plugin.Host {
+	audit := func(e plugin.Event, success bool) {
+		s.log.Info("plugin action", "org", e.Org, "actor", e.Actor, "plugin", id, "action", action, "success", success, "event", e.Name)
 	}
-}
-
-// Use the resolved installation and action for both the audit and event.
-// Neither is taken from the caller's JSON arguments.
-func (s *Server) installedHost(org, actor, id, action string) plugin.Host {
-	h := s.pluginHost(org, actor)
-	h.Audit = func(e plugin.Event, err error) {
-		e.Plugin, e.Action = id, action
-		s.auditAction(e, err)
-	}
-	h.Publish = func(e plugin.Event) {
-		e.Plugin, e.Action = id, action
-		s.publishAction(e)
-	}
-	return h
+	return plugin.Host{Registry: builtins, Call: plugin.Call{Org: org, Actor: actor},
+		Audit: func(e plugin.Event, err error) {
+			if err != nil || e.Name == "" {
+				e.Name = ""
+				audit(e, err == nil)
+			}
+		},
+		Publish: func(e plugin.Event) {
+			e.Plugin, e.Action = id, action
+			audit(e, true)
+			if s.PluginEvent != nil {
+				s.PluginEvent(e)
+			}
+		}}
 }
 
 // Installation data is descriptive only. Never dispatch from a catalog entry.

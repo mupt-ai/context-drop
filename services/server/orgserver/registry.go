@@ -627,7 +627,7 @@ func (s *Server) handleExtensionsCatalog(w http.ResponseWriter, r *http.Request,
 	if in.Audience == "" {
 		in.Audience = sdk.AudienceAgents
 	}
-	cat, err := extensionCatalog.Run(r.Context(), s.pluginHost(c.org, c.actor("")), catalogInput{s, in.Audience})
+	cat, err := extensionCatalog.Run(r.Context(), s.pluginHost(c.org, c.actor(""), "extensions", "catalog"), catalogInput{s, in.Audience})
 	if err != nil {
 		failAs(w, err, http.StatusInternalServerError, "catalog")
 		return
@@ -734,7 +734,7 @@ func (s *Server) callBoundTool(ctx context.Context, c sdk.Caller, bt sdk.BoundTo
 	if c.Mod != "" {
 		actor = "mod " + c.Mod
 	}
-	text, err := extensionCall.Run(ctx, s.installedHost(c.Org, actor, "extension."+bt.Extension, bt.Tool.Name), extensionCallInput{c, bt, args})
+	text, err := extensionCall.Run(ctx, s.pluginHost(c.Org, actor, "extension."+bt.Extension, bt.Tool.Name), extensionCallInput{c, bt, args})
 	// Only an extension built into the server is taken at its word that a tool sends people a message.
 	if err == nil && bt.Tool.Sends && s.via(bt.Extension) != viaExtension {
 		from := partyUnknown

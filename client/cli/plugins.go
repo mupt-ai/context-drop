@@ -28,13 +28,13 @@ func newPluginCommand() *cobra.Command {
 		if raw {
 			return writeJSON(cmd.OutOrStdout(), catalog.Plugins)
 		}
-		table := newTable(cmd.OutOrStdout(), "PLUGIN", "TITLE", "ACTIONS")
+		table := newTable(cmd.OutOrStdout(), "PLUGIN", "TITLE", "ACTIONS", "COMMANDS")
 		for _, p := range catalog.Plugins {
 			var actions []string
 			for _, a := range p.Actions {
 				actions = append(actions, a.ID)
 			}
-			table.row(p.ID, p.Title, strings.Join(actions, ", "))
+			table.row(p.ID, p.Title, strings.Join(actions, ", "), strings.Join(p.Commands, ", "))
 		}
 		return table.flush()
 	}}
