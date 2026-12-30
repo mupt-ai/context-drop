@@ -13,7 +13,7 @@ import { drawerOpen } from "../shell.js";
 import { ALL, chat, chatFail, chatHref, kept, listed, phone, readChat, roomy, startReading } from "./chat.js";
 import { catchUp, jump, openAt, readToEnd } from "./conversation.js";
 import { drawHead, drawSide, peek, toggleSide } from "./details.js";
-import { drawBadge, drawList, markResult, openNext, openResult, search } from "./list.js";
+import { drawBadge, drawList, expandList, markResult, openNext, openResult, search } from "./list.js";
 import { drawDay, drawLive, loadingThread } from "./thread.js";
 
 let reading = false; // the server is being asked what changed
@@ -128,6 +128,7 @@ addEventListener("keydown", (e) => {
   if ((e.key === "/" && !command && !typing) || (e.key === "k" && command)) {
     e.preventDefault();
     if (phone.matches && chat.openID) location.hash = "#messages";
+    expandList(true);
     box.focus();
     return box.select();
   }

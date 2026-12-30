@@ -48,7 +48,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .chat-all-band button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; border: 0; background: none; color: hsl(var(--muted-foreground)); cursor: pointer; }
 .chat-all-band button:hover { color: hsl(var(--foreground)); }
 .chat-all-band .icon { width: 14px; height: 14px; }
-.chat-all-band [aria-expanded="true"] .icon { transform: rotate(90deg); }
+.chat-all-band [aria-expanded="true"] .icon { transform: rotate(180deg); }
 .chat-all-band :focus-visible { outline: 1px solid hsl(var(--brand)); outline-offset: 2px; }
 .chat-find { display: flex; align-items: center; gap: 4px; margin: 12px 8px 8px 12px; }
 .chat-search { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; }
@@ -73,7 +73,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .names > .clip { flex: 0 1 auto; min-width: 24px; }
 .chat-row time { flex-shrink: 0; font-size: 11px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
 /* Personal web threads share the grid with the agent log, but have room for a preview. */
-#v-inbox { --list-width: clamp(300px, 26vw, 376px); }
+:where(#v-inbox) { --list-width: clamp(300px, 26vw, 376px); }
 .inbox-row { gap: 12px; padding: 12px 10px; border-radius: 12px; }
 .inbox-row > :is(.ava, .avatar) { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 50%; font-size: 18px; }
 .inbox-row .ava-person { border-radius: inherit; font-size: inherit; }
@@ -368,12 +368,19 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .msg { padding-right: 48px; }
   .msg.right { padding-left: 48px; }
 }
+@media (width > 860px) {
+  .chat.list-closed { --list-width: 48px; }
+  .list-closed .chat-all-band { justify-content: center; padding: 0; }
+  .list-closed .chat-all-band h2, .list-closed .chat-list-head > :is(.chat-search, .chat-find),
+  .list-closed .chat-rows { display: none; }
+}
 /* A phone shows the list, then the conversation it opens. */
 @media (max-width: 860px) {
   .side-head .input { font-size: 16px; }
   .content.fill { height: calc(100vh - 56px); height: calc(100svh - 56px); }
   .chat { grid-template-columns: minmax(0, 1fr); }
   .chat-list { border-right: 0; }
+  .chat-all-band button { display: none; }
   .chat-main, .chat.reading .chat-list { display: none; }
   .chat.reading .chat-main { display: flex; }
   .chat-head { flex-basis: 48px; }
