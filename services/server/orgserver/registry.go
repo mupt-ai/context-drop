@@ -349,7 +349,12 @@ func (s *Server) syncOrgExtensions(org string) {
 	if org == "" || s.store == nil {
 		return
 	}
-	defer s.syncMCP(org) // after the extensions, whose tools' names it keeps clear of
+	s.syncRemoteExtensions(org)
+	s.syncMCP(org) // after the extensions, whose tools' names it keeps clear of
+}
+
+// syncRemoteExtensions reads installed manifests without scheduling MCP discovery.
+func (s *Server) syncRemoteExtensions(org string) {
 	stored, err := s.store.OrgExtensions(org)
 	if err != nil {
 		return

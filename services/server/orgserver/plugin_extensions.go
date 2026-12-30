@@ -37,3 +37,56 @@ var extensionCall = plugin.Bind(extensionsPlugin, plugin.Action{
 	in.caller.Org = call.Org
 	return in.bound.Binding.CallTool(ctx, in.caller, in.bound.Tool.Name, in.args)
 })
+
+// extensionPlugins describes installations, not connectivity. The console is
+// also readable with a read key. Never call Summary or refresh MCP tools here.
+func (s *Server) extensionPlugins(org string) []plugin.Manifest {
+	if org == "" {
+		return nil
+	}
+	if s.store != nil {
+		s.syncRemoteExtensions(org)
+	}
+	var out []plugin.Manifest
+	seen := map[string]bool{}
+	for _, b := range s.registry().All(org) {
+		// MCP servers have separate machine and hire grants, and can share
+		// an extension's name. Their tools stay in the granted catalogs.
+		if _, mcp := b.(*mcpBinding); mcp {
+			continue
+		}
+		m := b.Manifest()
+		p := plugin.Manifest{ID: "extension." + m.Name, Title: m.DisplayTitle()}
+		for _, t := range m.Tools {
+			// FindTool uses the first binding, even when it is restricted.
+			if seen[t.Name] {
+				continue
+			}
+			seen[t.Name] = true
+			if !t.HasAudience(sdk.AudienceAgents) || !t.Safe || t.Sends || t.FollowUpRead != "" ||
+				t.Capability != "" || t.DefaultDenied || t.RequiresRepos {
+				continue
+			}
+			p.Actions = append(p.Actions, plugin.Action{ID: t.Name, Input: extensionInputShape(t.InputSchema), Event: "called"})
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// Only describe the input shape. Schemas may contain private examples,
+// defaults, arbitrary annotations and references to external resources.
+func extensionInputShape(raw json.RawMessage) json.RawMessage {
+	type shape struct {
+		Type       string           `json:"type,omitempty"`
+		Properties map[string]shape `json:"properties,omitempty"`
+		Required   []string         `json:"required,omitempty"`
+		Items      *shape           `json:"items,omitempty"`
+	}
+	var in shape
+	if json.Unmarshal(raw, &in) != nil || in.Type != "object" {
+		return nil
+	}
+	out, _ := json.Marshal(in)
+	return out
+}

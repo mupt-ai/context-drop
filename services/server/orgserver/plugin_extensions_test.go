@@ -114,3 +114,43 @@ func TestExtensionPlugin(t *testing.T) {
 	}
 	checkEvent("laptop")
 }
+
+func TestExtensionPluginsVisibility(t *testing.T) {
+	s := newOrg(t).server
+	remote := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("catalog called a remote extension")
+	}))
+	defer remote.Close()
+	install := func(org, name string, tools ...sdk.ToolSpec) {
+		t.Helper()
+		m := sdk.Manifest{Name: name, Title: "Title " + name, Version: "1.0.0", APIVersion: sdk.ManifestAPIVersion,
+			Features: []sdk.Feature{sdk.FeatureTools, sdk.FeatureSummary}, Tools: tools, Description: "private description"}
+		if err := s.store.PutOrgExtension(StoredOrgExtension{Org: org, Name: name, URL: remote.URL, Manifest: m, HostTokenHash: hash(org + name)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := sdk.ToolSpec{Name: "demo_read", Safe: true, Description: "private tool description", InputSchema: json.RawMessage(`{"type":"object","properties":{"q":{"type":"string","default":"private","examples":["private"]}},"required":["q"]}`)}
+	install("acme", "first", read,
+		sdk.ToolSpec{Name: "guarded", Safe: true, Description: "private", Capability: "demo:read"},
+		sdk.ToolSpec{Name: "hire_only", Safe: true, Description: "private", Audience: []sdk.ToolAudience{sdk.AudienceHires}},
+		sdk.ToolSpec{Name: "write", Description: "private"},
+		sdk.ToolSpec{Name: "by_repo", Safe: true, Description: "private", RequiresRepos: true},
+		sdk.ToolSpec{Name: "opt_in", Safe: true, Description: "private", DefaultDenied: true})
+	install("acme", "second", read, sdk.ToolSpec{Name: "guarded", Safe: true, Description: "shadowed"})
+	install("other", "elsewhere", read)
+	// MCP servers may have the same name as an installed extension.
+	if err := s.registry().RegisterServer("acme", s.newMCPBinding(mcpRow{Org: "acme", Name: "first", Title: "Private MCP"}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	got := s.extensionPlugins("acme")
+	if len(got) != 2 || got[0].ID != "extension.first" || got[0].Title != "Title first" || len(got[0].Actions) != 1 || got[1].ID != "extension.second" || len(got[1].Actions) != 0 {
+		t.Fatalf("unexpected projection %+v", got)
+	}
+	action := got[0].Actions[0]
+	if action.ID != "demo_read" || action.Event != "called" || string(action.Input) != `{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}` {
+		t.Fatalf("unexpected action %+v, input %s", action, action.Input)
+	}
+	if other := s.extensionPlugins("other"); len(other) != 1 || other[0].ID != "extension.elsewhere" || len(other[0].Actions) != 1 {
+		t.Fatalf("wrong org projection %+v", other)
+	}
+}
