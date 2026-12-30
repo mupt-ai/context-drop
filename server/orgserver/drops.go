@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 	"contextdrop.dev/context-drop/server/db"
 )
 
@@ -58,7 +58,7 @@ func (s *Server) DropUpload(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func privatePath(path string) bool {
-	return strings.HasPrefix(path, "/d/p.") && drop.ValidID(strings.TrimPrefix(path, "/d/"))
+	return strings.HasPrefix(path, "/d/p.") && files.ValidID(strings.TrimPrefix(path, "/d/"))
 }
 
 // A server redirect can still be part of a cross-site navigation. Start a new
@@ -72,7 +72,7 @@ func resumeDrop(w http.ResponseWriter, path string) {
 
 // AllowDownload keeps the session on the console host. No bearer grant or object URL
 // crosses origins; even a range request needs a live session and membership.
-func (s *Server) AllowDownload(w http.ResponseWriter, r *http.Request, m drop.Metadata) bool {
+func (s *Server) AllowDownload(w http.ResponseWriter, r *http.Request, m files.Metadata) bool {
 	path := "/d/" + m.ID
 	if s.ConsoleURL != "" && !sameHost(r, s.ConsoleURL) {
 		http.Redirect(w, r, s.ConsoleURL+path, http.StatusFound)

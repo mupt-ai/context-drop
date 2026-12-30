@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 )
 
 type LocalStore struct {
@@ -21,7 +21,7 @@ func NewLocal(root string) *LocalStore {
 	return &LocalStore{root: root}
 }
 
-func (s *LocalStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader) error {
+func (s *LocalStore) Put(ctx context.Context, meta files.Metadata, body io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -33,7 +33,7 @@ func (s *LocalStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader
 		return err
 	}
 
-	blobTmp := filepath.Join(dir, drop.BlobName+".tmp")
+	blobTmp := filepath.Join(dir, files.BlobName+".tmp")
 	blob, err := os.OpenFile(blobTmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -48,12 +48,12 @@ func (s *LocalStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader
 		_ = os.Remove(blobTmp)
 		return closeErr
 	}
-	if err := os.Rename(blobTmp, filepath.Join(dir, drop.BlobName)); err != nil {
+	if err := os.Rename(blobTmp, filepath.Join(dir, files.BlobName)); err != nil {
 		_ = os.Remove(blobTmp)
 		return err
 	}
 
-	metaTmp := filepath.Join(dir, drop.MetaName+".tmp")
+	metaTmp := filepath.Join(dir, files.MetaName+".tmp")
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err
@@ -61,32 +61,32 @@ func (s *LocalStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader
 	if err := os.WriteFile(metaTmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(metaTmp, filepath.Join(dir, drop.MetaName))
+	return os.Rename(metaTmp, filepath.Join(dir, files.MetaName))
 }
 
-func (s *LocalStore) GetMeta(ctx context.Context, id string) (drop.Metadata, error) {
+func (s *LocalStore) GetMeta(ctx context.Context, id string) (files.Metadata, error) {
 	if err := ctx.Err(); err != nil {
-		return drop.Metadata{}, err
+		return files.Metadata{}, err
 	}
 	dir, err := s.dropDir(id)
 	if err != nil {
-		return drop.Metadata{}, err
+		return files.Metadata{}, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, drop.MetaName))
+	data, err := os.ReadFile(filepath.Join(dir, files.MetaName))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return drop.Metadata{}, ErrNotFound
+			return files.Metadata{}, ErrNotFound
 		}
-		return drop.Metadata{}, err
+		return files.Metadata{}, err
 	}
-	var meta drop.Metadata
+	var meta files.Metadata
 	if err := json.Unmarshal(data, &meta); err != nil {
-		return drop.Metadata{}, err
+		return files.Metadata{}, err
 	}
 	return meta, nil
 }
 
-func (s *LocalStore) GetBlob(ctx context.Context, meta drop.Metadata) (io.ReadCloser, error) {
+func (s *LocalStore) GetBlob(ctx context.Context, meta files.Metadata) (io.ReadCloser, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (s *LocalStore) GetBlob(ctx context.Context, meta drop.Metadata) (io.ReadCl
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(filepath.Join(dir, drop.BlobName))
+	f, err := os.Open(filepath.Join(dir, files.BlobName))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotFound
@@ -105,7 +105,7 @@ func (s *LocalStore) GetBlob(ctx context.Context, meta drop.Metadata) (io.ReadCl
 }
 
 func (s *LocalStore) dropDir(id string) (string, error) {
-	if !drop.ValidID(id) {
+	if !files.ValidID(id) {
 		return "", fmt.Errorf("invalid drop id")
 	}
 	return filepath.Join(s.root, "drops", id), nil
@@ -125,7 +125,7 @@ func (s *LocalStore) DeleteExpired(ctx context.Context, now time.Time) (int, err
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
-		if !e.IsDir() || !drop.ValidID(e.Name()) {
+		if !e.IsDir() || !files.ValidID(e.Name()) {
 			continue
 		}
 		meta, err := s.GetMeta(ctx, e.Name())

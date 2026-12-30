@@ -13,7 +13,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/clipboard"
 	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
@@ -198,7 +198,7 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 	}
 	resp, err := Upload(ctx, UploadRequest{
 		Org: m.Org, Credential: m.Credential, Visibility: opts.visibility,
-		Endpoint: cfg.Endpoint, UploadToken: cfg.UploadToken, Filename: drop.SafeFilename(filename),
+		Endpoint: cfg.Endpoint, UploadToken: cfg.UploadToken, Filename: files.SafeFilename(filename),
 		ContentType: contentType, TTL: cfg.DefaultTTL, Data: data,
 	})
 	if err != nil {

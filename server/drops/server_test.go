@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 	"contextdrop.dev/context-drop/server/storage"
 )
 
@@ -23,11 +23,11 @@ type stubStore struct {
 	putErr  error
 	getErr  error
 	blobErr error
-	meta    drop.Metadata
+	meta    files.Metadata
 	blob    string
 }
 
-func (s *stubStore) Put(_ context.Context, meta drop.Metadata, body io.Reader) error {
+func (s *stubStore) Put(_ context.Context, meta files.Metadata, body io.Reader) error {
 	if s.putErr != nil {
 		return s.putErr
 	}
@@ -40,14 +40,14 @@ func (s *stubStore) Put(_ context.Context, meta drop.Metadata, body io.Reader) e
 	return nil
 }
 
-func (s *stubStore) GetMeta(_ context.Context, _ string) (drop.Metadata, error) {
+func (s *stubStore) GetMeta(_ context.Context, _ string) (files.Metadata, error) {
 	if s.getErr != nil {
-		return drop.Metadata{}, s.getErr
+		return files.Metadata{}, s.getErr
 	}
 	return s.meta, nil
 }
 
-func (s *stubStore) GetBlob(_ context.Context, _ drop.Metadata) (io.ReadCloser, error) {
+func (s *stubStore) GetBlob(_ context.Context, _ files.Metadata) (io.ReadCloser, error) {
 	if s.blobErr != nil {
 		return nil, s.blobErr
 	}
@@ -128,7 +128,7 @@ func TestServer_UploadAndPublicDownloadEndToEnd(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if !drop.ValidID(created.ID) || created.URL != "http://example.test/d/"+created.ID || created.ContentType != "text/plain" || created.Size != int64(len(body)) {
+	if !files.ValidID(created.ID) || created.URL != "http://example.test/d/"+created.ID || created.ContentType != "text/plain" || created.Size != int64(len(body)) {
 		t.Fatalf("unexpected upload response: %+v", created)
 	}
 
@@ -225,9 +225,9 @@ func TestServer_DownloadExpiryAndErrors(t *testing.T) {
 		{name: "invalid id", store: &stubStore{}, path: "/d/bad", status: http.StatusNotFound},
 		{name: "missing", store: &stubStore{getErr: storage.ErrNotFound}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusNotFound},
 		{name: "metadata error", store: &stubStore{getErr: errors.New("boom")}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusInternalServerError},
-		{name: "expired", store: &stubStore{meta: drop.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(-time.Hour)}}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusGone},
-		{name: "blob missing", store: &stubStore{meta: drop.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: storage.ErrNotFound}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusNotFound},
-		{name: "blob error", store: &stubStore{meta: drop.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: errors.New("boom")}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusInternalServerError},
+		{name: "expired", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(-time.Hour)}}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusGone},
+		{name: "blob missing", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: storage.ErrNotFound}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusNotFound},
+		{name: "blob error", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: errors.New("boom")}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

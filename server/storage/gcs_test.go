@@ -8,7 +8,7 @@ import (
 	"time"
 
 	gcs "cloud.google.com/go/storage"
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 	"google.golang.org/api/googleapi"
 )
 
@@ -23,7 +23,7 @@ func TestNewGCSRequiresBucket(t *testing.T) {
 func TestGCSStoreRejectsInvalidIDBeforeClientUse(t *testing.T) {
 	t.Parallel()
 	store := &GCSStore{}
-	meta := drop.Metadata{ID: "../bad"}
+	meta := files.Metadata{ID: "../bad"}
 	if err := store.Put(context.Background(), meta, strings.NewReader("x")); err == nil {
 		t.Fatal("Put() error = nil")
 	}
@@ -44,8 +44,8 @@ func TestGCSObjectName(t *testing.T) {
 		object string
 		want   string
 	}{
-		{name: "no prefix blob", store: GCSStore{}, id: "ABCDEFGHIJKLMNOP", object: drop.BlobName, want: "drops/ABCDEFGHIJKLMNOP/blob"},
-		{name: "with prefix metadata", store: GCSStore{prefix: "prefix"}, id: "ABCDEFGHIJKLMNOP", object: drop.MetaName, want: "prefix/drops/ABCDEFGHIJKLMNOP/meta.json"},
+		{name: "no prefix blob", store: GCSStore{}, id: "ABCDEFGHIJKLMNOP", object: files.BlobName, want: "drops/ABCDEFGHIJKLMNOP/blob"},
+		{name: "with prefix metadata", store: GCSStore{prefix: "prefix"}, id: "ABCDEFGHIJKLMNOP", object: files.MetaName, want: "prefix/drops/ABCDEFGHIJKLMNOP/meta.json"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1,4 +1,4 @@
-package drop
+package files
 
 import (
 	"strings"

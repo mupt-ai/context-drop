@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 	"contextdrop.dev/context-drop/server/storage"
 )
 
@@ -40,7 +40,7 @@ type OrgRoutes interface {
 	Register(mux *http.ServeMux)
 	DropUpload(http.HandlerFunc) http.HandlerFunc
 	DropPolicy(string) (string, string, error)
-	AllowDownload(http.ResponseWriter, *http.Request, drop.Metadata) bool
+	AllowDownload(http.ResponseWriter, *http.Request, files.Metadata) bool
 }
 
 type Options struct {
@@ -129,7 +129,7 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filename := drop.SafeFilename(r.Header.Get("X-Filename"))
+	filename := files.SafeFilename(r.Header.Get("X-Filename"))
 	if filename == "drop" {
 		filename = "upload"
 	}
@@ -185,7 +185,7 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	} else {
 		choice = policy
 	}
-	id, err := drop.NewID()
+	id, err := files.NewID()
 	if err != nil {
 		s.log.Error("generate drop id", "err", err)
 		writeError(w, http.StatusInternalServerError, "failed to create drop")
@@ -212,11 +212,11 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	} else {
 		created = ""
 	}
-	meta := drop.Metadata{
+	meta := files.Metadata{
 		PrivateOrg:  privateOrg,
 		OrgCreated:  created,
 		ID:          id,
-		ObjectKey:   "drops/" + id + "/" + drop.BlobName,
+		ObjectKey:   "drops/" + id + "/" + files.BlobName,
 		Filename:    filename,
 		ContentType: contentType,
 		Size:        int64(len(data)),
@@ -260,7 +260,7 @@ func (s *Server) handleGetDrop(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	id := r.PathValue("id")
-	if !drop.ValidID(id) {
+	if !files.ValidID(id) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -292,7 +292,7 @@ func (s *Server) handleGetDrop(w http.ResponseWriter, r *http.Request) {
 	s.serveBlob(w, r, meta)
 }
 
-func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, meta drop.Metadata) {
+func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, meta files.Metadata) {
 	blob, err := s.store.GetBlob(r.Context(), meta)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -353,7 +353,7 @@ func contentDisposition(contentType, filename string) string {
 	if isSafeInline(contentType) {
 		disposition = "inline"
 	}
-	return mime.FormatMediaType(disposition, map[string]string{"filename": drop.SafeFilename(filename)})
+	return mime.FormatMediaType(disposition, map[string]string{"filename": files.SafeFilename(filename)})
 }
 
 func isSafeInline(contentType string) bool {

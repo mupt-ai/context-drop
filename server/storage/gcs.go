@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/storage"
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 	"google.golang.org/api/googleapi"
 )
 
@@ -33,13 +33,13 @@ func NewGCS(ctx context.Context, bucket, prefix string) (*GCSStore, error) {
 	return &GCSStore{client: client, bucket: bucket, prefix: strings.Trim(prefix, "/")}, nil
 }
 
-func (s *GCSStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader) error {
-	if !drop.ValidID(meta.ID) {
+func (s *GCSStore) Put(ctx context.Context, meta files.Metadata, body io.Reader) error {
+	if !files.ValidID(meta.ID) {
 		return fmt.Errorf("invalid drop id")
 	}
 	bucket := s.client.Bucket(s.bucket)
 
-	blobWriter := bucket.Object(s.objectName(meta.ID, drop.BlobName)).NewWriter(ctx)
+	blobWriter := bucket.Object(s.objectName(meta.ID, files.BlobName)).NewWriter(ctx)
 	if meta.PrivateOrg != "" {
 		blobWriter.CacheControl = "private, no-store"
 	}
@@ -60,7 +60,7 @@ func (s *GCSStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader) 
 	if err != nil {
 		return err
 	}
-	metaWriter := bucket.Object(s.objectName(meta.ID, drop.MetaName)).NewWriter(ctx)
+	metaWriter := bucket.Object(s.objectName(meta.ID, files.MetaName)).NewWriter(ctx)
 	if meta.PrivateOrg != "" {
 		metaWriter.CacheControl = "private, no-store"
 	}
@@ -72,30 +72,30 @@ func (s *GCSStore) Put(ctx context.Context, meta drop.Metadata, body io.Reader) 
 	return metaWriter.Close()
 }
 
-func (s *GCSStore) GetMeta(ctx context.Context, id string) (drop.Metadata, error) {
-	if !drop.ValidID(id) {
-		return drop.Metadata{}, fmt.Errorf("invalid drop id")
+func (s *GCSStore) GetMeta(ctx context.Context, id string) (files.Metadata, error) {
+	if !files.ValidID(id) {
+		return files.Metadata{}, fmt.Errorf("invalid drop id")
 	}
-	r, err := s.client.Bucket(s.bucket).Object(s.objectName(id, drop.MetaName)).NewReader(ctx)
+	r, err := s.client.Bucket(s.bucket).Object(s.objectName(id, files.MetaName)).NewReader(ctx)
 	if err != nil {
 		if isGCSNotFound(err) {
-			return drop.Metadata{}, ErrNotFound
+			return files.Metadata{}, ErrNotFound
 		}
-		return drop.Metadata{}, err
+		return files.Metadata{}, err
 	}
 	defer r.Close()
-	var meta drop.Metadata
+	var meta files.Metadata
 	if err := json.NewDecoder(r).Decode(&meta); err != nil {
-		return drop.Metadata{}, err
+		return files.Metadata{}, err
 	}
 	return meta, nil
 }
 
-func (s *GCSStore) GetBlob(ctx context.Context, meta drop.Metadata) (io.ReadCloser, error) {
-	if !drop.ValidID(meta.ID) {
+func (s *GCSStore) GetBlob(ctx context.Context, meta files.Metadata) (io.ReadCloser, error) {
+	if !files.ValidID(meta.ID) {
 		return nil, fmt.Errorf("invalid drop id")
 	}
-	r, err := s.client.Bucket(s.bucket).Object(s.objectName(meta.ID, drop.BlobName)).NewReader(ctx)
+	r, err := s.client.Bucket(s.bucket).Object(s.objectName(meta.ID, files.BlobName)).NewReader(ctx)
 	if err != nil {
 		if isGCSNotFound(err) {
 			return nil, ErrNotFound

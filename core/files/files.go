@@ -1,4 +1,5 @@
-package drop
+// Package files defines upload metadata, storage filenames, and IDs shared by cdrop and the server.
+package files
 
 import (
 	"crypto/rand"

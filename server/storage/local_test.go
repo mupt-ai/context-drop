@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/drop"
+	"contextdrop.dev/context-drop/core/files"
 )
 
 func TestLocalStorePutAndGet(t *testing.T) {
 	store := NewLocal(t.TempDir())
-	meta := drop.Metadata{ID: "ABCDEFGHIJKLMNOP", Filename: "hello.txt", ContentType: "text/plain", Size: 5, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+	meta := files.Metadata{ID: "ABCDEFGHIJKLMNOP", Filename: "hello.txt", ContentType: "text/plain", Size: 5, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
 	if err := store.Put(context.Background(), meta, bytes.NewBufferString("hello")); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestLocalStoreErrors(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := store.Put(ctx, drop.Metadata{ID: "ABCDEFGHIJKLMNOP"}, bytes.NewReader(nil)); !errors.Is(err, context.Canceled) {
+	if err := store.Put(ctx, files.Metadata{ID: "ABCDEFGHIJKLMNOP"}, bytes.NewReader(nil)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Put(canceled) = %v", err)
 	}
 }
@@ -56,13 +56,13 @@ func TestLocalDeleteExpired(t *testing.T) {
 	now := time.Now().UTC()
 	put := func(id string, expires time.Time) {
 		t.Helper()
-		meta := drop.Metadata{ID: id, ExpiresAt: expires}
+		meta := files.Metadata{ID: id, ExpiresAt: expires}
 		if err := store.Put(ctx, meta, strings.NewReader("x")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	oldID, _ := drop.NewID()
-	liveID, _ := drop.NewID()
+	oldID, _ := files.NewID()
+	liveID, _ := files.NewID()
 	put(oldID, now.Add(-time.Minute))
 	put(liveID, now.Add(time.Hour))
 
@@ -82,12 +82,12 @@ func TestLocalDeleteExpiredRemovesStaleHalfWrittenDrops(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	store := NewLocal(root)
-	id, _ := drop.NewID()
+	id, _ := files.NewID()
 	dir := filepath.Join(root, "drops", id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, drop.BlobName), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, files.BlobName), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := store.DeleteExpired(ctx, time.Now()); n != 0 {
