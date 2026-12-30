@@ -66,12 +66,12 @@ func TestSafeFilename(t *testing.T) {
 		{name: "simple", in: "notes.txt", want: "notes.txt"},
 		{name: "windows path", in: `C:\Users\me\shot.png`, want: "shot.png"},
 		{name: "unix path", in: "/tmp/report.pdf", want: "report.pdf"},
-		{name: "blank", in: "   ", want: "drop"},
-		{name: "current directory", in: ".", want: "drop"},
-		{name: "parent directory", in: "..", want: "drop"},
+		{name: "blank", in: "   ", want: "upload"},
+		{name: "current directory", in: ".", want: "upload"},
+		{name: "parent directory", in: "..", want: "upload"},
 		{name: "unsafe characters", in: "hello:world🔥.txt", want: "hello_world_.txt"},
 		{name: "trims dots", in: "...hidden...", want: "hidden"},
-		{name: "only dots", in: "...", want: "drop"},
+		{name: "only dots", in: "...", want: "upload"},
 		{name: "keeps spaces", in: "  my file.txt  ", want: "my file.txt"},
 	}
 

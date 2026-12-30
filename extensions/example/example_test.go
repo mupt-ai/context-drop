@@ -11,7 +11,7 @@ import (
 
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/orgserver/orgtest"
+	"contextdrop.dev/context-drop/services/server/orgserver/orgtest"
 )
 
 func TestBlankImportRegistersAndServesExampleExtension(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 // sendAbout is what the MCP server's send tool says of itself now.

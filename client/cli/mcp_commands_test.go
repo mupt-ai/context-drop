@@ -84,7 +84,7 @@ func TestUploadToolReturnsTheLinkAndLeavesTheClipboardAlone(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ttl = r.Header.Get("X-TTL")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop-1","url":"http://example.test/d/drop-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
+		_, _ = fmt.Fprint(w, `{"id":"file-1","url":"http://example.test/f/file-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
 	}))
 	defer server.Close()
 	// The person's config copies links to the clipboard; an agent's upload must not.
@@ -97,7 +97,7 @@ func TestUploadToolReturnsTheLinkAndLeavesTheClipboardAlone(t *testing.T) {
 	}
 	srv := &mcpServer{}
 	out, err := srv.call(context.Background(), "upload", toolArgs(t, map[string]any{"path": file, "ttl": "2h"}))
-	if err != nil || !strings.Contains(out, "http://example.test/d/drop-1") || !strings.Contains(out, "expires_at") || strings.Contains(out, "clipboard") {
+	if err != nil || !strings.Contains(out, "http://example.test/f/file-1") || !strings.Contains(out, "expires_at") || strings.Contains(out, "clipboard") {
 		t.Fatalf("upload = %q, %v", out, err)
 	}
 	if ttl != "2h0m0s" {
@@ -211,7 +211,7 @@ func TestBriefingsStayAtThreeSentences(t *testing.T) {
 func TestJoinedUploadCommandAndTool(t *testing.T) {
 	useTempCLIConfig(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/demo/drops" || r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Visibility") != "private" {
+		if r.URL.Path != "/v1/demo/files" || r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Visibility") != "private" {
 			t.Error("unscoped upload")
 			w.WriteHeader(403)
 			return

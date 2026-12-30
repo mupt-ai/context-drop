@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/llm"
+	"contextdrop.dev/context-drop/services/server/llm"
 )
 
 func TestOnlyASureQuestionIsAsked(t *testing.T) {

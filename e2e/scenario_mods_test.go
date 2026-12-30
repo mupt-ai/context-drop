@@ -21,7 +21,7 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/sdk/remote"
 	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
 )
 
 func runScenarioMods(t *testing.T, s *e2eStack) {
@@ -127,7 +127,7 @@ export default mod({
 	})
 
 	// 3. Deploy the real examples/lock.ts mod and exercise concurrent KV CAS claims across machines!
-	lockPath, err := filepath.Abs(filepath.Join("..", "mods", "service", "examples", "lock.ts"))
+	lockPath, err := filepath.Abs(filepath.Join("..", "services", "mods", "examples", "lock.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

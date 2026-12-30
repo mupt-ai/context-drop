@@ -40,9 +40,9 @@ func Upload(ctx context.Context, req UploadRequest) (UploadResponse, error) {
 		return UploadResponse{}, fmt.Errorf("upload data is empty")
 	}
 
-	path := "/v1/drops"
+	path := "/v1/files"
 	if req.Org != "" {
-		path = "/v1/" + url.PathEscape(req.Org) + "/drops"
+		path = "/v1/" + url.PathEscape(req.Org) + "/files"
 	} else if req.Visibility == "private" {
 		return UploadResponse{}, fmt.Errorf("private uploads require org membership")
 	}

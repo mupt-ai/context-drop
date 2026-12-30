@@ -16,7 +16,7 @@ const (
 
 var safeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
-// Metadata describes one uploaded drop.
+// Metadata describes one uploaded file.
 type Metadata struct {
 	PrivateOrg  string    `json:"private_org,omitempty"`
 	OrgCreated  string    `json:"org_created,omitempty"`
@@ -49,7 +49,7 @@ func SafeFilename(name string) string {
 		name = name[idx+1:]
 	}
 	if name == "" || name == "." || name == ".." {
-		return "drop"
+		return "upload"
 	}
 
 	var b strings.Builder
@@ -67,7 +67,7 @@ func SafeFilename(name string) string {
 	out := strings.TrimSpace(b.String())
 	out = strings.Trim(out, ".")
 	if out == "" {
-		return "drop"
+		return "upload"
 	}
 	if len(out) > 160 {
 		out = out[:160]

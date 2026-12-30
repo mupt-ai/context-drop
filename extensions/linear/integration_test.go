@@ -19,10 +19,10 @@ import (
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/linear"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
-	"contextdrop.dev/context-drop/server/orgserver"
-	"contextdrop.dev/context-drop/server/orgserver/logintest"
-	"contextdrop.dev/context-drop/server/orgserver/orgtest"
+	"contextdrop.dev/context-drop/services/server/hires"
+	"contextdrop.dev/context-drop/services/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/services/server/orgserver/orgtest"
 )
 
 // fakeLinear is the slice of Linear's GraphQL API the extension uses.

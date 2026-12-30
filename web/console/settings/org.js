@@ -19,7 +19,7 @@ export function drawOrgSettings() {
   $("org-photo-change").textContent = state.org_photo ? "Replace" : "Upload";
   show("org-photo-remove", !!state.org_photo);
   show("delete-org", true); // not while the page is loading
-  drawDropPolicy();
+  drawFilePolicy();
   drawStyle();
 }
 
@@ -72,23 +72,23 @@ $("org-name-form").addEventListener("submit", async (e) => {
 
 // ———— Who opens its file links ————
 
-const dropForm = $("drop-form");
-const dropChanged = () => { $("drop-save").disabled = dropForm.elements.policy.value === dropForm.dataset.saved; };
+const fileForm = $("file-form");
+const fileChanged = () => { $("file-save").disabled = fileForm.elements.policy.value === fileForm.dataset.saved; };
 
-function drawDropPolicy() {
-  show("drop-settings", !!state.drop_policy);
-  if (dropForm.dataset.saved === state.drop_policy) return;
-  dropForm.dataset.saved = state.drop_policy;
-  dropForm.elements.policy.value = state.drop_policy;
-  $("drop-save").disabled = true;
+function drawFilePolicy() {
+  show("file-settings", !!state.file_policy);
+  if (fileForm.dataset.saved === state.file_policy) return;
+  fileForm.dataset.saved = state.file_policy;
+  fileForm.elements.policy.value = state.file_policy;
+  $("file-save").disabled = true;
 }
 
-dropForm.addEventListener("change", dropChanged);
+fileForm.addEventListener("change", fileChanged);
 
-dropForm.addEventListener("submit", async (e) => {
+fileForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  await changeSetting({ button: $("drop-save"), errorID: "drop-error" }, () => api("PUT", inOrg("org/drop-policy"), { policy: dropForm.elements.policy.value }), refresh);
-  dropChanged();
+  await changeSetting({ button: $("file-save"), errorID: "file-error" }, () => api("PUT", inOrg("org/file-policy"), { policy: fileForm.elements.policy.value }), refresh);
+  fileChanged();
 });
 
 // ———— How its agents write to people ————
