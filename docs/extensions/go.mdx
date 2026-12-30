@@ -113,3 +113,7 @@ See the [manifest](/extensions/manifest) for every field `Manifest()` returns.
 Implement `sdk.Source` in a compiled extension to add a card under **Hires → Extensions → Messaging**. The host calls `Apps` with the org and full agent ID. Return an `sdk.AgentSource` with a title, optional plain-text help, connection and readiness state, and the apps for that hire. The host supplies the extension name and detects `Iconer` and `AgentIconer` separately. A matching organization summary supplies the icon and setup page.
 
 Owners can create an app when the source is ready. Supply an install URL for approvals and a settings URL for editing when available. Console messaging and hire API keys are built in.
+
+Use `Targets` or `Owns` to identify your destinations and `Places` to resolve each one to a stable ID. When several messaging sources are installed, give each destination a distinct prefix. A bare name that no source claims works only with one source. The host scopes grants and reply permissions to the source, so two services can use the same channel ID.
+
+A summary icon can be a console symbol or a base64 PNG or SVG image data URL. The console displays image data in an image element. `AgentIconer` receives the stored photo and handles any provider-specific sizing before upload.

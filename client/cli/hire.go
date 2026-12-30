@@ -110,7 +110,7 @@ func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
 	fs.StringSliceVar(&f.repos, "repos", nil, "repositories its tools may access: owner/repo names, all, or none")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or none (default: none)")
-	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
+	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: source names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(hireapi.Tools, ", "))
 	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (linear) for all it has now, or linear:read for the ones that only read")
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app")
@@ -248,7 +248,7 @@ func hireCreateCommand(env hireEnv) *cobra.Command {
 			"--key). The server tries the model first, and keeps the key sealed.",
 		Example: "  cdrop hire create ops\n" +
 			"  cdrop hire create sam --machines laptop\n" +
-			"  cdrop hire create releases --channels '#deploys,#releases' --machines ci-runner --deny send_to_agents\n" +
+			"  cdrop hire create releases --machines ci-runner --deny send_to_agents\n" +
 			"  cdrop hire create triage --prompt 'You triage bug reports. Ask the owning agent before answering.'\n" +
 			"  cdrop hire create docs --prompt-file docs-agent.md",
 		Args: cobra.MaximumNArgs(1),

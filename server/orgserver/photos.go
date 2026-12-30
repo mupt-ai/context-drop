@@ -34,7 +34,7 @@ import (
 // what is kept is pixels, never what else the file carried (its metadata, or anything hidden after
 // the image). The pictures themselves are objects in the server's storage (a bucket, or a folder), under
 // photos/<version>; the tables keep which object each is. Photos are served only to the page on the console's own origin, to someone who shares
-// an org with whoever is in them, except a machine's photo at the signed address Slack shows it from.
+// an org with whoever is in them, except a machine's photo at a signed address used by an extension.
 
 const photoSchema = `
 CREATE TABLE IF NOT EXISTS user_photos (
@@ -746,17 +746,17 @@ func (s *Server) webImage(h func(http.ResponseWriter, *http.Request, webCaller))
 
 // ———— A machine's photo outside the console ————
 
-// Slack shows the photo of an agent's machine beside what the agent posts, as the console does. Slack
+// An extension can show an agent's machine photo beside its posts. The external service
 // fetches it from an address the server signs, which names the org, the machine, and the photo's
 // version: it stops working once the machine shows another photo or none, or the person whose photo it
-// follows leaves the org. Without the server's token key, which Slack needs anyway, there is none.
+// follows leaves the org. Without the server's token key, there is none.
 
-// publicMachinePhotoRoute is where Slack fetches a machine's photo, on the server's public side too
+// publicMachinePhotoRoute is where a service fetches a machine's photo, on the server's public side too
 // (PublicHandler).
 const publicMachinePhotoRoute = "GET /v1/photos/machines/{token}"
 
-// publicMachinePhoto is the address Slack fetches a machine's photo from, or "" when it shows none or
-// Slack could not reach this server.
+// publicMachinePhoto is the address a service fetches a machine's photo from, or "" when it shows none or
+// the service could not reach this server.
 func (s *Server) publicMachinePhoto(org, machine string) string {
 	base := strings.TrimRight(s.PublicURL, "/")
 	if !strings.HasPrefix(base, "https://") {

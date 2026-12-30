@@ -153,7 +153,7 @@ func (a *ToolAudience) UnmarshalJSON(b []byte) error {
 
 // TargetSpec describes a send target pattern an extension owns.
 type TargetSpec struct {
-	// Prefix matches targets starting with this string (e.g. "#", "@", "slack:", "linear:").
+	// Prefix matches targets starting with this string (e.g. "#", "@", "chat:").
 	Prefix string `json:"prefix,omitempty"`
 	// Regex matches targets against a Go regular expression.
 	Regex string `json:"regex,omitempty"`
@@ -190,7 +190,7 @@ type SendWording struct {
 	TargetHint string `json:"target_hint,omitempty"`
 	// ReplyHint explains how replies come back (e.g. "later comments on that issue").
 	ReplyHint string `json:"reply_hint,omitempty"`
-	// Format names the markup format for messages (e.g. "Slack mrkdwn" or "Linear Markdown").
+	// Format names the markup format for messages (e.g. "Markdown").
 	Format string `json:"format,omitempty"`
 }
 

@@ -121,8 +121,8 @@ type Iconer interface {
 	SetIcon(ctx context.Context, org, app string, image []byte) error
 }
 
-// AgentIconer is an Iconer that changes the icon of one agent's own app alone: app must be agent's (its ID)
-// when the provider is asked, or the error has the code "not_found".
+// AgentIconer receives the stored agent photo. The provider adapts its dimensions
+// and checks that the app still belongs to the agent, returning not_found otherwise.
 type AgentIconer interface {
 	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
 }
@@ -140,6 +140,12 @@ type Source interface {
 	RemoveApps(ctx context.Context, org, agent string) error
 	// Places returns the IDs of the places named, as people name them here, in order.
 	Places(ctx context.Context, org string, names []string) ([]string, error)
+}
+
+// LegacyPlaces identifies a source's channel IDs stored before grants were scoped
+// to a source. New sources need only implement Source.
+type LegacyPlaces interface {
+	LegacyPlaceID(id string) bool
 }
 
 // AppRenamer is a Source that renames an agent's own apps when the agent is renamed. Only apps that are
@@ -320,7 +326,7 @@ func SenderOf(ctx context.Context) string {
 type messageKey struct{}
 
 // WithMessage says that everything delivered with ctx is one message, which the extension calls id, such as
-// a Slack message's channel and time. A message handed to several agents, or heard of twice, is then
+// a message's channel and time. A message handed to several agents, or heard of twice, is then
 // counted once where messages are counted. The ID stays in the server.
 func WithMessage(ctx context.Context, id string) context.Context {
 	if id == "" {
@@ -361,7 +367,7 @@ type Limiter interface {
 type Reach struct {
 	// Kind is the extension's name.
 	Kind string
-	// Tool is the hire tool name being checked (e.g. "send_to_slack" or "read_slack").
+	// Tool is the hire tool name being checked.
 	Tool string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
 	Channel, User string

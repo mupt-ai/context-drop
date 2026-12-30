@@ -1,5 +1,5 @@
 // Package llm is the org server's one small language model, for quick decisions such as whether a
-// person's Slack message is only a question. It is optional: with no key, New returns nil.
+// person's message is only a question. It is optional: with no key, New returns nil.
 package llm
 
 import (

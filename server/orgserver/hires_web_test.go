@@ -396,3 +396,44 @@ func TestHireMessagingSource(t *testing.T) {
 	defer source.mu.Unlock()
 	requiretest.That(t, slices.Equal(source.addedApps, []string{"ops", "ops"}), "apps: %v", source.addedApps)
 }
+
+func (s dispatchSource) Manifest() sdk.Manifest {
+	m := s.fakeExt.Manifest()
+	m.Tools = []sdk.ToolSpec{{
+		Name: "send_to_" + m.Name, Description: "Send a message", InputSchema: []byte(`{"type":"object"}`),
+		Audience: []sdk.ToolAudience{sdk.AudienceHires}, HireDefault: true,
+	}}
+	return m
+}
+
+func TestHireChannelsStayWithTheirMessagingSource(t *testing.T) {
+	a := dispatchSource{newFakeExt("dispatch", "Dispatch")}
+	b := dispatchSource{newFakeExt("relay", "Relay")}
+	for _, src := range []dispatchSource{a, b} {
+		src.connected["lab"] = true
+		src.places[src.name+":deploy"] = "same"
+	}
+	l := newLab(t, b, a, newAgents(t, ""))
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Channels: []string{"dispatch:deploy"}})
+	hire := consoleAgents(t, l.ada)["ops"]
+	check := func(src dispatchSource, channel string, allowed bool) {
+		t.Helper()
+		err := src.host.MayReach("lab", "agent-ops", sdk.Reach{Kind: src.name, Channel: channel})
+		if (err == nil) != allowed {
+			t.Fatalf("%s/%s allowed=%v, got %v", src.name, channel, allowed, err)
+		}
+	}
+	check(a, "same", true)
+	check(b, "same", false)
+	b.host.Reached("lab", hire.Agent, "reply")
+	check(b, "reply", true)
+	check(a, "reply", false)
+	if err := b.host.MayReach("lab", "agent-ops", sdk.Reach{Kind: a.name, Channel: "same"}); err == nil {
+		t.Fatal("another source checked access as dispatch")
+	}
+	labCall(t, l.ada, "PUT", "agents/ops", map[string]any{"channels": []string{"deploy"}}, nil, 400)
+	labCall(t, l.ada, "PUT", "agents/ops", map[string]any{"channels": []string{"relay:deploy"}}, nil, 200)
+	check(a, "same", false)
+	check(b, "same", true)
+}

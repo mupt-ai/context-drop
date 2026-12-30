@@ -637,7 +637,7 @@ func (s *Server) handleWebLeave(w http.ResponseWriter, r *http.Request, c webCal
 }
 
 // handleWebDeleteOrg deletes the org, for an owner who typed its name: its machines stop working and
-// their daemons are told why, Slack and Linear are disconnected, and its people, invites, mods, and
+// their daemons are told why, extensions are disconnected, and its people, invites, mods, and
 // activity go with it. The server's own log keeps who deleted it.
 func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "deletes it")
@@ -660,7 +660,7 @@ func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c we
 }
 
 // deleteOrg deletes an org for actor, and reports whether it did; when not, it has answered the
-// request. Slack and Linear are disconnected first, then the org and everything kept under its name
+// request. Extensions are disconnected first, then the org and everything kept under its name
 // go in one transaction, and its machines' daemons are disconnected and told who deleted it. The
 // activity log goes with the org, so the server's own log keeps who deleted it: actor, and who's more
 // key-value pairs saying who that is.

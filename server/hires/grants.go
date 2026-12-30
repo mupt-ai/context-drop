@@ -15,7 +15,7 @@ import (
 var sandboxTools = []string{"bash", "read", "write", "edit"}
 
 // renameGrants puts the grants of a hire stored before everyone was a member in today's names, once. It had a tool for
-// each place it sent to (message_agent, message_slack) and one to answer apps, where leave to send there is now a grant.
+// each place it sent to and one to answer apps, where leave to send there is now a grant.
 // It wrote to people only where an extension reaches them, so one denied every such place is denied the org's people.
 func (c *hire) renameGrants() {
 	if c.Grants > 0 {
@@ -105,7 +105,7 @@ func (tools toolCatalog) names() []string {
 
 // agentTools returns the tools a hire is allowed to use in org (core tools plus
 // connected registry extension tools, filtered by Deny/Allow/Sandbox/Repos).
-// An extension that provides per-agent apps (Source, e.g. an agent's own Slack bot) is also
+// An extension that provides per-agent apps (Source) is also
 // active for this agent when the agent has an installed app of its own at that source.
 func (e *Ext) agentTools(ctx context.Context, org string, c hire) []string {
 	return e.agentToolsFrom(ctx, org, c, e.catalog(ctx, org))

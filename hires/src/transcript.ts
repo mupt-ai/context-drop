@@ -82,7 +82,7 @@ function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 }
 
 // transcript turns a conversation's latest entries into what `cdrop read` shows.
-// When consoleOnly is set, scans backward across pages by turn boundary so Slack/web turns in a
+// When consoleOnly is set, scans backward across pages by turn boundary so external and web turns in a
 // shared direct journal never push console turns or their answers out of the window.
 export async function transcript(storage: durable.Storage, limit?: number, consoleOnly = false): Promise<Line[]> {
 	const conversationId = durable.ROOT_CONVERSATION_ID;
