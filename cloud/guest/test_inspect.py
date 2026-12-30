@@ -9,6 +9,14 @@ from unittest.mock import patch
 
 
 class Inspector(unittest.TestCase):
+    def test_incomplete_git_snapshot(self):
+        ns = runpy.run_path(str(Path(__file__).with_name("cdrop-inspect")))
+        with patch.dict(ns["snapshot"].__globals__, run=lambda *a, **kw: None, artifact=lambda *a: b""):
+            result = ns["snapshot"]()
+            self.assertIn("could not read", result["diff"])
+            self.assertIn("could not list", result["diff"])
+            self.assertIsNone(result["pr"])
+
     def test_snapshot(self):
         ns = runpy.run_path(str(Path(__file__).with_name("cdrop-inspect")))
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {

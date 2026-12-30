@@ -32,7 +32,7 @@ func (s *Service) Inspect(ctx context.Context, org, machine, name, status string
 	if s.Manager == nil || status == pool.StatusOffline {
 		return
 	}
-	// Allow five one-second git calls, six seconds for PR status, and transport time.
+	// Allow two parallel rounds of six seconds each and transport time.
 	inspect, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
 	_ = s.Manager.Inspect(inspect, machine, func(ctx context.Context, vm cloudvm.VM) error {

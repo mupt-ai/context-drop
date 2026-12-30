@@ -89,7 +89,14 @@ func TestCloudPiLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go local.Daemon{Membership: membership, Local: local.Shared{Local: desk, Machine: "desk", All: true, Accept: pool.AcceptOrg}, Accept: pool.AcceptOrg, ScanEvery: 20 * time.Millisecond}.Run(ctx)
+	origin := s.originOn(caller{org: "lab", machine: name}, "desk")
+	if origin.Owner == "" || origin.Owner != s.store.Owner("lab", "desk") || !pool.MayStart([]string{pool.StartMine}, "desk", origin) || origin.Human {
+		t.Fatalf("wrong guest origin %+v", origin)
+	}
+	if s.originOn(caller{org: "lab", machine: name}, "unowned").SameOwner {
+		t.Fatal("guest matched another owner")
+	}
+	go local.Daemon{Membership: membership, Local: local.Shared{Local: desk, Machine: "desk", All: true, Accept: pool.AcceptMine}, Accept: pool.AcceptMine, ScanEvery: 20 * time.Millisecond}.Run(ctx)
 	localID := cloudTestAgent(t, s, "lab", "desk")
 	hire := &fakeMachine{name: "agent-helper"}
 	hire.run(named("Helper", "idle", agent(hire.name, "pi-00000002", "/app", pool.RoleMain, "", "")))

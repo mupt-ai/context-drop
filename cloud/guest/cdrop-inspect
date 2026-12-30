@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Read-only snapshot, run as the guest's Pi user."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ def run(*args, limit=98304):
         with subprocess.Popen(args, start_new_session=True, cwd=workspace / "repo", stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                               env=dict(os.environ, GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")) as p:
-            timer = threading.Timer(6 if args[0] == "gh" else 1, os.killpg, args=(p.pid, signal.SIGKILL))
+            timer = threading.Timer(6, os.killpg, args=(p.pid, signal.SIGKILL))
             timer.start()
             try:
                 data = p.stdout.read(limit + 1)
@@ -44,16 +45,15 @@ def run(*args, limit=98304):
                 timer.cancel()
     except OSError:
         pass
-    return ""
+    return None
 
 
-def pull_request():
+def pull_request(head, branch):
     # Share short-lived results across console and notification polls. A
     # push to a new commit or a branch switch invalidates the cache at once.
-    head = run("git", "rev-parse", "HEAD")
-    if not head:
+    if not head or branch is None:
         return None
-    key = [head, run("git", "branch", "--show-current")]
+    key = [head, branch]
     cache = Path.home() / ".cdrop-pr.json"
     try:
         if 0 <= time.time() - cache.lstat().st_mtime < 30:
@@ -90,15 +90,26 @@ def read_pr(head):
 
 
 def snapshot():
-    base = run("git", "merge-base", "origin/HEAD", "HEAD") or "HEAD"
-    diff = run("git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", base, "--")
-    files = run("git", "ls-files", "--others", "--exclude-standard", limit=8192)
-    if files:
+    # Two rounds of at most six seconds each fit the host inspection deadline.
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        base = executor.submit(run, "git", "merge-base", "origin/HEAD", "HEAD")
+        head = executor.submit(run, "git", "rev-parse", "HEAD")
+        branch = executor.submit(run, "git", "branch", "--show-current")
+        others = executor.submit(run, "git", "ls-files", "--others", "--exclude-standard", limit=8192)
+        changes = executor.submit(run, "git", "diff", "--no-ext-diff", "--no-textconv",
+                                  "--no-color", base.result() or "HEAD", "--")
+        pr = pull_request(head.result(), branch.result())
+        diff, files = changes.result(), others.result()
+    if diff is None:
+        diff = "Git could not read the changes. Retrying on the next refresh."
+    if files is None:
+        diff += "\nGit could not list untracked files."
+    elif files:
         diff += "\nUntracked files\n" + files
     png = artifact("browser.png", 768 * 1024)
     return {"plan": artifact("plan.md", 12288).decode(errors="replace"), "diff": diff,
             "browser": base64.b64encode(png).decode() if png.startswith(b"\x89PNG\r\n\x1a\n") else "",
-            "pr": pull_request()}
+            "pr": pr}
 
 
 if __name__ == "__main__":

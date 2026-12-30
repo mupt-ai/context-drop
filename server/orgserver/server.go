@@ -421,9 +421,6 @@ func (c caller) session(agent string) string {
 // originOn is who machine is told asks to start or stop agents on it, for it to decide: the caller's
 // machine, the person who added it, and whether they added both.
 func (s *Server) originOn(c caller, machine string) *pool.Origin {
-	if cloudName.MatchString(c.machine) {
-		return &pool.Origin{Machine: c.machine}
-	}
 	return &pool.Origin{Machine: c.machine, SameOwner: s.store.SameOwner(c.org, c.machine, machine), Owner: s.store.Owner(c.org, c.machine)}
 }
 

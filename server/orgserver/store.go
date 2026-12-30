@@ -683,10 +683,6 @@ func (s *Store) SetAllowStart(org, machine, allow string) error {
 
 // SameOwner reports whether one person added both machines.
 func (s *Store) SameOwner(org, a, b string) bool {
-	// Code executing in a guest cannot act with the owner's local machine privileges.
-	if cloudName.MatchString(a) {
-		return false
-	}
 	var n int
 	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners x JOIN machine_owners y ON y.org = x.org AND y.user_id = x.user_id
 		WHERE x.org = ? AND x.machine = ? AND y.machine = ?`, org, a, b).Scan(&n)

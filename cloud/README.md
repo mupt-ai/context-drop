@@ -2,6 +2,8 @@
 
 Each session uses its own Incus VM, machine credential, Pi UUID and workspace volume. Provisioning is disabled until the server has a VM provider. A physical machine already named cloud takes precedence.
 
+**Trust boundary.** A VM is a machine owned by the requester. Other machines that accept the owner's machines (`--accept mine` or `--allow-start mine`) also accept the guest. The guest has access to its scoped credentials and accepts messages from the org. Only provision trusted workloads and review local machine permissions first.
+
 ## Setup and verification
 
 1. Build the [guest image and run the offline and live smoke tests](incus/README.md) on an authorized Incus host. The live procedure creates temporary resources.
