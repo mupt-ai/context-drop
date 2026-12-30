@@ -78,6 +78,15 @@ async function check(browser, width) {
   data.state.extensions_off = true;
   await open("slack");
   await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  data.me = { machine: "desk", logins: ["github"], orgs: [{ id: "demo" }] };
+  data.state.role = "member";
+  await open("slack");
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  if (width < 600) await page.locator("#drawer-open").click();
+  const sidebar = page.locator("#sidebar");
+  assert.ok(await sidebar.getByText("Setup", { exact: true }).isHidden());
+  assert.ok(await sidebar.locator('[href="#mods"]').isHidden());
+  assert.ok(await sidebar.locator('[href="#connections"][aria-current="page"]').isVisible());
   await page.close();
 }
 

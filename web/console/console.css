@@ -123,6 +123,7 @@
 }
 .sb-head { display: flex; align-items: center; height: 56px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
 .sb-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 8px; }
+.sb-group:not(:has(li:not([hidden]))) { display: none; }
 .sb-group + .sb-group { margin-top: 16px; }
 .sb-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: 12px; font-weight: 550; color: hsl(var(--sage)); }
 .sb-group ul { display: grid; gap: 2px; }
