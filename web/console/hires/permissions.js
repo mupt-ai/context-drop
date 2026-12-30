@@ -25,7 +25,7 @@ function reposCard(hire, connection, catalog) {
   const saved = hire.repos || [];
   if (!connection.connected) return card(heading, {},
     row("Saved Scope", saved.includes(EVERY) ? "Every Repository" : saved.join(", ")),
-    none(connection.title + " is disconnected in organization Connections."));
+    none(connection.title + " is disconnected. Check the Extensions page."));
   if (catalog.error) return card(heading, {}, el("div", { class: "notice error hire-note", role: "alert" }, catalog.error));
   if (!catalog.repos) return card(heading, {}, el("p", { class: "hire-none", role: "status" }, "Loading repositories…"));
 

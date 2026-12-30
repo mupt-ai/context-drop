@@ -10,7 +10,7 @@ export const PAGES = {
   activity: "Activity",
   people: "People",
   machines: "Machines",
-  connections: "Connections",
+  connections: "Extensions",
   credentials: "Credentials",
   "api-keys": "API Keys",
   mods: "Mods",
