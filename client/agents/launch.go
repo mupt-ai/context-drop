@@ -234,8 +234,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 			// Keep the unattended flags before the subcommand and the prompt after --.
 			argv = slices.Insert(argv, 1+len(opts.Args), "resume", thread)
 		case errors.Is(err, exec.ErrNotFound):
-			// The pane's shell may have Codex on its PATH. Launch normally,
-			// but still require a live match in the new pane below.
+			// Only the pane shell can find Codex. Have its process hold
+			// the writer lock directly so no directory inference is needed.
+			argv = slices.Insert(argv, 1, "--no-daemon")
 		default:
 			if w.Worktree != "" {
 				err = errors.Join(err, w.rollback(env))
@@ -299,11 +300,17 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 		}
 		if !res.Registered {
 			var fresh []Session
-			for _, s := range Discover(ctx, env, []Provider{provider}).Sessions {
+			idx := Discover(ctx, env, []Provider{provider})
+			for _, s := range idx.Sessions {
 				if opts.PinCodexThread {
 					// Never bind the shared daemon or another concurrent start by time.
 					if thread != "" && s.NativeID != thread {
 						continue
+					}
+					if thread == "" {
+						if _, ok := Holder(ctx, env, idx, s); !ok || s.daemonPID != 0 {
+							continue
+						}
 					}
 					loc, ok := mux.locate(ctx, env, s.PID, s.TTY)
 					if !ok || loc.Pane != res.Pane {
