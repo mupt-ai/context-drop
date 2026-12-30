@@ -184,9 +184,8 @@ cdrop hire permissions ops --print     # print the link without opening it
 ```
 
 1. Sign in as the machine owner. You can also open **Machines → Hire Permissions** beside your computer and choose a hire.
-2. Select **Request** or **Change**. Choose only the permissions and folders the hire needs. Submit the request and open **Review Request**.
-3. Check the hire, machine and exact scope. Choose **Approve Access** to apply it. The old scope stays in effect until approval.
-4. To remove access, open the same view and confirm **Revoke**. This also cancels any pending request.
+2. Select **Grant** or **Change**. Check the hire, machine, permissions and folders, then choose **Save Changes**. This applies the new scope immediately and cancels any pending request.
+3. To remove access, open the same view and confirm **Revoke**. This also cancels any pending request.
 
 The link selects an org, machine and optional hire. It carries no machine credential and grants nothing. The command leaves daemon settings unchanged. Use the local `start-here` controls below for older setups without signed-in owners.
 
@@ -194,8 +193,8 @@ The link selects an org, machine and optional hire. It carries no machine creden
 
 Ask your hire, “Set yourself up on `build-box` so you can read shared sessions and start agents in `/Users/sam/code/site`.” Use the name of an already joined machine. “This machine” is ambiguous in cloud chat: the hire asks which joined machine you mean rather than picking one. You can also request the same access under **Settings → Permissions → Machines**.
 
-1. Choose **Read and message shared agents**, **Start agents**, or both. For starts, choose exact absolute folders (including subfolders) or explicitly allow any folder. Custom launch arguments are a separate choice; they can bypass folder restrictions.
-2. Open the approval link. The signed-in machine owner reviews the hire, machine and scope, then approves or denies the request. An owner of the org can request access but cannot approve it for the machine's owner. The link expires after 30 minutes. Chat text cannot confirm a grant.
+1. Choose **Read and message shared agents**, **Start agents**, or both. In the console, **Selected Folders** includes subfolders and excludes custom launch arguments. **Any Folder** includes custom launch arguments, which can change harness approval prompts.
+2. If you own the machine and are editing access in the console, choose **Save Changes**. For requests from chat or another person, the signed-in machine owner opens the approval link and reviews the exact scope before approving or denying it. The link expires after 30 minutes. Chat text cannot confirm a grant.
 3. Return to **Machines** to request a scope change or revoke. A new request leaves current access intact until confirmed. Either the machine's owner or an owner of the org can revoke; revocation also cancels the pending link. It stops future calls, not agents already running. A replacement hire or rejoined machine does not inherit an old approval.
 
 Read access does not share new folders or sessions and does not bypass the machine's message-acceptance rules. Starts use the machine's normal launcher and still require per-start approval when requested by someone other than its owner. Starts alone grant no terminal control. The owner can separately approve **Stop Own Agents** with start access. This lets the hire close only idle sessions it directly launched, including earlier launches that the server and updated daemon can still verify by exact ID, process and pane. It cannot force a stop, remove a worktree or send keystrokes. Ask the owner to close unverifiable sessions.

@@ -36,11 +36,11 @@ async function open(browser, options, server) {
 }
 
 // machineServer has a hire that may use some of 520 machines plus an unjoined legacy entry.
-function machineServer(owner) {
+function machineServer() {
   const machines = Array.from({ length: 520 }, (_, i) => ({
     id: `joined-${i + 1}`, name: `desk-${String(i + 1).padStart(3, "0")}`,
     owner_name: i === 519 ? "Ada Lovelace" : "Bob", legacy_given: i < 250,
-    can_request: i !== 518, can_manage: owner && i === 519, can_revoke: i < 250 || i === 519, pending: [],
+    can_request: i !== 518, can_manage: i === 2, can_revoke: i < 250 || i === 519, pending: [],
   }));
   machines[1].legacy_given = machines[2].legacy_given = false;
   machines[1].grant = { read: true, start: true, folders: ["/work/demo"], all_folders: false, args: false };
@@ -64,6 +64,12 @@ function machineServer(owner) {
       return request || this.decided;
     }
     if (file.includes("/machine-access")) {
+      if (method === "PUT") {
+        const target = machines.find(m => m.id === body.machine);
+        assert.ok(target.can_manage);
+        target.grant = body.scope;
+        return {};
+      }
       if (method === "POST") {
         const target = machines.find(m => m.id === body.machine);
         target.pending = [{ id: "fake-request", status: "pending", hire: "atlas", machine_name: target.name,
@@ -86,7 +92,7 @@ function machineServer(owner) {
 }
 
 async function check(browser, mobile) {
-  const server = machineServer(!mobile);
+  const server = machineServer();
   const page = await open(browser, mobile ? {
     ...devices["iPhone 15 Pro"], viewport: { width: 402, height: 874 },
   } : { viewport: { width: 1440, height: 900 } }, server);
@@ -244,14 +250,14 @@ async function checkMachines(page, server, mobile) {
   assert.ok(await read.isChecked());
   assert.ok(await start.isChecked());
   assert.ok(await selected.isChecked());
-  assert.ok(!(await args.isChecked()));
+  assert.equal(await args.count(), 0);
   assert.ok(!(await stop.isChecked()));
   assert.ok(await dialog.getByRole("button", { name: "Request Access", exact: true }).isDisabled());
   await start.uncheck();
   assert.ok(await stop.isHidden() && await args.isHidden() && await folders.isHidden());
   await start.check();
   await stop.check();
-  await dialog.getByText("Add stop own agents", { exact: true }).waitFor();
+  await dialog.getByText(/Add stop own agents/).waitFor();
   if (process.env.ACCESS_SHOTS) {
     const original = page.viewportSize();
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
@@ -261,6 +267,7 @@ async function checkMachines(page, server, mobile) {
   await selected.focus();
   await page.keyboard.press("ArrowRight");
   assert.ok(await anywhere.isChecked());
+  await dialog.getByText(/Add custom launch arguments/).waitFor();
   assert.ok(await folders.isHidden());
   await page.keyboard.press("ArrowLeft");
   assert.ok(await selected.isChecked());
@@ -275,7 +282,7 @@ async function checkMachines(page, server, mobile) {
   await page.waitForFunction(() => document.activeElement.getAttribute("aria-label") === "Change Access on desk-002");
   await card.getByRole("button", { name: "Change Access on desk-003" }).click();
   assert.ok(await anywhere.isChecked());
-  assert.ok(await args.isChecked());
+  await dialog.getByText(/Custom launch arguments allowed/).waitFor();
   assert.ok(await folders.isHidden());
   await dialog.getByRole("button", { name: "Cancel" }).click();
   assert.deepEqual(writes(), []);
@@ -292,7 +299,7 @@ async function checkMachines(page, server, mobile) {
   await dialog.getByText("Select at least one permission.").waitFor();
   await start.check();
   assert.ok(await selected.isChecked());
-  assert.ok(!(await args.isChecked()));
+  assert.equal(await args.count(), 0);
   assert.ok(await submit.isDisabled());
   await dialog.getByText("Enter at least one folder path.").waitFor();
   for (const [value, error] of [
@@ -317,7 +324,7 @@ async function checkMachines(page, server, mobile) {
   await submit.click();
   await dialog.getByText("Request Sent").waitFor();
   if (process.env.ACCESS_SHOTS) await page.screenshot({ path: path.join(process.env.ACCESS_SHOTS, mobile ? "sent-mobile.png" : "sent.png"), scale: "css" });
-  const link = dialog.getByRole("link", { name: mobile ? "Approval Link" : "Review Request" });
+  const link = dialog.getByRole("link", { name: "Approval Link" });
   assert.ok(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth));
   assert.ok(await link.evaluate(n => getComputedStyle(n).whiteSpace === "nowrap"));
   assert.ok(await dialog.locator(".hire-access-footer").evaluate(n => n.lastElementChild.offsetTop < n.firstElementChild.offsetTop + n.firstElementChild.offsetHeight));
@@ -351,6 +358,16 @@ async function checkMachines(page, server, mobile) {
   await dialog.getByRole("button", { name: "Revoke Access", exact: true }).click();
   await card.getByText("No matching machines.").waitFor();
   assert.deepEqual(writes().at(-1), { method: "DELETE", path: "/agents/atlas/machine-access/legacy%3Amachine%3Aoffline-workstation", org: "studio", hire: "agent-atlas/pi-test", body: undefined });
+  await search.fill("desk-003");
+  await card.getByRole("button", { name: "Change Access on desk-003" }).click();
+  const save = dialog.getByRole("button", { name: "Save Changes" });
+  assert.ok(await save.isDisabled());
+  await stop.check();
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  await card.getByText("Stop Own Idle Agents").waitFor();
+  assert.deepEqual(writes().at(-1), { method: "PUT", path: "/agents/atlas/machine-access", org: "studio", hire: "agent-atlas/pi-test",
+    body: { machine: "joined-3", scope: { read: false, start: true, folders: [], stop_own: true, all_folders: true, args: true } } });
   await search.fill("desk-002");
   await card.getByText("/work/demo", { exact: true }).waitFor();
   assert.ok(await card.evaluate(n => n.scrollWidth <= n.clientWidth));
@@ -477,8 +494,8 @@ async function checkReview(browser, mobile) {
   role = "owner";
   await page.reload();
   await page.getByText("studio-mac", { exact: true }).waitFor();
-  await page.getByText(/Custom flags can bypass/).waitFor();
-  await page.getByText(/Only idle agents/).waitFor();
+  await page.getByText("Allowed", { exact: true }).waitFor();
+  await page.getByText("Idle agents launched by this hire").waitFor();
   await page.getByText(/Limit to selected folders/).waitFor();
   if (process.env.ACCESS_SHOTS) await page.screenshot({ path: path.join(process.env.ACCESS_SHOTS, mobile ? "review-mobile.png" : "review.png"), scale: "css", fullPage: true });
   assert.ok(await page.locator("#machine-access-body").evaluate(n => n.scrollWidth <= n.clientWidth));
