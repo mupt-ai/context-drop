@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/core/plugin"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/services/server/db"
@@ -24,9 +25,10 @@ import (
 
 // Server serves the org endpoints.
 type Server struct {
-	store      *Store
-	adminToken string
-	log        *slog.Logger
+	PluginEvent func(plugin.Event)
+	store       *Store
+	adminToken  string
+	log         *slog.Logger
 	// CallTimeout bounds one relayed call to a machine (default 60s).
 	CallTimeout time.Duration
 	// Mods runs the org's mods; nil turns mods off.
