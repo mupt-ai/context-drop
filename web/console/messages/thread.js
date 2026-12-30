@@ -149,8 +149,9 @@ export function drawThread() {
         traceSig = chat.trace.agentID + "\n" + chat.trace.key;
         traceBox.replaceChildren(...chat.trace.draw());
       }
+      const paused = chat.trace.prompt || chat.trace.blocked || chat.trace.unchecked;
       const pending = tracePending(opened, other)
-        .map((m) => messageRow({ m: chat.trace.prompt || chat.trace.blocked ? { ...m, retry: null } : m, side: "right", first: true, all: false, others: [] }, "", false));
+        .map((m) => messageRow({ m: paused ? { ...m, retry: null } : m, side: "right", first: true, all: false, others: [] }, "", false));
       chat.nodes.clear();
       sync($("chat-thread"), [traceBox, ...pending, live].filter(Boolean));
       drawLive();

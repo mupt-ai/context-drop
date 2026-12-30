@@ -109,6 +109,8 @@ function replyBlocked(other) {
   if (now.role !== "main") return "Subagents are read-only.";
   if (now.status === "blocked" || (chat.trace?.agentID === other.id && (chat.trace.blocked || chat.trace.prompt)))
     return "Messages paused. Answer the prompt in the agent’s terminal.";
+  if (chat.trace?.agentID === other.id && chat.trace.unchecked)
+    return "Can’t check the agent’s screen. Messages will resume when the screen is readable.";
   if (!canMessageAgent(now)) return "This machine does not accept messages from you.";
   return "";
 }

@@ -6,21 +6,23 @@ import { clock, dayTime, plural } from "../format.js";
 import { inOrg } from "../session.js";
 
 // readTranscript reads an agent's last entries. key changes only when what draw returns would.
-export async function readTranscript(id, last, none, extra, wasBlocked = false) {
-  let entries = [], prompt, asking, blocked, why = none;
+export async function readTranscript(id, last, none, extra, previous) {
+  let entries = [], prompt, asking, blocked, unchecked, why = none;
   try {
     const read = await api("POST", inOrg("read"), { id, last, ...extra });
     entries = read.entries || [];
     prompt = read.prompt;
     asking = read.asking;
-    blocked = read.agent?.status === "blocked" || read.prompt_unavailable || (read.prompt_unknown && wasBlocked);
+    blocked = read.agent?.status === "blocked" || read.prompt_unavailable;
+    unchecked = read.prompt_unknown;
   } catch (e) {
-    blocked = wasBlocked;
+    blocked = previous?.blocked || !!previous?.prompt;
+    unchecked = previous?.unchecked;
     why = "Can't read it right now: " + e.message;
   }
   return {
-    key: JSON.stringify([entries.length ? entries : why, prompt, asking, blocked]),
-    entries, prompt, asking, blocked,
+    key: JSON.stringify([entries.length ? entries : why, prompt, asking, blocked, unchecked]),
+    entries, prompt, asking, blocked, unchecked,
     draw: () => (entries.length ? transcript(entries) : [el("p", { class: "muted" }, why)]),
   };
 }
