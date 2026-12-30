@@ -49,7 +49,7 @@ async function read(hire, got) {
 
 function keysCard(hire, got) {
   const docs = outLink("link", "https://docs.cdrop.dev/agent-api", "Docs");
-  const tip = "A key lets one app message " + hire.name + " as you do on Slack: " + hire.name + " works on it with the tools you gave it, and answers that app. " +
+  const tip = "A key lets one app message " + hire.name + ". " + hire.name + " works on it with the tools you gave it, and answers that app. " +
     "Whoever holds a key can have " + hire.name + " do anything you gave it: give one only to an app of your own.";
   const error = errorBox("hire-note");
   if (!got.list) {

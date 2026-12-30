@@ -368,3 +368,30 @@ func TestHireDMMatchesActualConversationAcrossRenameAndSessions(t *testing.T) {
 	requiretest.Equal(t, machineBrowser.call("GET", "agents?org=acme&catalog=base", true, nil, &machineRoster), 200)
 	requiretest.That(t, len(machineRoster.Agents) == 1 && !machineRoster.Agents[0].CanMessage && machineRoster.Agents[0].DM == "", "machine roster: %+v", machineRoster.Agents)
 }
+
+// A new messaging source supplies its own instructions without a console or host registration list.
+type dispatchSource struct{ *fakeExt }
+
+func (s dispatchSource) Apps(_ context.Context, org, agent string) sdk.AgentSource {
+	return sdk.AgentSource{Title: "Dispatch", Help: "Open a queue for " + agent, Ready: true}
+}
+
+func TestHireMessagingSource(t *testing.T) {
+	source := dispatchSource{newFakeExt("dispatch", "Dispatch")}
+	l := newLab(t, source, newAgents(t, ""))
+	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, pool.AcceptOrg)
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"})
+	hire := consoleAgents(t, l.ada)["ops"]
+	if len(hire.Sources) != 1 {
+		t.Fatalf("sources: %+v", hire.Sources)
+	}
+	s := hire.Sources[0]
+	if s.Kind != "dispatch" || s.Help != "Open a queue for "+hire.Agent || !s.Ready || s.Apps == nil || s.CanSetIcon || s.CanUsePhoto {
+		t.Fatalf("unexpected source: %+v", s)
+	}
+	path := "agents/ops/apps/dispatch?agent=" + hire.Agent
+	runCalls(t, callCase{l.bob, "POST", path, nil, 403}, callCase{l.ada, "POST", path, nil, 200})
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	requiretest.That(t, slices.Equal(source.addedApps, []string{"ops", "ops"}), "apps: %v", source.addedApps)
+}

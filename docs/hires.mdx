@@ -303,8 +303,8 @@ For a coding agent, choose **Message** in **Agents**. Your message goes into its
 | Prompt | Instructions | `--prompt`, `--prompt-file` |
 | Model | Provider, model (with prices), API key | `--provider`, `--model`, `--base-url`, `--key` |
 | Computer | E2B account; switching discards the computer and files | `--e2b-key` |
-| Messaging | Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
-| API | [Keys](/agent-api) for apps that message it | |
+| Extensions → Messaging | Console direct messages and apps from messaging extensions. Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
+| Extensions → API | Built-in [keys](/agent-api) for apps that message it | |
 | Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `hire permissions`, `--machines`, `hire start-here`, `--allow`, `--deny` |
 
 Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**.

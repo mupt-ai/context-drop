@@ -248,7 +248,8 @@ func (e *Ext) renewing(ctx context.Context, org string, do func() error) error {
 // Apps implements sdk.Source: an agent's apps on Slack are its bots, which the org makes once it
 // has an app of its own.
 func (e *Ext) Apps(_ context.Context, org, agent string) sdk.AgentSource {
-	out := sdk.AgentSource{Title: "Slack", Setup: "cdrop slack setup"}
+	out := sdk.AgentSource{Title: "Slack", Setup: "cdrop slack setup",
+		Help: "People @mention and DM its bot, and invite the bot to channels, by its name."}
 	st, err := e.get(org)
 	if err != nil {
 		return out

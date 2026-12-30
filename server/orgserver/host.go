@@ -242,6 +242,11 @@ func (h host) Sources(ctx context.Context, org, agent string) []sdk.AgentSource 
 		if src, ok := e.(sdk.Source); ok {
 			at := src.Apps(ctx, org, agent)
 			at.Kind = e.Name()
+			_, at.CanSetIcon = e.(sdk.Iconer)
+			_, at.CanUsePhoto = e.(sdk.AgentIconer)
+			if at.Title == "" {
+				at.Title = at.Kind
+			}
 			if at.Apps == nil {
 				at.Apps = []sdk.App{}
 			}

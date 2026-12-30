@@ -58,7 +58,7 @@ A [hire](/hires) also receives PNG and JPEG images from a DM, or a mention of it
 - Never fetched: overheard messages, thread replies the agent was not asked in, conversations shared with another organization, messages from another workspace.
 - An image becomes part of the conversation: the server keeps it ([What it keeps](/hires#what-it-keeps)) and sends it to the model provider with that and later messages.
 
-This needs `files:read`. A bot made before bots asked for it must be approved again: **Approve in Slack** on the agent's Messaging tab, or `cdrop slack bots install NAME` (`slack bots list` shows which).
+This needs `files:read`. A bot made before bots asked for it must be approved again: **Approve in Slack** on the agent's Extensions tab under **Messaging**, or `cdrop slack bots install NAME` (`slack bots list` shows which).
 
 ### Questions or Tasks
 
@@ -135,7 +135,7 @@ export default mod({
 
 ## Agent Bots
 
-An agent can have its own Slack app, with its own name and @handle, to mention, DM and invite to channels. A hire's bot is made with it (`cdrop hire app NAME`, or its Messaging tab). Use `cdrop slack bots` for machine sessions, or for a hire's bot with a different name or an existing app. Each new bot is installed with one click in Slack.
+An agent can have its own Slack app, with its own name and @handle, to mention, DM and invite to channels. A hire's bot is made with it (`cdrop hire app NAME`, or its Extensions tab under **Messaging**). Use `cdrop slack bots` for machine sessions, or for a hire's bot with a different name or an existing app. Each new bot is installed with one click in Slack.
 
 ```sh
 cdrop slack bots create Maya --agent laptop/cc-1b09be6d   # make it and open the install link
@@ -154,7 +154,7 @@ cdrop slack bots delete Ada                                # delete it and its a
 
 ### App Icons
 
-Owners use **Change Icon**: on the console's Slack page for the org's app, or the bot's menu on the agent's Messaging tab. It takes a square-cropped PNG or JPEG, 512 to 1024 pixels a side, which the server does not keep. Slack may refuse it, notably for an app you brought; then change it in Slack (**Basic Information → Display Information → App icon**).
+Owners use **Change Icon**: on the console's Slack page for the org's app, or the bot's menu on the agent's Extensions tab under **Messaging**. It takes a square-cropped PNG or JPEG, 512 to 1024 pixels a side, which the server does not keep. Slack may refuse it, notably for an app you brought; then change it in Slack (**Basic Information → Display Information → App icon**).
 
 ## Linking Yourself
 

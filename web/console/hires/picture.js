@@ -69,6 +69,7 @@ const setPicture = (hire, from, call) => working(from, async () => {
 const putPicture = (hire, from) => pickPhoto(from, async (picture) => {
   if (!await setPicture(hire, from, async () => api("PUT", photoPath(hire), await picture())) || !ownsOrg()) return;
   for (const source of hire.sources) {
+    if (!source.can_use_photo) continue;
     for (const app of source.apps) if (app.installed && app.id && !await giveBot(hire, source, app)) return;
   }
 }, { sides: ICON_SIDES });
