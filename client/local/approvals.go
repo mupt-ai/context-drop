@@ -76,6 +76,9 @@ func (m Machine) Approvals(ctx context.Context, in pool.LocalApprovals) (pool.Ap
 		// One agent that cannot be read leaves the others to be answered.
 		a, err := agents.PendingApproval(ctx, env, s)
 		if err != nil && in.Session != "" {
+			if errors.Is(err, agents.ErrNotAsking) {
+				return out, pool.Errorf(pool.CodeNotAsking, "prompt unavailable")
+			}
 			return out, err
 		}
 		if err == nil && a != nil {

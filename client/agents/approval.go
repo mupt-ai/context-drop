@@ -32,8 +32,8 @@ var (
 	// Code's "Yes, and auto-accept edits", is not one.
 	approvalMenu   = regexp.MustCompile(`^\s*[❯›>]\s*1\.\s*Yes(,\s*(proceed|run\s*command)(\s*\(y\))?)?\s*$`)
 	approvalFooter = regexp.MustCompile(`(?i)esc\s*to\s*cancel`)
-	// promptStart is where a prompt begins: under a rule across the screen, or at Codex's question.
-	promptStart = regexp.MustCompile(`^\s*(─{10,}\s*$|Would you like to\b)`)
+	promptRule     = regexp.MustCompile(`^\s*─{10,}\s*$`)
+	codexQuestion  = regexp.MustCompile(`(?m)^[ \t]*Would\s+you\s+like\s+to\s+run\s+the\s+following\s+command\?[ \t]*$`)
 )
 
 // Serialize screen checks and answers per session. A token survives polling,
@@ -194,7 +194,7 @@ func promptOf(ctx context.Context, env *Env, s Session) (*Approval, terminal, er
 		return nil, term, err
 	}
 	if strings.TrimSpace(screen) == "" || screen == "[redacted]" {
-		return nil, term, ErrNotAsking
+		return nil, term, errors.New("screen unavailable")
 	}
 	a := readPrompt(screen)
 	// An incomplete or unsupported menu isn't evidence that the agent
@@ -222,18 +222,27 @@ func readPrompt(screen string) *Approval {
 	if menu < 0 || footer-menu > 10 {
 		return nil
 	}
-	start := menu
-	for start > 0 && !promptStart.MatchString(lines[start-1]) {
-		start--
+	// Only Codex's proceed menu uses a question as the boundary. Text
+	// inside a Claude heredoc can itself contain a Codex question.
+	var prompt string
+	if strings.Contains(lines[menu], "proceed") {
+		body := strings.Join(lines[:menu], "\n")
+		matches := codexQuestion.FindAllStringIndex(body, -1)
+		if len(matches) != 1 {
+			return nil
+		}
+		prompt = body[matches[0][0]:]
+	} else {
+		start := menu
+		for start > 0 && !promptRule.MatchString(lines[start-1]) {
+			start--
+		}
+		if start == 0 {
+			return nil
+		}
+		prompt = strings.Join(lines[start:menu], "\n")
 	}
-	// A clipped command is unsafe to answer from its tail alone.
-	if start == 0 {
-		return nil
-	}
-	if strings.Contains(lines[start-1], "Would you like to") {
-		start--
-	}
-	prompt := strings.TrimRight(strings.Join(lines[start:menu], "\n"), "\n")
+	prompt = strings.TrimRight(prompt, "\n")
 	if strings.TrimSpace(prompt) == "" {
 		return nil
 	}

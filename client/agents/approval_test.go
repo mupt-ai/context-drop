@@ -161,7 +161,7 @@ func TestAReasonReachesAClaudeWhoseBoxHasText(t *testing.T) {
 }
 
 func TestLongApproval(t *testing.T) {
-	command := "cat <<'END'\nfirst  line\n\n" + strings.Repeat("long detail\n", 150) + "END"
+	command := "cat <<'END'\nfirst  line\n\nWould you like to run the following command?\n" + strings.Repeat("long detail\n", 150) + "END"
 	screen := strings.Replace(claudePrompt, "touch /tmp/one", command, 1)
 	a := readPrompt(screen)
 	if a == nil || !strings.Contains(a.Prompt, command) {

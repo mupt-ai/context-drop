@@ -146,7 +146,8 @@ export async function refreshTrace() {
     return;
   }
   const gen = chat.visit;
-  const got = await readTranscript(other.id, 100, "No activity yet.", { prompt: true });
+  const wasBlocked = chat.trace?.agentID === other.id && !!(chat.trace.blocked || chat.trace.prompt);
+  const got = await readTranscript(other.id, 100, "No activity yet.", { prompt: true }, wasBlocked);
   if (gen !== chat.visit) return;
   if (chat.trace?.agentID === other.id && chat.trace.key === got.key) return;
   const wasAtEnd = atBottom();
