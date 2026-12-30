@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -18,7 +19,11 @@ func (e *Ext) triggers(ctx context.Context, org string) map[string][]sdk.Trigger
 	return nil
 }
 
-func (c *hire) changeTriggers(changes map[string]bool, available map[string][]sdk.TriggerSpec) error {
+func (c *hire) changeTriggers(in hireapi.Settings, available map[string][]sdk.TriggerSpec, st *orgState) error {
+	if err := c.changeFilters(in, available, st); err != nil {
+		return err
+	}
+	changes := in.TriggerChanges
 	for key, on := range changes {
 		ext, name, _ := strings.Cut(key, "/")
 		if c.ModelFrom == senderPlan || !slices.ContainsFunc(available[ext], func(t sdk.TriggerSpec) bool { return t.Name == name }) {
@@ -37,7 +42,7 @@ func (c hire) subscribed(key string, read sdk.ToolSpec) bool {
 }
 
 // TriggerRecipients returns a non-nil map on success, even with no subscribers.
-func (e *Ext) TriggerRecipients(org, key string, read sdk.ToolSpec) map[string][]string {
+func (e *Ext) TriggerRecipients(org, key string, read sdk.ToolSpec, facts *sdk.TriggerFacts) map[string]sdk.TriggerRecipient {
 	if !e.ready {
 		return nil
 	}
@@ -45,7 +50,7 @@ func (e *Ext) TriggerRecipients(org, key string, read sdk.ToolSpec) map[string][
 	if err != nil {
 		return nil
 	}
-	out := map[string][]string{}
+	out := map[string]sdk.TriggerRecipient{}
 	for _, c := range st.Agents {
 		if !c.subscribed(key, read) {
 			continue
@@ -53,8 +58,26 @@ func (e *Ext) TriggerRecipients(org, key string, read sdk.ToolSpec) map[string][
 		scopes := []string{"*"}
 		if read.RequiresRepos {
 			scopes = c.Repos
+			// Poll only explicitly selected repositories when every alternative narrows the grant.
+			if rules := c.TriggerRules[key]; len(rules) > 0 {
+				var selected []string
+				for _, rule := range rules {
+					repo := strings.ToLower(rule["repository"])
+					if repo == "" {
+						selected = c.Repos
+						break
+					}
+					if slices.Contains(c.Repos, "*") || slices.Contains(c.Repos, repo) {
+						selected = append(selected, repo)
+					}
+				}
+				scopes = selected
+			}
 		}
-		out[c.id(org)] = scopes
+		if facts != nil && !c.matches(org, key, facts, st) {
+			continue
+		}
+		out[c.id(org)] = sdk.TriggerRecipient{Scopes: scopes, Filter: c.filterID(key)}
 	}
 	return out
 }
@@ -64,6 +87,9 @@ func (c *hire) acceptTrigger(o *agentapi.Origin) error {
 	d := o.Message
 	if d == nil || o.Human || o.Requester != "" || !c.subscribed(d.Source+"/"+d.Sender, *o.Trigger) || (o.Trigger.RequiresRepos && !slices.Contains(c.Repos, "*") && !slices.Contains(c.Repos, d.Channel)) {
 		return agentapi.Errorf("forbidden", "trigger is no longer permitted")
+	}
+	if o.TriggerFilter != c.filterID(d.Source+"/"+d.Sender) {
+		return agentapi.Errorf("forbidden", "trigger conditions changed")
 	}
 	key := hashJSON([]string{d.Source, d.Sender, d.Channel, d.ID})
 	if slices.Contains(c.RecentEvents, key) {

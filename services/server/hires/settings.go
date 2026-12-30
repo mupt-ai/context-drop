@@ -47,8 +47,11 @@ func (e *Ext) apply(org string, c *hire, in hireapi.Settings, fresh bool) error 
 			return err
 		}
 	}
-	if fresh && len(in.TriggerChanges) > 0 {
-		if err := c.changeTriggers(in.TriggerChanges, e.triggers(context.Background(), org)); err != nil {
+	if fresh && len(in.TriggerAccounts) > 0 {
+		return refuse("configure a trigger account after creating the hire")
+	}
+	if fresh && (len(in.TriggerChanges) > 0 || len(in.TriggerRules) > 0) {
+		if err := c.changeTriggers(in, e.triggers(context.Background(), org), nil); err != nil {
 			return err
 		}
 	}

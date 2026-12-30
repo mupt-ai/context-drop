@@ -118,7 +118,7 @@ func (e *Ext) call(ctx context.Context, c sdk.Caller, tool string, in Input) (an
 	} else if write && c.Mod == "" {
 		return nil, agentapi.Errorf("forbidden", "GitHub writes require a hire or a write-capable Mod")
 	}
-	return e.execute(ctx, c.Org, scope, tool, in)
+	return e.executeFor(ctx, c, scope, tool, in)
 }
 func (a App) Validate() error {
 	if a == (App{}) {
@@ -283,6 +283,11 @@ func (e *Ext) Summary(_ context.Context, org string) sdk.Summary {
 	return s
 }
 func (e *Ext) execute(ctx context.Context, org string, scope []string, tool string, in Input) (any, error) {
+	return e.executeFor(ctx, sdk.Caller{Org: org}, scope, tool, in)
+}
+
+func (e *Ext) executeFor(ctx context.Context, caller sdk.Caller, scope []string, tool string, in Input) (any, error) {
+	org := caller.Org
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	n, err := RepoName(in.Repo)
@@ -315,7 +320,14 @@ func (e *Ext) execute(ctx context.Context, org string, scope []string, tool stri
 				return nil, err
 			}
 		}
-		return c.write(ctx, tool, in)
+		out, err := c.write(ctx, tool, in)
+		if err == nil && caller.Mod == "" && caller.OriginHost != "" && agentapi.IsAgentMachine(caller.Machine) {
+			if item, ok := out.(changedItem); ok && tool == "issue" {
+				in.Issue = item.Number
+			}
+			e.recordWork(ctx, caller, i, tool, in)
+		}
+		return out, err
 	}
 	return c.run(ctx, tool, in, i.ID == 0)
 }

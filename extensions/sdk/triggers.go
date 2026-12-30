@@ -5,6 +5,7 @@ import "context"
 // TriggerSpec declares an opt-in inbound message. ReadTool, when set,
 // must be this extension's safe hire tool. Its repository scope applies.
 type TriggerSpec struct {
+	Fields []TriggerField `json:"fields,omitempty"`
 	// Routed gates a provider's existing addressed delivery. Only those
 	// routes may preserve an established on-by-default behavior.
 	Routed    bool   `json:"routed,omitempty"`
@@ -26,4 +27,31 @@ type TriggerHost interface {
 // RoutedTriggerHost checks an already authorized route. It never establishes one.
 type RoutedTriggerHost interface {
 	RoutedTriggerEnabled(org, agent, name string) bool
+}
+
+// TriggerField describes a literal condition, an account or a hire's involvement.
+type TriggerField struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Kind  string `json:"kind,omitempty"`
+}
+
+type TriggerFacts struct {
+	Values  map[string][]string
+	Workers []string // full agent IDs with recorded work, never login names
+}
+
+type TriggerRecipient struct {
+	Scopes []string
+	Filter string
+}
+
+type triggerFactsKey struct{}
+
+func WithTriggerFacts(ctx context.Context, facts TriggerFacts) context.Context {
+	return context.WithValue(ctx, triggerFactsKey{}, &facts)
+}
+func TriggerFactsOf(ctx context.Context) *TriggerFacts {
+	facts, _ := ctx.Value(triggerFactsKey{}).(*TriggerFacts)
+	return facts
 }

@@ -389,12 +389,16 @@ async function checkTools(page, server) {
     if (method === "PUT") return new Promise(resolve => answers.push(error => {
       if (error) return resolve(error);
       if (body.trigger_changes) hire.triggers = { ...hire.triggers, ...body.trigger_changes };
-      hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
+      if (body.trigger_rules) hire.trigger_rules = { ...hire.trigger_rules, ...body.trigger_rules };
+      if (body.trigger_accounts) hire.trigger_accounts = { ...hire.trigger_accounts, ...body.trigger_accounts };
+      if (body.allow) hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
       hire.tools = tools.filter(t => !hire.denied.includes(t));
       resolve(structuredClone(hire));
     }));
     return { agents: [hire], providers: [], sandbox_tools: [], tools,
-      extension_triggers: { chat: [{ name: "message", label: "Message Received", default_on: true }, { name: "reaction", label: "Reaction Received" }], code: [{ name: "red", label: "PR Goes Red" }] },
+      extension_triggers: { chat: [{ name: "message", label: "Message Received", default_on: true }, { name: "reaction", label: "Reaction Received" }], code: [{ name: "red", label: "PR Goes Red" },
+        { name: "merged", label: "PR Merged", fields: [{ name: "work", label: "Involvement", kind: "work" },
+          { name: "author", label: "Author", kind: "account" }, { name: "branch", label: "Target Branch" }] }] },
       extension_tools: [{ name: "send_to_chat", label: "Post", extension: "chat" },
         ...["watch", "merge"].map(name => ({ name, extension: "code", safe: name === "watch", default_denied: name === "merge" }))] };
   };
@@ -461,6 +465,35 @@ async function checkTools(page, server) {
     assert.equal(await control.getAttribute("aria-pressed"), String(on));
   }
   assert.equal(await reaction.getAttribute("aria-pressed"), "true");
+  const merged = button("Code: PR Merged");
+  const dialog = page.getByRole("dialog");
+  await merged.click();
+  await dialog.getByLabel("Enabled").check();
+  await dialog.getByText("Add Rule").click();
+  const add = dialog.getByLabel("Add Condition");
+  await add.first().selectOption("work");
+  await add.first().selectOption("branch");
+  await dialog.getByLabel("Target Branch", { exact: true }).fill("main");
+  await dialog.getByText("Add Rule").click();
+  await add.last().selectOption("author");
+  await dialog.getByRole("combobox", { name: "Author" }).selectOption("@self");
+  await dialog.getByPlaceholder("Dedicated login").fill("atlas-bot");
+  const put = page.waitForRequest(r => r.method() === "PUT");
+  const n = answers.length;
+  await dialog.getByText("Save", { exact: true }).click();
+  assert.deepEqual((await put).postDataJSON(), {
+    trigger_changes: { "code/merged": true },
+    trigger_rules: { "code/merged": [{ work: "self", branch: "main" }, { author: "@self" }] },
+    trigger_accounts: { code: "atlas-bot" },
+  });
+  while (answers.length === n) await page.waitForTimeout(10);
+  answers[n]();
+  await page.locator('button[aria-label="Code: PR Merged"][aria-pressed="true"]').waitFor();
+  await merged.click();
+  assert.equal(await dialog.getByLabel("Target Branch", { exact: true }).inputValue(), "main");
+  assert.equal(await dialog.getByPlaceholder("Dedicated login").inputValue(), "atlas-bot");
+  assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
+  await dialog.getByText("Cancel", { exact: true }).click();
   assert.ok(await page.locator(".hire-tools").evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth)));
 }
 

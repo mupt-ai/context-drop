@@ -9,6 +9,9 @@ import (
 	"contextdrop.dev/context-drop/core/agentapi"
 )
 
+// TriggerRule matches all its fields. Alternative rules are ORed.
+type TriggerRule map[string]string
+
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
 // what it was.
 type Settings struct {
@@ -30,8 +33,10 @@ type Settings struct {
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
 	Repos        []string `json:"repos,omitempty"`
-	// TriggerChanges maps extension/trigger to the requested subscription state.
-	TriggerChanges map[string]bool `json:"trigger_changes,omitempty"`
+	// Rules and switches are keyed by extension/event. Accounts are keyed by extension.
+	TriggerRules    map[string][]TriggerRule `json:"trigger_rules,omitempty"`
+	TriggerAccounts map[string]string        `json:"trigger_accounts,omitempty"`
+	TriggerChanges  map[string]bool          `json:"trigger_changes,omitempty"`
 	// Allow gives tools back, and Deny takes them away.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
@@ -92,14 +97,17 @@ type Status struct {
 	// Machines are the machines it reads and messages agents on: "*" for every one.
 	Machines []string `json:"machines"`
 	// Channels are the channels it was given, as they were given.
-	Channels []string        `json:"channels"`
-	Repos    []string        `json:"repos,omitempty"`
-	Tools    []string        `json:"tools"`
-	Triggers map[string]bool `json:"triggers,omitempty"`
-	Denied   []string        `json:"denied"`
-	Prompt   string          `json:"prompt,omitempty"`
-	Front    bool            `json:"front"`
-	Console  bool            `json:"console"`
+	Channels []string `json:"channels"`
+	Repos    []string `json:"repos,omitempty"`
+	Tools    []string `json:"tools"`
+	// Rules and switches are keyed by extension/event. Accounts are keyed by extension.
+	TriggerRules    map[string][]TriggerRule `json:"trigger_rules,omitempty"`
+	TriggerAccounts map[string]string        `json:"trigger_accounts,omitempty"`
+	Triggers        map[string]bool          `json:"triggers,omitempty"`
+	Denied          []string                 `json:"denied"`
+	Prompt          string                   `json:"prompt,omitempty"`
+	Front           bool                     `json:"front"`
+	Console         bool                     `json:"console"`
 	// Sandbox is set when it has a computer of its own.
 	// OwnE2B is set when it is on an E2B key the org brought, and E2BFrom whose saved key that is, as KeyFrom.
 	Sandbox bool   `json:"sandbox"`
