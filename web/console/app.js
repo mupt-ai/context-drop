@@ -4,6 +4,7 @@
 import { $, show } from "../shared/dom.js";
 import { loadActivity } from "./activity.js";
 import { drawAgents, loadingAgents } from "./agents/agents.js";
+import { leaveCloud } from "./agents/cloud.js";
 import { loadLayout } from "./agents/layout.js";
 import { api } from "./api.js";
 import { fail } from "./components/controls.js";
@@ -43,7 +44,7 @@ import { trackView } from "./telemetry.js";
 // What the console does with each page. draw shows it as the org is now, and runs again each time the org
 // is read; loading stands in for its data before the first answer; leave runs once another page opens.
 const VIEWS = {
-  agents: { draw: drawAgents, loading: loadingAgents },
+  agents: { draw: drawAgents, loading: loadingAgents, leave: leaveCloud },
   hires: { draw: drawHires, loading: loadingHires, leave: leaveKeys },
   messages: { draw: agentsChat.drawMessages, loading: agentsChat.loadingMessages, leave: agentsChat.leaveMessages },
   inbox: { draw: drawMessages, loading: loadingMessages, leave: leaveMessages },

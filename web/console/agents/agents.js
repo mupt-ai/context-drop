@@ -12,6 +12,7 @@ import { roster } from "../hires/store.js";
 import { noMachines } from "../machines.js";
 import { agentDMHref, hireDMHref } from "../messages/chat.js";
 import { state } from "../session.js";
+import { drawCloud } from "./cloud.js";
 import { draggable, dragging, dropped, fitScroll, holdScroll } from "./drag.js";
 import { agentMatches, clearFilters, filtering, updateFilters } from "./filters.js";
 import { firstSeen, groupOf, isFolded, isPinned, itemActions, itemName, layout, saveLayout, setPinned, topLevel } from "./layout.js";
@@ -22,6 +23,7 @@ import { drawTiles } from "./tiles.js";
 const drawnNodes = new Map(); // each item's card or group on the page, by key, kept while it is shown, folded or not
 
 export function drawAgents() {
+  drawCloud();
   drawTiles();
   renderAgents();
 }

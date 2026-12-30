@@ -143,6 +143,9 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		return
 	}
 	cl := Client{Token: tok, Base: e.API}
+	if !shared && (ev.UserTeam == "" || ev.UserTeam == team) && e.cloudMessage(ctx, cl, org, inst, ev) {
+		return
+	}
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 	dm := ev.ChannelType == "im"
 	mentioned := inst.BotUserID != "" && strings.Contains(ev.Text, "<@"+inst.BotUserID+">")

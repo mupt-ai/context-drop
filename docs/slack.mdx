@@ -31,6 +31,20 @@ cdrop send @alex 'Which region should the new bucket go in?'
 cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 ```
 
+## Start Pi from a GitHub issue
+
+On a server with cloud Pi and the bundled Slack extension, [link your account](#linking-yourself). In a channel the org app belongs to, start a new message and mention the app by its Slack name.
+
+```text
+@Drop cloud https://github.com/owner/repo/issues/42 Add a regression test.
+```
+
+In a DM to the org app, omit the mention. Slack Connect channels are excluded. The app replies with a session link. Only the linked author can steer Pi by replying in that thread. Everyone in the channel can see those replies and any pull request link the app posts.
+
+Open the link or go to **Agents → Cloud Pi** to follow the chat, plan, terminal output, latest browser screenshot and Git changes. The plan and screenshot appear when Pi writes them. Review decisions in the console. **Interrupt** asks Pi to stop its current work. **Kill** permanently removes the session and workspace.
+
+The app checks for decisions and passing pull request checks every 30 seconds. A thread is watched for up to 30 days. Unlinking the account or ending the session stops the watch.
+
 ## How Messages Flow
 
 | Message | Reaches an Agent? |

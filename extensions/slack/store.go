@@ -74,10 +74,11 @@ type Typing struct {
 
 // state is what the extension saves for an org.
 type state struct {
-	Parents  []parentPost `json:"parents,omitempty"`
-	App      *OrgApp      `json:"app,omitempty"`
-	Installs []Workspace  `json:"installs,omitempty"`
-	Routes   []Route      `json:"routes,omitempty"`
+	Clouds   []cloudThread `json:"clouds,omitempty"`
+	Parents  []parentPost  `json:"parents,omitempty"`
+	App      *OrgApp       `json:"app,omitempty"`
+	Installs []Workspace   `json:"installs,omitempty"`
+	Routes   []Route       `json:"routes,omitempty"`
 	// Relays count agents' messages in a row in a thread, since a person last spoke there (see hear.go).
 	Relays []Relay `json:"relays,omitempty"`
 	// BotConfig and Bots are agents' own Slack apps (see bots.go).
