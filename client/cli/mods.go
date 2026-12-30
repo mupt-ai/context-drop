@@ -40,27 +40,38 @@ func newDeployCommand() *cobra.Command {
 			"see https://docs.cdrop.dev/mods.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := orgMembership()
-			if err != nil {
-				return err
-			}
-			source, err := os.ReadFile(args[0])
-			if err != nil {
-				return err
-			}
-			var res mods.Summary
-			req := map[string]any{"source": string(source), "agent": callerAgent(cmd.Context())}
-			if err := orgClient(cmd, m).Post(cmd.Context(), "mods/deploy", req, &res); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: cdrop %s\n", res.Name,
-				cmp.Or(strings.Join(res.Can, ", "), "nothing"), res.Name)
-			if res.Panel != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "Console panel: %q\n", res.Panel.Title)
-			}
-			return nil
+			return deploySource(cmd, args[0], false)
 		},
 	}
+}
+
+func deploySource(cmd *cobra.Command, path string, plugin bool) error {
+	m, err := orgMembership()
+	if err != nil {
+		return err
+	}
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var res mods.Summary
+	req := map[string]any{"source": string(source), "agent": callerAgent(cmd.Context())}
+	if plugin {
+		req["plugin"] = true
+	}
+	if err := orgClient(cmd, m).Post(cmd.Context(), "mods/deploy", req, &res); err != nil {
+		return err
+	}
+	if plugin {
+		fmt.Fprintf(cmd.OutOrStdout(), "Deployed mod.%s. Run with cdrop plugin run mod.%s\n", res.Name, res.Name)
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: cdrop %s\n", res.Name,
+			cmp.Or(strings.Join(res.Can, ", "), "nothing"), res.Name)
+	}
+	if res.Panel != nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "Console panel: %q\n", res.Panel.Title)
+	}
+	return nil
 }
 
 func newModsCommand() *cobra.Command {
@@ -130,6 +141,9 @@ func callMod(cmd *cobra.Command, name string, args []string) error {
 	if ext, extFound, extErr := findExtension(cmd.Context(), c, name); extErr == nil && extFound && len(ext.Commands) > 0 {
 		return runDeclarativeExtensionCommand(cmd, c, ext, args)
 	}
+	return runSandbox(cmd, c, name, args)
+}
+func runSandbox(cmd *cobra.Command, c agentapi.Client, name string, args []string) error {
 	if slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "--help" }) {
 		return modHelp(cmd, c, name)
 	}

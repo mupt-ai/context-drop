@@ -20,7 +20,16 @@ func (s *Server) handlePlugins(w http.ResponseWriter, r *http.Request, c webCall
 	if !ok {
 		return
 	}
-	catalog := builtins.Catalog()
+	s.writePlugins(w, r, org, s.extensionPlugins(org))
+}
+func (s *Server) handleMachinePlugins(w http.ResponseWriter, r *http.Request, c caller) {
+	if !machinesOnly(w, c) {
+		return
+	}
+	s.writePlugins(w, r, c.org, s.machineExtensionPlugins(c))
+}
+func (s *Server) writePlugins(w http.ResponseWriter, r *http.Request, org string, extensions []plugin.Manifest) {
+	catalog := append(builtins.Catalog(), extensions...)
 	if s.Mods != nil {
 		list, err := s.Mods.List(r.Context(), org)
 		if err != nil {

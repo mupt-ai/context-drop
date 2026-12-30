@@ -29,5 +29,5 @@ func askOwner(cmd *cobra.Command) func(why string, a agentapi.Approval) {
 // extensionCommands returns the extension management CLI command; individual extensions' own
 // commands come dynamically from the org server's extension manifests.
 func extensionCommands() []*cobra.Command {
-	return []*cobra.Command{newExtensionCommand()}
+	return []*cobra.Command{newPluginCommand(), newExtensionCommand()}
 }
