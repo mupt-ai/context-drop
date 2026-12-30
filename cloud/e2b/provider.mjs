@@ -32,13 +32,13 @@ export async function perform({ action, key, template, machine, id, input }, Box
       }
     }
   }
-  if (action === "delete") {
-    for (const target of ids) await Box.kill(target, opts);
-    return {};
-  }
-  if (action === "pause") {
+  if (action === "delete" || action === "pause") {
     for (const target of ids) {
       try {
+        if (action === "delete") {
+          await Box.kill(target, opts);
+          continue;
+        }
         if (!await Box.pause(target, { ...opts, mode: "filesystem" }) &&
             (await Box.getInfo(target, opts)).state !== "paused") throw Error("pause pending");
       } catch (err) {

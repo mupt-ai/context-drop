@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
+import { SandboxNotFoundError } from "e2b";
 import { perform } from "./provider.mjs";
 
 const request = { machine: "cloud-abc", template: "pi", key: "synthetic" };
@@ -41,7 +42,10 @@ test("delete recovers partial creates and ignores unrelated machines", async () 
   const killed = [];
   await perform({ ...request, id: "bound", action: "delete" }, {
     list: () => list([{ metadata, sandboxId: "partial" }, { metadata: {}, sandboxId: "other" }]),
-    kill: id => killed.push(id),
+    kill(id) {
+      killed.push(id);
+      if (id === "bound") throw new SandboxNotFoundError("already deleted");
+    },
   });
   assert.deepEqual(killed, ["bound", "partial"]);
 });

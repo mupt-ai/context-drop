@@ -33,7 +33,7 @@ ENTRYPOINT ["/context-drop-server"]
 FROM denoland/deno:bin-2.9.5 AS deno
 
 FROM debian:bookworm-slim AS selfhost
-RUN apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates libstdc++6 && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates libstdc++6 libatomic1 && rm -rf /var/lib/apt/lists/* \
 	&& useradd -M -u 65532 appuser && mkdir /data && chown appuser /data
 COPY --from=cloud-pi /opt/cloud-pi /opt/cloud-pi
 COPY --from=cloud-pi /usr/local/bin/node /usr/local/bin/node
