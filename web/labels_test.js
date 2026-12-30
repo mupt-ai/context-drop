@@ -48,7 +48,7 @@ function javascript(source, check) {
     if (n.type === "CallExpression") {
       const name = n.callee.name, args = n.arguments;
       if (name === "confirmDo") label(args[0]?.properties?.find((p) => p.key?.name === "title")?.value);
-      if (name === "choice") { for (const option of args[1]?.elements || []) label(option?.elements?.[1]); }
+      if (name === "choice" || name === "pick") { for (const option of args[1]?.elements || []) label(option?.elements?.[1]); }
       if (firstArg.has(name)) label(args[0]);
       if (secondArg.has(name)) label(args[1]);
       if (name === "el") {
@@ -124,6 +124,7 @@ Deno.test("find label literals without treating help, user data or tool IDs as l
   };
   javascript(
     `
+    pick("Involvement", [["self", "Worked on by this hire"]]);
     toolCard("Base tools", groups, "No tools available.", "Helper text.");
     row("API key", user.name);
     const TOOLS = [["Members", { send_to_people: "Message people" }]];
@@ -136,6 +137,7 @@ Deno.test("find label literals without treating help, user data or tool IDs as l
   html("<label><span>New name<small>Enter a name.</small></span></label>", collect);
   manifest('Label: "Message received", Description: "Some text"}, {Label: "Reaction received"', collect);
   const expected = [
+    "Worked on by this hire",
     "Base tools",
     "API key",
     "Members",

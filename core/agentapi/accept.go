@@ -32,7 +32,8 @@ const AcceptHeader = "X-Context-Drop-Accept"
 // Origin is who a message, a read, or a start comes from, as the server vouches for it from the credential it
 // came with, never as the message says.
 type Origin struct {
-	Trigger *sdk.ToolSpec `json:"trigger,omitempty"`
+	TriggerFilter string        `json:"trigger_filter,omitempty"`
+	Trigger       *sdk.ToolSpec `json:"trigger,omitempty"`
 	// Machine is the machine that asks, and Owner the ID of the person it belongs to. Without a machine, Owner is
 	// the person who asks, and Person their name.
 	Machine string `json:"machine,omitempty"`

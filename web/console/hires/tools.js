@@ -1,6 +1,7 @@
 // A hire's Tools tab: each tool a button, pressed while the hire has it.
 
 import { el, icon } from "../../shared/dom.js";
+import { configureTrigger } from "./trigger-rules.js";
 import { api } from "../api.js";
 import { errorBox, showError } from "../components/controls.js";
 import { connections } from "../connections/connections.js";
@@ -63,7 +64,7 @@ async function saveTools(id, edit) {
 export function toolsTab(hire) {
   const { tools, sandbox_tools, extension_tools = [] } = roster;
   if (!edits.has(hire.agent)) edits.set(hire.agent, { next: new Map(), saving: null, labels: new Map(), error: "" });
-  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, hire.unavailable_tools, tools, extension_tools, roster.extension_triggers, hire.sources, sandbox_tools, connections().map((i) => [i.name, i.title, i.connected])],
+  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, hire.unavailable_tools, tools, extension_tools, roster.extension_triggers, hire.triggers, hire.trigger_rules, hire.trigger_accounts, hire.sources, sandbox_tools, connections().map((i) => [i.name, i.title, i.connected])],
     () => toolCards(hire));
   node.show(hire.denied, hire.triggers || {});
   return [node];
@@ -83,13 +84,14 @@ function extensionGroups() {
 
 function toolCards(hire) {
   const { tools, sandbox_tools } = roster, edit = edits.get(hire.agent);
-  const defaults = new Map();
+  const defaults = new Map(), configurable = new Map();
   const connected = (ext) => connections().some((i) => i.name === ext && i.connected) ||
     hire.sources?.some((s) => s.kind === ext && s.apps?.some((a) => a.installed));
   const triggers = Object.entries(roster.extension_triggers || {}).filter(([ext]) => connected(ext)).map(([ext, specs]) => [
     connections().find((i) => i.name === ext)?.title || ext,
     Object.fromEntries(specs.map((t) => {
       const key = ext + "/" + t.name;
+      if (t.fields?.length) configurable.set(key, t);
       defaults.set(key, !!t.default_on);
       return [key, t.label];
     })),
@@ -106,15 +108,18 @@ function toolCards(hire) {
     const has = Object.keys(labels).filter((name) => isTrigger || tools.includes(name));
     if (!has.length) return null;
     for (const name of has) {
-      const label = title + ": " + labels[name];
+      const label = title + ": " + labels[name], spec = configurable.get(name);
+      const count = hire.trigger_rules?.[name]?.length;
       const press = el("button", { type: "button", class: "hire-tool", title: label + " (" + name + ")", "aria-label": label, onclick: () => {
+        if (spec) return configureTrigger(hireByID(hire.agent), name, spec, title);
         edit.next.set(name, press.getAttribute("aria-pressed") !== "true");
         if (!edit.saving) {
           edit.error = "";
           saveTools(hire.agent, edit);
         }
         hiresChanged.send();
-      } }, el("span", { class: "hire-mark" }, icon("check")), labels[name]);
+      } }, el("span", { class: "hire-mark" }, icon("check")), labels[name], count ? " · " + count : null, spec && icon("down"));
+      if (spec) press.setAttribute("aria-haspopup", "dialog");
       press.disabled = !hire.can_edit || !available(name);
       edit.labels.set(name, label);
       presses.set(name, press);

@@ -51,8 +51,10 @@ func (st *orgState) clearFront() {
 
 // hire is one hire and everything it was given.
 type hire struct {
-	Triggers     map[string]bool `json:"triggers,omitempty"`
-	RecentEvents []string        `json:"recent_events,omitempty"`
+	TriggerRules    map[string][]hireapi.TriggerRule `json:"trigger_rules,omitempty"`
+	TriggerAccounts map[string]string                `json:"trigger_accounts,omitempty"`
+	Triggers        map[string]bool                  `json:"triggers,omitempty"`
+	RecentEvents    []string                         `json:"recent_events,omitempty"`
 	// scopePolicy is bindPolicy's, from the same state the record was read in. It is never stored.
 	scopePolicy string
 

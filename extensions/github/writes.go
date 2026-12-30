@@ -59,12 +59,14 @@ func validText(s *string, max int, allowEmpty bool) bool {
 	return s != nil && utf8.RuneCountInString(*s) <= max && (allowEmpty || strings.TrimSpace(*s) != "")
 }
 
+type changedItem struct {
+	Number int    `json:"number"`
+	State  string `json:"state"`
+	URL    string `json:"html_url"`
+}
+
 func (c apiClient) changeIssueOrPR(ctx context.Context, method, path string, fields object) (any, error) {
-	var out struct {
-		Number int    `json:"number"`
-		State  string `json:"state"`
-		URL    string `json:"html_url"`
-	}
+	var out changedItem
 	err := c.json(ctx, method, path, fields, &out)
 	return out, err
 }

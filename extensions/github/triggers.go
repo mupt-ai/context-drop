@@ -12,36 +12,24 @@ import (
 )
 
 const redTrigger = "pr-red"
-const redStore = Name + "-pr-status"
+const triggerStore = Name + "-trigger-status-v2"
 
-const openChecks = `query OpenChecks($owner:String!, $repo:String!) {
- repository(owner:$owner,name:$repo){nameWithOwner pullRequests(first:100,states:[OPEN],orderBy:{field:UPDATED_AT,direction:DESC}){
- nodes{number headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}}
- }}
-}`
-
-type prChecks struct {
-	Number     int
-	HeadRefOid string
-	Commits    struct {
-		Nodes []struct {
-			Commit struct {
-				Oid               string
-				StatusCheckRollup struct{ State string }
-			}
-		}
-	}
+type snapshot struct {
+	At        time.Time
+	Items     map[int]observation
+	Listening []string
 }
 
-type failure struct {
-	repo string
-	pr   int
-}
-
-type redState struct {
+type triggerState struct {
 	Revision uint64
 	Since    time.Time
-	Repos    map[string]map[int]bool
+	Repos    map[string]snapshot
+}
+
+type event struct {
+	repo, name string
+	number     int
+	facts      sdk.TriggerFacts
 }
 
 func (e *Ext) scanTriggers(ctx context.Context) {
@@ -59,31 +47,38 @@ func (e *Ext) scanTriggers(ctx context.Context) {
 	}) != nil {
 		return
 	}
+orgLoop:
 	for _, org := range orgs {
 		if ctx.Err() != nil {
 			return
 		}
-		scopes, err := h.TriggerScopes(ctx, org, redTrigger)
-		if err != nil {
-			continue
+		scopes := map[string][]string{}
+		for _, spec := range triggerSpecs() {
+			repos, err := h.TriggerScopes(ctx, org, spec.Name)
+			if err != nil {
+				continue orgLoop
+			}
+			if len(repos) > 0 {
+				scopes[spec.Name] = repos
+			}
 		}
 		e.checkOrg(ctx, h, org, scopes)
 	}
 }
 
-func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scopes []string) {
+func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scopes map[string][]string) {
 	i, err := e.load(org)
 	if err != nil || i.Account == "" {
 		return
 	}
-	var before redState
-	if _, err = e.host.Get(redStore, org, &before); err != nil {
+	var before triggerState
+	if _, err = e.host.Get(triggerStore, org, &before); err != nil {
 		return
 	}
 	if len(scopes) == 0 {
 		// Do not report transitions that happened while nobody was listening.
 		if len(before.Repos) > 0 {
-			e.advanceChecks(ctx, org, redState{Revision: before.Revision + 1})
+			e.advanceSnapshot(ctx, org, triggerState{Revision: before.Revision + 1})
 		}
 		return
 	}
@@ -95,67 +90,104 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 	if err != nil {
 		return
 	}
-	next := redState{Since: i.Since, Revision: before.Revision + 1, Repos: map[string]map[int]bool{}}
-	var events []failure
+	next := triggerState{Since: i.Since, Revision: before.Revision + 1, Repos: map[string]snapshot{}}
+	var events []event
 	for _, repo := range repos {
-		if ctx.Err() != nil {
-			return
-		}
-		if !slices.Contains(scopes, "*") && !slices.Contains(scopes, repo) {
-			continue
-		}
-		var old map[int]bool
-		if before.Since.Equal(i.Since) {
-			old = before.Repos[repo]
-		}
-		owner, name, _ := strings.Cut(repo, "/")
-		var data struct {
-			Repository struct {
-				NameWithOwner string
-				PullRequests  struct{ Nodes []prChecks }
+		for _, issue := range []bool{false, true} {
+			if ctx.Err() != nil {
+				return
 			}
-		}
-		if c.graphql(ctx, openChecks, object{"owner": owner, "repo": name}, &data) != nil || !strings.EqualFold(data.Repository.NameWithOwner, repo) {
-			next.Repos[repo] = old
-			continue
-		}
-		current := map[int]bool{}
-		for _, pr := range data.Repository.PullRequests.Nodes {
-			if pr.Number <= 0 || pr.HeadRefOid == "" || len(pr.Commits.Nodes) != 1 {
+			var listening []string
+			for name, grants := range scopes {
+				if isIssue(name) == issue && (slices.Contains(grants, "*") || slices.Contains(grants, repo)) {
+					listening = append(listening, name)
+				}
+			}
+			if len(listening) == 0 {
 				continue
 			}
-			head := pr.Commits.Nodes[0].Commit
-			if head.Oid != pr.HeadRefOid {
+			key, query := "pulls/"+repo, pullsQuery
+			if issue {
+				key, query = "issues/"+repo, issuesQuery
+			}
+			var old snapshot
+			if before.Since.Equal(i.Since) {
+				old = before.Repos[key]
+			}
+			owner, project, _ := strings.Cut(repo, "/")
+			var data struct {
+				Repository struct {
+					NameWithOwner                  string
+					PullRequests, Finished, Issues items
+				}
+			}
+			cur := snapshot{At: time.Now().UTC(), Items: map[int]observation{}, Listening: listening}
+			vars := object{"owner": owner, "repo": project}
+			if !issue {
+				vars["finished"] = slices.Contains(listening, "pr-merged") || slices.Contains(listening, "pr-closed") || slices.Contains(listening, "pr-opened")
+			}
+			if c.graphql(ctx, query, vars, &data) != nil || !strings.EqualFold(data.Repository.NameWithOwner, repo) {
+				next.Repos[key] = old
 				continue
 			}
-			red := head.StatusCheckRollup.State == "FAILURE" || head.StatusCheckRollup.State == "ERROR"
-			current[pr.Number] = red
-			if was, seen := old[pr.Number]; seen && !was && red {
-				events = append(events, failure{repo, pr.Number})
+			page := data.Repository.PullRequests
+			page.Nodes = append(page.Nodes, data.Repository.Finished.Nodes...)
+			if issue {
+				page = data.Repository.Issues
 			}
+			for _, p := range page.Nodes {
+				if p.Number <= 0 || p.State == "" {
+					continue
+				}
+				now := p.observe()
+				was, seen := old.Items[p.Number]
+				cur.Items[p.Number] = now
+				for _, name := range p.changes(issue, was, now, seen, old.At) {
+					if slices.Contains(listening, name) && slices.Contains(old.Listening, name) {
+						events = append(events, event{repo, name, p.Number, p.facts(repo, name, was, now)})
+					}
+				}
+			}
+			next.Repos[key] = cur
 		}
-		next.Repos[repo] = current
 	}
-	if !e.advanceChecks(ctx, org, next) {
+	if !e.advanceSnapshot(ctx, org, next) || len(events) == 0 {
 		return
+	}
+	var history subscriptions
+	if _, err := e.host.Get(watchStore, org, &history); err != nil {
+		return
+	}
+	labels := map[string]string{}
+	for _, spec := range triggerSpecs() {
+		labels[spec.Name] = spec.Label
 	}
 	for _, ev := range events {
 		now, err := e.load(org)
 		if err != nil || now.Account != i.Account || !now.Since.Equal(i.Since) {
 			return
 		}
-		id := fmt.Sprintf("%d-%d", ev.pr, next.Revision)
-		if err := h.PublishTrigger(ctx, org, redTrigger, ev.repo, id, fmt.Sprintf("CI failed on %s#%d.", ev.repo, ev.pr)); err != nil {
-			e.host.Log().Warn("PR trigger delivery failed", "org", org, "err", err)
+		for _, w := range history.Work {
+			if w.Repo == ev.repo && w.Number == ev.number && w.Since.Equal(i.Since) {
+				ev.facts.Workers = append(ev.facts.Workers, w.Agent)
+			}
+		}
+		id := fmt.Sprintf("%d-%d", ev.number, next.Revision)
+		text := fmt.Sprintf("%s on %s#%d.", labels[ev.name], ev.repo, ev.number)
+		if ev.name == redTrigger {
+			text = fmt.Sprintf("CI failed on %s#%d.", ev.repo, ev.number)
+		}
+		if err := h.PublishTrigger(sdk.WithTriggerFacts(ctx, ev.facts), org, ev.name, ev.repo, id, text); err != nil {
+			e.host.Log().Warn("GitHub trigger delivery failed", "org", org, "err", err)
 		}
 	}
 }
 
-func (e *Ext) advanceChecks(ctx context.Context, org string, next redState) bool {
+func (e *Ext) advanceSnapshot(ctx context.Context, org string, next triggerState) bool {
 	// Only one replica can advance the snapshot each poll observed.
-	var stored redState
+	var stored triggerState
 	claimed := false
-	err := e.host.Update(ctx, redStore, org, &stored, func() error {
+	err := e.host.Update(ctx, triggerStore, org, &stored, func() error {
 		if stored.Revision+1 == next.Revision {
 			stored = next
 			claimed = true
