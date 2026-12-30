@@ -394,7 +394,7 @@ async function checkTools(page, server) {
       resolve(structuredClone(hire));
     }));
     return { agents: [hire], providers: [], sandbox_tools: [], tools,
-      extension_triggers: { chat: [{ name: "message", label: "Message received", default_on: true }, { name: "reaction", label: "Reaction received" }], code: [{ name: "red", label: "PR goes red" }] },
+      extension_triggers: { chat: [{ name: "message", label: "Message Received", default_on: true }, { name: "reaction", label: "Reaction Received" }], code: [{ name: "red", label: "PR Goes Red" }] },
       extension_tools: [{ name: "send_to_chat", label: "Post", extension: "chat" },
         ...["watch", "merge"].map(name => ({ name, extension: "code", safe: name === "watch", default_denied: name === "merge" }))] };
   };
@@ -445,9 +445,9 @@ async function checkTools(page, server) {
   assert.equal(await button("Agents: Ask").getAttribute("aria-pressed"), "true");
   assert.equal(await merge.getAttribute("aria-pressed"), "true");
   assert.equal(await advanced.getAttribute("aria-expanded"), "false");
-  const red = page.getByRole("region", { name: "Extension Triggers" }).getByRole("button", { name: "Code: PR goes red" });
+  const red = page.getByRole("region", { name: "Extension Triggers" }).getByRole("button", { name: "Code: PR Goes Red" });
   assert.equal(await red.getAttribute("aria-pressed"), "false");
-  const message = button("Chat: Message received"), reaction = button("Chat: Reaction received");
+  const message = button("Chat: Message Received"), reaction = button("Chat: Reaction Received");
   assert.equal(await message.getAttribute("aria-pressed"), "true");
   assert.equal(await reaction.getAttribute("aria-pressed"), "false");
   for (const [control, key, on] of [[red, "code/red", true], [red, "code/red", false], [reaction, "chat/reaction", true], [message, "chat/message", false]]) {

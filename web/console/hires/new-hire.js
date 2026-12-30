@@ -85,7 +85,7 @@ function hireForm(name) {
     const selected = options.find(option => option.value === previous);
     if (selected) selected.selected = true;
     else if (previous !== null) {
-      options.unshift(el("option", { value: "", hidden: "" }, "Choose an E2B account"));
+      options.unshift(el("option", { value: "", hidden: "" }, "Choose an E2B Account"));
     }
     account.replaceChildren(...options);
     if (!picker.parentNode) sandbox.replaceChildren(picker);

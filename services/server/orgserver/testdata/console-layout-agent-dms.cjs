@@ -1,7 +1,7 @@
 // Run with Node and Playwright (Chromium and WebKit). Verifies:
 // 1. Desktop & mobile nav: Work (Hires, Agents, Direct Messages), Team (People, Machines, Agent Messages, Activity) + direct links.
 // 2. Bottom-right alignment of Save Changes in File Link Access and comparable settings cards (incl. disabled/saving & mobile).
-// 3. Per-hire Console toggle on Messaging tab and "Reached on" display (console-only, multichannel, off/on, preserved history).
+// 3. Per-hire Console toggle on Messaging tab and "Reached On" display (console-only, multichannel, off/on, preserved history).
 // 4. Clicking an agent on Agents opens its DM directly with raw agent trace via POST /api/read (no dropdown/panel, auto-scrolled to latest, composer visible, permissions preserved).
 // 5. Ended coding agents removed from DM list without deleting history, idle retained, thread-specific typing without cross-chat leak, distinct from Agent Messages.
 const assert = require("node:assert/strict");
@@ -228,13 +228,13 @@ async function runSuite(browser, mobile) {
   await page.waitForFunction(() => document.getElementById("file-save").disabled === true);
   if (shotDir && !mobile) await page.screenshot({ path: path.join(shotDir, "settings-save-align.png") });
 
-  // 3. Verify per-hire Console toggle & "Reached on" display (console-only vs multichannel, off/on).
+  // 3. Verify per-hire Console toggle & "Reached On" display (console-only vs multichannel, off/on).
   await page.evaluate(() => { location.hash = "#hires"; });
   await page.locator("#hire-panel .hire-tile").first().waitFor();
   const opsTile = page.locator("#hire-panel .hire-tile", { hasText: "ops" });
   const soloTile = page.locator("#hire-panel .hire-tile", { hasText: "solo" });
-  assert.match(await opsTile.innerText(), /Reached on\s+Console[\s\S]*ops-bot/);
-  assert.match(await soloTile.innerText(), /Reached on\s+Console/);
+  assert.match(await opsTile.innerText(), /Reached On\s+Console[\s\S]*ops-bot/);
+  assert.match(await soloTile.innerText(), /Reached On\s+Console/);
   if (shotDir && !mobile) await page.screenshot({ path: path.join(shotDir, "hires-reached-on.png") });
 
   await page.evaluate(() => { location.hash = "#hires/ops/messaging"; });

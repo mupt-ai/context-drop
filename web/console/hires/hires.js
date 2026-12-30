@@ -123,8 +123,8 @@ function hireTile(hire) {
     standing(hire),
     el("dl", {},
       field("Model", modelName(hire)),
-      field("Created by", hire.by || "—"),
-      field("Reached on", sources.length ? el("div", { class: "hire-sources" }, sources) : "—")));
+      field("Created By", hire.by || "—"),
+      field("Reached On", sources.length ? el("div", { class: "hire-sources" }, sources) : "—")));
 }
 
 $("hire-new").addEventListener("click", newHire);
