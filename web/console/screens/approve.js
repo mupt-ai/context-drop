@@ -23,9 +23,26 @@ export async function approveScreen(code) {
   $("approve-text").replaceChildren(machine, " wants to ", ...change(request.action, subject, orgID), ".");
   show("approve-note", !start);
   show("approve-ip-row", !start);
-  show("approve-prompt", !!start);
+  const deploy = request.action === "plugin.deploy" && owner;
+  const revoke = request.action === "plugin.revoke";
+  const plugin = owner && (deploy || revoke) && request.plugin;
+  show("approve-prompt", !!start || deploy);
+  if (plugin) {
+    const facts = [["Current version", plugin.version || "First deployment"],
+      ["Permissions", plugin.can?.join(", ") || "None"], ["Console panel", plugin.panel?.title]];
+    $("approve-rows").append(...facts.filter(([, value]) => value).map(([label, value]) => fact(label, value)));
+  }
+  if (deploy) {
+    $("approve-prompt").textContent = plugin?.source || "Source unavailable. Request a new review.";
+    $("approve-yes").disabled = !plugin?.source;
+    $("approve-yes").textContent = "Approve Deployment";
+  }
+  if (revoke) {
+    $("approve-text").append(" The plugin will stop running. Its history and stored data will remain.");
+    $("approve-yes").textContent = "Approve Revocation";
+  }
   if (start) {
-    $("approve-rows").append(...startFacts(start).map(([label, value]) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value))));
+    $("approve-rows").append(...startFacts(start).map(([label, value]) => fact(label, value)));
     $("approve-prompt").textContent = start.prompt || "";
   }
   $("approve-code").textContent = code.toUpperCase();
@@ -56,11 +73,13 @@ export async function approveScreen(code) {
   });
   $("approve-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    decide($("approve-yes"), true);
+    if (!$("approve-yes").disabled) decide($("approve-yes"), true);
   });
   $("approve-no").addEventListener("click", (e) => decide(e.currentTarget, false));
   solo("approve", "Approve a Change");
 }
+
+const fact = (label, value) => el("div", { class: "row" }, el("span", { class: "faint" }, label), el("strong", {}, value));
 
 // startFacts are what an agent's start says, each under its label.
 function startFacts({ requester, harness, name, cwd, session, worktree, launcher, words = [] }) {

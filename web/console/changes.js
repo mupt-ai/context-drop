@@ -6,6 +6,7 @@ import { state } from "./session.js";
 
 // CHANGES are what a machine asks an owner to approve: the words for each, and how it joins the org's name.
 const CHANGES = {
+  "plugin.deploy": ["deploy plugin ", " to "], "plugin.revoke": ["revoke plugin ", " in "],
   "machine.remove": ["remove ", " from "],
   "agents.rename": ["rename a hire", " for "],
   "agents.create": ["make a hire", " for "], "agents.edit": ["change a hire", " for "],
