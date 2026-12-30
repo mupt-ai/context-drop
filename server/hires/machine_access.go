@@ -39,6 +39,9 @@ func (s *machineScope) validate() error {
 	if s.Start && !s.HireStartScope.Validate() {
 		return errors.New("choose absolute, clean start folders or explicitly choose all folders")
 	}
+	if s.Args && !s.AllFolders {
+		return errors.New("custom launch arguments require access to all folders")
+	}
 	if !s.Start && (s.StopOwn || s.Args || s.AllFolders || len(s.Folders) != 0) {
 		return errors.New("stopping own agents, folders and arguments require start access")
 	}
@@ -314,6 +317,7 @@ func (e *Ext) accessBase(r *http.Request) string {
 
 func (e *Ext) registerMachineAccess(mux *http.ServeMux, h sdk.Host) {
 	mux.HandleFunc("GET /api/agents/{name}/machine-access", h.Web(e.webMachineAccess))
+	mux.HandleFunc("PUT /api/agents/{name}/machine-access", h.Web(e.webSaveMachineAccess))
 	mux.HandleFunc("POST /api/agents/{name}/machine-access", h.Web(e.webRequestMachineAccess))
 	mux.HandleFunc("DELETE /api/agents/{name}/machine-access/{machine}", h.Web(e.webRevokeMachineAccess))
 	mux.HandleFunc("GET /api/agent-machine-access/{id}", h.Web(e.webMachineAccessRequest))
@@ -476,6 +480,47 @@ func (e *Ext) guardedAccessHire(w http.ResponseWriter, r *http.Request, viewer s
 	return c, ok
 }
 
+// Only the signed-in console can replace a grant directly. Requests from keys
+// and chat still need the owner to review and confirm a pending request.
+func (e *Ext) webSaveMachineAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
+	c, ok := e.guardedAccessHire(w, r, viewer)
+	if !ok {
+		return
+	}
+	var in machineAccessInput
+	if !sdk.Decode(w, r, &in) {
+		return
+	}
+	t, err := e.accessTarget(viewer.Org, in.Machine, false)
+	if err != nil {
+		accessError(w, err)
+		return
+	}
+	if viewer.UserID == "" || viewer.UserID != t.Owner {
+		accessError(w, errAccessForbidden)
+		return
+	}
+	if r.URL.Query().Get("agent") == "" {
+		bad(w, "choose the exact hire")
+		return
+	}
+	if err := in.Scope.validate(); err != nil {
+		bad(w, "%v", err)
+		return
+	}
+	err = e.updateAccess(r.Context(), viewer.Org, c, t, viewer.UserID, nil, func(cur *hire, _ corehost.AccessMember, _ map[string]corehost.AccessMember) error {
+		cur.MachineAccess[t.Name] = machineAccessPolicy{Target: t.ID, Generation: newID(), Grant: &in.Scope, Owner: t.Owner, OwnerSince: t.OwnerSince}
+		cur.Machines = withoutMachine(cur.Machines, t.Name)
+		return nil
+	})
+	if err != nil {
+		accessError(w, err)
+		return
+	}
+	e.host.Changed(r, viewer.Org, viewer.Name, "machine access for "+c.preferred()+" on "+t.Name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (e *Ext) webRequestMachineAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
 	c, ok := e.guardedAccessHire(w, r, viewer)
 	if !ok {
@@ -565,6 +610,10 @@ func (e *Ext) webDecideMachineAccess(w http.ResponseWriter, r *http.Request, vie
 			return errAccessDecided
 		}
 		if *in.Approve {
+			// A pending request may predate the restriction on custom arguments.
+			if err := req.Scope.validate(); err != nil {
+				return pool.Errorf("bad_request", "%v", err)
+			}
 			// Older consoles cannot show this permission. Never let one approve it silently.
 			if in.StopOwn != req.Scope.StopOwn {
 				return pool.Errorf("bad_request", "reload to review the stop permission before approving")

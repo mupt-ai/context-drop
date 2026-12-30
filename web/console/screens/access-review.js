@@ -4,7 +4,7 @@ import { $, el } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { button, errorBox, showError } from "../components/controls.js";
 import { dayTime } from "../format.js";
-import { accessChanges, argumentRisk, reviewPath, stopLimit, watchDecision } from "../hires/machine-access.js";
+import { accessChanges, reviewPath, watchDecision } from "../hires/machine-access.js";
 import { card, row } from "../hires/cards.js";
 import { me, org, orgURL } from "../session.js";
 import { solo } from "./solo.js";
@@ -33,9 +33,8 @@ export async function accessReviewScreen(id) {
         pending && el("p", { class: "hire-access-summary" }, accessChanges(request.current, scope, request.legacy_given) || "No changes to current access"),
         row("Read and Message", scope.read ? "Shared Agents and Sessions" : "No"),
         row(scope.start && !scope.all_folders ? "Start in Folders and Subfolders" : "Start Agents", !scope.start ? "No" : scope.all_folders ? "Any Folder" : el("span", { class: "hire-folders" }, (scope.folders || []).map((folder) => el("code", {}, folder)))),
-        row("Stop Own Agents", scope.start && scope.stop_own ? stopLimit : "No"),
+        row("Stop Own Agents", scope.start && scope.stop_own ? "Idle agents launched by this hire" : "No"),
         row("Custom Launch Arguments", scope.start && scope.args ? "Allowed" : "Not Allowed"),
-        scope.start && scope.args && el("p", { class: "hire-access-summary hire-access-risk" }, argumentRisk),
         pending && request.current?.start && !request.current.all_folders && row("Current Folders", el("span", { class: "hire-folders" }, request.current.folders.map((folder) => el("code", {}, folder))))),
       ...(mine ? [error] : []), choices);
     if (pending) watchDecision(id, () => choices.isConnected && !choices.querySelector("button:disabled"), draw);

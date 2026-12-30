@@ -631,3 +631,31 @@ func TestMemberMachineRequestExpiresWithOwnershipOrMembership(t *testing.T) {
 	requiretest.Equal(t, status, 404)
 	requiretest.Equal(t, string(f.machineRow(f.ada).Grant), "null")
 }
+
+func TestHireMachineAccessOwnerSave(t *testing.T) {
+	f := newAccessFixture(t)
+	pending := f.stage(f.ada, 201, map[string]bool{"read": true})
+	scope := map[string]any{"start": true, "folders": []string{f.folder}, "stop_own": true, "args": true}
+	save := func(b *browser) int {
+		return b.call("PUT", accessCollection+"?org=lab&agent="+f.hire.Agent, true, map[string]any{"machine": pending.Machine, "scope": scope}, nil)
+	}
+	requiretest.Equal(t, save(f.ada), 403)
+	requiretest.Equal(t, save(f.bob), 400)
+	f.stage(f.ada, 400, scope)
+	scope["args"] = false
+	requiretest.Equal(t, save(f.bob), 204)
+	row := f.machineRow(f.bob)
+	requiretest.Equal(t, len(row.Pending), 0)
+	var grant struct {
+		pool.HireStartScope
+		Start, Read bool
+	}
+	requiretest.NoError(t, json.Unmarshal(row.Grant, &grant))
+	requiretest.That(t, grant.Start && grant.StopOwn && !grant.Read && !grant.Args && !grant.AllFolders && slices.Equal(grant.Folders, []string{f.folder}), "wrong grant: %s", row.Grant)
+	status, _ := f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	scope = map[string]any{"start": true, "all_folders": true, "args": true}
+	requiretest.Equal(t, save(f.bob), 204)
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, grant.AllFolders && grant.Args, "missing launch arguments")
+}

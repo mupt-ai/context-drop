@@ -174,7 +174,7 @@ var noAPICall = map[string][]string{
 	"only a person signed in does it themselves, or what holds a key could give itself more": {
 		"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "POST /api/reached/{token}",
 		"GET /api/approval", "POST /api/approval", "GET /api/device", "POST /api/device",
-		"GET /api/agent-machine-access/{id}", "POST /api/agent-machine-access/{id}/confirm",
+		"PUT /api/agents/{name}/machine-access", "GET /api/agent-machine-access/{id}", "POST /api/agent-machine-access/{id}/confirm",
 	},
 	"it changes who reaches agents from Slack, or runs an extension's command, which may": {
 		"POST /api/agents/{name}/apps/{kind}", "POST /v1/{org}/agents/app", "POST /v1/{org}/ext/{name}/{method}", "POST /v1/{org}/extensions/{name}/command",

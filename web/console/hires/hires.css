@@ -246,7 +246,6 @@
 .input.hire-access-paths { height: auto; min-height: 64px; padding: 7px 9px; resize: vertical; font-family: var(--mono); line-height: 1.45; overflow-wrap: anywhere; }
 .hire-access-paths[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
 .hire-access-error { color: hsl(var(--destructive)); }
-.hire-access-risk { color: hsl(var(--warning)); }
 .hire-access-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid hsl(var(--border)); padding-top: 14px; }
 .hire-access-footer > p { flex: 1 1 140px; }
 .hire-access-footer .hire-acts { margin-left: auto; }
