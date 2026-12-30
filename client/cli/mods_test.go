@@ -265,3 +265,47 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 		t.Fatalf("mods = %s", mods)
 	}
 }
+
+func TestModCustomInput(t *testing.T) {
+	joinModOrg(t)
+	file := filepath.Join("..", "..", "mods", "service", "examples", "median.ts")
+	if _, _, err := executeRoot(t, "mods", "deploy", file); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := executeRoot(t, "call", "median", "--help")
+	if err != nil || !strings.Contains(out, "Measurements to summarize") {
+		t.Fatalf("help: %q, %v", out, err)
+	}
+	out, _, err = executeRoot(t, "call", "median", "--sample", "10", "--sample=1", "--sample", "[4,2]")
+	if err != nil || strings.TrimSpace(out) != "3" {
+		t.Fatalf("median: %q, %v", out, err)
+	}
+	if _, _, err := executeRoot(t, "call", "median", "--json", `{"sample":[]}`); err == nil || !strings.Contains(err.Error(), "provide at least one measurement") {
+		t.Fatalf("custom validation: %v", err)
+	}
+}
+
+func TestModArrayFlags(t *testing.T) {
+	var schema inputSchema
+	if err := json.Unmarshal([]byte(`{"properties":{
+ "checks":{"type":"array","items":{"type":"boolean"}},
+ "rows":{"type":"array","items":{"type":"object"}},
+ "ids":{"type":"array","items":{"type":"integer"}},
+ "labels":{"type":"array"}
+ }}`), &schema); err != nil {
+		t.Fatal(err)
+	}
+	input, _, err := modInput(schema, []string{"--checks", "true", "--checks=false", "--rows", `{"x":1}`, "--ids", "42", "--labels", "001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(input)
+	if err != nil || string(got) != `{"checks":[true,false],"ids":[42],"labels":["001"],"rows":[{"x":1}]}` {
+		t.Fatalf("input = %s, %v", got, err)
+	}
+	for _, args := range [][]string{{"--ids", "1.5"}, {"--checks", "maybe"}, {"--rows", "oops"}, {"--json", "null", "--ids", "1"}} {
+		if _, _, err := modInput(schema, args); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+}
