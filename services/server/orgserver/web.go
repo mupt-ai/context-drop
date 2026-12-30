@@ -120,6 +120,17 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/telemetry", s.webAPI(anyone, s.handleWebTelemetry))
 	mux.HandleFunc("POST /api/session", s.webAPI(anyone, s.handleWebSession))
 	mux.HandleFunc("DELETE /api/session", s.webAPI(signedIn, s.handleWebSignOut))
+	h := host{s: s}
+	if provider, ok := h.repoProvider().(sdk.RepoCatalogProvider); ok {
+		mux.HandleFunc("GET /api/repositories", h.Web(func(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
+			catalog, err := provider.RepoCatalog(r.Context(), c.Org)
+			if err != nil {
+				sdk.WriteError(w, http.StatusUnprocessableEntity, "repositories", "Could not list repositories")
+				return
+			}
+			sdk.WriteJSON(w, http.StatusOK, catalog)
+		}))
+	}
 	mux.HandleFunc("GET /api/state", s.webAPI(signedIn, s.handleWebState))
 	mux.HandleFunc("POST /api/approvals/answer", s.webAPI(person, s.handleWebDecide))
 	mux.HandleFunc("POST /api/read", s.webAPI(signedIn, s.handleWebRead))
@@ -898,8 +909,15 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		}
 	}
 	s.syncOrgExtensions(org)
+	provider := (host{s: s}).repoProvider()
 	for _, b := range s.registry().All(org) {
 		if sum, ok := b.Summary(r.Context(), org); ok {
+			// Only the provider used for grants may advertise a catalog, including on older SDKs.
+			if provider == nil || b.InProcess() == nil || b.InProcess().Name() != provider.Name() {
+				sum.ReposEndpoint = ""
+			} else if _, ok := provider.(sdk.RepoCatalogProvider); ok {
+				sum.ReposEndpoint = "repositories"
+			}
 			sum.Name = connectionID(b)
 			out.Integrations = append(out.Integrations, sum)
 		}

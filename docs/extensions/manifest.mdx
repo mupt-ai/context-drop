@@ -76,6 +76,12 @@ Every extension has a `Manifest`. Remote extensions serve it at `GET /manifest`:
 
 New hires need an explicit grant for remote tools. Compiled extensions can grant a tool by default with `ToolSpec.HireDefault` (not a JSON field); `default_denied` takes precedence. `safe` controls retries, not permission.
 
+## Hire tools and permissions
+
+The console renders tool switches from the hire tool catalog. A tool or messaging declaration cannot add links, forms, or grant controls. Owners manage repository grants in **Hire → Permissions** and configure the organization in **Connections**.
+
+`requires_repos` adds a prerequisite checked by the server. Enabling a tool never grants a repository. The provider must still check each requested repository against the live scope. Only the active in-process repository provider can supply the inventory through `sdk.RepoCatalogProvider`. The host serves that data at `GET /api/repositories`. The legacy `repos_endpoint` field is honored only for an older in-process repository provider.
+
 ## Following Up with the Requesting Agent
 
 Lets an extension notify the hire that asked, later.

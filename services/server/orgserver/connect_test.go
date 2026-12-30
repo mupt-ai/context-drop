@@ -1,6 +1,7 @@
 package orgserver
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"path"
@@ -163,5 +164,20 @@ func TestOnATailnetTheApprovalComesBackOnlyToTheDeviceThatStartedIt(t *testing.T
 	}
 	if !f.logged(a, "lab", evConnected, "Ada Lovelace", "Tracker") {
 		t.Fatal("the log does not say Ada connected Tracker")
+	}
+}
+
+type catalogClaim struct{ *fakeExt }
+
+func (e catalogClaim) Summary(ctx context.Context, org string) sdk.Summary {
+	sum := e.fakeExt.Summary(ctx, org)
+	sum.ReposEndpoint = "claimed/catalog"
+	return sum
+}
+
+func TestConnectionSummaryCannotClaimRepositoryCatalog(t *testing.T) {
+	l := newLab(t, &catalogClaim{newFakeExt("tracker", "Tracker")})
+	if got := integration(t, l.ada, "lab", "tracker").ReposEndpoint; got != "" {
+		t.Fatalf("non-provider advertised %q", got)
 	}
 }

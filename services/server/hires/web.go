@@ -20,7 +20,8 @@ import (
 
 // webAgent is a hire as the console shows it.
 type webAgent struct {
-	Recent []activitySummary `json:"recent,omitempty"`
+	UnavailableTools []string          `json:"unavailable_tools,omitempty"`
+	Recent           []activitySummary `json:"recent,omitempty"`
 	hireapi.Status
 	// CanEdit is whether whoever is looking may change it and remove it, and CanMessage whether they may message it.
 	CanEdit    bool `json:"can_edit"`
@@ -60,7 +61,7 @@ type webExtTool struct {
 	Extension     string `json:"extension"`
 	Name          string `json:"name"`
 	Label         string `json:"label,omitempty"`
-	RequiresRepos bool   `json:"requires_repos,omitempty"`
+	Sends         bool   `json:"sends,omitempty"`
 	DefaultDenied bool   `json:"default_denied,omitempty"`
 	Safe          bool   `json:"safe,omitempty"`
 	Connected     bool   `json:"connected"`
@@ -127,12 +128,20 @@ func mayEdit(c sdk.WebCaller) bool { return c.UserID != "" && c.Owner }
 
 func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, tools toolCatalog) webAgent {
 	sources := e.host.Sources(r.Context(), c.Org, a.id(c.Org))
-	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, func() []sdk.AgentSource { return sources }))
+	getSources := func() []sdk.AgentSource { return sources }
+	status := e.statusWith(st, c.Org, a, tools, agentToolsWithSources(a, tools, getSources))
+	// Denied tools can be enabled. Missing prerequisites must be addressed elsewhere.
+	var unavailable []string
+	for _, rt := range tools {
+		if !a.hasScope(rt.Tool) || !activeExtension(rt, getSources) {
+			unavailable = append(unavailable, rt.Tool.Name)
+		}
+	}
 	var dm string
 	if c.UserID != "" {
 		dm = agentapi.ConversationID(c.UserID, status.Agent)
 	}
-	return webAgent{Status: status, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "" && status.Console, DM: dm,
+	return webAgent{Status: status, UnavailableTools: unavailable, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "" && status.Console, DM: dm,
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 
@@ -148,7 +157,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 			Extension:     rt.Extension,
 			Name:          rt.Tool.Name,
 			Label:         rt.Tool.Label,
-			RequiresRepos: rt.Tool.RequiresRepos,
+			Sends:         rt.Tool.Sends,
 			DefaultDenied: rt.Tool.DefaultDenied,
 			Safe:          rt.Tool.Safe,
 			Connected:     rt.Connected,

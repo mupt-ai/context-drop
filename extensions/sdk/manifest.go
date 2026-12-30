@@ -217,7 +217,7 @@ type ToolSpec struct {
 	DefaultDenied bool `json:"default_denied,omitempty"`
 	// Capability is an optional capability guard required to invoke the tool (e.g. "github:write").
 	Capability string `json:"capability,omitempty"`
-	// RequiresRepos means a hire only sees this tool when granted repositories.
+	// RequiresRepos adds a host-enforced prerequisite. It grants no access and defines no UI.
 	RequiresRepos bool `json:"requires_repos,omitempty"`
 	// FollowUpRead opts into follow-ups and names the safe tool to reauthorize before reading.
 	FollowUpRead string `json:"follow_up_read,omitempty"`

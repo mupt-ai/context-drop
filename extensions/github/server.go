@@ -59,23 +59,12 @@ func (e *Ext) Register(m *http.ServeMux, h sdk.Host) error {
 	e.login = cmp.Or(e.login, "https://github.com")
 	e.Public(m)
 	m.HandleFunc("GET /api/github/repos", h.Web(func(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
-		i, err := e.load(c.Org)
+		catalog, err := e.RepoCatalog(r.Context(), c.Org)
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		names := []string{}
-		if i.Account != "" {
-			client, err := e.client(r.Context(), c.Org, i)
-			if err == nil {
-				names, err = client.catalog(r.Context(), i.ID != 0)
-			}
-			if err != nil {
-				fail(w, err)
-				return
-			}
-		}
-		sdk.WriteJSON(w, 200, map[string]any{"connected": i.Account != "", "app": i.ID != 0, "repos": names, "repo_base_url": "https://github.com/"})
+		sdk.WriteJSON(w, 200, catalog)
 	}))
 	return nil
 }
@@ -237,20 +226,36 @@ func (e *Ext) SetupForm(ctx context.Context, org, by string, values map[string]s
 // NormalizeRepo implements sdk.RepoProvider.
 func (e *Ext) NormalizeRepo(raw string) (string, error) { return RepoName(raw) }
 
+func (e *Ext) RepoCatalog(ctx context.Context, org string) (sdk.RepoCatalog, error) {
+	i, err := e.load(org)
+	if err != nil {
+		return sdk.RepoCatalog{}, err
+	}
+	out := sdk.RepoCatalog{Connected: i.Account != "", App: i.ID != 0, Repos: []string{}, BaseURL: "https://github.com/"}
+	if !out.Connected {
+		return out, nil
+	}
+	client, err := e.client(ctx, org, i)
+	if err != nil {
+		return sdk.RepoCatalog{}, err
+	}
+	out.Repos, err = client.catalog(ctx, out.App)
+	return out, err
+}
+
 func (e *Ext) Summary(_ context.Context, org string) sdk.Summary {
 	i, _ := e.load(org)
 	s := sdk.Summary{
-		Title:         "GitHub",
-		Icon:          "github",
-		Docs:          "github",
-		Order:         3,
-		Connected:     i.Account != "",
-		Since:         i.Since,
-		By:            i.By,
-		Connect:       e.App.Slug != "" && i.ID == 0,
-		ConnectLabel:  "Connect GitHub",
-		Setup:         "cdrop github install",
-		ReposEndpoint: "github/repos",
+		Title:        "GitHub",
+		Icon:         "github",
+		Docs:         "github",
+		Order:        3,
+		Connected:    i.Account != "",
+		Since:        i.Since,
+		By:           i.By,
+		Connect:      e.App.Slug != "" && i.ID == 0,
+		ConnectLabel: "Connect GitHub",
+		Setup:        "cdrop github install",
 	}
 	if !s.Connected {
 		if !s.Connect {

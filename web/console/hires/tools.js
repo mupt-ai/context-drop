@@ -5,7 +5,7 @@ import { api } from "../api.js";
 import { errorBox, showError } from "../components/controls.js";
 import { connections } from "../connections/connections.js";
 import { card, cardOnce, none, row } from "./cards.js";
-import { hireHref, hiresChanged, loadHires, roster, sameHire } from "./store.js";
+import { hiresChanged, loadHires, roster, sameHire } from "./store.js";
 
 // Context Drop's own tools, in the words the page has for them. An extension's come from the server.
 const TOOLS = [
@@ -41,9 +41,9 @@ async function saveTools(id, edit) {
     const chosen = (on) => [...edit.saving].filter(([, wanted]) => wanted === on).map(([tool]) => tool);
     const before = roster;
     try {
-      const { denied, tools } = await api("PUT", sameHire(hire), { allow: chosen(true), deny: chosen(false) });
+      const { denied, tools, unavailable_tools } = await api("PUT", sameHire(hire), { allow: chosen(true), deny: chosen(false) });
       const now = hireByID(id);
-      if (now) Object.assign(now, { denied, tools });
+      if (now) Object.assign(now, { denied, tools, unavailable_tools });
       if (before !== roster) loadHires(); // it may have been read before the change was made
     } catch (e) {
       edit.error = "Couldn't confirm changes to " + [...edit.saving.keys()].map((tool) => edit.labels.get(tool)).join(", ") + ": " + e.message;
@@ -59,48 +59,38 @@ async function saveTools(id, edit) {
 
 export function toolsTab(hire) {
   const { tools, sandbox_tools, extension_tools = [] } = roster;
-  const reposReady = !!hire.repos?.length && connections().some((i) => i.repos_endpoint && i.connected);
   if (!edits.has(hire.agent)) edits.set(hire.agent, { next: new Map(), saving: null, labels: new Map(), error: "" });
-  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, reposReady, tools, extension_tools, sandbox_tools, connections().map((i) => [i.name, i.title, i.connected, i.server])],
-    () => toolCards(hire, reposReady));
+  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, hire.unavailable_tools, tools, extension_tools, sandbox_tools, connections().map((i) => [i.name, i.title])],
+    () => toolCards(hire));
   node.show(hire.denied);
   return [node];
 }
 
-// extensionGroups are the extensions' tools under their connections' titles, as TOOLS has the base ones
-// with the connection after, in the order the Extensions page lists them.
+// Only tools create groups. Connections supply display titles and ordering.
 function extensionGroups() {
   const integrations = connections();
-  const names = new Set([...integrations.filter((i) => i.repos_endpoint).map((i) => i.name), ...(roster.extension_tools || []).map((tool) => tool.extension)]);
+  const names = new Set((roster.extension_tools || []).map((tool) => tool.extension));
   const place = (name) => integrations.findIndex((i) => i.name === name) >>> 0; // one with no connection goes last
   return [...names].sort((x, y) => place(x) - place(y)).map((name) => {
     const integration = integrations.find((i) => i.name === name);
     const labels = (roster.extension_tools || []).filter((tool) => tool.extension === name).map((tool) => [tool.name, tool.label || toolLabel(tool.name)]);
-    return [integration?.title || name || "Extensions", Object.fromEntries(labels), integration];
+    return [integration?.title || name || "Extensions", Object.fromEntries(labels)];
   });
 }
 
-function toolCards(hire, reposReady) {
+function toolCards(hire) {
   const { tools, sandbox_tools } = roster, edit = edits.get(hire.agent);
   const extensions = new Map((roster.extension_tools || []).map((tool) => [tool.name, tool]));
-  const available = (name) => {
-    const tool = extensions.get(name);
-    return tool?.connected !== false && !(tool?.requires_repos && !reposReady) && (hire.sandbox || !sandbox_tools.includes(name));
-  };
-  // An MCP server that says which of its tools are safe has the rest wait under Advanced, as do the ones
-  // that change a repository.
-  const servers = new Set(connections().filter((i) => i.server).map((i) => i.name.replace(/^mcp:/, "")).filter((name) => [...extensions.values()].some((tool) => tool.extension === name && tool.safe)));
-  const isAdvanced = (tool) => tool?.default_denied && (tool.requires_repos || (servers.has(tool.extension) && !tool.safe));
+  const available = (name) => !hire.unavailable_tools?.includes(name) && (hire.sandbox || !sandbox_tools.includes(name));
+  // Group default-denied actions under Advanced when the extension also offers safe reads.
+  const reads = new Set([...extensions.values()].filter((tool) => tool.safe).map((tool) => tool.extension));
+  const isAdvanced = (tool) => tool?.default_denied && !tool.safe && !tool.sends && reads.has(tool.extension);
 
   const presses = new Map(); // tool → its button
   const folds = []; // each Advanced button, with the tools under it
-  function toolRow([title, labels, integration]) {
+  function toolRow([title, labels]) {
     const has = Object.keys(labels).filter((name) => tools.includes(name));
-    const links = integration?.repos_endpoint ? [
-      integration.connected ? el("a", { class: "link", href: hireHref(hire.name, "permissions") }, "Repository Scope") : el("span", { class: "hire-faint" }, "Not Connected"),
-      el("a", { class: "link", href: "#connections/" + encodeURIComponent(integration.name) }, "Organization Connection"),
-    ] : [];
-    if (!has.length && !links.length) return null;
+    if (!has.length) return null;
     for (const name of has) {
       const label = title + ": " + labels[name];
       const press = el("button", { type: "button", class: "hire-tool", title: label + " (" + name + ")", "aria-label": label, onclick: () => {
@@ -125,7 +115,7 @@ function toolCards(hire, reposReady) {
       folds.push([fold, advanced]);
       chips.splice(has.indexOf(advanced[0]), 0, fold);
     }
-    return row(title, el("div", { class: "hire-tools" }, links, links.length > 0 && has.length > 0 && el("span", { class: "hire-tools-break" }), chips));
+    return row(title, el("div", { class: "hire-tools" }, chips));
   }
   const counts = [];
   function toolCard(heading, groups, empty, tip) {

@@ -371,9 +371,14 @@ func (h host) Places(ctx context.Context, kind, org string, names []string) ([]s
 	return ids, nil
 }
 
-func (h host) repoProvider() sdk.RepoProvider {
+type repoExtension interface {
+	sdk.Extension
+	sdk.RepoProvider
+}
+
+func (h host) repoProvider() repoExtension {
 	for _, e := range h.s.Extensions {
-		if rp, ok := e.(sdk.RepoProvider); ok {
+		if rp, ok := e.(repoExtension); ok {
 			return rp
 		}
 	}

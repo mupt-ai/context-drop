@@ -379,8 +379,9 @@ async function checkTools(page, server) {
   const core = ["members", "send_to_agents", "send_to_people", "reply", "ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys"];
   const tools = [...core, "send_to_chat", "watch", "merge"];
   const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
-    repos: ["team/demo"], denied: ["merge", "watch"], tools: core };
-  server.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" }, { name: "chat", title: "Chat", connected: true }];
+    repos: ["team/demo"], unavailable_tools: ["watch"], denied: ["merge", "watch"], tools: core };
+  server.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" },
+    { name: "empty", title: "Endpoint Only", connected: false, repos_endpoint: "unused" }, { name: "chat", title: "Chat", connected: true }];
   const answers = [];
   server.writes = [];
   server.answer = (method, file, body) => {
@@ -393,7 +394,7 @@ async function checkTools(page, server) {
     }));
     return { agents: [hire], providers: [], sandbox_tools: [], tools,
       extension_tools: [{ name: "send_to_chat", label: "Post", extension: "chat" },
-        ...["watch", "merge"].map(name => ({ name, extension: "code", requires_repos: true, default_denied: name === "merge" }))] };
+        ...["watch", "merge"].map(name => ({ name, extension: "code", safe: name === "watch", default_denied: name === "merge" }))] };
   };
   await page.evaluate(async () => {
     await (await import("/console/session.js")).refresh();
@@ -405,7 +406,14 @@ async function checkTools(page, server) {
   await page.getByRole("region", { name: "Base Tools" }).getByRole("button", { name: "Agents: Ask" }).waitFor();
   await page.getByRole("region", { name: "Extension Tools" }).getByRole("button", { name: "Code: Watch" }).waitFor();
   assert.equal(await page.getByRole("region", { name: "Machines" }).count(), 0);
-  await page.getByRole("link", { name: "Repository Scope" }).click();
+  const extensions = page.getByRole("region", { name: "Extension Tools" });
+  assert.equal(await extensions.locator("a, input, select, form").count(), 0);
+  assert.equal(await extensions.locator(".hire-row button").count(), 4); // Post, Watch, Advanced, Merge
+  assert.doesNotMatch(await extensions.textContent(), /Endpoint Only|Repository Scope|Organization Connection|Not Connected/);
+  assert.ok(await watch.isDisabled());
+  hire.unavailable_tools = [];
+  await page.evaluate(async () => (await import("/console/hires/store.js")).loadRoster(true));
+  await page.locator(".hire-tabs").getByText("Permissions", { exact: true }).click();
   await page.getByRole("form", { name: "Code Repositories" }).waitFor();
   assert.equal(await watch.count(), 0);
   await page.locator(".hire-tabs").getByText("Tools", { exact: true }).click();
