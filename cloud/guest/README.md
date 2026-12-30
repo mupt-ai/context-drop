@@ -1,6 +1,6 @@
 # Pi guest
 
-Build a dedicated Debian 13 Incus image with incus-agent, systemd, no swap and the matching Linux cdrop at `/usr/local/bin/cdrop`. Run `NODE_ARCHIVE=/absolute/path/to/verified-node24-linux.tar.xz ./install` as root. The service stays disabled until bootstrap. Mount one private volume at `/workspace` per agent. Snapshot only that volume, never RAM or the VM. Discard the root disk on sleep.
+Use the [E2B template builder](../vm/README.md). It installs Node 24, the matching Linux cdrop, Pi and the guest scripts. Each sandbox has its own /workspace. Bootstrap requires tmpfs for /run/cdrop and rejects active swap. E2B pauses with filesystem-only persistence.
 
 ## Local grants without a broker
 

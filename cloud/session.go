@@ -43,6 +43,10 @@ type Service struct {
 type key struct{ org, name string }
 
 const Schema = `
+CREATE TABLE IF NOT EXISTS cloud_e2b (
+ machine TEXT PRIMARY KEY, revision TEXT NOT NULL, state TEXT NOT NULL,
+ sandbox TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS cloud_pi (
  machine TEXT PRIMARY KEY, org TEXT NOT NULL, owner_id TEXT NOT NULL,
  session_id TEXT NOT NULL, repo TEXT NOT NULL, model TEXT NOT NULL,

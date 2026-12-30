@@ -153,7 +153,7 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 		log = slog.Default()
 	}
 	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), MessagesKept: DefaultMessagesKept, Push: pushClient()}
-	if m, err := cloudvm.FromEnv(); err != nil {
+	if m, err := cloudvm.FromEnv(store.db); err != nil {
 		s.log.Error("invalid cloud VM configuration")
 	} else if m != nil {
 		s.cloud.Manager = m

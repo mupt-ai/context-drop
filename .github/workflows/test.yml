@@ -25,10 +25,16 @@ jobs:
       # `coverage` runs every test; `make test` after it would run them all a second time.
       - run: make coverage
 
-      - name: Cloud guest and image tooling (offline)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Cloud guest and E2B provider (offline)
         run: |
           (cd cloud/guest && python3 -B -m unittest)
-          (cd cloud/incus && python3 -B -m unittest)
+          cd cloud/e2b
+          npm ci --ignore-scripts
+          node --test
+          node build.mjs cdrop-pi --offline
 
       - name: Multiplexers end to end (tmux)
         run: sudo apt-get install -y --no-install-recommends tmux && make e2e

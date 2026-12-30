@@ -124,15 +124,17 @@ def prepare(d, refresh):
 
 
 def bootstrap(d):
-    require(os.getuid() == 0 and WORK.is_mount())
-    require(subprocess.check_output(["findmnt", "-n", "-o", "FSTYPE", "-T", "/run"]).strip() == b"tmpfs")
+    require(os.getuid() == 0 and WORK.is_dir() and not WORK.is_symlink())
+    RUN.mkdir(mode=0o711, exist_ok=True)
+    if subprocess.check_output(["findmnt", "-n", "-o", "FSTYPE", "-T", RUN]).strip() != b"tmpfs":
+        run("mount", "-t", "tmpfs", "-o", "nodev,nosuid", "tmpfs", str(RUN))
+    require(subprocess.check_output(["findmnt", "-n", "-o", "FSTYPE", "-T", RUN]).strip() == b"tmpfs")
     require(len(Path("/proc/swaps").read_text().splitlines()) == 1)
     require(str(uuid.UUID(d["session_id"])) == d["session_id"])
     require(re.fullmatch("cloud-[a-z0-9-]+", d["machine"]))
     require(d["org"] and d["token"] and d["server"].startswith("https://"))
     if d.get("repo"):
         require(re.fullmatch(r"[\w-]+/[\w-][\w.-]*", d["repo"], re.ASCII))
-    RUN.mkdir(mode=0o711, exist_ok=True)
     RUN.chmod(0o711)
     lock = (RUN / "lock").open("w")
     fcntl.flock(lock, fcntl.LOCK_EX)
@@ -151,9 +153,15 @@ def bootstrap(d):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     write(stamp, identity)
     # The server rotates the membership on re-bootstrap. tmux survives the daemon restart.
-    run("systemctl", "restart" if refresh else "start", "cdrop-guest.service")
+    # Use a dedicated tmux server so restarting the daemon leaves Pi alone.
+    service = ["/usr/sbin/runuser", "-u", "pi", "--", "setpriv", "--no-new-privs",
+               "tmux", "-L", "cdrop-daemon"]
+    if refresh:
+        subprocess.run([*service, "kill-server"], env=ENV, stderr=subprocess.DEVNULL)
+    run(*service, "new-session", "-d", "-c", str(WORK / "repo"),
+        "env", "-u", "TMUX", "-u", "TMUX_PANE", "cdrop", "daemon", "--allow-start", "mine")
     if d.get("resume"):
-        run("runuser", "-u", "pi", "--", sys.executable, "-I", __file__, "resume", d["session_id"])
+        run("/usr/sbin/runuser", "-u", "pi", "--", sys.executable, "-I", __file__, "resume", d["session_id"])
 
 
 def resume(sid):
