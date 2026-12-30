@@ -67,6 +67,8 @@ func (o StartOptions) AppearWithin() time.Duration {
 
 // StartRequest is the input of `start`: an agent to start on another machine.
 type StartRequest struct {
+	Repo  string `json:"repo,omitempty"`
+	Model string `json:"model,omitempty"`
 	// Machine is the machine to start it on.
 	Machine string `json:"machine"`
 	// Kind is claude, codex, pi, opencode, or agy.

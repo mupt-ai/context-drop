@@ -39,7 +39,7 @@ func joinName(name string) error {
 	if !pool.ValidMachineName(name) {
 		return ErrBadName
 	}
-	if pool.IsAgentMachine(name) {
+	if pool.IsAgentMachine(name) || cloudName.MatchString(name) {
 		return reservedName(name)
 	}
 	return nil

@@ -65,7 +65,7 @@ func (v *instance) Exec(ctx context.Context, argv []string, stdin []byte) ([]byt
 					return
 				}
 				if fd == "1" {
-					if len(data)+len(b) > 1<<20 {
+					if len(data)+len(b) > 2<<20 {
 						done <- result{nil, errors.New("exec output too large")}
 						return
 					}

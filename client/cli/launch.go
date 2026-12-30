@@ -18,7 +18,7 @@ import (
 )
 
 func newStartCommand() *cobra.Command {
-	var dir, name, in, command, prompt, machine string
+	var dir, name, in, command, prompt, machine, repo, model string
 	var tree pool.WorktreeSpec
 	var at agents.Placement
 	var wait, asJSON, trust, share bool
@@ -89,6 +89,9 @@ func newStartCommand() *cobra.Command {
 					worktree = &tree
 				}
 			}
+			if machine != "cloud" && (repo != "" || model != "") {
+				return fmt.Errorf("--repo and --model require --machine cloud")
+			}
 			if machine != "" {
 				m, err := orgMembership()
 				if err != nil {
@@ -102,7 +105,7 @@ func newStartCommand() *cobra.Command {
 						opts.Timeout = &timeout
 					}
 					return startRemote(cmd, m, pool.StartRequest{
-						Machine: machine, Kind: kind, Dir: dir, Name: name, Prompt: prompt, Trust: trust,
+						Repo: repo, Model: model, Machine: machine, Kind: kind, Dir: dir, Name: name, Prompt: prompt, Trust: trust,
 						Agent: callerAgent(cmd.Context()), StartOptions: opts,
 					}, wait, waitTimeout, asJSON)
 				}
@@ -234,6 +237,8 @@ func newStartCommand() *cobra.Command {
 	cmd.Flags().StringVar(&tree.Branch, "worktree-branch", "", "start in a managed checkout of this branch (with --worktree-base, create the branch)")
 	cmd.Flags().StringVar(&tree.Base, "worktree-base", "", "start the new worktree branch at this ref or commit")
 	cmd.Flags().StringVar(&tree.Detach, "worktree-detach", "", "start in a managed checkout detached at this ref or commit")
+	cmd.Flags().StringVar(&repo, "repo", "", "owner/repository for a cloud Pi session")
+	cmd.Flags().StringVar(&model, "model", "", "provider/model for a cloud Pi session")
 	cmd.Flags().StringVar(&machine, "machine", "", "start it on this machine in the org, if that machine lets this one (setup --allow-start)")
 	cmd.Flags().StringVar(&dir, "cwd", "", "directory to start the agent in (default: current directory)")
 	cmd.Flags().StringVar(&name, "name", "", "required in a multiplexer: "+nameHelp+"; in an app, the T3 Code or Codex desktop thread's title")

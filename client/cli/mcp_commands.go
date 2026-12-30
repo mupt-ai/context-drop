@@ -22,7 +22,7 @@ import (
 func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	switch name {
 	case "start":
-		var in struct{ Harness, Cwd, Prompt, Machine, Command, Session, Name string }
+		var in struct{ Harness, Cwd, Prompt, Machine, Command, Session, Name, Repo, Model string }
 		_ = json.Unmarshal(args, &in)
 		kind := strings.ToLower(strings.TrimSpace(in.Harness))
 		if _, ok := harnessNames[kind]; !ok {
@@ -33,7 +33,7 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 			return "", fmt.Errorf("start needs a name: %s, like \"Fix Login Redirect\"", nameHelp)
 		}
 		argv := []string{kind}
-		for _, f := range []struct{ flag, value string }{{"cwd", in.Cwd}, {"prompt", in.Prompt}, {"machine", in.Machine}, {"command", in.Command}, {"session", in.Session}, {"name", in.Name}} {
+		for _, f := range []struct{ flag, value string }{{"repo", in.Repo}, {"model", in.Model}, {"cwd", in.Cwd}, {"prompt", in.Prompt}, {"machine", in.Machine}, {"command", in.Command}, {"session", in.Session}, {"name", in.Name}} {
 			if f.value != "" {
 				argv = append(argv, "--"+f.flag+"="+f.value)
 			}

@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 )`
 
 // schemas are the statements that make the tables.
-var schemas = []string{schema, goneSchema, webMessageSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, migrateAgentChat, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, dropSchema, styleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, onceSchema}
+var schemas = []string{schema, cloudSchema, goneSchema, webMessageSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, migrateAgentChat, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, dropSchema, styleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, onceSchema}
 
 // OpenStore opens the store at addr: a postgres:// URL or DSN, or a SQLite file.
 func OpenStore(addr string) (*Store, error) {
@@ -683,6 +683,10 @@ func (s *Store) SetAllowStart(org, machine, allow string) error {
 
 // SameOwner reports whether one person added both machines.
 func (s *Store) SameOwner(org, a, b string) bool {
+	// Code executing in a guest cannot act with the owner's local machine privileges.
+	if cloudName.MatchString(a) {
+		return false
+	}
 	var n int
 	err := s.db.QueryRow(`SELECT count(*) FROM machine_owners x JOIN machine_owners y ON y.org = x.org AND y.user_id = x.user_id
 		WHERE x.org = ? AND x.machine = ? AND y.machine = ?`, org, a, b).Scan(&n)

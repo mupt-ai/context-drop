@@ -17,6 +17,10 @@ const assert = require("node:assert/strict");
       agent: { machine: "cloud-12345678901234567890" }, decision: { id: "q", text: "Run tests?" },
       plan: "Review parser", diff: "+return value", pr: { green: true, url: "https://github.com/example/project/pull/4" },
       browser: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+    await page.route("**/api/state**", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), cloud_pi: true } });
+    });
     await page.route("**/api/members**", async (route) => {
       const req = route.request(), u = new URL(req.url());
       if (u.searchParams.get("org") !== "lab") errors.push("wrong org");

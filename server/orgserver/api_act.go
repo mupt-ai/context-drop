@@ -249,6 +249,8 @@ func (s *Server) handleAPIAsk(w http.ResponseWriter, r *http.Request, c apiCalle
 
 // apiStart is what an API call to start an agent says.
 type apiStart struct {
+	Repo    string `json:"repo"`
+	Model   string `json:"model"`
 	Prompt  string `json:"prompt"`
 	Machine string `json:"machine"`
 	Harness string `json:"harness"`
@@ -304,7 +306,13 @@ func (s *Server) apiStart(w http.ResponseWriter, r *http.Request, c apiCaller, f
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
+	cloud := in.Machine == "cloud" && s.cloudEnabled(c.org)
+	if cloud {
+		in.Harness = cmp.Or(in.Harness, pool.Pi)
+		in.Path = "/workspace/repo"
+	}
 	req, wrong := in.request()
+	req.Repo, req.Model = in.Repo, in.Model
 	if wrong != "" {
 		writeError(w, http.StatusBadRequest, "bad_request", wrong)
 		return
@@ -312,7 +320,7 @@ func (s *Server) apiStart(w http.ResponseWriter, r *http.Request, c apiCaller, f
 	if member, err := s.store.Member(c.org, in.Machine); err != nil {
 		storeError(w, err)
 		return
-	} else if !member {
+	} else if !member && !cloud {
 		writeError(w, http.StatusNotFound, "not_found", "no machine you can see is named "+in.Machine)
 		return
 	}
@@ -325,6 +333,10 @@ func (s *Server) apiStart(w http.ResponseWriter, r *http.Request, c apiCaller, f
 	}
 	var res pool.StartResult
 	err := json.Unmarshal(out, &res)
+	if on, _, ok := pool.SplitID(res.ID); cloud && ok && cloudName.MatchString(on) {
+		in.Machine = on
+		req.Machine = on
+	}
 	if on, _, ok := pool.SplitID(res.ID); err != nil || res.ID != "" && (!ok || on != in.Machine) {
 		writeError(w, http.StatusBadGateway, "bad_reply", "the machine's answer could not be read")
 		return

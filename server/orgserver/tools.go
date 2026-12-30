@@ -50,6 +50,9 @@ func (s *Server) given(c Caller) func(machine string) bool {
 			known[machine] = p.Read
 		} else {
 			known[machine] = c.Machines == nil || slices.Contains(c.Machines, machine)
+			if !known[machine] && cloudName.MatchString(machine) && slices.Contains(c.Machines, "cloud") && c.Requester != "" {
+				known[machine] = s.store.Owns(c.Org, c.Requester, machine)
+			}
 		}
 		return known[machine]
 	}
@@ -107,6 +110,9 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 		})
 	}
 	wg.Wait()
+	if s.cloudEnabled(c.Org) && (console || given("cloud")) {
+		out = append(out, corehost.AgentMachine{Name: "cloud", Online: true, Given: given("cloud"), Lets: c.Starts && c.Requester != "", Folders: []string{"/workspace/repo"}})
+	}
 	return out
 }
 
@@ -732,6 +738,8 @@ func (s *Server) toolSendKeys(ctx context.Context, c Caller, args json.RawMessag
 
 func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
 	var in struct {
+		Repo     string             `json:"repo"`
+		Model    string             `json:"model"`
 		Machine  string             `json:"machine"`
 		Harness  string             `json:"harness"`
 		Worktree *pool.WorktreeSpec `json:"worktree"`
@@ -767,7 +775,7 @@ func (s *Server) toolStartAgent(ctx context.Context, c Caller, args json.RawMess
 	// hire never writes a command line, only which of the multiplexer's sessions gets the new window, a
 	// launcher by name, and words for it and the agent, which the machine holds to its owner's say
 	// (local.Shared.Start).
-	req := pool.StartRequest{Machine: in.Machine, Kind: strings.ToLower(strings.TrimSpace(in.Harness)), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true,
+	req := pool.StartRequest{Repo: in.Repo, Model: in.Model, Machine: in.Machine, Kind: strings.ToLower(strings.TrimSpace(in.Harness)), Dir: in.Cwd, Name: in.Name, Prompt: in.Prompt, Trust: true,
 		StartOptions: pool.StartOptions{Worktree: in.Worktree, Session: strings.TrimSpace(in.Session), Launcher: in.Launcher, LauncherArgs: in.LauncherArgs, Args: in.Args}}
 	// On a machine someone else owns, its owner approves the start first.
 	restore, err := s.startApproval(c, req, p.ID)

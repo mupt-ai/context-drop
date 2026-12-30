@@ -775,7 +775,8 @@ func (s *Server) handleWebRevokeInvite(w http.ResponseWriter, r *http.Request, c
 }
 
 type webState struct {
-	Org string `json:"org"`
+	CloudPi bool   `json:"cloud_pi"`
+	Org     string `json:"org"`
 	// Machine is the machine the session speaks for; empty for a person.
 	Machine string `json:"machine,omitempty"`
 	// Role is the person's role in the org, and People who else is in it.
@@ -845,7 +846,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		storeError(w, err)
 		return
 	}
-	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
+	out := webState{CloudPi: s.cloudEnabled(org), Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []sdk.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}

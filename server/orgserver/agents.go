@@ -277,6 +277,18 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // records who started the agent, for the starts that agent asks for in turn: requester when the server
 // knows whose request it is (a hire's turn), else the person behind the asking agent.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest, scope *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error) {
+	if in.Machine == "cloud" && s.cloudEnabled(org) {
+		if requester == "" {
+			requester = s.store.Owner(org, asker)
+		}
+		return s.launchCloud(ctx, org, requester, asker, replyTo, in, in.Repo, in.Model)
+	}
+	if cloudName.MatchString(in.Machine) {
+		return nil, pool.Errorf("forbidden", "start a new agent on cloud")
+	}
+	return s.startDaemon(ctx, org, asker, replyTo, requester, origin, in, scope)
+}
+func (s *Server) startDaemon(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest, scope *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error) {
 	method := pool.CallStart
 	var repos []string
 	if in.Worktree != nil && pool.IsAgentMachine(asker) {
@@ -299,7 +311,7 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 		method = pool.CallHireStart
 	}
 	began := time.Now()
-	out, perr := s.callFor(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
+	out, perr := s.callDaemon(ctx, pool.StartWaitFor(in.AppearWithin()), org, in.Machine, method, pool.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
 		ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, HireScope: scope, StartOptions: in.StartOptions,
 	})
