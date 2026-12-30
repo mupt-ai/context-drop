@@ -45,7 +45,7 @@ is in `testkit_test.go`. A new file keeps to these names.
 
 `core/` is what both sides share, above all what goes over the wire: `core/agentapi` for agents and
 `core/hireapi` for hires. `client/` runs on a person's machine (`client/local` is the daemon's side of
-`core/agentapi`) and `server/` on the server. Both use `core/`, `mods` and `extensions/sdk`, and never each
+`core/agentapi`) and `services/server/` on the server. Both use `core/`, `mods` and `extensions/sdk`, and never each
 other; an extension uses only `core/` and `extensions/sdk`. That is for code: a test may drive a real
 client against a real server. `cdrop` is built with nothing of the server's, and with SQLite only for
 `client/agents` to read Antigravity CLI's files. `folders_test.go` at the root holds all of it, and
@@ -58,7 +58,7 @@ People, agents, hires and groups are listed, named and messaged the same way: in
 members or messages, not a route or command of its own.
 
 Whatever the console or `cdrop` does, the API does: as a call on members or messages, through `consoleRoutes`
-in `server/orgserver/api.go`, or with a reason why not in `api_parity_test.go` beside it. Keys, links,
+in `services/server/orgserver/api.go`, or with a reason why not in `api_parity_test.go` beside it. Keys, links,
 and who may reach agents are only for a person signed in to the console. `docs/openapi.json` or
 `docs/api.mdx` says what each call is.
 
@@ -69,18 +69,18 @@ keeps a person's messages theirs.
 
 ## Core is extension-free
 
-The core (`client/...`, `core/...`, `mods/...`, `server/...`, `cmd/cdrop`, `cmd/context-drop-server`,
+The core (`client/...`, `core/...`, `mods/...`, `services/server/...`, `services/mods/...`, `cmd/cdrop`, `cmd/context-drop-server`,
 `cmd/context-drop-mods`) must contain no Slack, Linear, or GitHub extension code, and of
 `contextdrop.dev/context-drop/extensions/...` may import only `extensions/sdk`
 (enforced by `TestCoreIsBuiltWithoutExtensions` in `folders_test.go`).
 
 - Public extension contract: `extensions/sdk`. HTTP server and Host client for remote extensions: `extensions/sdk/remote`.
-- Public server entrypoint: `server` (`contextdrop.dev/context-drop/server`, `server.Main()`) — importable from external Go modules alongside a blank import of any extension package.
+- Public server entrypoint: `services/server` (`contextdrop.dev/context-drop/services/server`, `server.Main()`) — importable from external Go modules alongside a blank import of any extension package.
 - First-party extensions: `extensions/{slack,linear,github}` (plus `extensions/example`).
   Each registers itself in `init()` via `sdk.Register` and owns its own manifest,
   tools, capabilities, declarative CLI commands, send wording, and console setup metadata.
-- Server builds call `server.Main()` (implemented in `server/boot`):
-  - `cmd/context-drop-server` is pure (no first-party extensions compiled in; `server/Dockerfile` `selfhost` target).
-  - `cmd/context-drop-managed` blank-imports `extensions/{github,linear,slack}` (`server/Dockerfile` `server` target installed at `/context-drop-server`).
+- Server builds call `server.Main()` (implemented in `services/server/boot`):
+  - `cmd/context-drop-server` is pure (no first-party extensions compiled in; `services/server/Dockerfile` `selfhost` target).
+  - `cmd/context-drop-managed` blank-imports `extensions/{github,linear,slack}` (`services/server/Dockerfile` `server` target installed at `/context-drop-server`).
 - `cdrop` discovers extension commands dynamically from the org server's manifests (`cdrop <ext> ...`
   and `cdrop extension run <ext> ...`); do not add compiled-in extension subcommands to `cdrop`.

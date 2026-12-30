@@ -11,7 +11,7 @@ import (
 
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 // TestEachOrgsExtensionStateIsSavedApart checks that one org's change writes only its own row, and

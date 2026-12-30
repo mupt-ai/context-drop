@@ -16,9 +16,9 @@ import (
 	"contextdrop.dev/context-drop/extensions/github"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/server/hires"
-	"contextdrop.dev/context-drop/server/orgserver"
-	"contextdrop.dev/context-drop/server/orgserver/orgtest"
+	"contextdrop.dev/context-drop/services/server/hires"
+	"contextdrop.dev/context-drop/services/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver/orgtest"
 )
 
 func TestNestedGitHubModKeepsHireCaller(t *testing.T) {

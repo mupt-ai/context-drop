@@ -115,7 +115,7 @@ REVOKE ALL ON DATABASE context_drop FROM PUBLIC;
 
 ## Billing
 
-The billing service (`billing/`) runs hires' computers on the server's E2B account through Stripe: the Team plan, checkout and the customer portal on the console's Billing page, the spending limit, and usage sent to Stripe's meter. It is a Cloud Run service of its own (`context-drop-billing`), public because owners' browsers call it from the console and Stripe sends its webhook there, with its own identity that reads only billing's four secrets, and its own Cloud SQL instance of the same name. One instance always runs: every minute it sends usage to Stripe and ends deleted orgs' subscriptions.
+The billing service (`services/billing/`) runs hires' computers on the server's E2B account through Stripe: the Team plan, checkout and the customer portal on the console's Billing page, the spending limit, and usage sent to Stripe's meter. It is a Cloud Run service of its own (`context-drop-billing`), public because owners' browsers call it from the console and Stripe sends its webhook there, with its own identity that reads only billing's four secrets, and its own Cloud SQL instance of the same name. One instance always runs: every minute it sends usage to Stripe and ends deleted orgs' subscriptions.
 
 It is deployed once `billing_image` and `billing_stripe_prices` are given and its four secrets exist. A release passes the repository's variables `BILLING_STRIPE_PRICES` (`team=USAGE_PRICE+FEE_PRICE`), `BILLING_URL` (its public origin once a domain is mapped; unset, the run.app address) and `BILLING_STRIPE_AUTOMATIC_TAX` (`true` once the Stripe account has Stripe Tax set up). Until then billing is off, and the server runs computers on its E2B account for every org that has none of its own.
 
@@ -126,7 +126,7 @@ The first time, by hand:
 ```sh
 # 1. Stripe (Developers → Webhooks): an endpoint at https://BILLING_HOST/v1/billing/stripe for the
 #    checkout.session.*, customer.subscription.* and invoice.* events billing reads (the switch in
-#    billing/internal/billing/webhook.go). Its signing secret goes in step 2.
+#    services/billing/internal/billing/webhook.go). Its signing secret goes in step 2.
 # 2. The secrets.
 BILLING_DB_PASS=$(openssl rand -hex 24)
 printf %s "postgres://billing:${BILLING_DB_PASS}@/billing?host=/cloudsql/PROJECT:REGION:context-drop-billing" \

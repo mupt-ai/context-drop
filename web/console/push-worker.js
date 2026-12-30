@@ -1,4 +1,4 @@
-// The service worker that shows a notification for each message pushed to this browser (server/orgserver/push.go),
+// The service worker that shows a notification for each message pushed to this browser (services/server/orgserver/push.go),
 // with no page of the console open. A push is {from, text, id}, or {from, open} for a test, whose page proves it came.
 
 self.addEventListener("install", () => self.skipWaiting()); // there is no page to keep an old one for

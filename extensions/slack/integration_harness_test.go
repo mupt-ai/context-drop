@@ -19,11 +19,11 @@ import (
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/server/hires"
-	"contextdrop.dev/context-drop/server/orgserver"
-	"contextdrop.dev/context-drop/server/orgserver/logintest"
-	"contextdrop.dev/context-drop/server/orgserver/orgtest"
-	"contextdrop.dev/context-drop/server/orgserver/workertest"
+	"contextdrop.dev/context-drop/services/server/hires"
+	"contextdrop.dev/context-drop/services/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/services/server/orgserver/orgtest"
+	"contextdrop.dev/context-drop/services/server/orgserver/workertest"
 )
 
 func init() { orgserver.SetReceiptTimings(300*time.Millisecond, 20*time.Millisecond) }

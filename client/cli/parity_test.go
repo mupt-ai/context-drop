@@ -16,7 +16,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 // Everything the API does, the CLI does too: each call of docs/openapi.json names the command that does it, and

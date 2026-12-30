@@ -20,7 +20,7 @@ go build -o context-drop-server ./cmd/context-drop-server
 CONTEXT_DROP_ADMIN_TOKEN=$(openssl rand -hex 24) CONTEXT_DROP_DATA_DIR=/var/lib/context-drop ./context-drop-server
 ```
 
-Or with Docker: `docker build -f server/Dockerfile -t context-drop-server . && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`.
+Or with Docker: `docker build -f services/server/Dockerfile -t context-drop-server . && docker run -p 8080:8080 -v cd-data:/data -e CONTEXT_DROP_ADMIN_TOKEN=… context-drop-server`.
 
 Then [start an org](#orgs). Accounts are optional ([Sign-in](#sign-in)).
 
@@ -101,7 +101,7 @@ go run ./cmd/context-drop-server
 
 ## Docker
 
-`server/Dockerfile` has two targets:
+`services/server/Dockerfile` has two targets:
 
 | Target | Contents |
 |---|---|
@@ -112,8 +112,8 @@ To run mods in a separate container (required for `server`):
 
 ```sh
 docker network create context-drop
-docker build -f server/Dockerfile -t context-drop-server .
-docker build -f mods/Dockerfile -t context-drop-mods .
+docker build -f services/server/Dockerfile -t context-drop-server .
+docker build -f services/mods/Dockerfile -t context-drop-mods .
 docker run --rm --network context-drop --name mods \
   -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
   -e CONTEXT_DROP_MODS_DB=/data/mods.db \
@@ -200,7 +200,7 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 | `CONTEXT_DROP_AGENTS_WORKER`, `_WORKER_TOKEN`, `_API` | unset | The [hires worker](/hires#the-worker), its secret, and the address it reaches this server at. Without a worker, no hires run |
 | `CONTEXT_DROP_AGENTS_KEY`, `_PROVIDER`, `_MODEL`, `_BASE_URL` | unset | [Model for hires](/hires#on-the-server) of orgs with no key |
 | `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | unset, `base` | [E2B](https://e2b.dev) account and template for hires' computers |
-| `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | Billing service (`billing/`) and shared secret. Server-account computers then run only for Team plan orgs, billed by the second past included hours. The URL must be public: the console's Billing page calls it from the browser |
+| `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | Billing service (`services/billing/`) and shared secret. Server-account computers then run only for Team plan orgs, billed by the second past included hours. The URL must be public: the console's Billing page calls it from the browser |
 | `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | unset | [Linear](/linear) OAuth app. Without it, orgs use an API key |
 | `OPENAI_API_KEY` | | Enables Slack `auto` mode and server-side agent naming (machines send the start and end of transcripts). Without it, auto mode queues every message and machines name agents themselves |
 | `CONTEXT_DROP_LLM_MODEL` | `gpt-6-luna` | Model for generated text such as names. Decisions always use `gpt-6-luna` |

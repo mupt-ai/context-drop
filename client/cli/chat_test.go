@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 // said is what the org's console shows its agents said to each other, oldest first.

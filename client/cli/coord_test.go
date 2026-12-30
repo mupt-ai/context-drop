@@ -19,7 +19,7 @@ import (
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 // coordHost stages two Pi sessions without the extension, both in one git
