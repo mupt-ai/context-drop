@@ -127,7 +127,10 @@ async function check(browser, width) {
     await sidebar.locator('[href="#mods/briefing"]').waitFor({ timeout: 8000 });
   }
   if (width === 1366) {
-    await page.clock.install();
+    // Freeze time before navigation so even a slow load cannot fire a retry
+    // before the response listener is attached.
+    await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
     let attempts = 0;
     const fail = route => {
       attempts++;
@@ -141,12 +144,13 @@ async function check(browser, width) {
       const failed = page.waitForResponse(r => r.url().includes("/api/plugins") && r.status() === 503);
       await page.clock.fastForward(delay);
       await (await failed).finished();
-      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 20)));
+      await page.waitForTimeout(50); // Allow fetch to settle with the page clock paused.
     }
     await page.clock.fastForward(60000);
     assert.equal(attempts, 4);
     assert.ok(await mods.isVisible());
     await page.unroute("**/api/plugins?org=demo", fail);
+    await page.clock.resume();
   }
   // Keep discovery pending until the user can interact with the sidebar.
   let release;
