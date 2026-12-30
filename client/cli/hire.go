@@ -112,7 +112,7 @@ func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or none (default: none)")
 	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: source names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(hireapi.Tools, ", "))
-	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (linear) for all it has now, or linear:read for the ones that only read")
+	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (tickets) for all it has now, or tickets:read for the ones that only read")
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app")
 	promptHelp := "what it is told to do and be, added to its system prompt"
 	if edit {

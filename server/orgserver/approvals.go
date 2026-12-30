@@ -65,7 +65,7 @@ const (
 // the same subject, and where the subject does not pin it down, the same binding.
 type change struct{ action, subject, binding string }
 
-// phrase says a change in a sentence: "removing extension linear".
+// phrase says a change in a sentence: "removing extension tickets".
 func (c change) phrase() string {
 	switch c.action {
 	case actMachineRemove:
