@@ -22,7 +22,6 @@ import (
 
 type consoleAgent struct {
 	hireapi.Status
-	ModelError string            `json:"model_error"`
 	CanEdit    bool              `json:"can_edit"`
 	CanMessage bool              `json:"can_message"`
 	DM         string            `json:"dm"`

@@ -347,13 +347,6 @@
 #hire-saved > .page-sub { margin-bottom: 16px; }
 
 /* Activity */
-.hire-parked-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.hire-parked-notice > p { flex: 1 1 260px; margin: 0; }
-.hire-parked-list { margin: 12px 0; border: 1px solid hsl(var(--border)); }
-.hire-parked-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; font-size: 13px; }
-.hire-parked-row + .hire-parked-row { border-top: 1px solid hsl(var(--border)); }
-.hire-parked-meta { display: grid; gap: 2px; min-width: 0; }
-.hire-parked-meta code { font-size: 12px; overflow-wrap: anywhere; }
 .entries.hire-log { max-height: max(140px, calc(100dvh - 290px)); padding: 4px 8px 12px 30px; --rail: 10px; --to-text: 20px; }
 .hire-feed { display: grid; gap: inherit; min-width: 0; }
 .entries.hire-log .entry-body { max-width: none; }

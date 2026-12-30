@@ -72,9 +72,9 @@ func (c hire) unseenSteers(seen []string) []string {
 	if !c.opensSteering(c.Turn) {
 		return nil
 	}
-	t, ready := c.turnJob(), c.runnable()
+	t := c.turnJob()
 	var out []string
-	for _, j := range ready {
+	for _, j := range c.Pending {
 		if j.ID == t.ID {
 			continue
 		}
@@ -98,14 +98,9 @@ func (c *hire) steer(turn string, have []string, limit int) (out []job, changed 
 	if !c.opensSteering(turn) {
 		return nil, false
 	}
-	t, ready := c.turnJob(), c.runnable()
+	t := c.turnJob()
 	for i := range c.Pending {
 		j := &c.Pending[i]
-		// ready is Pending without what waits behind a parked message, in the same order.
-		if len(ready) == 0 || j.ID != ready[0].ID {
-			continue
-		}
-		ready = ready[1:]
 		if j.ID == t.ID {
 			continue
 		}

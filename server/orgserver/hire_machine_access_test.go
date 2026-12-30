@@ -409,12 +409,12 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	// A follow-up message from the same user must NOT steer into the pre-grant turn; instead it runs in a new scope with desk access.
 	consoleSend(t, l.ada, "scout", `call members {"machine":"fixture-desk"}`)
 	tookNoSteer(t, w)
-	// Releasing turn 1 has FakeWorker commit its journal entries on turn1.Scope; it must finish cleanly without parking.
+	// Releasing turn 1 has FakeWorker commit its journal entries on turn1.Scope; it must finish cleanly.
 	release1()
 
-	waitFor(t, "both turns finish cleanly with zero parked inputs", func() bool {
+	waitFor(t, "both turns finish cleanly", func() bool {
 		a := consoleAgents(t, l.ada)["scout"]
-		return len(w.Given()) == 2 && a.Waiting == 0 && a.Parked == nil && a.Failed == ""
+		return len(w.Given()) == 2 && a.Waiting == 0 && a.Failed == ""
 	})
 	turn2 := w.Given()[1]
 	requiretest.That(t, turn2.Scope != turn1.Scope, "post-grant turn reused pre-grant scope %q", turn1.Scope)
@@ -431,7 +431,7 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	}), "post-grant turn did not gain desk access: %+v", readOut.Entries)
 
 	// 2. Mid-turn revocation: revoking fixture-desk fences the active turn immediately (403 tool, 409 log commit),
-	// parks the uncertain turn on retry, reports a superseded-scope notice, and keeps unaffected conversations running.
+	// fails the uncertain turn on retry, and keeps unaffected conversations running.
 	release3 := w.HoldTurns()
 	defer release3()
 	consoleSend(t, l.ada, "scout", "check before revoke")
@@ -449,40 +449,16 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	}, nil)
 	requiretest.Equal(t, commitCode, http.StatusConflict)
 
-	// Releasing turn 3 lets FakeWorker hit the real 409 conflict on its journal, retry, and park the uncertain turn.
+	// Releasing turn 3 lets FakeWorker hit the real 409 conflict on its journal, retry, and fail the uncertain turn.
 	release3()
-	waitFor(t, "revoked turn parked with superseded-scope status", func() bool {
+	waitFor(t, "revoked turn failed", func() bool {
 		a := consoleAgents(t, l.ada)["scout"]
-		return a.Parked != nil && a.Parked.Inputs == 1
+		return a.Waiting == 0 && strings.Contains(a.Failed, "could not confirm")
 	})
 
-	scout := consoleAgents(t, l.ada)["scout"]
-	requiretest.That(t, scout.Parked != nil && scout.Parked.Inputs == 1 && !scout.Parked.ActiveScope, "expected superseded-scope parked summary: %+v", scout.Parked)
-	requiretest.Equal(t, scout.ModelError, "")
-	requiretest.Contains(t, scout.Failed, "current conversations continue normally")
-	requiretest.That(t, !strings.Contains(scout.Failed, "A conversation is paused"), "superseded parked input should not claim a conversation is paused: %q", scout.Failed)
-
-	// Current conversations continue normally even while the earlier parked input stays visible.
 	consoleSend(t, l.bob, "scout", "unaffected conversation check")
-	waitFor(t, "unaffected conversation runs while earlier parked input stays visible", func() bool {
-		return len(w.Given()) == 4 && consoleAgents(t, l.ada)["scout"].Waiting == 1
-	})
-	scout = consoleAgents(t, l.ada)["scout"]
-	requiretest.That(t, scout.Parked != nil && scout.Parked.Inputs == 1 && !scout.Parked.ActiveScope, "parked input should remain visible until archived: %+v", scout.Parked)
-
-	// Owner archives the parked input via the parked endpoint -> clears the notice cleanly.
-	var parkedList struct {
-		Agent  string `json:"agent"`
-		Parked []struct {
-			ID string `json:"id"`
-		} `json:"parked"`
-	}
-	requiretest.Equal(t, l.ada.call("GET", "agents/scout/parked?org=lab", true, nil, &parkedList), http.StatusOK)
-	requiretest.Equal(t, len(parkedList.Parked), 1)
-	requiretest.Equal(t, archiveParked(l.ada, "agents/scout/parked?org=lab", parkedList.Agent, parkedList.Parked[0].ID, true), http.StatusNoContent)
-	waitFor(t, "parked notice cleared after archive", func() bool {
-		a := consoleAgents(t, l.ada)["scout"]
-		return a.Waiting == 0 && a.Parked == nil && a.Failed == ""
+	waitFor(t, "next conversation runs", func() bool {
+		return len(w.Given()) == 4 && consoleAgents(t, l.ada)["scout"].Waiting == 0
 	})
 }
 

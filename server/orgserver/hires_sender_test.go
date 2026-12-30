@@ -40,11 +40,11 @@ func TestSenderPlans(t *testing.T) {
 		m, got := givenKey(t, w, n)
 		requiretest.That(t, m.Model == model && got == key, "message %d was on %s with %s, want %s with %s", n+1, m.Model, got, model, key)
 	}
-	paused := func() {
+	failed := func() {
 		t.Helper()
-		waitFor(t, "the conversation to be paused", func() bool {
+		waitFor(t, "the queue to drain after failure", func() bool {
 			a := consoleAgents(t, l.ada)["team"]
-			return a.Waiting == 1 && strings.Contains(a.Failed, "conversation is paused")
+			return a.Waiting == 0 && a.Failed != ""
 		})
 	}
 	unsettled := func(turn string) {
@@ -73,7 +73,7 @@ func TestSenderPlans(t *testing.T) {
 	signIn(t, l.ada, s)
 	close(w.Resume)
 	paid(1, grok, "at-2")
-	paused() // Ada's queued grant is stale, and her active input unresolved
+	failed() // Ada's queued grant is stale, and her active input unresolved
 	requiretest.Equal(t, len(w.Given()), 2)
 	w.Down.Store(1) // retry must resolve the same person again
 	ada("new consent")
@@ -81,11 +81,11 @@ func TestSenderPlans(t *testing.T) {
 	if err := (host{s: l.server}).Deliver(sdk.WithRequester(context.Background(), "claimed"), "lab", made.Agent, "follow-up", "Ada"); err == nil {
 		t.Fatal("forwarded requester accepted")
 	}
-	waitFor(t, "retry settled", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 1 })
+	waitFor(t, "retry settled", func() bool { return consoleAgents(t, l.ada)["team"].Waiting == 0 })
 	// The worker might have accepted a previous request without confirming completion.
 	unsettled("previous-job")
 	bob("do not resume someone else's work")
-	paused()
+	failed()
 	requiretest.Equal(t, len(w.Given()), 3)
 	// A confirmed answer survives losing the final queue write.
 	unsettled("already-done")
@@ -109,7 +109,7 @@ func TestDisconnectingAPlanStopsItsMessageInProgress(t *testing.T) {
 	requiretest.Equal(t, tool.call("POST", "/v1/lab/agents/tool", call, nil), http.StatusOK)
 	requiretest.Equal(t, l.ada.call("DELETE", "agent-credentials/mine/"+subChatGPT+"?org=lab", true, nil, nil), http.StatusOK)
 	requiretest.Equal(t, tool.call("POST", "/v1/lab/agents/tool", call, nil), http.StatusForbidden)
-	waitFor(t, "the message to be given up", func() bool { return strings.Contains(consoleAgents(t, l.ada)["team"].Failed, "conversation is paused") })
+	waitFor(t, "the message to be given up", func() bool { return strings.Contains(consoleAgents(t, l.ada)["team"].Failed, "could not confirm") })
 	requiretest.Equal(t, len(w.Given()), 1)
 }
 

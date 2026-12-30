@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -76,14 +77,14 @@ type hire struct {
 	// and no later one. ModelFrom alone never authorizes spending it.
 	PlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// Unsettled is a sender-paid message, and its scope, that the worker was given and has not confirmed the end of.
-	Unsettled      string `json:"unsettled,omitempty"`
-	UnsettledScope string `json:"unsettled_scope,omitempty"`
-	// Scopes are the scopes it has a conversation in (see scope.go), and ScopeGeneration, by scope, the parked message
-	// that scope was left behind with. Archived are the messages archived with one (see parked.go).
-	Imported        map[string]bool   `json:"imported,omitempty"`
-	Scopes          []string          `json:"scopes,omitempty"`
+	Unsettled      string          `json:"unsettled,omitempty"`
+	UnsettledScope string          `json:"unsettled_scope,omitempty"`
+	Imported       map[string]bool `json:"imported,omitempty"`
+	Scopes         []string        `json:"scopes,omitempty"`
+	// ScopeGeneration points from a retired journal to the input that ended it.
 	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
-	Archived        []job             `json:"archived_parked,omitempty"`
+	// Preserve archives written by older servers.
+	Archived []job `json:"archived_parked,omitempty"`
 	// Activity holds the recent conversations started by verified human deliveries, by membership.
 	Activity map[string]activityHistory `json:"activity,omitempty"`
 	// PaidHistory is, by person, the scopes of the messages their subscription paid for lately.
@@ -120,7 +121,7 @@ type hire struct {
 	Convos []string `json:"convos,omitempty"`
 	// Recent holds only counts and outcomes. No sender, message, tool or error text.
 	Recent []activitySummary `json:"recent,omitempty"`
-	// Failed is why its model could not answer the last message it had, if it could not.
+	// Failed is why the last message failed, if it did.
 	Failed string `json:"failed,omitempty"`
 	// Delegates bind confirmed child sessions to the private turn that started them.
 	Delegates []delegation `json:"delegates,omitempty"`
@@ -174,9 +175,8 @@ type job struct {
 	// Scope is the conversation it is worked on in, once it is started or offered to a turn.
 	Scope string `json:"scope,omitempty"`
 	// TurnAccess records the machine access active when this turn was claimed (see machine_access.go).
-	TurnAccess *turnMachineAccess `json:"turn_access,omitempty"`
-	// Parked is set when nobody can say what became of it (see parked.go).
-	Parked bool `json:"parked,omitempty"`
+	TurnAccess   *turnMachineAccess `json:"turn_access,omitempty"`
+	LegacyParked bool               `json:"parked,omitempty"`
 	// Tries counts the times the worker was given it, which tells one attempt from another. It is no limit.
 	Tries int `json:"tries,omitempty"`
 	// App is set for a message an app sent with a key to this hire alone (OrgKey): where its answers go.
@@ -343,6 +343,44 @@ func (e *Ext) forgetSession(org string, c hire) error {
 	for _, scope := range append(slices.Clone(c.Scopes), "") {
 		if err := e.host.Trim(c.scopedLog(scope), org, math.MaxInt64); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// UnmarshalJSON retires inputs parked by older servers before any reader can
+// dispatch them. The next state write persists the same deterministic rotation.
+func (st *orgState) UnmarshalJSON(data []byte) error {
+	type saved orgState
+	var state saved
+	if err := json.Unmarshal(data, &state); err != nil {
+		return err
+	}
+	*st = orgState(state)
+	for _, c := range st.Agents {
+		if c == nil || !slices.ContainsFunc(c.Pending, func(j job) bool { return j.LegacyParked }) {
+			continue
+		}
+		for {
+			i := slices.IndexFunc(c.Pending, func(j job) bool { return j.LegacyParked })
+			if i < 0 {
+				break
+			}
+			j := c.Pending[i]
+			c.failUncertain(j, j.At)
+		}
+		// A different turn may have skipped blocked inputs, even between
+		// offers. Keep that turn and all its offers together for recovery.
+		if c.turnJob() != nil {
+			slices.SortStableFunc(c.Pending, func(a, b job) int {
+				if c.taken(a) == c.taken(b) {
+					return 0
+				}
+				if c.taken(a) {
+					return -1
+				}
+				return 1
+			})
 		}
 	}
 	return nil

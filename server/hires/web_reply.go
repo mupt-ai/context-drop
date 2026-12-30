@@ -26,7 +26,7 @@ func (c *hire) carryWebReplies(turn job, accepted []string) {
 		if c.inputScope(*j) != turn.Scope {
 			continue
 		}
-		if j.InterruptedTurn == turn.ID && j.Callback != "" && j.Direct && j.CallbackScope == turn.Scope && j.Tries == 0 && !j.Parked {
+		if j.InterruptedTurn == turn.ID && j.Callback != "" && j.Direct && j.CallbackScope == turn.Scope && j.Tries == 0 {
 			j.InterruptedWeb = replies
 		}
 		return
