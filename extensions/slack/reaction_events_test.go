@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -68,5 +69,35 @@ func TestSharedAppReactionOnlyReachesExactAuthor(t *testing.T) {
 func TestReactionScopeReapproval(t *testing.T) {
 	if !(Bot{Scopes: []string{"files:read"}}).outdated() || (Bot{Scopes: botScopes}).outdated() {
 		t.Fatal("reaction read scope must be approved")
+	}
+}
+
+func (h *reactionHost) Update(_ context.Context, _, _ string, dst any, fn func() error) error {
+	*dst.(*state) = h.state
+	if err := fn(); err != nil {
+		return err
+	}
+	h.state = *dst.(*state)
+	return nil
+}
+
+func TestMutedThreadKeepsRouteAndResetsRelay(t *testing.T) {
+	h := &reactionHost{}
+	b := Bot{TeamID: "T1", AppID: "A1", BotUserID: "U0", Agent: "agent-ops/pi-00000001", TokenSealed: "sealed"}
+	old := time.Now().Add(-time.Hour)
+	h.state.Bots = []Bot{b}
+	h.state.Routes = []Route{{App: b.AppID, Channel: "C1", TS: "1.1", Agents: []string{b.Agent}, At: old, Overheard: true}}
+	h.state.Relays = []Relay{{Channel: "C1", TS: "1.1", N: maxRelay, At: old}}
+	e := Ext{host: h}
+	env := envelope{TeamID: "T1", Event: event{Type: "message", User: "U1", Channel: "C1", TS: "2.2", ThreadTS: "1.1"}}
+	e.deliverToBot(t.Context(), "acme", b.AppID, env)
+	if len(h.state.Relays) != 0 || !h.state.Routes[0].At.After(old) || !h.state.Routes[0].Overheard {
+		t.Fatal("muting changed routing or relay state")
+	}
+	env.Event.Type = "app_mention"
+	env.Event.ThreadTS = "9.9"
+	e.deliverToBot(t.Context(), "acme", b.AppID, env)
+	if len(h.state.Routes) != 1 {
+		t.Fatal("created new route while muted")
 	}
 }

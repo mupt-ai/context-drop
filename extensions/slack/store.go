@@ -252,6 +252,10 @@ func (e *Ext) restricted(org string) bool {
 	if err != nil {
 		return false
 	}
+	return st.restricted()
+}
+
+func (st state) restricted() bool {
 	if len(st.Installs) > 0 {
 		return st.Installs[0].Restricted
 	}

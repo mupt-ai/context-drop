@@ -30,11 +30,7 @@ func (e *Ext) reactionRoute(org, app string, env envelope) (string, parentPost) 
 	if err != nil {
 		return "", parentPost{}
 	}
-	restricted := st.Policy != nil && st.Policy.Restricted
-	if len(st.Installs) > 0 {
-		restricted = st.Installs[0].Restricted
-	}
-	if restricted && e.writer(org, env.Event.User).Person == "" {
+	if st.restricted() && e.writer(org, env.Event.User).Person == "" {
 		return "", parentPost{}
 	}
 	var sealed, bot, agent string

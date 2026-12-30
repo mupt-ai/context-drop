@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,9 +64,6 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID {
 		return
 	}
-	if !e.receives(org, b.Agent, "message") {
-		return
-	}
 	if b.TokenSealed == "" {
 		e.count(org, viaBot, notBotInstalled)
 		return
@@ -94,6 +92,14 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 	}
 	if threaded {
 		e.personSpoke(org, ev.Channel, ev.ThreadTS)
+	}
+	if !e.receives(org, b.Agent, "message") {
+		// A person still spoke. Keep an authorized thread alive without
+		// starting a new route, granting reply access or waking the hire.
+		if threaded && !dm && !b.Archived && env.TeamID == b.TeamID {
+			e.refreshMutedThread(org, b, ev)
+		}
+		return
 	}
 	tok, err := e.host.Unseal(b.TokenSealed)
 	if err != nil {
@@ -220,4 +226,23 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		return
 	}
 	e.startTyping(ctx, org, appID, cl, ev.Channel, root, typingID, "is typing…", []string{b.Agent})
+}
+
+func (e *Ext) refreshMutedThread(org string, b Bot, ev event) {
+	linked := e.writer(org, ev.User).Person != ""
+	err := e.update(org, func(st *state) error {
+		if !linked && st.restricted() {
+			return errNoChange
+		}
+		for i, r := range st.Routes {
+			if r.App == b.AppID && r.Channel == ev.Channel && r.TS == ev.ThreadTS && time.Since(r.At) < routeTTL && slices.Contains(r.Agents, b.Agent) {
+				st.Routes[i].At = time.Now().UTC()
+				return nil
+			}
+		}
+		return errNoChange
+	})
+	if err != nil && err != errNoChange {
+		e.host.Log().Warn("refresh muted Slack thread", "err", err)
+	}
 }
