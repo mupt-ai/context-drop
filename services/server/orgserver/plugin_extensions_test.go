@@ -41,7 +41,7 @@ func TestExtensionPlugin(t *testing.T) {
 	s.PluginEvent = func(ev plugin.Event) { events = append(events, ev) }
 	checkEvent := func(actor string) {
 		t.Helper()
-		if len(events) != 1 || events[0].Org != "acme" || events[0].Actor != actor || events[0].Plugin != "extensions" || events[0].Action != "call" || events[0].Name != "called" {
+		if len(events) != 1 || events[0].Org != "acme" || events[0].Actor != actor || events[0].Plugin != "extension.demo" || events[0].Action != "demo_read" || events[0].Name != "called" {
 			t.Fatalf("unexpected events %+v", events)
 		}
 		events = nil

@@ -7,12 +7,40 @@ import (
 	"net/http"
 )
 
-var builtins = plugin.Register(plugin.New("console", "Console", "navigation"), extensionsPlugin, modsPlugin)
+var builtins plugin.Registry
+
+// Package variables bind all actions before init seals the registry.
+func init() {
+	builtins = plugin.Register(plugin.New("console", "Console", "navigation"), extensionsPlugin, modsPlugin)
+}
 
 func (s *Server) pluginHost(org, actor string) plugin.Host {
-	return plugin.Host{Registry: builtins, Call: plugin.Call{Org: org, Actor: actor}, Publish: s.PluginEvent, Audit: func(e plugin.Event, err error) {
-		s.log.Info("plugin action", "org", e.Org, "actor", e.Actor, "plugin", e.Plugin, "action", e.Action, "success", err == nil)
-	}}
+	return plugin.Host{Registry: builtins, Call: plugin.Call{Org: org, Actor: actor}, Audit: s.auditAction, Publish: s.publishAction}
+}
+
+func (s *Server) auditAction(e plugin.Event, err error) {
+	s.log.Info("plugin action", "org", e.Org, "actor", e.Actor, "plugin", e.Plugin, "action", e.Action, "success", err == nil)
+}
+
+func (s *Server) publishAction(e plugin.Event) {
+	if s.PluginEvent != nil {
+		s.PluginEvent(e)
+	}
+}
+
+// Use the resolved installation and action for both the audit and event.
+// Neither is taken from the caller's JSON arguments.
+func (s *Server) installedHost(org, actor, id, action string) plugin.Host {
+	h := s.pluginHost(org, actor)
+	h.Audit = func(e plugin.Event, err error) {
+		e.Plugin, e.Action = id, action
+		s.auditAction(e, err)
+	}
+	h.Publish = func(e plugin.Event) {
+		e.Plugin, e.Action = id, action
+		s.publishAction(e)
+	}
+	return h
 }
 
 // Installation data is descriptive only. Never dispatch from a catalog entry.

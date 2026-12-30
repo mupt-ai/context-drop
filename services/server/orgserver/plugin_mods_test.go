@@ -69,7 +69,7 @@ export default mod({ name: "identity", description: "Returns the caller", async 
 
 	select {
 	case e := <-events:
-		if e.Org != "acme" || e.Actor != "laptop" || e.Plugin != "mods" || e.Action != "call" || e.Name != "called" {
+		if e.Org != "acme" || e.Actor != "laptop" || e.Plugin != "mod.identity" || e.Action != "run" || e.Name != "called" {
 			t.Fatalf("event = %+v", e)
 		}
 	default:
