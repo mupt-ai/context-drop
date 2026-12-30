@@ -121,7 +121,7 @@ async function check(browser, mobile) {
     assert.match(await shared.innerText(), /Anthropic · API Key · Ends in demo · Fingerprint eb92f0ad13a219e3/);
     assert.match(await shared.innerText(), /Used by atlas/);
     assert.ok(await shared.getByLabel("1 credential").isVisible());
-    assert.ok(await page.getByText("Not connected", { exact: true }).isVisible());
+    assert.ok(await page.getByText("Not Connected", { exact: true }).isVisible());
     await redraw();
     await page.waitForTimeout(80);
     assert.deepEqual(reads, ["plan-studio"]);

@@ -57,7 +57,7 @@ export function newMessage(to = "") {
     if (kept) location.hash = chatHref(kept.conv);
     else showAgent(m.to.id);
   }
-  const form = composer("Write a message", async (body, to) => {
+  const form = composer("Write a Message", async (body, to) => {
     const results = await send({ to, ...body });
     if (dialogOpen() && form.isConnected) await showSent(results, everyone);
   }, {

@@ -62,7 +62,7 @@ function preview(message) {
   if (files.length && (!caption || text === files[0].name)) {
     return prefix + (files.length === 1 ? "Attachment · " + files[0].name : files.length + " attachments");
   }
-  return caption ? prefix + caption : "No messages yet";
+  return caption ? prefix + caption : "No Messages Yet";
 }
 
 function conversationRow(c) {

@@ -240,7 +240,7 @@ async function runSuite(browser, mobile) {
   if (shotDir && !mobile) await page.screenshot({ path: path.join(shotDir, "hires-reached-on.png") });
 
   await page.evaluate(() => { location.hash = "#hires/ops/messaging"; });
-  const toggle = page.getByRole("switch", { name: "Console messaging" });
+  const toggle = page.getByRole("switch", { name: "Console Messaging" });
   await toggle.waitFor();
   assert.equal(await toggle.isChecked(), true);
   await toggle.uncheck();
@@ -254,7 +254,7 @@ async function runSuite(browser, mobile) {
   await page.locator("#chat-reply .chat-readonly").getByText(/turned off/i).waitFor();
   assert.equal(await page.locator("#chat-reply-text").count(), 0);
   await page.evaluate(() => { location.hash = "#hires/ops/messaging"; });
-  await page.getByRole("switch", { name: "Console messaging" }).check();
+  await page.getByRole("switch", { name: "Console Messaging" }).check();
   await page.waitForFunction(() => document.querySelector('[role="switch"]')?.checked === true);
   await page.evaluate(() => { location.hash = "#hires"; });
   await opsTile.waitFor();

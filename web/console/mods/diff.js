@@ -56,5 +56,5 @@ export function diffView(before, after) {
     rows.push(el("div", { class: CLASSES[mark] }, el("span", { class: "diff-mark" }, mark), el("span", { class: "diff-text" }, text || " ")));
   });
   endGap();
-  return { added: count("+"), removed: count("-"), node: el("div", { class: "diff" }, rows.length ? rows : el("div", { class: "diff-gap" }, "No changes")) };
+  return { added: count("+"), removed: count("-"), node: el("div", { class: "diff" }, rows.length ? rows : el("div", { class: "diff-gap" }, "No Changes")) };
 }

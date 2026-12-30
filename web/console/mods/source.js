@@ -12,7 +12,7 @@ import { diffView } from "./diff.js";
 function sourceView(src) {
   const lines = src.replace(/\r?\n$/, "").split(/\r?\n/);
   const rows = lines.map((line) => el("div", { class: "source-line" }, el("span", {}, line)));
-  const code = el("div", { class: "source-code", tabindex: "0", role: "region", "aria-label": "TypeScript source" }, rows);
+  const code = el("div", { class: "source-code", tabindex: "0", role: "region", "aria-label": "TypeScript Source" }, rows);
   let worker;
   try {
     worker = new Worker("/console/mods/mod-highlight.js");
@@ -41,7 +41,7 @@ function sourceView(src) {
 // it with its predecessor without building a diff for every deploy on page load.
 export function modSource(mod) {
   const versions = mod.versions?.length ? mod.versions : [mod];
-  const select = el("select", { "aria-label": "Deployment history", onchange: () => draw() }, versions.map((v, i) =>
+  const select = el("select", { "aria-label": "Deployment History", onchange: () => draw() }, versions.map((v, i) =>
     el("option", { value: i }, (i ? "" : "Current · ") + dayTime(v.deployed) + " · " + v.author)));
   const picker = dropdown(select);
   const changes = button("outline sm", "", () => draw(!comparing));
@@ -53,8 +53,8 @@ export function modSource(mod) {
     const src = i ? versions[i].source : mod.source;
     comparing = compare && !!older;
     changes.hidden = !older;
-    changes.textContent = comparing ? "Show source" : "Changes";
-    changes.title = comparing ? "Show full source" : "Compare with previous deploy";
+    changes.textContent = comparing ? "Show Source" : "Changes";
+    changes.title = comparing ? "Show Full Source" : "Compare with Previous Deploy";
     if (comparing) {
       const diff = diffView(older.source, src);
       tools.replaceChildren(el("span", { class: "add" }, "+" + diff.added), el("span", { class: "del" }, "−" + diff.removed));

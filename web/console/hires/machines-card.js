@@ -13,7 +13,9 @@ import { hireHref, hirePath, hiresChanged, loadHires } from "./store.js";
 const PAGE = 6; // how many machines show at once
 
 export function machinesCard(hire) {
-  if (stale(access.get(hire.agent))) readAccess(hire);
+  const cached = access.get(hire.agent);
+  const pending = cached?.answer?.machines.some(m => m.pending?.length);
+  if (stale(cached) || (pending && !cached.loading && Date.now() - cached.at > 3000)) readAccess(hire);
   const { answer, error, loading } = access.get(hire.agent);
   if (answer?.machines.some((machine) => machine.legacy_given && !machine.grant && !machine.revoked && !machine.legacy_target) && stale(legacy.get(hire.agent))) readInto(legacy, hire, hirePath(hire, "/machines"));
   const owned = machinePermissionsRoute()?.machine;
@@ -29,10 +31,10 @@ export function machinesCard(hire) {
 // it shows changes. show gives it the machines.
 function machineEditor(owned) {
   let hire, machines = [], page = 0, drawnFrom = "";
-  const search = keyBox("Search by machine or owner", "Search by machine or owner");
+  const search = keyBox("Search by Machine or Owner", "Search by Machine or Owner");
   search.type = "search";
   search.addEventListener("input", () => { page = 0; draw(); });
-  const filter = choice("Show machines", [["all", "All"], ["granted", "Granted"]], "all", () => { page = 0; draw(); });
+  const filter = choice("Show Machines", [["all", "All"], ["granted", "Granted"]], "all", () => { page = 0; draw(); });
   const count = el("span", { class: "hire-count", role: "status" }), range = el("span", { class: "hire-count", role: "status" });
   const notice = el("p", { class: "hire-none", role: "status" });
   const retry = button("outline sm", "Retry", () => {
@@ -41,7 +43,7 @@ function machineEditor(owned) {
     hiresChanged.send();
   });
   const turn = (name, label, by) => iconButton(name, label, () => { page += by; draw(); }, { class: "icon-btn sm" });
-  const previous = turn("chevron-left", "Previous page", -1), next = turn("chevron", "Next page", 1);
+  const previous = turn("chevron-left", "Previous Page", -1), next = turn("chevron", "Next Page", 1);
   const pager = el("div", { class: "hire-row" }, range, el("div", { class: "hire-pages" }, previous, next));
   const searching = el("div", { class: "hire-row hire-machine-search" }, search, filter.node);
   const rows = el("div", { class: "hire-machine-rows" });
@@ -103,20 +105,20 @@ function machineRow(hire, machine) {
     el("div", { class: "hire-machine-identity" }, el("strong", {}, machine.name), machine.owner_name && el("span", { class: "hire-faint" }, machine.owner_name)),
     el("div", { class: "hire-machine-scope" },
       machine.grant ? scopeChips(machine.grant)
-        : has ? [chip("Legacy access"), machine.starts?.length > 0 && el("span", { class: "hire-folders" }, "Starts: ", machine.starts.map((folder) => el("code", {}, folder === "/" ? "Any folder" : folder)))]
-          : el("span", { class: "hire-faint" }, machine.revoked ? "Revoked" : "No access"),
+        : has ? [chip("Legacy Access"), machine.starts?.length > 0 && el("span", { class: "hire-folders" }, "Starts: ", machine.starts.map((folder) => el("code", {}, folder === "/" ? "Any Folder" : folder)))]
+          : el("span", { class: "hire-faint" }, machine.revoked ? "Revoked" : "No Access"),
       starts && !hire.tools.includes("start_agent") && el("a", { class: "link", href: hireHref(hire.name, "tools") }, "Start is off in Tools"),
-      pending.map((request) => el("div", { class: "hire-machine-pending" }, el("span", { class: "hire-faint" }, "Awaiting owner approval"), reviewLink(request, machine.can_manage)))),
+      pending.map((request) => el("div", { class: "hire-machine-pending" }, el("span", { class: "hire-faint" }, "Awaiting Owner Approval"), reviewLink(request, machine.can_manage)))),
     el("div", { class: "hire-machine-actions" },
-      machine.can_request && act(has ? "Change" : "Request", has ? "Change access on" : "Request access on", requestMachine),
-      machine.can_revoke && (has || pending.length > 0) && act("Revoke", "Revoke access on", revokeMachine)));
+      machine.can_request && act(has ? "Change" : "Request", has ? "Change Access on" : "Request Access on", requestMachine),
+      machine.can_revoke && (has || pending.length > 0) && act("Revoke", "Revoke Access on", revokeMachine)));
 }
 
 const scopeChips = ({ read, start, all_folders: anywhere, folders = [], stop_own, args }) => [
-  read && chip("Read and message"),
-  start && chip(anywhere ? "Start: any folder" : "Start: selected folders"),
-  start && stop_own && chip("Stop own idle agents"),
-  start && args && chip("Custom launch arguments"),
+  read && chip("Read and Message"),
+  start && chip(anywhere ? "Start: Any Folder" : "Start: Selected Folders"),
+  start && stop_own && chip("Stop Own Idle Agents"),
+  start && args && chip("Custom Launch Arguments"),
   start && !anywhere && el("span", { class: "hire-folders" }, folders.map((folder) => el("code", {}, folder)))];
 
 // ———— Taking access away ————
@@ -145,5 +147,5 @@ const revokeMachine = (hire, machine) => {
     : machine.legacy_target === "unjoined"
       ? "Remove legacy access for " + hire.name + " on " + machine.name + ". If a machine joins with this name later, it will have no access."
       : "Remove all access for " + hire.name + " on " + machine.name + " and cancel pending requests for this machine.";
-  return confirmAccess(hire, title, text, "Revoke access", () => api("DELETE", accessPath(hire, machine.id)));
+  return confirmAccess(hire, title, text, "Revoke Access", () => api("DELETE", accessPath(hire, machine.id)));
 };

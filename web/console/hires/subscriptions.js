@@ -25,7 +25,7 @@ export function subscriptionList() {
     return el("div", { class: "hire-subscription-provider" },
       el("div", { class: "hire-subscription-head" }, icon(mark),
         el("div", { class: "hire-credential-identity" }, el("h3", {}, name),
-          el("p", {}, !kind ? "Sign-in unavailable" : !items.length ? "Not connected" : vendor || "Connected")),
+          el("p", {}, !kind ? "Sign-In Unavailable" : !items.length ? "Not Connected" : vendor || "Connected")),
         kind && addButton("Add", () => signIn(kind, null, nextName(items)), "Add " + name + " Account")),
       items.length > 0 && el("ul", {}, items.map((item) => accountLine(item, kind, name))));
   }));

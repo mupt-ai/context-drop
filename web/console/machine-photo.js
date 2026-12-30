@@ -14,7 +14,7 @@ import { inOrg, refresh, state } from "./session.js";
 // whoever manages it, else just the picture.
 export function machinePhotoButton(m) {
   if (!m.photo_editable) return machineAvatar(m);
-  return el("button", { type: "button", class: "avatar-btn", "data-machine-photo": m.name, "aria-label": "Change the icon for " + m.name, title: "Change Icon",
+  return el("button", { type: "button", class: "avatar-btn", "data-machine-photo": m.name, "aria-label": "Change the Icon for " + m.name, title: "Change Icon",
     onclick: () => machinePhotoDialog(m.name) }, machineAvatar(m));
 }
 
@@ -84,7 +84,7 @@ function machinePhotoDialog(name) {
           if (busy) return;
           text.textContent = "Uploading…";
           apply("upload", async () => api("PUT", path, await photo()));
-        }), uploaded ? "Replace the uploaded photo" : "Upload a photo"));
+        }), uploaded ? "Replace the Uploaded Photo" : "Upload a Photo"));
 
     const parts = [el("legend", { class: "sr-only" }, "Picture"), grid];
     if (people.length) {
@@ -96,7 +96,7 @@ function machinePhotoDialog(name) {
         : assigned.photo ? "The machine shows " + assigned.name + "’s profile photo."
         : assigned.name + " has no profile photo yet. The machine shows a computer until they add one.";
       parts.push(el("div", { class: "photo-person" },
-        el("label", { for: "machine-person" }, "Assign to a person"), person.field,
+        el("label", { for: "machine-person" }, "Assign to a Person"), person.field,
         el("p", { id: "machine-person-hint", class: "photo-hint" }, hint), person.count));
     }
     controls.replaceChildren(...parts);

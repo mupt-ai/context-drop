@@ -24,7 +24,7 @@ function reposCard(hire, connection, catalog) {
   const heading = connection.title + " Repositories";
   const saved = hire.repos || [];
   if (!connection.connected) return card(heading, {},
-    row("Saved scope", saved.includes(EVERY) ? "Every Repository" : saved.join(", ")),
+    row("Saved Scope", saved.includes(EVERY) ? "Every Repository" : saved.join(", ")),
     none(connection.title + " is disconnected in organization Connections."));
   if (catalog.error) return card(heading, {}, el("div", { class: "notice error hire-note", role: "alert" }, catalog.error));
   if (!catalog.repos) return card(heading, {}, el("p", { class: "hire-none", role: "status" }, "Loading repositories…"));
@@ -34,14 +34,14 @@ function reposCard(hire, connection, catalog) {
   // copies says where the ones chosen are on the hire's computer.
   const copies = (repos) => {
     if (!repos.length) return "None";
-    if (!hire.sandbox || !hire.tools.some((tool) => roster.sandbox_tools.includes(tool))) return "Computer tools unavailable";
+    if (!hire.sandbox || !hire.tools.some((tool) => roster.sandbox_tools.includes(tool))) return "Computer Tools Unavailable";
     return catalog.app ? repos.map((repo) => "~/repos/" + repo).join(", ") : "Needs the " + connection.title + " App";
   };
   if (!hire.can_edit) return card(heading, {},
     row("Repositories", was === "pick" ? saved.join(", ") : options.find(([value]) => value === was)[1]),
     row("Copy on Its Computer", copies(was === EVERY ? catalog.repos : saved)));
 
-  const which = choice("Repositories it reads", options, was, update);
+  const which = choice("Repositories It Reads", options, was, update);
   const names = [...new Set([...catalog.repos, ...saved])].filter((repo) => repo !== EVERY).sort();
   const ticks = names.map((repo) => {
     const box = tick(repo, saved.includes(repo));

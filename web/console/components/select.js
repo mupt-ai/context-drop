@@ -32,7 +32,7 @@ export function pageSelect(select, { search = false, lead = null } = {}) {
     ? el("input", { ...named, type: "text", class: "select-button select-search", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", "aria-autocomplete": "list" })
     : el("button", { ...named, type: "button", class: "select-button" }, shows);
   const list = el("ul", { id: "page-select-" + n + "-list", class: "float-options", role: "listbox" });
-  const none = el("p", { class: "float-none", hidden: "" }, "No matches");
+  const none = el("p", { class: "float-none", hidden: "" }, "No Matches");
   const float = el("div", { class: "float-list", popover: "manual" }, list, none);
   let open = false;
   let rows = []; // each option and its row, while the list is open

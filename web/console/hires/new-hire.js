@@ -57,7 +57,7 @@ function hireForm(name) {
   // startModel offers the model afresh. Until someone chooses, it is the org's saved one, else the server's.
   function startModel() {
     const saved = defaultKey();
-    fields = modelFields({ provider: saved?.kind, noProvider: !saved && (roster.server_model ? "The Server's Model" : plans().length > 0 && "Choose a provider"),
+    fields = modelFields({ provider: saved?.kind, noProvider: !saved && (roster.server_model ? "The Server's Model" : plans().length > 0 && "Choose a Provider"),
       onChange: () => { error.hidden = true; update(); } });
     model.replaceChildren(...fields.nodes);
     model.hidden = sender.checked;

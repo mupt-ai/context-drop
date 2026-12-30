@@ -22,7 +22,7 @@ export function composer(label, send, { reply, recipient, enqueue } = {}) {
   const error = errorBox(), tray = el("div", { class: "draft-files" });
   const status = el("span", { role: "status", class: "send-status" });
   const input = el("input", { type: "file", multiple: "", hidden: "", onchange: () => { add(input.files); input.value = ""; } });
-  const plus = el("button", { type: "button", class: "icon-btn", "aria-label": "Attach files", title: "Attach files", onclick: () => input.click() }, icon("plus"));
+  const plus = el("button", { type: "button", class: "icon-btn", "aria-label": "Attach Files", title: "Attach Files", onclick: () => input.click() }, icon("plus"));
   const box = el("textarea", { class: "input growing", rows: 1, placeholder: label, "aria-label": "Message" });
   const go = el("button", { type: "submit", class: "btn primary", "aria-label": "Send", title: "Send (Enter)" }, icon("send-up"));
   if (reply) [box.id, go.id, error.id] = ["chat-reply-text", "chat-reply-send", "chat-reply-error"];

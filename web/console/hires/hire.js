@@ -144,7 +144,7 @@ function heading(hire) {
     el("h1", {}, hire.name), standing(hire),
     el("span", { class: "hire-facts" }, chip("Created by " + (hire.by || "—")),
       hire.model && el("span", { class: "chip hire-model-label" }),
-      hire.sender_plan ? chip("Sender’s choice") : hire.sources.map((source) => chip(icon(source.kind, "conn-logo"), answersAs(source))),
+      hire.sender_plan ? chip("Sender’s Choice") : hire.sources.map((source) => chip(icon(source.kind, "conn-logo"), answersAs(source))),
       hire.waiting > 0 && chip(hire.waiting + " Waiting"))),
   el("div", { class: "page-actions" },
     hire.can_message && hire.running && button("outline sm", "Chat", () => newMessage(hire.agent)),
@@ -183,7 +183,7 @@ function renameHire(hire) {
       await loadHires();
       if (renamed.apps) fail(hire.name + " is now " + renamed.name + ", but " + renamed.apps + ".");
     });
-  } }, field("New name", name), dialogText("Message it at ", address, ". Its old address stays reserved and still works."), error, actions(cancelButton(), go)));
+  } }, field("New Name", name), dialogText("Message it at ", address, ". Its old address stays reserved and still works."), error, actions(cancelButton(), go)));
   name.select();
 }
 
