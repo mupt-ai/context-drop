@@ -75,6 +75,13 @@ func TestRedTransition(t *testing.T) {
 			t.Fatalf("poll %d: %v", i, h.events)
 		}
 	}
+	if e.advanceChecks(t.Context(), "acme", h.state) {
+		t.Fatal("second replica claimed same observation")
+	}
+	e.checkOrg(t.Context(), h, "acme", nil)
+	if len(h.state.Repos) != 0 {
+		t.Fatal("kept inactive baseline")
+	}
 	if h.events[0] != "acme pr-red octo/docs 42-3 CI failed on octo/docs#42." || h.events[0] == h.events[1] {
 		t.Fatal(h.events)
 	}

@@ -64,9 +64,7 @@ func (e *Ext) scanTriggers(ctx context.Context) {
 			return
 		}
 		scopes := h.TriggerScopes(ctx, org, redTrigger)
-		if len(scopes) > 0 {
-			e.checkOrg(ctx, h, org, scopes)
-		}
+		e.checkOrg(ctx, h, org, scopes)
 	}
 }
 
@@ -77,6 +75,13 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 	}
 	var before redState
 	if _, err = e.host.Get(redStore, org, &before); err != nil {
+		return
+	}
+	if len(scopes) == 0 {
+		// Do not report transitions that happened while nobody was listening.
+		if len(before.Repos) > 0 {
+			e.advanceChecks(ctx, org, redState{Revision: before.Revision + 1})
+		}
 		return
 	}
 	c, err := e.client(ctx, org, i)
@@ -128,16 +133,7 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 		}
 		next.Repos[repo] = current
 	}
-	// Only one replica can advance the snapshot each poll observed.
-	var stored redState
-	claimed := false
-	if e.host.Update(ctx, redStore, org, &stored, func() error {
-		if stored.Revision == before.Revision {
-			stored = next
-			claimed = true
-		}
-		return nil
-	}) != nil || !claimed {
+	if !e.advanceChecks(ctx, org, next) {
 		return
 	}
 	for _, ev := range events {
@@ -150,4 +146,18 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 			e.host.Log().Warn("PR trigger delivery failed", "org", org, "err", err)
 		}
 	}
+}
+
+func (e *Ext) advanceChecks(ctx context.Context, org string, next redState) bool {
+	// Only one replica can advance the snapshot each poll observed.
+	var stored redState
+	claimed := false
+	err := e.host.Update(ctx, redStore, org, &stored, func() error {
+		if stored.Revision+1 == next.Revision {
+			stored = next
+			claimed = true
+		}
+		return nil
+	})
+	return err == nil && claimed
 }

@@ -56,8 +56,16 @@ func TestTriggerUsesExtensionInbox(t *testing.T) {
 	if publish() == nil {
 		t.Fatal("duplicate delivery")
 	}
+	waitFor(t, "first turn complete", func() bool { return hireOf(t, l.ada, "ops").Waiting == 0 })
+	if err := h.PublishTrigger(ctx, "lab", "error", "project", "evt2", "second fault"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "second wake", func() bool { return len(w.Given()) == 2 })
+	if turn.Scope == "" || turn.Scope != w.Given()[1].Scope {
+		t.Fatal("lost extension conversation")
+	}
 	edit(l.ada, false, 200)
-	if scopes() != 0 || len(w.Given()) != 1 {
+	if scopes() != 0 || len(w.Given()) != 2 {
 		t.Fatal("unsubscribe or dedup failed")
 	}
 }

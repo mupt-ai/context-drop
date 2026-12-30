@@ -13,13 +13,13 @@ type triggerKey struct{}
 
 func (h host) ExtensionTriggers(ctx context.Context, org string) map[string][]sdk.TriggerSpec {
 	out := map[string][]sdk.TriggerSpec{}
-	for _, e := range h.s.Extensions {
-		m := sdk.ManifestOf(e)
-		if len(m.Triggers) == 0 || m.Name != e.Name() || m.Validate() != nil {
+	for _, binding := range h.s.registry().All(org) {
+		m := binding.Manifest()
+		if binding.InProcess() == nil || len(m.Triggers) == 0 {
 			continue
 		}
-		if s, ok := e.(sdk.Summarizer); ok && s.Summary(ctx, org).Connected {
-			out[e.Name()] = m.Triggers
+		if summary, ok := binding.Summary(ctx, org); ok && summary.Connected {
+			out[m.Name] = m.Triggers
 		}
 	}
 	return out
@@ -36,15 +36,11 @@ func (h host) recipients(ctx context.Context, org, name string) (map[string][]st
 			continue
 		}
 		if t.ReadTool != "" {
-			for _, rt := range h.ExtensionTools(ctx, org, sdk.AudienceHires) {
-				if rt.Extension == h.ext && rt.Connected && rt.Tool.Name == t.ReadTool && rt.Tool.Safe {
-					read = rt.Tool
-					break
-				}
-			}
-			if read.Name == "" {
+			bt, ok := h.s.registry().FindTool(org, t.ReadTool, sdk.AudienceHires)
+			if !ok || bt.Extension != h.ext || !bt.Tool.Safe || bt.Binding.InProcess() == nil {
 				break
 			}
+			read = bt.Tool
 		}
 		for _, e := range h.s.Extensions {
 			if r, ok := e.(triggerRouter); ok {
@@ -74,7 +70,7 @@ func (h host) PublishTrigger(ctx context.Context, org, name, resource, id, text 
 		return errors.New("missing trigger repository")
 	}
 	// Start with no ambient requester, membership or inbound reply route.
-	delivery := sdk.WithSender(context.Background(), name)
+	delivery := sdk.WithSender(context.Background(), name+"/"+resource)
 	delivery = sdk.WithMessageDetails(delivery, sdk.MessageDetails{Sender: name, Channel: resource, ID: id, Thread: id})
 	delivery = context.WithValue(delivery, triggerKey{}, &read)
 	var err error
