@@ -326,7 +326,10 @@ func TestPluginCLIRemoteExtension(t *testing.T) {
 	ext, err := remote.New(sdk.Manifest{
 		Name: "pagerduty", Title: "PagerDuty", Version: "1.2.0",
 		Features: []sdk.Feature{sdk.FeatureCommands, sdk.FeatureDisconnect},
-		Commands: []sdk.CommandSpec{{Name: "incidents", Short: "List open incidents"}},
+		Commands: []sdk.CommandSpec{
+			{Name: "incidents", Short: "List open incidents"},
+			{Name: "legacy", Hidden: true},
+		},
 	}, remote.WithSecret(secret))
 	if err != nil {
 		t.Fatal(err)
@@ -371,6 +374,9 @@ func TestPluginCLIRemoteExtension(t *testing.T) {
 			if entry.ID == "extension.pagerduty" {
 				if entry.Title != "PagerDuty" {
 					t.Fatalf("unexpected title %q", entry.Title)
+				}
+				if len(entry.Commands) != 1 || entry.Commands[0] != "incidents" {
+					t.Fatalf("unexpected visible commands %v", entry.Commands)
 				}
 				return true
 			}

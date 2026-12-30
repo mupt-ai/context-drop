@@ -124,7 +124,10 @@ func TestExtensionPluginsVisibility(t *testing.T) {
 	install := func(org, name string, tools ...sdk.ToolSpec) {
 		t.Helper()
 		m := sdk.Manifest{Name: name, Title: "Title " + name, Version: "1.0.0", APIVersion: sdk.ManifestAPIVersion,
-			Features: []sdk.Feature{sdk.FeatureTools, sdk.FeatureSummary}, Tools: tools, Description: "private description"}
+			Commands: []sdk.CommandSpec{{Name: "inspect"}},
+			Features: []sdk.Feature{sdk.FeatureTools, sdk.FeatureSummary, sdk.FeatureCommands},
+			Tools:    tools, Description: "private description",
+		}
 		if err := s.store.PutOrgExtension(StoredOrgExtension{Org: org, Name: name, URL: remote.URL, Manifest: m, HostTokenHash: hash(org + name)}); err != nil {
 			t.Fatal(err)
 		}
@@ -145,6 +148,9 @@ func TestExtensionPluginsVisibility(t *testing.T) {
 	got := s.extensionPlugins("acme")
 	if len(got) != 2 || got[0].ID != "extension.first" || got[0].Title != "Title first" || len(got[0].Actions) != 1 || got[1].ID != "extension.second" || len(got[1].Actions) != 0 {
 		t.Fatalf("unexpected projection %+v", got)
+	}
+	if len(got[0].Commands) != 0 {
+		t.Fatalf("console exposed machine commands %v", got[0].Commands)
 	}
 	action := got[0].Actions[0]
 	if action.ID != "demo_read" || action.Event != "called" || string(action.Input) != `{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}` {

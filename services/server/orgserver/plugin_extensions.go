@@ -3,6 +3,7 @@ package orgserver
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/plugin"
@@ -41,7 +42,7 @@ var extensionCall = plugin.Bind(extensionsPlugin, plugin.Action{
 // extensionPlugins describes installations, not connectivity. The console is
 // also readable with a read key. Never call Summary or refresh MCP tools here.
 func (s *Server) extensionPlugins(org string) []plugin.Manifest {
-	return s.installedExtensionPlugins(org, func(t sdk.ToolSpec) bool {
+	return s.installedExtensionPlugins(org, false, func(t sdk.ToolSpec) bool {
 		return t.Safe && !t.Sends && t.Capability == "" && !t.DefaultDenied && !t.RequiresRepos
 	})
 }
@@ -52,12 +53,12 @@ func (s *Server) machineExtensionPlugins(c caller) []plugin.Manifest {
 	if c.machine == "" || c.mod != nil || c.host != "" || agentapi.IsAgentMachine(c.machine) {
 		return nil
 	}
-	return s.installedExtensionPlugins(c.org, func(t sdk.ToolSpec) bool {
+	return s.installedExtensionPlugins(c.org, true, func(t sdk.ToolSpec) bool {
 		return t.Capability == "" || c.may(t.Capability)
 	})
 }
 
-func (s *Server) installedExtensionPlugins(org string, visible func(sdk.ToolSpec) bool) []plugin.Manifest {
+func (s *Server) installedExtensionPlugins(org string, includeCommands bool, visible func(sdk.ToolSpec) bool) []plugin.Manifest {
 	if org == "" {
 		return nil
 	}
@@ -74,6 +75,14 @@ func (s *Server) installedExtensionPlugins(org string, visible func(sdk.ToolSpec
 		}
 		m := b.Manifest()
 		p := plugin.Manifest{ID: "extension." + m.Name, Title: m.DisplayTitle()}
+		if includeCommands {
+			// Match top-level CLI help without exposing flag defaults or hidden aliases.
+			for _, cmd := range m.Commands {
+				if !cmd.Hidden && !slices.Contains(p.Commands, cmd.Name) {
+					p.Commands = append(p.Commands, cmd.Name)
+				}
+			}
+		}
 		for _, t := range m.Tools {
 			// FindTool uses the first binding, even when it is restricted.
 			if seen[t.Name] {

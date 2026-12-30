@@ -12,11 +12,12 @@ import (
 )
 
 type Manifest struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	Actions []Action `json:"actions,omitempty"`
-	Slots   []string `json:"slots,omitempty"`
-	Fills   []Fill   `json:"fills,omitempty"`
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	Commands []string `json:"commands,omitempty"`
+	Actions  []Action `json:"actions,omitempty"`
+	Slots    []string `json:"slots,omitempty"`
+	Fills    []Fill   `json:"fills,omitempty"`
 }
 type Action struct {
 	ID    string          `json:"id"`
@@ -129,6 +130,7 @@ func (r Registry) Catalog() []Manifest {
 	out := make([]Manifest, 0, len(r.plugins))
 	for _, p := range r.plugins {
 		m := p.manifest
+		m.Commands = slices.Clone(m.Commands)
 		m.Actions = slices.Clone(m.Actions)
 		for i, a := range m.Actions {
 			m.Actions[i].Input = slices.Clone(a.Input)
