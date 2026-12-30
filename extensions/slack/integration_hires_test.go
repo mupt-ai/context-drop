@@ -567,3 +567,54 @@ func priorRoute(t *testing.T, store *orgserver.Store, org, agent, channel, threa
 		return nil
 	}))
 }
+
+func TestMentionHistoryIsOnDemand(t *testing.T) {
+	agents := newAgents(t, "")
+	o := newStaffed(t, false, agents)
+	ops := o.ops(t)
+	app := o.ownBot(t, "ops")
+	w := fakeWorkerOf(t, agents)
+	const channel = "C0000DEP"
+	const root = "1700000072.000000"
+	mention := func(ts, thread, text string) string {
+		ev := threadEvent("U0000ALX", channel, thread, text, ts)
+		ev["type"] = "app_mention"
+		o.botEvent(t, app, "own-signing", "E"+ts, ev)
+		return turnOf(t, w, "ts: "+ts).Text
+	}
+	o.botEvent(t, app, "own-signing", "prior", msgEvent("U0000ALX", channel, "may I ship?", "1700000001.000000"))
+	got := mention(root, "", "<@U0000BOT>")
+	requiretest.Contains(t, got, "channel <#C0000DEP> at top level")
+	requiretest.Contains(t, got, `reply_to="slack:C0000DEP/1700000072.000000"`)
+	requiretest.Contains(t, got, `read_slack {"channel":"C0000DEP","before":"1700000072.000000","limit":5}`)
+	requiretest.That(t, !strings.Contains(got, "\nthread: ") && !strings.Contains(got, "may I ship?"), "unexpected history or thread: %s", got)
+	got = mention("1700000073.000000", "", "<@U0000BOT> fix this ^")
+	requiretest.Contains(t, got, `read_slack {"channel":"C0000DEP","before":"1700000073.000000","limit":5}`)
+	got = mention("1700000074.000000", root, "<@U0000BOT> status?")
+	requiretest.Contains(t, got, `read_slack {"channel":"C0000DEP","thread":"1700000072.000000"}`)
+	requiretest.Equal(t, len(o.slack.called("conversations.history")), 0)
+	requiretest.Equal(t, len(o.slack.called("conversations.replies")), 0)
+
+	read := func(args string, n int) string {
+		ts := slackTS(n)
+		o.botEvent(t, app, "own-signing", "R"+ts, msgEvent("U0000ALX", "D0000ALX", "call read_slack "+args, ts))
+		_, result := o.slackTool(t, ops, ts, "read_slack")
+		return result
+	}
+	got = read(`{"channel":"C0000DEP","before":"1700000072.000000","limit":5,"query":"SHIP IT"}`, 1)
+	requiretest.Contains(t, got, "ship it")
+	requiretest.That(t, !strings.Contains(got, "may I ship?"), "unfiltered: %s", got)
+	history := o.slack.called("conversations.history")
+	requiretest.Equal(t, len(history), 1)
+	q := history[0]
+	requiretest.That(t, q["channel"] == channel && q["limit"] == "5" && q["latest"] == root && q["inclusive"] == "false" && q["ts"] == nil && q["query"] == nil, "history request: %v", q)
+	requiretest.Contains(t, read(`{"channel":"C0000DEP","limit":1,"query":"may I"}`, 2), "no matches")
+	requiretest.Contains(t, read(`{"channel":"C0000OTH","query":"ship"}`, 3), "was not given channel")
+	requiretest.Contains(t, read(`{"channel":"C0000DEP","before":"bad"}`, 4), "before must be")
+	requiretest.Contains(t, read(`{"channel":"D0000BOB","query":"ship"}`, 5), "only on a message from the person")
+	requiretest.Contains(t, read(`{"channel":"C0000DEP","thread":"1700000072.000000","query":"ship"}`, 6), "ship it")
+	replies := o.slack.called("conversations.replies")
+	requiretest.Equal(t, len(replies), 1)
+	requiretest.That(t, replies[0]["ts"] == root, "thread request: %v", replies)
+	requiretest.Equal(t, len(o.slack.called("conversations.history")), 2)
+}

@@ -87,11 +87,8 @@ func ExtensionManifest() sdk.Manifest {
 				HireDefault: true,
 				Name:        "read_slack",
 				Label:       "Read",
-				Description: "Read messages from the org's Slack, oldest first: a channel, a DM, or one thread. A channel " +
-					"message nobody addressed to you reaches you only where your own bot was invited (with none, where the org lets agents " +
-					"overhear: Slack's auto mode) and when it looked like your business; read the rest here when it matters. You read " +
-					"the channels you were given or your bot was invited to.",
-				InputSchema: json.RawMessage(`{"type":"object","required":["channel"],"properties":{"channel":{"type":"string","description":"A channel ID, #channel, or @person for the app's DM with them"},"thread":{"type":"string","description":"The ts of the thread; needs a channel ID"},"limit":{"type":"number","description":"How many messages, newest kept (default 30)"}}}`),
+				Description: "Read the last N messages in one authorized channel or DM, oldest first, or one page of a thread. For a top-level mention referring to earlier messages, use its channel and before timestamp, omitting thread. Query filters only that page.",
+				InputSchema: json.RawMessage(`{"type":"object","required":["channel"],"properties":{"channel":{"type":"string","description":"A channel or DM ID, #channel, or @person"},"thread":{"type":"string","description":"Root ts for an actual thread, requires a channel ID"},"limit":{"type":"integer","minimum":1,"maximum":200,"description":"Messages to inspect before filtering (default 30, up to 200)"}, "before":{"type":"string","description":"Only messages strictly before this Slack ts"},"query":{"type":"string","description":"Case-insensitive substring of message text within the requested window"}}}`),
 				Audience:    []sdk.ToolAudience{sdk.AudienceHires},
 				Method:      "read_slack",
 				Safe:        true,

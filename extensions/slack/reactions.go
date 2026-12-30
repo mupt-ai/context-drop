@@ -14,10 +14,7 @@ import (
 // reactSlack is the hire tool that adds a reaction. Nothing else has a hire react.
 const reactSlack = "react_slack"
 
-var (
-	reactionTS = regexp.MustCompile(`^[0-9]{1,20}\.[0-9]{6}$`)
-	emojiName  = regexp.MustCompile(`^[a-z0-9_+\-]{1,100}(::skin-tone-[2-6])?$`)
-)
+var emojiName = regexp.MustCompile(`^[a-z0-9_+\-]{1,100}(::skin-tone-[2-6])?$`)
 
 func (e *Ext) react(ctx context.Context, c sdk.Caller, args json.RawMessage) (string, error) {
 	if !agentapi.IsAgentMachine(c.Machine) || c.Mod != "" {
@@ -28,7 +25,7 @@ func (e *Ext) react(ctx context.Context, c sdk.Caller, args json.RawMessage) (st
 		return "", agentapi.Errorf("bad_request", "invalid reaction arguments")
 	}
 	in.Emoji = strings.Trim(strings.TrimSpace(in.Emoji), ":")
-	if !channelID.MatchString(in.Channel) || !reactionTS.MatchString(in.TS) || !emojiName.MatchString(in.Emoji) {
+	if !channelID.MatchString(in.Channel) || !slackTimestamp.MatchString(in.TS) || !emojiName.MatchString(in.Emoji) {
 		return "", agentapi.Errorf("bad_request", "give a channel ID, exact Slack message timestamp, and emoji name")
 	}
 	cl, own, perr := e.reactionClient(c, in.As)
