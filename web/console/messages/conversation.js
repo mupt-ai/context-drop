@@ -124,6 +124,7 @@ export async function openAt() {
   const searched = target && searchedFor();
   if (searched) chat.expanded.add(target);
   drawThread();
+  if (trace) openChanged.send();
   if (trace) toBottom(false);
   else if (target) showTarget();
   else if (chat.firstNew) chat.nodes.get("new").scrollIntoView({ block: "start", behavior: "instant" });

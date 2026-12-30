@@ -55,7 +55,7 @@ func TestReadPrompt(t *testing.T) {
 	}
 	// The same question on a wider screen is the same one; another command is another.
 	first := readPrompt(claudePrompt).ID
-	if wider := readPrompt(strings.ReplaceAll(claudePrompt, "╌╌", "╌╌╌╌")); wider.ID != first {
+	if wider := readPrompt(strings.ReplaceAll(claudePrompt, "──", "────")); wider.ID != first {
 		t.Error("the width of the screen changed what is asked")
 	}
 	if other := readPrompt(strings.ReplaceAll(claudePrompt, "/tmp/one", "/tmp/two")); other.ID == first {
@@ -143,7 +143,11 @@ func TestAReasonReachesAClaudeWhoseBoxHasText(t *testing.T) {
 	defer func(was time.Duration) { afterDenial = was }(afterDenial)
 	afterDenial = time.Millisecond
 	s := Session{Agent: pool.Claude, ID: "cc-1", PID: 7, job: "j", socket: socket}
-	if err := Decide(context.Background(), env, s, readPrompt(claudePrompt).ID, false, "not that one"); err != nil {
+	a, err := PendingApproval(t.Context(), env, s)
+	if err != nil || a == nil {
+		t.Fatal(a, err)
+	}
+	if err := Decide(context.Background(), env, s, a.ID, false, "not that one"); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -153,5 +157,68 @@ func TestAReasonReachesAClaudeWhoseBoxHasText(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the reason never arrived")
+	}
+}
+
+func TestLongApproval(t *testing.T) {
+	command := "cat <<'END'\nfirst  line\n\n" + strings.Repeat("long detail\n", 150) + "END"
+	screen := strings.Replace(claudePrompt, "touch /tmp/one", command, 1)
+	a := readPrompt(screen)
+	if a == nil || !strings.Contains(a.Prompt, command) {
+		t.Fatal("lost heredoc details")
+	}
+	if other := readPrompt(strings.Replace(screen, "first  line", "first line", 1)); other.ID == a.ID {
+		t.Fatal("ignored whitespace near start")
+	}
+	if readPrompt(screen[strings.Index(screen, "first"):]) != nil {
+		t.Fatal("accepted a clipped prompt")
+	}
+}
+
+func TestApprovalToken(t *testing.T) {
+	env := newFakeHost(t).env()
+	s := Session{Agent: pool.Claude, ID: t.Name(), PID: 42, job: "synthetic"}
+	escaped := false
+	screen := claudePrompt
+	env.Attach = func(string, ...string) (io.ReadWriteCloser, error) {
+		r, w := io.Pipe()
+		data := strings.ReplaceAll(screen, "\n", "\r\n")
+		go func() { _, _ = io.WriteString(w, data) }()
+		return attachedScreen{r, w, &escaped}, nil
+	}
+	pending := func() string {
+		a, err := PendingApproval(t.Context(), env, s)
+		if err != nil || a == nil {
+			t.Fatal(a, err)
+		}
+		return a.ID
+	}
+	first := pending()
+	if first != pending() {
+		t.Fatal("poll rotated token")
+	}
+	screen = strings.Replace(screen, "touch ", "touch  ", 1)
+	if err := Decide(t.Context(), env, s, first, false, ""); err != ErrNotAsking || escaped {
+		t.Fatal("stale decision", err)
+	}
+	screen = claudePrompt
+	expired := pending()
+	state := lockPrompt(s.ID)
+	state.expires = time.Now().Add(-time.Second)
+	state.Unlock()
+	if err := Decide(t.Context(), env, s, expired, false, ""); err != ErrNotAsking || escaped {
+		t.Fatal("expired decision", err)
+	}
+	next := pending()
+	if next == first {
+		t.Fatal("reissued an old token")
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- Decide(t.Context(), env, s, next, false, "") }()
+	}
+	a, b := <-results, <-results
+	if !escaped || !(a == nil && b == ErrNotAsking || b == nil && a == ErrNotAsking) {
+		t.Fatal("duplicate decisions", a, b)
 	}
 }

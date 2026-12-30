@@ -120,25 +120,63 @@ func (s *Server) handleAPIDecide(w http.ResponseWriter, r *http.Request, c apiCa
 		return
 	}
 	agent, asking, _ := strings.Cut(r.PathValue("id"), ".")
+	if asking == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "use the complete approval ID")
+		return
+	}
 	r.SetPathValue("id", agent)
 	a, session, ok := s.apiTarget(w, r, c)
 	if !ok {
 		return
 	}
-	if !s.store.Owns(c.org, c.user, a.Machine) {
-		writeError(w, http.StatusForbidden, "not_allowed", "only "+a.Machine+"'s owner can answer its agents' prompts")
+	s.answerPrompt(w, r, c.org, a.Machine, agent, pool.LocalDecide{ID: session, Asking: asking, Allow: allow, Reason: strings.TrimSpace(in.Reason), Origin: s.apiOrigin(c, a.Machine)})
+}
+
+// The console uses the session and asking ID from the same owner-only read.
+func (s *Server) handleWebDecide(w http.ResponseWriter, r *http.Request, c webCaller) {
+	if c.key != nil || c.user == nil {
+		writeError(w, http.StatusForbidden, "forbidden", "sign in to answer a prompt")
 		return
 	}
-	_, perr := s.call(r.Context(), c.org, a.Machine, pool.CallDecide,
-		pool.LocalDecide{ID: session, Asking: asking, Allow: allow, Reason: strings.TrimSpace(in.Reason), Origin: s.apiOrigin(c, a.Machine)})
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	var in struct{ ID, Asking, Choice string }
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Asking == "" || (in.Choice != "allow" && in.Choice != "deny") {
+		writeError(w, http.StatusBadRequest, "bad_request", "provide the pending prompt and choose allow or deny")
+		return
+	}
+	full, machine, session, err := s.resolveAgent(org, in.ID)
+	if err != nil {
+		writeAgentError(w, err)
+		return
+	}
+	if full != in.ID || pool.IsAgentMachine(machine) {
+		writeError(w, http.StatusConflict, pool.CodeNotAsking, "the session changed")
+		return
+	}
+	origin := &pool.Origin{Person: c.user.Name, Owner: c.user.ID, Human: true, SameOwner: true}
+	s.answerPrompt(w, r, org, machine, full, pool.LocalDecide{ID: session, Asking: in.Asking, Allow: in.Choice == "allow", Origin: origin})
+}
+
+func (s *Server) answerPrompt(w http.ResponseWriter, r *http.Request, org, machine, agent string, in pool.LocalDecide) {
+	if !s.store.Owns(org, in.Origin.Owner, machine) {
+		writeError(w, http.StatusForbidden, "not_allowed", "only "+machine+"'s owner can answer its agents' prompts")
+		return
+	}
+	_, perr := s.call(r.Context(), org, machine, pool.CallDecide, in)
 	if perr != nil {
 		apiFail(w, perr)
 		return
 	}
 	status := "denied"
-	if allow {
+	if in.Allow {
 		status = "allowed"
 	}
-	s.record(r, c.org, Event{Event: evChanged, Actor: c.name, Target: a.ID, Detail: status + " what it asked to do, through the API"})
-	writeJSON(w, http.StatusOK, map[string]any{"id": agent + "." + asking, "status": status})
+	s.record(r, org, Event{Event: evChanged, Actor: in.Origin.Person, Target: machine + "/" + in.ID, Detail: status + " what it asked to do"})
+	writeJSON(w, http.StatusOK, map[string]any{"id": agent + "." + in.Asking, "status": status})
 }

@@ -29,8 +29,8 @@ var errNoTerminal = errors.New("no terminal to reach this agent through")
 
 // screenLines is how much of a screen is read, and attachRows and attachCols the size of our own terminal.
 const (
-	screenLines = 60
-	attachRows  = 50
+	screenLines = 512
+	attachRows  = 256
 	attachCols  = 160
 )
 
@@ -63,7 +63,7 @@ func (p paneTerminal) screen(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", errors.New("could not read the " + p.at.Mux + " screen")
 	}
-	return paneText(raw, p.at.Pane, screenLines, peekBytes), nil
+	return paneText(raw, p.at.Pane, screenLines, 128<<10), nil
 }
 
 func (p paneTerminal) paste(ctx context.Context, text string) error {
@@ -116,7 +116,7 @@ func (a *attached) screen(ctx context.Context) (string, error) {
 	var painted <-chan time.Time
 	quiet := screenWait
 	done := func() (string, error) {
-		return paneText(drawn(string(seen), attachRows, attachCols), "", screenLines, peekBytes), nil
+		return paneText(drawn(string(seen), attachRows, attachCols), "", screenLines, 128<<10), nil
 	}
 	for {
 		select {
