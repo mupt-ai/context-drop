@@ -33,6 +33,10 @@ async function check(browser, width) {
   const fits = () => panel.evaluate(n => n.scrollWidth <= n.clientWidth && document.documentElement.scrollWidth <= innerWidth);
   await open("slack");
   await panel.getByText("Install App").waitFor();
+  assert.equal(await page.locator('[data-view="connections"] span').first().textContent(), "Extensions");
+  assert.equal(await page.title(), "Extensions · demo · context-drop");
+  assert.ok(await page.getByRole("heading", { name: "Extensions", level: 1 }).isVisible());
+  assert.ok(await page.getByRole("navigation", { name: "Extensions" }).isVisible());
   assert.ok(await fits());
   assert.doesNotMatch(await panel.textContent(), /Trouble opening|404 guidance|Your Apps/);
   assert.equal(await panel.getByText("Edit App").getAttribute("href"), integrations[0].link);
@@ -72,6 +76,21 @@ async function check(browser, width) {
   delete data.repos;
   await open("github");
   await panel.getByRole("alert").filter({ hasText: "Catalog unavailable" }).waitFor();
+  data.state.integrations = [];
+  await open("slack");
+  await page.getByRole("heading", { name: "No Extensions Yet" }).waitFor();
+  data.state.extensions_off = true;
+  await open("slack");
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  data.me = { machine: "desk", logins: ["github"], orgs: [{ id: "demo" }] };
+  data.state.role = "member";
+  await open("slack");
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  if (width < 600) await page.locator("#drawer-open").click();
+  const sidebar = page.locator("#sidebar");
+  assert.ok(await sidebar.getByText("Setup", { exact: true }).isHidden());
+  assert.ok(await sidebar.locator('[href="#mods"]').isHidden());
+  assert.ok(await sidebar.locator('[href="#connections"][aria-current="page"]').isVisible());
   await page.close();
 }
 

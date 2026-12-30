@@ -288,7 +288,7 @@ func (s *Server) handOff(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // handleConnectDone finishes a connection an owner started in the dashboard, and goes back to the
-// org's Connections page with how it went.
+// org's Extensions page with how it went.
 func (s *Server) handleConnectDone(w http.ResponseWriter, r *http.Request) {
 	webHeaders(w)
 	http.SetCookie(w, s.connectCookie(r, "", -1))

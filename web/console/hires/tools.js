@@ -68,7 +68,7 @@ export function toolsTab(hire) {
 }
 
 // extensionGroups are the extensions' tools under their connections' titles, as TOOLS has the base ones
-// with the connection after, in the order the Connections page lists them.
+// with the connection after, in the order the Extensions page lists them.
 function extensionGroups() {
   const integrations = connections();
   const names = new Set([...integrations.filter((i) => i.repos_endpoint).map((i) => i.name), ...(roster.extension_tools || []).map((tool) => tool.extension)]);

@@ -4,7 +4,7 @@ description: "Give a hire scoped GitHub tools for selected repositories."
 icon: "github"
 ---
 
-An org owner chooses **Connections → GitHub → Connect GitHub**, or runs `cdrop github install`. Authorize the GitHub App with **Only select repositories**, then check the list in Connections. Each agent still needs its own grant.
+An org owner chooses **Extensions → GitHub → Connect GitHub**, or runs `cdrop github install`. Authorize the GitHub App with **Only select repositories**, then check the list in Extensions. Each agent still needs its own grant.
 
 Existing token connections keep working; **Switch to GitHub App** replaces one. If the App is unavailable, ask the server administrator to configure it.
 
@@ -114,4 +114,4 @@ Set the token-sealing key and:
 
 These are separate from GitHub sign-in settings. Only the account owner (personal) or an active organization owner can install.
 
-**Token instead of App:** `cdrop github install --token`. Grant read on contents, issues, pull requests and Actions, plus only the writes you enable. `cdrop github status` shows the connection. Disconnect in Connections or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub.
+**Token instead of App:** `cdrop github install --token`. Grant read on contents, issues, pull requests and Actions, plus only the writes you enable. `cdrop github status` shows the connection. Disconnect in Extensions or with `cdrop github uninstall`, and revoke the PAT or uninstall the App on GitHub.

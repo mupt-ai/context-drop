@@ -1,4 +1,4 @@
-// The Connections page: every connection on the left, the open one on the right.
+// The Extensions page: every connection on the left, the open one on the right.
 
 import { $, el, icon, show } from "../../shared/dom.js";
 import { api } from "../api.js";
@@ -27,12 +27,12 @@ export function drawConnections() {
   show("integrations", list.length > 0);
   show("conn-empty", !list.length);
   if (!list.length) return fillOnce($("conn-empty"), String(!!state.extensions_off), () => (state.extensions_off
-    ? [el("h3", {}, "Connections Are Off"), el("p", {}, "Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on.")]
-    : [el("h3", {}, "No Connections Yet"), copyRows(copyRow("cdrop extension add URL"))]));
+    ? [el("h3", {}, "Extensions Are Off"), el("p", {}, "Set CONTEXT_DROP_TOKEN_KEY on the server to turn them on.")]
+    : [el("h3", {}, "No Extensions Yet"), copyRows(copyRow("cdrop extension add URL"))]));
   const open = list.find((connection) => connection.name === routeParts()[0]) || list[0]; // #connections/NAME
   const catalog = open.repos_endpoint ? repositories(open, () => { if (page() === "connections") drawConnections(); }) : null;
   fillOnce($("integrations"), JSON.stringify([list, state.role, open.name, catalog]), () => [
-    el("nav", { class: "conn-list", "aria-label": "Connections" }, list.map((connection) =>
+    el("nav", { class: "conn-list", "aria-label": "Extensions" }, list.map((connection) =>
       el("a", { class: "conn-pick" + (connection.connected ? " on" : ""), href: "#connections/" + encodeURIComponent(connection.name), "aria-current": connection === open ? "true" : undefined },
         mark(connection), el("span", { class: "clip" }, connection.title),
         el("span", { class: "dot" }), el("span", { class: "sr-only" }, connection.connected ? "Connected" : "Not Connected")))),
