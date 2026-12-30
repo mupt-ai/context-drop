@@ -119,6 +119,7 @@ func TestADaemonLeavesAConnectionThatWentSilent(t *testing.T) {
 	const ping = 200 * time.Millisecond
 	var tries atomic.Int32
 	again := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		try := tries.Add(1)
 		conn, err := websocket.Accept(w, r, nil)
@@ -128,7 +129,10 @@ func TestADaemonLeavesAConnectionThatWentSilent(t *testing.T) {
 		defer conn.CloseNow()
 		if try == 1 {
 			// Nothing reads the first connection, so no ping on it is answered, and it stays open.
-			<-again
+			select {
+			case <-again:
+			case <-ctx.Done():
+			}
 			return
 		}
 		if try == 2 {
@@ -142,7 +146,6 @@ func TestADaemonLeavesAConnectionThatWentSilent(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
