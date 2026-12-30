@@ -103,6 +103,10 @@ func (e *Ext) asWriter(ctx context.Context, org, app, as, agent string, w writer
 		if hireAgent(agent) {
 			e.remember(org, "peer/"+team+"/"+app, ev.Channel, w.ID)
 		}
+	} else if channelID.MatchString(ev.Channel) && (ev.Channel[0] == 'C' || ev.Channel[0] == 'G') &&
+		(ev.ChannelType == "channel" || ev.ChannelType == "group" || ev.ChannelType == "" && ev.Channel[0] == 'C') {
+		// App mentions can omit channel_type. A G ID alone could also be a group DM.
+		d.ChannelReplyTo = ref(ev.Channel, "")
 	}
 	d.ReplyTo = ref(ev.Channel, route)
 	if d.Reply {

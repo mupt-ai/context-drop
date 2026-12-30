@@ -77,7 +77,7 @@ func ExtensionManifest() sdk.Manifest {
 				Label:       "Post",
 				Description: "On Slack: pass app: \"slack\" with a person name (e.g. to: \"alex\"), channel name (to: \"deploys\" or \"#deploys\"), " +
 					"or thread/channel address (to: \"slack:CHANNEL_ID/TS\" or \"slack:CHANNEL_ID\"). Explicit Slack targets (#channel, @person, " +
-					"slack:CHANNEL_ID[/TS]) also work without app. A Slack message says what answers it, after to. This is the only way anyone on " +
+					"slack:CHANNEL_ID[/TS]) also work without app. The to line suggests a reply destination. Use channel_reply_to for a top-level channel post when appropriate. This is the only way anyone on " +
 					"Slack hears from you. Write in Slack's mrkdwn. Replies in a thread you posted in, and DMs to the app, come back to you. You may " +
 					"post only where you were let: the channels you were given or your own bot was invited to, conversations people messaged you in, " +
 					"and DMs with the people you may message.",

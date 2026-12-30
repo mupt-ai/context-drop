@@ -71,6 +71,42 @@ func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
 	}
 }
 
+func TestOverheardChannelReplyChoices(t *testing.T) {
+	agents := newAgents(t, "")
+	o := newStaffed(t, false, agents)
+	o.ext.Relevant = func(context.Context, sdk.Listener, string) (bool, string, error) {
+		return true, "", nil
+	}
+	prompt := "You watch deploys."
+	hire := o.create(t, o.c, hireapi.Settings{Name: "ops", Prompt: &prompt})
+	app := o.ownBot(t, "ops")
+	w := fakeWorkerOf(t, agents)
+	const request = "yo kobe can you repsond in this channel without responding to a thread"
+	ts := slackTS(1)
+	o.botEvent(t, app, "own-signing", "E1", msgEvent("U0000ALX", "C0000DEP", request, ts))
+	got := turnOf(t, w, request).Text
+	header, _, _ := strings.Cut(got, "\n")
+	requiretest.Contains(t, header, `reply_to="slack:C0000DEP/`+ts+`"`)
+	requiretest.Contains(t, header, `channel_reply_to="slack:C0000DEP"`)
+	requiretest.That(t, !strings.Contains(got, "Answer, in a thread"), "forced thread: %s", got)
+
+	// The scripted worker follows the default. Exercise the alternative separately.
+	waitFor(t, "default reply", func() bool { return len(o.posts()) == 1 })
+	requiretest.Equal(t, o.posts()[0]["thread_ts"], any(ts))
+	post := func(n int) string {
+		at := slackTS(n)
+		o.botEvent(t, app, "own-signing", fmt.Sprintf("E%d", n), msgEvent("U0000ALX", "C0000DEP", "post in slack:C0000DEP: update", at))
+		return at
+	}
+	_, denied := o.slackTool(t, hire, post(2), "send")
+	requiretest.Contains(t, denied, "was not given channel C0000DEP")
+	o.setInvited("C0000DEP")
+	post(3)
+	waitFor(t, "channel post", func() bool { return len(o.posts()) == 2 })
+	p := o.posts()[1]
+	requiretest.That(t, p["channel"] == "C0000DEP" && p["thread_ts"] == nil, "channel post: %v", p)
+}
+
 func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 	t.Run("org_app_own_bot_and_read_fallback", func(t *testing.T) {
 		o := staffedOrg(t)

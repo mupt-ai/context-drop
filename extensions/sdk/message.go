@@ -17,7 +17,9 @@ type MessageDetails struct {
 	Reply         bool   `json:"reply" xml:"reply,attr"`
 	Team          string `json:"team,omitempty" xml:"team,attr,omitempty"`
 	App           string `json:"app,omitempty" xml:"app,attr,omitempty"`
-	Parent        string `json:"parent,omitempty" xml:"parent,omitempty"`
+	// ChannelReplyTo offers a top-level alternative in the same channel. It grants no access.
+	ChannelReplyTo string `json:"channel_reply_to,omitempty" xml:"channel_reply_to,attr,omitempty"`
+	Parent         string `json:"parent,omitempty" xml:"parent,omitempty"`
 }
 
 type detailsKey struct{}
