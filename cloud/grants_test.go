@@ -1,8 +1,8 @@
-package orgserver
+package cloud
 
 import (
 	"context"
-	"contextdrop.dev/context-drop/extensions/sdk"
+
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,7 +11,6 @@ import (
 )
 
 type testCloudIssuer struct {
-	sdk.Extension
 	calls int
 }
 
@@ -28,17 +27,13 @@ func TestCloudLocalGrant(t *testing.T) {
 	t.Setenv("CDROP_CLOUD_GRANTS_FILE", path)
 	t.Setenv("CDROP_CLOUD_CREDENTIALS_URL", "")
 	t.Setenv("CDROP_CLOUD_CREDENTIALS_TOKEN", "")
-	s := newOrg(t).server
-	alice, err := s.store.SignIn("github", "u1", "alice@acme.test", "Alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	since := now()
-	if _, err := s.store.db.Exec("INSERT INTO org_members (org,user_id,role,added_at) VALUES (?,?,?,?)", "acme", alice.ID, roleMember, since); err != nil {
-		t.Fatal(err)
-	}
+	since := time.Now().UTC().Format(time.RFC3339Nano)
+	var issuer Issuer
+	s := Grants{Member: func(org, user string) (string, string, bool, error) {
+		return "Alice", since, org == "acme" && user == "alice", nil
+	}, Issuer: func() Issuer { return issuer }}
 	repo := "octo/one"
-	g := cloudGrant{Org: "acme", User: alice.ID, Since: since, Repo: &repo, App: 42, Expires: time.Now().Add(time.Hour), Credentials: map[string]any{"opencode": map[string]any{"opencode": map[string]string{"type": "api", "key": "synthetic"}}}}
+	g := cloudGrant{Org: "acme", User: "alice", Since: since, Repo: &repo, App: 42, Expires: time.Now().Add(time.Hour), Credentials: map[string]any{"opencode": map[string]any{"opencode": map[string]string{"type": "api", "key": "synthetic"}}}}
 	write := func(grants ...cloudGrant) {
 		b, err := json.Marshal(grants)
 		if err != nil {
@@ -50,26 +45,24 @@ func TestCloudLocalGrant(t *testing.T) {
 	}
 	deny := func(org, user, repo string) {
 		t.Helper()
-		if got, err := s.cloudCredentials(t.Context(), org, user, repo); err != errCloudGrant || got != nil {
+		if got, err := s.Credentials(t.Context(), org, user, repo); err != errCloudGrant || got != nil {
 			t.Fatal("unexpected credential access")
 		}
 	}
 	write(g)
-	deny("acme", alice.ID, repo)
+	deny("acme", "alice", repo)
 	ext := &testCloudIssuer{}
-	if err := s.registry().Register("", sdk.NewLocalBinding(ext, nil)); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.cloudCredentials(t.Context(), "acme", alice.ID, repo)
+	issuer = ext
+	got, err := s.Credentials(t.Context(), "acme", "alice", repo)
 	if err != nil || got["github"] != "synthetic-token" || got["opencode"] == nil || len(got) != 2 {
 		t.Fatalf("missing grant: %v", err)
 	}
-	deny("other", alice.ID, repo)
+	deny("other", "alice", repo)
 	deny("acme", "other", repo)
-	deny("acme", alice.ID, "octo/two")
-	deny("acme", alice.ID, "")
+	deny("acme", "alice", "octo/two")
+	deny("acme", "alice", "")
 	write(g, g)
-	deny("acme", alice.ID, repo)
+	deny("acme", "alice", repo)
 	for _, mutate := range []func(*cloudGrant){
 		func(g *cloudGrant) { g.Since = "previous" },
 		func(g *cloudGrant) { g.Expires = time.Now().Add(-time.Minute) },
@@ -79,13 +72,13 @@ func TestCloudLocalGrant(t *testing.T) {
 		bad := g
 		mutate(&bad)
 		write(bad)
-		deny("acme", alice.ID, repo)
+		deny("acme", "alice", repo)
 	}
 	write(g)
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	deny("acme", alice.ID, repo)
+	deny("acme", "alice", repo)
 	if ext.calls != 1 {
 		t.Fatalf("issued %d times", ext.calls)
 	}

@@ -11,7 +11,7 @@ import (
 
 func TestWebChatBrowser(t *testing.T) { runChatBrowser(t, "testdata/chat.cjs") }
 
-func TestWebCloudBrowser(t *testing.T) { runChatBrowser(t, "testdata/cloud.cjs") }
+func TestWebCloudBrowser(t *testing.T) { runChatBrowser(t, "../../cloud/console/cloud.cjs") }
 
 func runChatBrowser(t *testing.T, script string) {
 	if os.Getenv("CHAT_PLAYWRIGHT") == "" {

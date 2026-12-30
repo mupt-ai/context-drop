@@ -37,6 +37,29 @@ class GuestTest(unittest.TestCase):
         self.assertFalse((self.home / ".config/gh/hosts.yml").exists())
         self.assertEqual(json.loads((self.home / ".context-drop/org.json").read_text())["credential"], "replacement")
 
+    def test_prepare_clone_and_resume(self):
+        work = self.home / "work"
+        work.mkdir()
+        calls = []
+        def command(*args, **kwargs):
+            calls.append(args[0])
+            if args[0] == "cdrop":
+                token = json.loads((self.home / ".context-drop/org.json").read_text())["credential"]
+                self.assertEqual(token, self.data["token"])
+            if args[:2] == ("git", "clone"):
+                Path(args[-1]).mkdir()
+                (Path(args[-1]) / "marker").touch()
+        with patch.object(guest, "HOME", self.home), patch.object(guest, "WORK", work), patch(
+                "os.chdir"), patch.object(guest, "run", side_effect=command), patch(
+                "subprocess.check_output", return_value=b"https://github.com/owner/repo.git"):
+            guest.prepare(self.data, False)
+            self.assertEqual(calls[0], "cdrop")
+            self.assertEqual(sorted(p.name for p in work.iterdir()), [".sessions", "repo"])
+            self.assertTrue((work / "repo/marker").exists())
+            calls.clear()
+            guest.prepare(self.data, False)
+            self.assertTrue((work / "repo/marker").exists())
+
     def test_codex(self):
         auth = guest.model_auth({"codex": {"tokens": dict(access_token="x.eyJleHAiOjEyM30.x",
                                                         refresh_token="r", account_id="a")}})

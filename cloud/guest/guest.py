@@ -104,8 +104,8 @@ def prepare(d, refresh):
         return
     repo = WORK / "repo"
     (WORK / ".sessions").mkdir(exist_ok=True)
-    run("cdrop", "setup", "agents", "--agents", "pi", "--yes", "--mcp")
     configure(d, HOME)
+    run("cdrop", "setup", "agents", "--agents", "pi", "--yes", "--mcp")
     if d["credentials"].get("github"):
         run("gh", "auth", "setup-git", "--hostname", "github.com")
     run("git", "config", "--global", "user.name", d["machine"])
@@ -114,8 +114,9 @@ def prepare(d, refresh):
         url = "https://github.com/" + d["repo"] + ".git"
         if not repo.exists():
             with tempfile.TemporaryDirectory(dir=WORK) as stage:
-                run("git", "clone", "--", url, stage)
-                os.rename(stage, repo)
+                checkout = Path(stage) / "checkout"
+                run("git", "clone", "--", url, checkout)
+                os.rename(checkout, repo)
         origin = subprocess.check_output(["git", "-C", repo, "remote", "get-url", "origin"], env=ENV)
         require(origin.decode().strip() == url)
     else:

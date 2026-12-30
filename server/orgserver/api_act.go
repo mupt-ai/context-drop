@@ -306,7 +306,7 @@ func (s *Server) apiStart(w http.ResponseWriter, r *http.Request, c apiCaller, f
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
-	cloud := in.Machine == "cloud" && s.cloudEnabled(c.org)
+	cloud := in.Machine == "cloud" && s.cloud.Enabled(c.org)
 	if cloud {
 		in.Harness = cmp.Or(in.Harness, pool.Pi)
 		in.Path = "/workspace/repo"

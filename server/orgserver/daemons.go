@@ -147,7 +147,7 @@ func (s *Server) call(ctx context.Context, org, name, method string, input any) 
 // callFor is call with its own time limit. A machine connected to another server is reached through it.
 func (s *Server) callFor(ctx context.Context, timeout time.Duration, org, name, method string, input any) (json.RawMessage, *pool.Error) {
 	if cloudName.MatchString(name) {
-		return s.cloudCall(ctx, timeout, org, name, method, input)
+		return s.cloud.Route(ctx, timeout, org, name, method, input)
 	}
 	return s.callDaemon(ctx, timeout, org, name, method, input)
 }

@@ -8,11 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/cloudvm"
 )
 
 func (s *Server) registerSessionAPI(mux *http.ServeMux) {
@@ -103,52 +101,12 @@ func (s *Server) answerMember(w http.ResponseWriter, r *http.Request, c apiCalle
 	writeJSON(w, 200, map[string]bool{"approved": *in.Approved})
 }
 
-type cloudView struct {
-	Plan    string `json:"plan,omitempty"`
-	Diff    string `json:"diff,omitempty"`
-	Browser string `json:"browser,omitempty"`
-	PR      *struct {
-		URL   string `json:"url"`
-		Green bool   `json:"green"`
-	} `json:"pr,omitempty"`
-	Decision *cloudDecision `json:"decision,omitempty"`
-}
-type cloudDecision struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
-}
-
-func (s *Server) inspectCloud(ctx context.Context, c apiCaller, m apiMember) (v cloudView) {
-	machine := m.Agent.Machine
-	if s.cloud == nil || m.Status == pool.StatusOffline {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_ = s.cloud.Inspect(ctx, machine, func(ctx context.Context, vm cloudvm.VM) error {
-		raw, err := vm.Exec(ctx, []string{"/usr/sbin/runuser", "-u", "pi", "--", "/usr/local/bin/cdrop-inspect"}, nil)
-		if err == nil && len(raw) < 2<<20 {
-			_ = json.Unmarshal(raw, &v)
-		}
-		return err
-	})
-	v.Decision = nil
-	if c.approve && m.Status == pool.StatusBlocked {
-		raw, perr := s.call(ctx, c.org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: s.apiOrigin(c, machine)})
-		var out pool.ApprovalsResult
-		if perr == nil && json.Unmarshal(raw, &out) == nil {
-			for _, a := range out.Approvals {
-				if machine+"/"+a.Session == m.Name {
-					v.Decision = &cloudDecision{a.Asking, a.Prompt}
-				}
-			}
-		}
-	}
-	return
+func (s *Server) inspectCloud(ctx context.Context, c apiCaller, m apiMember) cloudView {
+	return s.cloud.Inspect(ctx, c.org, m.Agent.Machine, m.Name, m.Status, c.approve, s.apiOrigin(c, m.Agent.Machine))
 }
 func (h host) CloudStart(ctx context.Context, org, user, repo, prompt string) (string, string, error) {
 	req := pool.StartRequest{Kind: pool.Pi, Dir: "/workspace/repo", Prompt: prompt, Name: clip(prompt, 60)}
-	raw, perr := h.s.launchCloud(ctx, org, user, "", "", req, repo, "")
+	raw, perr := h.s.cloud.Launch(ctx, org, user, "", "", req, repo, "")
 	if perr != nil {
 		return "", "", perr
 	}

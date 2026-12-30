@@ -1,4 +1,4 @@
-package orgserver
+package cloud
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"contextdrop.dev/context-drop/server/cloudvm"
+	"contextdrop.dev/context-drop/cloud/vm"
 )
 
 var errCloudGrant = errors.New("cloud credential grant unavailable")
@@ -26,7 +26,15 @@ type cloudGrant struct {
 	Credentials map[string]any `json:"credentials"`
 }
 
-func (s *Server) cloudCredentials(ctx context.Context, org, user, repo string) (map[string]any, error) {
+type Issuer interface {
+	CloudRepositoryToken(context.Context, string, int64, string) (string, error)
+}
+type Grants struct {
+	Member func(string, string) (string, string, bool, error)
+	Issuer func() Issuer
+}
+
+func (s Grants) Credentials(ctx context.Context, org, user, repo string) (map[string]any, error) {
 	path, local := os.LookupEnv("CDROP_CLOUD_GRANTS_FILE")
 	if !local {
 		return cloudvm.Credentials(ctx, org, user, repo)
@@ -34,7 +42,7 @@ func (s *Server) cloudCredentials(ctx context.Context, org, user, repo string) (
 	if os.Getenv("CDROP_CLOUD_CREDENTIALS_URL") != "" || os.Getenv("CDROP_CLOUD_CREDENTIALS_TOKEN") != "" {
 		return nil, errCloudGrant
 	}
-	_, since, ok, err := (host{s: s}).Member(org, user)
+	_, since, ok, err := s.Member(org, user)
 	if err != nil || !ok {
 		return nil, errCloudGrant
 	}
@@ -43,20 +51,7 @@ func (s *Server) cloudCredentials(ctx context.Context, org, user, repo string) (
 		return nil, errCloudGrant
 	}
 	if grant.App != 0 {
-		// Only a bundled extension can implement this interface. Never dispatch
-		// credential issuance through a remote tool or a caller-selected URL.
-		type issuer interface {
-			CloudRepositoryToken(context.Context, string, int64, string) (string, error)
-		}
-		var source issuer
-		for _, binding := range s.registry().Global() {
-			if ext, ok := binding.InProcess().(issuer); ok {
-				if source != nil {
-					return nil, errCloudGrant
-				}
-				source = ext
-			}
-		}
+		source := s.Issuer()
 		if source == nil {
 			return nil, errCloudGrant
 		}

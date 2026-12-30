@@ -228,7 +228,7 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 		count[a.Machine]++
 	}
 	out := []apiMachine{}
-	if s.cloudEnabled(c.org) {
+	if s.cloud.Enabled(c.org) {
 		out = append(out, apiMachine{ID: "cloud", Status: "online"})
 	}
 	for _, m := range list {

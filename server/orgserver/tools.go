@@ -110,7 +110,7 @@ func (s *Server) AgentMachines(ctx context.Context, c Caller, console bool) []co
 		})
 	}
 	wg.Wait()
-	if s.cloudEnabled(c.Org) && (console || given("cloud")) {
+	if s.cloud.Enabled(c.Org) && (console || given("cloud")) {
 		out = append(out, corehost.AgentMachine{Name: "cloud", Online: true, Given: given("cloud"), Lets: c.Starts && c.Requester != "", Folders: []string{"/workspace/repo"}})
 	}
 	return out

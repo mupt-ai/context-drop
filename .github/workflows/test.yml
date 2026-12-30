@@ -25,6 +25,11 @@ jobs:
       # `coverage` runs every test; `make test` after it would run them all a second time.
       - run: make coverage
 
+      - name: Cloud guest and image tooling (offline)
+        run: |
+          (cd cloud/guest && python3 -B -m unittest)
+          (cd cloud/incus && python3 -B -m unittest)
+
       - name: Multiplexers end to end (tmux)
         run: sudo apt-get install -y --no-install-recommends tmux && make e2e
 
@@ -57,7 +62,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./server/... ./mods/... ./extensions/...
+        run: go test -race -count=1 ./server/... ./cloud/... ./mods/... ./extensions/...
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 

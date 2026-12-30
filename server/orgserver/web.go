@@ -846,7 +846,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		storeError(w, err)
 		return
 	}
-	out := webState{CloudPi: s.cloudEnabled(org), Org: org, Machine: c.machine, Role: role, People: people,
+	out := webState{CloudPi: s.cloud.Enabled(org), Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []sdk.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: pool.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}

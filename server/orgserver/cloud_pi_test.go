@@ -6,88 +6,32 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/cloud/cloudtest"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/cloudvm"
 )
-
-// guestLab replaces the hypervisor and Pi process. The daemon, websockets,
-// database, console and key handlers all run normally.
-type guestLab struct {
-	mu         sync.Mutex
-	root       context.Context
-	stop       context.CancelFunc
-	machine    *workMachine
-	membership pool.Membership
-	boot       int
-	killed     bool
-}
-
-func (g *guestLab) Run(ctx context.Context, id string, f func(context.Context, cloudvm.VM) error) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.killed {
-		return errors.New("killed")
-	}
-	return f(ctx, g)
-}
-func (g *guestLab) Inspect(ctx context.Context, id string, f func(context.Context, cloudvm.VM) error) error {
-	return g.Run(ctx, id, f)
-}
-func (g *guestLab) Fresh() bool                                                   { return g.stop == nil }
-func (g *guestLab) Sweep(context.Context, time.Duration, func(string) bool) error { return nil }
-func (g *guestLab) Kill(context.Context, string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.killed = true
-	if g.stop != nil {
-		g.stop()
-	}
-	return nil
-}
-func (g *guestLab) Exec(ctx context.Context, argv []string, raw []byte) ([]byte, error) {
-	if argv[0] == "/usr/sbin/runuser" {
-		return []byte(`{"plan":"fix tests"}`), nil
-	}
-	var in struct {
-		Machine, Server, Org, Token string
-		Session                     string `json:"session_id"`
-		Resume                      bool
-	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, err
-	}
-	id := pool.MakeID(pool.Pi, in.Session)
-	if !in.Resume {
-		g.machine = &workMachine{fakeMachine: &fakeMachine{name: in.Machine}, result: pool.StartResult{ID: in.Machine + "/" + id}}
-		g.machine.say(id, "before sleep", "after")
-	} else if g.machine == nil || g.machine.result.ID != in.Machine+"/"+id {
-		return nil, errors.New("resume changed identity")
-	}
-	g.boot++
-	child, stop := context.WithCancel(g.root)
-	g.stop = stop
-	m := pool.Membership{Server: in.Server, Org: in.Org, Machine: in.Machine, Credential: in.Token}
-	g.membership = m
-	allow := []string{pool.StartMine}
-	go local.Daemon{Membership: m, Local: local.Shared{Local: g.machine, All: true, Machine: in.Machine, Accept: pool.AcceptOrg, AllowStart: allow}, Accept: pool.AcceptOrg, AllowStart: allow, ScanEvery: 20 * time.Millisecond}.Run(child)
-	return nil, nil
-}
 
 func TestCloudPiLifecycle(t *testing.T) {
 	l := newLab(t)
 	key := l.makeKeyTo(l.ada, "cloud", canStart).Key
 	other := l.makeKeyTo(l.bob, "other", canStart).Key
 	read := l.makeKeyTo(l.ada, "read", canRead).Key
-	g := &guestLab{root: t.Context()}
+	var machine *workMachine
+	g := &cloudtest.Guest{Root: t.Context(), Connect: func(child context.Context, m pool.Membership, id string, resume bool) {
+		if !resume {
+			machine = &workMachine{fakeMachine: &fakeMachine{name: m.Machine}, result: pool.StartResult{ID: m.Machine + "/" + id}}
+			machine.say(id, "before sleep", "after")
+		}
+		allow := []string{pool.StartMine}
+		go local.Daemon{Membership: m, Local: local.Shared{Local: machine, All: true, Machine: m.Machine, Accept: pool.AcceptOrg, AllowStart: allow}, Accept: pool.AcceptOrg, AllowStart: allow, ScanEvery: 20 * time.Millisecond}.Run(child)
+	}}
 	s := New(l.server.store, "", nil)
-	s.cloud = g
-	s.grantCloud = func(_ context.Context, org, user, repo string) (map[string]any, error) {
+	s.cloud.Manager = g
+	s.cloud.Grant = func(_ context.Context, org, user, repo string) (map[string]any, error) {
 		if org != "lab" || user == "" || repo != "org/project" {
 			return nil, errors.New("denied")
 		}
@@ -135,9 +79,7 @@ func TestCloudPiLifecycle(t *testing.T) {
 	if status != 200 {
 		t.Fatal(status, out)
 	}
-	g.mu.Lock()
-	guest := pool.Client{Membership: g.membership}
-	g.mu.Unlock()
+	guest := g.Client()
 	pi := cloudTestAgent(t, s, "lab", name)
 	_, session, _ := pool.SplitID(pi)
 	desk := &fakeMachine{name: "desk"}
@@ -170,10 +112,7 @@ func TestCloudPiLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	cursor := out["events"].([]any)[0].(map[string]any)["id"].(string)
-	g.mu.Lock()
-	g.stop()
-	g.stop = nil
-	g.mu.Unlock()
+	g.Sleep()
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if _, ok, _ := s.store.Where("lab", name); !ok {
 			break
@@ -195,11 +134,7 @@ func TestCloudPiLifecycle(t *testing.T) {
 	if status, _, _ := l.do(key, "GET", path, nil); status != 404 {
 		t.Fatal(status)
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.killed || g.boot != 2 {
-		t.Fatal(g.killed, g.boot)
-	}
+	g.CheckDeleted(t)
 }
 
 func cloudTestAgent(t *testing.T, s *Server, org, name string) string {

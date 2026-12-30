@@ -277,11 +277,11 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // records who started the agent, for the starts that agent asks for in turn: requester when the server
 // knows whose request it is (a hire's turn), else the person behind the asking agent.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *pool.Origin, in pool.StartRequest, scope *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error) {
-	if in.Machine == "cloud" && s.cloudEnabled(org) {
+	if in.Machine == "cloud" && s.cloud.Enabled(org) {
 		if requester == "" {
 			requester = s.store.Owner(org, asker)
 		}
-		return s.launchCloud(ctx, org, requester, asker, replyTo, in, in.Repo, in.Model)
+		return s.cloud.Launch(ctx, org, requester, asker, replyTo, in, in.Repo, in.Model)
 	}
 	if cloudName.MatchString(in.Machine) {
 		return nil, pool.Errorf("forbidden", "start a new agent on cloud")

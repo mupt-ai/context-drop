@@ -13,6 +13,7 @@ import (
 	contextdrop "contextdrop.dev/context-drop"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/web"
+ "contextdrop.dev/context-drop/cloud"
 )
 
 // handleHome serves the home page, with its links to this server's dashboard, its install command,
@@ -133,6 +134,7 @@ func handleWebFile(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/")
 	ext := path.Ext(name)
 	data, err := web.Files.ReadFile(name)
+ if name=="console/agents/cloud.css"||name=="console/agents/cloud.js"{data,err=cloud.Assets.ReadFile("console/"+path.Base(name))}
 	if err != nil || webTypes[ext] == "" {
 		http.NotFound(w, r)
 		return

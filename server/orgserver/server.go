@@ -14,10 +14,11 @@ import (
 
 	"github.com/coder/websocket"
 
+	"contextdrop.dev/context-drop/cloud"
+	"contextdrop.dev/context-drop/cloud/vm"
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/server/cloudvm"
 	"contextdrop.dev/context-drop/server/db"
 	"contextdrop.dev/context-drop/server/llm"
 	"contextdrop.dev/context-drop/server/mcpremote"
@@ -25,8 +26,7 @@ import (
 
 // Server serves the org endpoints.
 type Server struct {
-	cloud      cloudManager
-	grantCloud func(context.Context, string, string, string) (map[string]any, error)
+	cloud      cloud.Service
 	store      *Store
 	adminToken string
 	log        *slog.Logger
@@ -156,9 +156,9 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 	if m, err := cloudvm.FromEnv(); err != nil {
 		s.log.Error("invalid cloud VM configuration")
 	} else if m != nil {
-		s.cloud = m
+		s.cloud.Manager = m
 	}
-	s.grantCloud = s.cloudCredentials
+	s.connectCloud()
 	s.relay.s = s
 	if store.db.PG {
 		s.relay.dsn = store.db.DSN
@@ -193,8 +193,8 @@ func (s *Server) Run(ctx context.Context) {
 	// Run returns once its extensions and background tasks have stopped what they were doing.
 	var background sync.WaitGroup
 	defer background.Wait()
-	if s.cloud != nil {
-		background.Go(func() { s.cloudLoop(ctx) })
+	if s.cloud.Manager != nil {
+		background.Go(func() { s.cloud.Run(ctx) })
 	}
 	stopBG := func() {
 		s.mu.Lock()

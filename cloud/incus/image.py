@@ -14,8 +14,8 @@ import tempfile
 import time
 import uuid
 
-ROOT = Path(__file__).resolve().parents[3]
-GUEST = ROOT / "deploy/cloud/guest"
+ROOT = Path(__file__).resolve().parents[2]
+GUEST = ROOT / "cloud/guest"
 FILES = ("install", "guest.py", "cdrop-guest.service", "cdrop-inspect")
 
 

@@ -42,4 +42,4 @@ The VM manager executes `/usr/local/bin/cdrop-guest` as root with one JSON objec
 
 The pi account's home, model auth, machine membership and gh config live under /run/cdrop on tmpfs. The daemon accepts ordinary org messages and limits starts to the owner. Pi, its extensions and tools all run as this account and can read its credentials. Code or tool output can copy them into files or transcripts. Treat the whole agent as a trusted principal. Use dedicated revocable grants, never a person's full credential store. Refreshes made inside Pi disappear on shutdown. Each wake needs valid credentials from the configured source.
 
-Run `python3 -B -m unittest` here with gh installed and `go test ./server/cloudvm` at the repository root.
+Run `python3 -B -m unittest` here with gh installed and `go test ./cloud/vm` at the repository root.
