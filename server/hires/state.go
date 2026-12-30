@@ -163,6 +163,10 @@ type job struct {
 	ID            string       `json:"id"`
 	Text          string       `json:"text"`
 	At            time.Time    `json:"at"`
+	// Only a report bound during a website turn may finish its unattempted replies.
+	InterruptedTurn string   `json:"interrupted_turn,omitempty"`
+	InterruptedWeb  []string `json:"interrupted_web,omitempty"`
+	WebAttempted    bool     `json:"web_attempted,omitempty"`
 	// Steer names the turn this message was offered to, until it settles.
 	Steer string `json:"steer,omitempty"`
 	// Scope is the conversation it is worked on in, once it is started or offered to a turn.

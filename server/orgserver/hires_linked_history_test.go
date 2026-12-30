@@ -282,10 +282,8 @@ func TestHireLegacyHistoryImportOnceAndArchiveIsolation(t *testing.T) {
 	requiretest.That(t, !strings.Contains(afterArchive.Text, "<previous_messages>"), "archived direct conversation imported legacy history: %s", afterArchive.Text)
 }
 
-// Delegated child agent callbacks resume the originating member's direct conversation after other members
-// interleave, show console-origin callbacks only in that member's console, enforce exact web callback routing,
-// refuse machine-ownership-only callbacks, and drop direct binding if policy changes before claim.
-func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *testing.T) {
+func delegationLab(t *testing.T) (lab, *fakeWorker, string, *numberedStarter, pool.Client) {
+	t.Helper()
 	agents := newAgents(t, "")
 	w := fakeWorkerOf(t, agents)
 	ext := newFakeExt("chat", "TeamChat")
@@ -311,6 +309,48 @@ func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *tes
 		return err == nil && slices.ContainsFunc(list, func(m pool.MachineInfo) bool { return m.Name == "mini2" && m.Online })
 	})
 
+	return l, w, ops, mini2, mini2Client
+}
+
+func TestHireInterruptedWebReply(t *testing.T) {
+	l, w, ops, mini, client := delegationLab(t)
+	w.Stall, w.Stalled, w.Resume = true, make(chan struct{}), make(chan struct{})
+	consoleSend(t, l.ada, "ops", "start claude on mini2 as Background: check build")
+	requiretest.Contains(t, waitTurnCount(t, w, 1).Said, "Started mini2/")
+	_, child, _ := pool.SplitID(mini.ids[0])
+
+	var question pool.SendResponse
+	stalledOn(t, w, func() {
+		labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "stall once"}, &question, http.StatusOK)
+	})
+	id := question.Results[0].Message
+	report := func() {
+		args, _ := json.Marshal(map[string]string{"to": webPrefix + id, "text": "answer to A"})
+		_, err := client.Send(t.Context(), pool.SendRequest{Target: pool.Selector{ID: ops}, Agent: child, Text: "call send " + string(args)})
+		requiretest.NoError(t, err)
+	}
+	report()
+	close(w.Resume)
+	callback := waitTurnCount(t, w, 3)
+	requiretest.Contains(t, callback.Text, `report_to="console"`)
+	requiretest.That(t, !strings.Contains(callback.Said, "refused:"), "interrupted reply failed: %s", callback.Said)
+	var page messagesPage
+	conv := pool.ConversationID(l.ada.me().User.ID, ops)
+	labCall(t, l.ada, "GET", "messages?conv="+conv+"&after="+id, nil, &page, http.StatusOK)
+	requiretest.Equal(t, len(page.Messages), 1)
+	requiretest.Equal(t, page.Messages[0].ReplyTo, id)
+	requiretest.Equal(t, page.Messages[0].Text, "answer to A")
+	report()
+	requiretest.Contains(t, waitTurnCount(t, w, 4).Said, "refused:")
+}
+
+// Delegated child agent callbacks resume the originating member's direct conversation after other members
+// interleave, show console-origin callbacks only in that member's console, enforce exact web callback routing,
+// refuse machine-ownership-only callbacks, and drop direct binding if policy changes before claim.
+func TestHireDelegationCallbackResumesOriginatingContextAndRechecksPolicy(t *testing.T) {
+	l, w, ops, mini2, mini2Client := delegationLab(t)
+	ada := l.ada.me().User.ID
+	var err error
 	deliverDM := func(text string) {
 		ctx := sdk.WithRequester(context.Background(), ada)
 		ctx = sdk.WithSender(ctx, "T1/U_ADA/D_ADA/")

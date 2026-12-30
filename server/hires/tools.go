@@ -164,8 +164,13 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case sendTool:
-		if to := strings.TrimSpace(a.To); strings.HasPrefix(to, "web:") && !ch.allowsWebAddress(to) {
-			return "", errors.New("only a website turn can reply to its web address")
+		if to := strings.TrimSpace(a.To); strings.HasPrefix(to, "web:") {
+			if !ch.allowsWebAddress(to) {
+				return "", errors.New("only a website turn can reply to its web address")
+			}
+			if err := e.reserveWebReply(ctx, org, auth, ch, to); err != nil {
+				return "", err
+			}
 		}
 		caller := e.toolCaller(org, ch)
 		caller.Sends = e.sendsTo(ctx, org, ch)
@@ -201,14 +206,14 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 
 // allowsWebAddress reports whether the active turn may reply to a web: message address:
 // website turns may reply to web: messages verified by webReply for the requester and hire,
-// and delegated callbacks may reply only to their exact originating web: address.
+// callbacks have only their own destination and exact replies interrupted in this scope.
 func (c hire) allowsWebAddress(to string) bool {
 	j := c.turnJob()
 	if j == nil {
 		return false
 	}
 	if j.Callback != "" {
-		return j.Address != "" && to == j.Address
+		return j.Address != "" && to == j.Address || j.Direct && j.Scope != "" && j.Scope == j.CallbackScope && slices.Contains(j.InterruptedWeb, to)
 	}
 	return j.Sender == "website"
 }

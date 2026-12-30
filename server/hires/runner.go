@@ -235,6 +235,7 @@ func (r *runner) claim() (hire, error) {
 				// delegation against the live scope (additive machine grants stay bound; revocations
 				// or other policy changes fall back to the machine's scope).
 				agent := j.Callback
+				j.InterruptedWeb = nil
 				j.Direct, j.Address, j.Callback, j.CallbackScope, j.Prefix = false, "", "", "", ""
 				c.resume(j, agent)
 			}
@@ -302,6 +303,7 @@ func (c *hire) finish(j job, res turnResult) error {
 		c.recordPaidHistory(*input)
 	}
 	if res.failed == "" {
+		c.carryWebReplies(*input, res.steered)
 		for _, scope := range res.imported {
 			if c.Imported == nil {
 				c.Imported = map[string]bool{}

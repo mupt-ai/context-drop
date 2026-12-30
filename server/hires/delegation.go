@@ -54,6 +54,9 @@ func (c hire) resume(j *job, agent string) {
 			return
 		}
 		j.Direct, j.Address, j.Callback, j.CallbackScope = true, d.Address, agent, liveScope
+		if turn := c.turnJob(); turn != nil && turn.Sender == "website" && turn.Scope == liveScope {
+			j.InterruptedTurn = turn.ID
+		}
 		data, _ := xml.Marshal(struct {
 			XMLName xml.Name `xml:"agent_report"`
 			Agent   string   `xml:"agent,attr"`
