@@ -308,7 +308,12 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		}
 		in := agentapi.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
 		if reply, ok := ctx.Value(corehost.AgentReplyKey{}).(corehost.AgentReply); ok && !agentapi.IsAgentMachine(machine) {
-			route, err := reply(full)
+			source, _ := s.store.machineSourceFor(a.org, machine)
+			var requester string
+			if source != "" {
+				requester, _ = s.starterOf(a.org, machine, full)
+			}
+			route, err := reply(full, source, requester)
 			if err != nil {
 				return agentapi.SendResult{ID: full, Error: agentapi.AsError(err)}
 			}

@@ -181,11 +181,11 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		caller := e.toolCaller(org, ch)
 		caller.Sends = e.sendsTo(ctx, org, ch)
 		if j != nil {
-			ctx = context.WithValue(ctx, corehost.AgentReplyKey{}, corehost.AgentReply(func(agent string) (string, error) {
+			ctx = context.WithValue(ctx, corehost.AgentReplyKey{}, corehost.AgentReply(func(agent, source, requester string) (string, error) {
 				var route string
 				err := updateTurn(ctx, func(c *hire, now job) error {
 					var err error
-					route, err = c.followUp(now, agent)
+					route, err = c.followUp(now, agent, source, requester)
 					if err == nil && route == "" {
 						return errNoChange
 					}

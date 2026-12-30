@@ -10,9 +10,9 @@ import (
 const delegationLifetime = 30 * 24 * time.Hour
 
 // A machine can speak for any session on it. Match the joined machine,
-// child ID, recorded starter requester, membership and current policy.
-// Never promote a machine's words to a human message or authorize via
-// machine ownership alone.
+// session ID, requester, membership and current policy. Only confirmed
+// children can use the bare hire ID; an existing session must use the
+// return address from the message it is answering.
 type delegation struct {
 	Route      string             `json:"route,omitempty"`
 	Agent      string             `json:"agent"`
@@ -37,10 +37,11 @@ func (c *hire) delegate(j job, agent, source string) {
 	}
 }
 
-// The bare hire ID remains the return address of the start prompt. Give each
-// different destination its own address so late and repeated replies can arrive
-// in any order. Only a confirmed child can acquire a private return route.
-func (c *hire) followUp(j job, agent string) (string, error) {
+// followUp gives the recipient an exact reply address, so reports cannot be
+// mistaken for replies to a later request. A confirmed child's original start
+// prompt still uses the bare hire ID. Other agents need an explicitly issued
+// route and can only report into their own requester's private conversation.
+func (c *hire) followUp(j job, agent, source, requester string) (string, error) {
 	for _, d := range c.Delegates {
 		// An expired binding grants no return route and cannot restrict ordinary sends.
 		if d.Agent != agent || time.Since(d.At) > delegationLifetime {
@@ -52,15 +53,22 @@ func (c *hire) followUp(j job, agent string) (string, error) {
 		if j.Address == d.Address {
 			return "", nil
 		}
-		route := newID()
-		c.Reports = append(c.Reports, delegation{
-			Agent: agent, Source: d.Source, Scope: j.Scope, TurnAccess: j.TurnAccess,
-			Address: j.Address, At: time.Now().UTC(), Route: route,
-		})
-		c.Reports = c.Reports[max(0, len(c.Reports)-maxPending):]
-		return route, nil
+		return c.reportRoute(j, agent, d.Source), nil
 	}
-	return "", nil
+	if !j.Human || !j.Direct || j.Address == "" || requester == "" || requester != j.Requester || j.MemberSince == "" || !machineSource(source) {
+		return "", nil
+	}
+	return c.reportRoute(j, agent, source), nil
+}
+
+func (c *hire) reportRoute(j job, agent, source string) string {
+	route := newID()
+	c.Reports = append(c.Reports, delegation{
+		Agent: agent, Source: source, Scope: j.Scope, TurnAccess: j.TurnAccess,
+		Address: j.Address, At: time.Now().UTC(), Route: route,
+	})
+	c.Reports = c.Reports[max(0, len(c.Reports)-maxPending):]
+	return route
 }
 
 func (d delegation) matches(c hire, candidate job, liveScope string) bool {
