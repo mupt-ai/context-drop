@@ -87,8 +87,8 @@ func newPluginCommand() *cobra.Command {
 }
 
 func sandboxName(id string) (string, error) {
-	name := strings.TrimPrefix(id, "mod.")
-	if !mods.ValidName(name) {
+	name, ok := strings.CutPrefix(id, "mod.")
+	if !ok || !mods.ValidName(name) {
 		return "", fmt.Errorf("expected mod.NAME, got %q", id)
 	}
 	return name, nil

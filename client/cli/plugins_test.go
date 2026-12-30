@@ -73,3 +73,13 @@ func TestPluginDirectoryLifecycle(t *testing.T) {
 		t.Fatal("revoked plugin ran")
 	}
 }
+
+func TestSandboxPluginID(t *testing.T) {
+	for _, id := range []string{"console", "mods", "briefing", "mod.", "mod.foo/bar"} {
+		for _, verb := range []string{"run", "revoke"} {
+			if _, _, err := executeRoot(t, "plugin", verb, id); err == nil || !strings.Contains(err.Error(), "expected mod.NAME") {
+				t.Errorf("%s %s: %v", verb, id, err)
+			}
+		}
+	}
+}

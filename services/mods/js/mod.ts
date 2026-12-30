@@ -53,6 +53,7 @@ export interface InputSchema<I> {
 export type ModDefinition<I> = {
   name: string
   description: string
+  /** Add an explicit Run button for empty input. Return text, rows for a table, or JSON. */
   panel?: { title: string }
   input?: InputSchema<I>
   can?: Capability[]
