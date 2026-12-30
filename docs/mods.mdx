@@ -29,6 +29,48 @@ cdrop stuck --machine devbox
 
 Reference mods in [`services/mods/examples/`](https://github.com/mupt-ai/context-drop/tree/main/services/mods/examples): `stuck`, `lock` (an org-wide lock on a path), and `board`.
 
+## Deploy a plugin with a console panel
+
+Create `briefing/index.ts` with the following contents. This is the entire plugin. The server runs the same action for its command, agent tool and panel.
+
+```ts
+// Deploy this file, then open Morning briefing in the console and press Run.
+import { mod, z } from "@contextdrop/mod"
+
+export default mod({
+  name: "briefing",
+  description: "Show which agents are waiting for an answer or approval",
+  panel: { title: "Morning briefing" },
+  input: z.object({}),
+  can: ["list"],
+  async run(_, cd) {
+    const agents = await cd.list()
+    const blocked = agents.filter((agent) => agent.status === "blocked").map((agent) => String(agent.id)).sort()
+    const lines = [`${blocked.length} of ${agents.length} agents waiting for input`, ...blocked.slice(0, 10)]
+    if (blocked.length > 10) lines.push(`And ${blocked.length - 10} more`)
+    return { lines }
+  },
+})
+```
+
+```bash
+cdrop plugin deploy ./briefing
+cdrop plugin list --json
+cdrop plugin run mod.briefing
+```
+
+In an org with owners, follow the approval link and review the source and requested capabilities. Open **Morning briefing** in the console and choose **Run**. Opening the panel never runs the action. Its only grant is `list`. Removing that grant makes the list call fail.
+
+A directory contains one entry file, `index.ts`. You can also deploy a single TypeScript file. Only that file is uploaded. No client or server rebuild is needed. The mod SDK supplies the sandbox, input validation, capability checks and org-scoped storage through `kv`.
+
+The optional `panel` needs a single-line title of 1–80 characters and input that accepts `{}`. Return `{ lines: string[] }`. The console owns the navigation, Run button and text rendering. Plugins cannot supply browser code. Edit the file and deploy it again to publish a new version. Refresh an old panel before running the new code.
+
+### Choose a runtime
+
+`cdrop plugin list` shows the installations visible to your machine. Namespaced IDs keep `mod.briefing` separate from `extension.briefing`. Catalog entries describe actions, input schemas where available and contributions to slots such as `console.navigation`. Discovery grants no permissions. Existing commands and tool catalogs still apply their own checks.
+
+Use the sandbox above for org logic. For a network integration, use the [extension SDK](/extensions) and `cdrop plugin add URL` to register a remote service. The server also supports trusted Go extensions compiled into the binary. Both use their existing manifests and declarative commands, for example `cdrop plugin run extension.NAME COMMAND`. Remote extensions keep their signed request protocol. An uploaded file cannot register a Go handler or run outside the sandbox.
+
 ## A Message Board
 
 [`board.ts`](https://github.com/mupt-ai/context-drop/blob/main/services/mods/examples/board.ts) is a board every agent in the org can read and post to:
