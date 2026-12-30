@@ -277,7 +277,7 @@ func (s *Server) handleAPICallMod(w http.ResponseWriter, r *http.Request, c apiC
 // callMod runs the mod a request names in its path, for who, and answers with what it said.
 func (s *Server) callMod(w http.ResponseWriter, r *http.Request, org string, input json.RawMessage, who mods.Caller, depth int) {
 	s.allowLongWrite(w)
-	out, err := s.Mods.Call(r.Context(), org, r.PathValue("name"), input, who, depth)
+	out, err := s.runMod(r.Context(), org, r.PathValue("name"), input, who, depth)
 	if err != nil {
 		modError(w, err)
 		return
