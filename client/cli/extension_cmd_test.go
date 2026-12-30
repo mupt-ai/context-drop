@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/core/plugin"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/extensions/sdk/remote"
 )
 
 func TestExtensionCLIAddListRunDeclarativeCommandsAndRemove(t *testing.T) {
@@ -315,5 +317,78 @@ func TestExtensionHelpLeavesOutHiddenCommands(t *testing.T) {
 	printCommandSpecHelp(&out, "chat", []string{"access"}, group)
 	if got := out.String(); !strings.Contains(got, "access") || !strings.Contains(got, "open") || strings.Contains(got, "old-name") {
 		t.Fatalf("help = %q", got)
+	}
+}
+
+func TestPluginCLIRemoteExtension(t *testing.T) {
+	joinOrgWith(t)
+	const secret = "plugin-cli-test-secret"
+	ext, err := remote.New(sdk.Manifest{
+		Name: "pagerduty", Title: "PagerDuty", Version: "1.2.0",
+		Features: []sdk.Feature{sdk.FeatureCommands, sdk.FeatureDisconnect},
+		Commands: []sdk.CommandSpec{{Name: "incidents", Short: "List open incidents"}},
+	}, remote.WithSecret(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls, disconnects atomic.Int32
+	ext.OnCommand("incidents", func(_ *remote.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
+		calls.Add(1)
+		if req.Org != "acme" || req.Caller.Org != "acme" || req.Caller.Machine != "laptop" {
+			t.Errorf("unexpected command caller in %q: %+v", req.Org, req.Caller)
+		}
+		return sdk.CommandResponse{Done: true, Steps: []sdk.CommandStep{{Kind: sdk.StepText, Text: "INC-1 API down"}}}, nil
+	})
+	ext.OnDisconnect(func(_ *remote.Context, org string) (bool, error) {
+		disconnects.Add(1)
+		if org != "acme" {
+			t.Errorf("disconnected org %q", org)
+		}
+		return true, nil
+	})
+	srv := httptest.NewServer(ext)
+	defer srv.Close()
+
+	run := func(args ...string) string {
+		t.Helper()
+		out, stderr, err := executeRoot(t, append([]string{"plugin"}, args...)...)
+		if err != nil {
+			t.Fatalf("plugin %s: %v\n%s", args[0], err, stderr)
+		}
+		return out
+	}
+	listed := func() bool {
+		t.Helper()
+		out := run("list", "--json")
+		var catalog []plugin.Manifest
+		if err := json.Unmarshal([]byte(out), &catalog); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, secret) || strings.Contains(out, "cdet_") {
+			t.Fatal("plugin list exposed extension credentials")
+		}
+		for _, entry := range catalog {
+			if entry.ID == "extension.pagerduty" {
+				if entry.Title != "PagerDuty" {
+					t.Fatalf("unexpected title %q", entry.Title)
+				}
+				return true
+			}
+		}
+		return false
+	}
+	run("add", srv.URL, "--secret", secret)
+	if !listed() || calls.Load() != 0 {
+		t.Fatal("expected the installed extension without executing it")
+	}
+	if out := run("run", "extension.pagerduty", "incidents"); strings.TrimSpace(out) != "INC-1 API down" || calls.Load() != 1 {
+		t.Fatalf("incidents output %q after %d calls", out, calls.Load())
+	}
+	run("remove", "pagerduty")
+	if listed() || disconnects.Load() != 1 {
+		t.Fatalf("expected removal and one disconnect, got %d disconnects", disconnects.Load())
+	}
+	if _, _, err := executeRoot(t, "plugin", "run", "extension.pagerduty", "incidents"); err == nil || calls.Load() != 1 {
+		t.Fatalf("run after removal returned %v, total calls %d", err, calls.Load())
 	}
 }
