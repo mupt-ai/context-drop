@@ -198,7 +198,10 @@ async function runSuite(browser, mobile) {
       href: a.getAttribute("href"),
     })),
   })));
-  const work = navGroups.find((g) => g.label === "Work");
+  const [work, toolbox] = navGroups;
+  assert.equal(work.label, "Work");
+  assert.equal(toolbox.label, "Toolbox");
+  assert.deepEqual(toolbox.items, [{ text: "Mods", href: "#mods" }, { text: "Extensions", href: "#connections" }]);
   const team = navGroups.find((g) => g.label === "Team");
   assert.deepEqual(work.items.map((i) => i.href), ["#hires", "#agents", "#inbox"]);
   assert.deepEqual(team.items.map((i) => i.href), ["#people", "#machines", "#messages", "#activity"]);
