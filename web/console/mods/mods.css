@@ -69,4 +69,9 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 .mod-panel { padding: 16px; overflow-wrap: anywhere; }
 .mod-panel .page-head { margin: 0; gap: 12px; }
 .mod-panel h2 { min-width: 0; }
-.mod-panel p { margin-top: 8px; white-space: pre-wrap; }
+.mod-panel p { white-space: pre-wrap; }
+
+.mod-panel .notice, .mod-panel .muted:not(:empty), .mod-output:not(:empty) { margin-top: 12px; }
+.mod-panel [aria-disabled] { opacity: .6; cursor: wait; }
+.mod-output { overflow: auto; max-height: 50vh; }
+.mod-output td, .mod-output th { min-width: 8rem; white-space: pre-wrap; }

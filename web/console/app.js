@@ -173,8 +173,9 @@ async function start() {
   if (screen) return screen();
   const refused = connectReturned();
   pickOrg(params);
+  loadNavigation();
   try {
-    await Promise.all([reachFirst(), loadNavigation()]);
+    await reachFirst();
   } catch (e) {
     return unreachable(e);
   }

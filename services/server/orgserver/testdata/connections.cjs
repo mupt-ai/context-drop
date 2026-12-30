@@ -33,7 +33,7 @@ async function check(browser, width) {
       assert.equal(route.request().method(), "POST");
       assert.equal(new URL(route.request().url()).searchParams.get("org"), "demo");
       assert.deepEqual(route.request().postDataJSON(), { input: {}, version: user.added_at });
-      if (calls === 3) {
+      if (data.stale) {
         data["mods/briefing"].mod.deployed = "2025-01-02";
         data["mods/briefing"].mod.panel.title = "Revised briefing";
         return route.fulfill({ status: 409, json: {} });
@@ -148,17 +148,34 @@ async function check(browser, width) {
   assert.equal(await mods.getAttribute("aria-current"), null);
   assert.equal(calls, 0);
   await run.click();
-  await card.getByText(output.lines[0], { exact: true }).waitFor();
+  await card.getByText(output.lines[0]).waitFor();
+  assert.equal(await card.getByRole("status").textContent(), "Run complete.");
   assert.equal(calls, 1);
   assert.equal(await card.locator("img").count(), 0);
   assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
-  output.lines = [42];
+  const call = data["mods/briefing/call"];
+  call.output = "First line\n\nLast line";
+  await run.press("Enter");
+  await card.getByText("First line").waitFor();
+  assert.ok(await run.evaluate(el => el === document.activeElement));
+  call.output = [{ agent: "<b>desk</b>", waiting: true }, { agent: "next", extra: { count: 3 } }];
+  await run.click();
+  await card.getByRole("table").waitFor();
+  assert.deepEqual(await card.locator("td").allTextContents(), ["<b>desk</b>", "true", "", "next", "", '{"count":3}']);
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+  call.output = { lines: [42] };
+  await run.click();
+  await card.locator("pre").waitFor();
+  assert.equal(await card.locator("pre").textContent(), JSON.stringify(call.output));
+  call.output = "x".repeat(200001);
   await run.click();
   await card.getByRole("alert").waitFor();
+  data.stale = true;
+  const before = calls;
   await run.click();
   await page.getByText("Mod Changed", { exact: true }).waitFor();
   await card.getByText("Revised briefing").waitFor();
-  assert.equal(calls, 3);
+  assert.equal(calls, before + 1);
 
   data.plugins.plugins.push({ id: "extensions", fills: [fill("connections")] });
   await page.goto("about:blank");

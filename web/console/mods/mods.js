@@ -10,6 +10,7 @@ import { bone, loadingTable, pending } from "../components/loading.js";
 import { dayTime, plural } from "../format.js";
 import { page, routeParts } from "../router.js";
 import { inOrg } from "../session.js";
+import { loadNavigation } from "../shell.js";
 import { diffView } from "./diff.js";
 import { modSource } from "./source.js";
 
@@ -63,7 +64,7 @@ export function drawMods() {
   show("mods-off", !enabled);
   show("mods-empty", enabled && !mods.length);
   show("mods-panel", mods.length > 0);
-  if ($("n-mods")) $("n-mods").textContent = mods.length || "";
+  $("n-mods").textContent = mods.length || "";
   for (const head of sortButtons) {
     if (head.dataset.sort === sort.by) head.parentNode.setAttribute("aria-sort", sort.down ? "descending" : "ascending");
     else head.parentNode.removeAttribute("aria-sort");
@@ -97,6 +98,7 @@ function drawMod(name) {
     return loadingMod();
   }
   const { mod: mod, can_edit: canEdit, store_limit: limit } = open;
+  const focused = document.activeElement;
   fillOnce(box, JSON.stringify(open), () => [
     el("div", { class: "page-head" },
       el("div", { class: "heading" }, el("a", { class: "back", href: "#mods", "aria-label": "Back to Mods" }, icon("chevron-left")), el("h1", {}, mod.name)),
@@ -111,6 +113,7 @@ function drawMod(name) {
     el("div", { class: "section", id: "mod-editor", hidden: "" }),
     modSource(mod),
     el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Current Input")), inputTable(mod.input))]);
+  if (panel?.node.contains(focused) && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
 }
 
 // Calls change the usage counters on the next poll. Keep the result for this
@@ -118,31 +121,59 @@ function drawMod(name) {
 let panel;
 function modPanel(mod) {
   if (panel?.name === mod.name && panel.deployed === mod.deployed) return panel.node;
-  const result = el("div", { role: "status" });
+  const status = el("div", { role: "status", class: "muted" });
+  const result = el("div", { class: "mod-output" });
   const error = errorBox();
-  const run = button("primary sm", "Run", () => working(run, async () => {
+  const run = button("primary sm", "Run", async () => {
+    if (run.hasAttribute("aria-disabled")) return;
+    run.setAttribute("aria-disabled", "true");
     error.hidden = true;
-    result.textContent = "Running…";
+    result.replaceChildren();
+    status.className = "muted";
+    status.textContent = "Running…";
     try {
       const { output } = await api("POST", modPath(mod.name, "/call"), { input: {}, version: mod.deployed });
-      const lines = output?.lines;
-      if (!Array.isArray(lines) || lines.length > 100 || !lines.every(line => typeof line === "string" && line.length <= 2000)) {
-        throw new Error("Expected up to 100 lines of text, each at most 2,000 characters.");
-      }
-      result.replaceChildren(...(lines.length ? lines : ["No results."]).map(line => el("p", {}, line)));
+      const content = panelOutput(output);
+      status.className = content ? "sr-only" : "muted";
+      status.textContent = content ? "Run complete." : "No results.";
+      if (content) result.append(content);
     } catch (e) {
-      result.replaceChildren();
+      status.textContent = "";
       if (e.status === 409 && openMod() === mod.name) {
         notify("Mod Changed", "The mod changed before it could run. Review the latest version before running it again.");
+        loadNavigation();
         return loadMods();
       }
       showError(error, e.message);
+    } finally {
+      run.removeAttribute("aria-disabled");
     }
-  }));
+  });
   const node = el("section", { class: "section panel mod-panel" },
-    el("div", { class: "page-head" }, el("h2", {}, mod.panel.title), run), result, error);
+    el("div", { class: "page-head" }, el("h2", {}, mod.panel.title), run), status, result, error);
   panel = { name: mod.name, deployed: mod.deployed, node };
   return node;
+}
+
+// Match the CLI: text, a table of records, or JSON. Bound the number of
+// table cells as well as the total text, including nested values.
+function panelOutput(value) {
+  if (value == null || value === "" || (Array.isArray(value) && !value.length)) return null;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  if (text.length > 200000) throw new Error("This result is too large to display. Run the mod in the terminal.");
+  if (typeof value === "string") return el("p", {}, text);
+  if (Array.isArray(value?.lines) && Object.keys(value).length === 1 && value.lines.every(line => typeof line === "string")) {
+    return value.lines.length ? el("p", {}, value.lines.join("\n")) : null;
+  }
+  if (Array.isArray(value) && value.length <= 100 && value.every(row => row && typeof row === "object" && !Array.isArray(row))) {
+    const keys = [...new Set(value.flatMap(Object.keys))];
+    if (keys.length && keys.length <= 20) {
+      const cell = v => typeof v === "string" ? v : JSON.stringify(v);
+      return el("table", {}, el("thead", {}, el("tr", {}, keys.map(key => el("th", { scope: "col" }, key)))),
+        el("tbody", {}, value.map(row => el("tr", {}, keys.map(key => el("td", {}, Object.hasOwn(row, key) ? cell(row[key]) : ""))))));
+    }
+  }
+  return el("pre", { class: "code" }, text);
 }
 
 function loadingMod() {
@@ -189,6 +220,7 @@ function editMod(mod) {
       return showError(error, e.message);
     }
     editing = "";
+    loadNavigation();
     await loadMods();
   }));
   const cancel = button("outline sm", "Cancel", () => {
@@ -212,5 +244,5 @@ const confirmRemove = (mod) => confirmDo({
   text: "Agents lose the command, and what the mod stored is deleted. This can't be undone.",
   yes: "Remove",
   does: () => api("DELETE", modPath(mod.name)),
-  after: () => { location.hash = "#mods"; },
+  after: () => { loadNavigation(); location.hash = "#mods"; },
 });

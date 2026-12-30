@@ -10,7 +10,7 @@ import { menu } from "./components/menu.js";
 import { connections } from "./connections/connections.js";
 import { initials } from "./format.js";
 import { labelAddMachine } from "./machines.js";
-import { hasPage, PAGES, routeParts } from "./router.js";
+import { hasPage, page, PAGES, routeParts } from "./router.js";
 import { grantsOnly, inOrg, me, onTailnet, org, orgName, orgURL, state } from "./session.js";
 
 export function drawShell() {
@@ -20,48 +20,61 @@ export function drawShell() {
   $("n-agents").textContent = listedAgents().length || "";
   $("n-machines").textContent = state.machines.length || "";
   $("n-people").textContent = state.people?.length || "";
-  if ($("n-conn")) $("n-conn").textContent = connections().filter((i) => i.connected).length || "";
+  $("n-conn").textContent = connections().filter((i) => i.connected).length || "";
   labelAddMachine();
   drawAccount();
 }
 
 const links = () => document.querySelectorAll(".nav-item[data-view]");
 
-// Only the host defines routes. A deployed mod can contribute a label and a
-// shortcut to its own detail page, never a URL, handler or permission.
+let targets;
+let discovery = 0;
+
+// Discovery runs alongside startup. Only the list of links waits, and a slow
+// catalog never replaces links under someone already using the drawer.
 export async function loadNavigation() {
   if (!me.user) return;
+  const serial = ++discovery;
+  const nav = $("toolbox").closest("nav");
+  if (!state) nav.setAttribute("aria-busy", "true");
   const catalog = await Promise.race([
     api("GET", inOrg("plugins")).catch(() => null),
-    new Promise(resolve => setTimeout(resolve, 3000)),
+    new Promise(resolve => setTimeout(resolve, 1500)),
   ]);
+  if (serial !== discovery) return;
+  nav.removeAttribute("aria-busy");
   const plugins = catalog?.plugins;
   if (!Array.isArray(plugins) || !plugins.some(p => p?.id === "console" && Array.isArray(p.slots) && p.slots.includes("navigation"))) return;
-  const targets = new Set();
+  if (drawerOpen() && nav.contains(document.activeElement)) return;
+  targets = new Set();
+  for (const item of $("toolbox").querySelectorAll("[data-shortcut]")) item.remove();
   for (const plugin of plugins) {
     if (!Array.isArray(plugin?.fills)) continue;
     for (const fill of plugin.fills) {
       const target = fill?.target;
       if (fill?.slot !== "console.navigation" || typeof target !== "string" || targets.has(target)) continue;
-      if (!target.includes("/")) {
-        targets.add(target);
-        continue;
-      }
+      // A mod can link only to its own detail page. Labels are always text.
       const name = /^mods\/([a-z][a-z0-9-]{0,39})$/.exec(target)?.[1];
-      if (!name || plugin.id !== "mod." + name || typeof plugin.title !== "string" || !plugin.title.trim()) continue;
+      if (name && plugin.id === "mod." + name && typeof plugin.title === "string" && plugin.title.trim()) {
+        const item = el("li", { "data-shortcut": "" },
+          el("a", { class: "nav-item", href: "#" + target, "data-view": "mods" },
+            icon("terminal"), el("span", { class: "clip" }, plugin.title.slice(0, 160))));
+        $("toolbox").insertBefore(item, $("n-conn").closest("li"));
+      }
       targets.add(target);
-      $("toolbox").append(el("li", { hidden: "" },
-        el("a", { class: "nav-item", href: "#" + target, "data-view": "mods" },
-          icon("terminal"), el("span", { class: "clip" }, plugin.title.slice(0, 160)))));
     }
   }
-  for (const link of links()) {
-    if (link.dataset.slot === "console.navigation" && !targets.has(link.dataset.view)) link.parentNode.remove();
+  if (state) {
+    drawNavigation();
+    markLinks(page());
   }
 }
 
 function drawNavigation() {
-  for (const link of links()) link.parentNode.hidden = !hasPage(link.dataset.view);
+  for (const link of links()) {
+    const { slot, view } = link.dataset;
+    link.parentNode.hidden = !hasPage(view) || !!(slot && targets && !targets.has(view));
+  }
 }
 
 // nameEveryPage has the sidebar name every page while who is looking, and what they have, is unknown.
@@ -72,6 +85,10 @@ export function nameEveryPage() {
 // markPage shows page id, and marks it in the sidebar.
 export function markPage(id) {
   for (const p of Object.keys(PAGES)) show("v-" + p, p === id);
+  markLinks(id);
+}
+
+function markLinks(id) {
   const items = [...links()].filter(link => link.dataset.view === id && !link.parentNode.hidden);
   const [detail] = routeParts();
   const current = (detail && items.find(link => link.hash === "#" + id + "/" + detail)) || items.find(link => link.hash === "#" + id);

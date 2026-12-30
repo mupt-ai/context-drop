@@ -122,6 +122,7 @@
   border-right: 1px solid hsl(var(--border)); background: hsl(var(--background));
 }
 .sb-head { display: flex; align-items: center; height: 56px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
+@media (min-width: 861px) { .sb-body[aria-busy] { visibility: hidden; } }
 .sb-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 8px; }
 .sb-group:not(:has(li:not([hidden]))) { display: none; }
 .sb-group + .sb-group { margin-top: 16px; }
