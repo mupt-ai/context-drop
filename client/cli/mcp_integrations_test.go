@@ -87,9 +87,7 @@ func listed(t *testing.T, s *mcpServer) (names []string, said string) {
 	tools := s.tools(context.Background())
 	for _, tool := range tools {
 		names = append(names, tool["name"].(string))
-		if tool["name"] == "send" && !strings.HasSuffix(tool["description"].(string), personSend) {
-			t.Fatalf("send should end with delivery instructions: %q", tool["description"])
-		}
+
 	}
 	raw, _ := json.Marshal(tools)
 	return names, string(raw)
@@ -168,6 +166,9 @@ func (c *connections) expect(when string, chatOn, trackerOn bool) {
 		want = append(want, "tracker_read", "tracker_issues")
 	}
 	names, said := listed(c.t, c.s)
+	if !strings.Contains(said, personSend) || strings.Contains(said, "Make each message stand on its own") {
+		c.t.Fatalf("%s: expected delivery instructions without writing advice", when)
+	}
 	if !slices.Equal(names, want) {
 		c.t.Fatalf("%s: tools %v, want %v", when, names, want)
 	}
