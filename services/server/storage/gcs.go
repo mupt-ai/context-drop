@@ -106,7 +106,9 @@ func (s *GCSStore) GetBlob(ctx context.Context, meta files.Metadata) (io.ReadClo
 }
 
 // objectName names a file's object.
-func (s *GCSStore) objectName(id, name string) string { return s.objectKey("files/" + id + "/" + name) }
+func (s *GCSStore) objectName(id, name string) string {
+	return s.objectKey(filePrefix + "/" + id + "/" + name)
+}
 
 func isGCSNotFound(err error) bool {
 	if errors.Is(err, storage.ErrObjectNotExist) {
@@ -116,18 +118,23 @@ func isGCSNotFound(err error) bool {
 	return errors.As(err, &gerr) && gerr.Code == 404
 }
 
-// HasDeleteLifecycle reports whether the bucket has a lifecycle rule that
-// deletes objects within a day of maxTTL. Expired files are otherwise kept forever.
+// HasDeleteLifecycle reports whether the bucket's lifecycle rules delete uploads
+// under both the current and legacy prefixes within a day of maxTTL.
 func (s *GCSStore) HasDeleteLifecycle(ctx context.Context, maxTTL time.Duration) (bool, error) {
 	attrs, err := s.client.Bucket(s.bucket).Attrs(ctx)
 	if err != nil {
 		return false, err
 	}
-	return deletesWithin(attrs.Lifecycle, s.objectKey("files/"), maxTTL), nil
+	return s.deletesUploadsWithin(attrs.Lifecycle, maxTTL), nil
 }
 
-// deletesWithin checks the rules that cover objects under filesPrefix.
-func deletesWithin(lc storage.Lifecycle, filesPrefix string, maxTTL time.Duration) bool {
+func (s *GCSStore) deletesUploadsWithin(lc storage.Lifecycle, maxTTL time.Duration) bool {
+	return deletesWithin(lc, s.objectKey(filePrefix+"/"), maxTTL) &&
+		deletesWithin(lc, s.objectKey(legacyPrefix+"/"), maxTTL)
+}
+
+// deletesWithin checks the rules that cover objects under prefix.
+func deletesWithin(lc storage.Lifecycle, prefix string, maxTTL time.Duration) bool {
 	limit := int64(maxTTL.Hours()/24) + 2 // GCS ages are whole days
 	for _, rule := range lc.Rules {
 		if rule.Action.Type != storage.DeleteAction {
@@ -141,7 +148,7 @@ func deletesWithin(lc storage.Lifecycle, filesPrefix string, maxTTL time.Duratio
 			return true
 		}
 		for _, p := range c.MatchesPrefix {
-			if strings.HasPrefix(filesPrefix, p) {
+			if strings.HasPrefix(prefix, p) {
 				return true
 			}
 		}

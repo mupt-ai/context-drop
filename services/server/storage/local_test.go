@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -61,20 +62,43 @@ func TestLocalDeleteExpired(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	oldID, _ := files.NewID()
-	liveID, _ := files.NewID()
+	oldID, liveID := "p.ABCDEFGHIJKLMNOP", "p.QRSTUVWXYZabcdef"
 	put(oldID, now.Add(-time.Minute))
 	put(liveID, now.Add(time.Hour))
+	// Swap the expiries under the legacy prefix to catch reads from the wrong directory.
+	for _, legacy := range []struct {
+		id      string
+		expires time.Time
+	}{
+		{liveID, now.Add(-time.Minute)}, {oldID, now.Add(time.Hour)},
+	} {
+		metadata, err := json.Marshal(files.Metadata{ID: legacy.id, PrivateOrg: "lab", ExpiresAt: legacy.expires})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutObject(ctx, "drops/"+legacy.id+"/"+files.MetaName, "application/json", metadata); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutObject(ctx, "drops/"+legacy.id+"/"+files.BlobName, "text/plain", []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	n, err := store.DeleteExpired(ctx, now)
-	if err != nil || n != 1 {
-		t.Fatalf("DeleteExpired = %d, %v; want 1", n, err)
+	if err != nil || n != 2 {
+		t.Fatalf("DeleteExpired = %d, %v; want 2", n, err)
 	}
 	if _, err := store.GetMeta(ctx, oldID); err != ErrNotFound {
 		t.Fatalf("expired file still readable: %v", err)
 	}
 	if _, err := store.GetMeta(ctx, liveID); err != nil {
 		t.Fatalf("live file removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store.root, "drops", liveID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired legacy upload still exists: %v", err)
+	}
+	if _, err := store.GetObject(ctx, "drops/"+oldID+"/"+files.BlobName); err != nil {
+		t.Fatalf("live legacy upload removed: %v", err)
 	}
 }
 

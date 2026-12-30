@@ -14,7 +14,7 @@ import (
 
 // Objects keeps small files the server owns for as long as it wants them, such as photos, under keys
 // like "photos/abc.png". Unlike uploaded files they never expire: on GCS a bucket's lifecycle rule must leave
-// them alone (scope it to files/).
+// them alone (scope it to files/ and the legacy drops/ prefix).
 type Objects interface {
 	PutObject(ctx context.Context, key, contentType string, data []byte) error
 	// GetObject returns ErrNotFound when there is no such object.

@@ -14,17 +14,17 @@ import (
 	"contextdrop.dev/context-drop/services/server/storage"
 )
 
-func TestFilePolicyUpgrade(t *testing.T) {
+func TestFilePolicyDuringRollingUpgrade(t *testing.T) {
 	addr := testDatabase(t)
 	old, err := db.Open(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer old.Close()
 	err = old.Migrate(schema + `;
 CREATE TABLE drop_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL);
 INSERT INTO orgs (id, join_token_hash, created_at) VALUES ('lab', 'a', '1'), ('team', 'b', '2');
 INSERT INTO drop_policies (org, policy) VALUES ('lab', 'private'), ('team', 'decide')`)
-	old.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,20 +49,14 @@ INSERT INTO drop_policies (org, policy) VALUES ('lab', 'private'), ('team', 'dec
 	s := open()
 	check(s, "lab", "private")
 	check(s, "team", "decide")
-	// An owner can change the policy after the upgrade. Reopening must not replay it.
-	if _, err := s.store.db.Exec("UPDATE file_policies SET policy='public' WHERE org='lab'"); err != nil {
+	// The previous revision can still update the policy while the new one serves requests.
+	if _, err := old.Exec("UPDATE drop_policies SET policy='public' WHERE org='lab'"); err != nil {
 		t.Fatal(err)
 	}
+	check(s, "lab", "public")
 	reopened := open()
 	check(reopened, "lab", "public")
 	check(reopened, "team", "decide")
-
-	// If both tables were populated, a saved private policy wins.
-	if err := reopened.store.db.Migrate(`CREATE TABLE drop_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL);
-INSERT INTO drop_policies (org, policy) VALUES ('lab', 'private')`); err != nil {
-		t.Fatal(err)
-	}
-	check(open(), "lab", "private")
 }
 
 func TestFileAccess(t *testing.T) {
@@ -109,6 +103,11 @@ func TestFileAccess(t *testing.T) {
 	upload(route, "private", "", 403)
 	public := upload(route, "", "", 201)
 	set(l.ada, "private", 200)
+	// A concurrent old revision reads the same policy set by the new console.
+	var oldPolicy string
+	if err := l.server.store.db.QueryRow("SELECT policy FROM drop_policies WHERE org='lab'").Scan(&oldPolicy); err != nil || oldPolicy != "private" {
+		t.Fatalf("old revision reads policy %q, %v; want private", oldPolicy, err)
+	}
 	upload(route, "public", "", 403)
 	private := upload(route, "", "", 201)
 	set(l.ada, "decide", 200)

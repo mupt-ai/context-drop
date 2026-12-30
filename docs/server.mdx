@@ -46,7 +46,7 @@ The org API has [its own page](/api). The server also serves:
 - Safe image, PDF and text types may render inline. Others download. There is no listing endpoint.
 - Local storage deletes expired files hourly. GCS needs a lifecycle rule.
 
-**Upgrading to the files API** requires updating clients and the server together. Old upload endpoints and download links stop working. On startup, the server transfers saved policies to `file_policies` in a single transaction. Private orgs keep private links. The server reads only the `files/` storage prefix and does not move existing objects. Account for previous objects separately when configuring expiration.
+**Upgrading to the files API** requires updating clients and the server together. Old upload endpoints and download links stop working. Saved org policies still apply to new uploads. The server reads only the `files/` storage prefix and does not move existing objects, but cleanup must cover both `files/` and `drops/`.
 
 ## Public Hosting
 
@@ -62,12 +62,12 @@ The org API has [its own page](/api). The server also serves:
 
 ```sh
 cat > lifecycle.json <<'JSON'
-{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 8, "matchesPrefix": ["files/"]}}]}
+{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 8, "matchesPrefix": ["files/", "drops/"]}}]}
 JSON
 gcloud storage buckets update gs://your-bucket --lifecycle-file=lifecycle.json
 ```
 
-With `CONTEXT_DROP_GCS_PREFIX`, the prefix is `your-prefix/files/`. Keep the rule scoped: `photos/` (people, machines, orgs) must not expire. The server warns at startup if it finds no rule, or cannot check (that needs `storage.buckets.get`).
+With `CONTEXT_DROP_GCS_PREFIX`, use `your-prefix/files/` and `your-prefix/drops/`. Keep the rule scoped: `photos/` (people, machines, orgs) must not expire. The server warns at startup if either upload prefix is not covered, or if it cannot check (that needs `storage.buckets.get`).
 
 ## Run Locally
 

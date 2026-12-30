@@ -72,6 +72,10 @@ func (s *LocalStore) GetMeta(ctx context.Context, id string) (files.Metadata, er
 	if err != nil {
 		return files.Metadata{}, err
 	}
+	return readFileMeta(dir)
+}
+
+func readFileMeta(dir string) (files.Metadata, error) {
 	data, err := os.ReadFile(filepath.Join(dir, files.MetaName))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -108,12 +112,18 @@ func (s *LocalStore) fileDir(id string) (string, error) {
 	if !files.ValidID(id) {
 		return "", fmt.Errorf("invalid file id")
 	}
-	return filepath.Join(s.root, "files", id), nil
+	return filepath.Join(s.root, filePrefix, id), nil
 }
 
 // DeleteExpired removes files whose expiry is before now and returns how many it removed.
 func (s *LocalStore) DeleteExpired(ctx context.Context, now time.Time) (int, error) {
-	entries, err := os.ReadDir(filepath.Join(s.root, "files"))
+	current, currentErr := deleteExpiredIn(ctx, filepath.Join(s.root, filePrefix), now)
+	legacy, legacyErr := deleteExpiredIn(ctx, filepath.Join(s.root, legacyPrefix), now)
+	return current + legacy, errors.Join(currentErr, legacyErr)
+}
+
+func deleteExpiredIn(ctx context.Context, root string, now time.Time) (int, error) {
+	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -128,7 +138,8 @@ func (s *LocalStore) DeleteExpired(ctx context.Context, now time.Time) (int, err
 		if !e.IsDir() || !files.ValidID(e.Name()) {
 			continue
 		}
-		meta, err := s.GetMeta(ctx, e.Name())
+		dir := filepath.Join(root, e.Name())
+		meta, err := readFileMeta(dir)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			// A Put that failed before writing metadata; give an in-flight one a day.
@@ -138,7 +149,7 @@ func (s *LocalStore) DeleteExpired(ctx context.Context, now time.Time) (int, err
 		case err != nil || meta.ExpiresAt.IsZero() || meta.ExpiresAt.After(now):
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(s.root, "files", e.Name())); err != nil {
+		if err := os.RemoveAll(dir); err != nil {
 			return removed, err
 		}
 		removed++

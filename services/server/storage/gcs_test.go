@@ -75,8 +75,9 @@ func TestIsGCSNotFound(t *testing.T) {
 	}
 }
 
-func TestDeletesWithin(t *testing.T) {
+func TestDeleteLifecycleCoversCurrentAndLegacyUploads(t *testing.T) {
 	week := 7 * 24 * time.Hour
+	store := GCSStore{prefix: "ctx"}
 	rule := func(age int64, prefixes ...string) gcs.Lifecycle {
 		return gcs.Lifecycle{Rules: []gcs.LifecycleRule{{
 			Action:    gcs.LifecycleAction{Type: gcs.DeleteAction},
@@ -92,6 +93,10 @@ func TestDeletesWithin(t *testing.T) {
 		{"8 days", rule(8), true},
 		{"90 days", rule(90), false},
 		{"matching prefix", rule(8, "ctx/"), true},
+		{"both upload prefixes", rule(8, "ctx/files/", "ctx/drops/"), true},
+		{"separate rules", gcs.Lifecycle{Rules: append(rule(8, "ctx/files/").Rules, rule(8, "ctx/drops/").Rules...)}, true},
+		{"new uploads only", rule(8, "ctx/files/"), false},
+		{"old uploads only", rule(8, "ctx/drops/"), false},
 		{"other prefix", rule(8, "logs/"), false},
 		{"noncurrent only", gcs.Lifecycle{Rules: []gcs.LifecycleRule{{
 			Action:    gcs.LifecycleAction{Type: gcs.DeleteAction},
@@ -103,7 +108,7 @@ func TestDeletesWithin(t *testing.T) {
 		}}}, false},
 	}
 	for _, c := range cases {
-		if got := deletesWithin(c.lc, "ctx/files/", week); got != c.want {
+		if got := store.deletesUploadsWithin(c.lc, week); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}

@@ -172,14 +172,14 @@ resource "google_storage_bucket" "files" {
   public_access_prevention    = "enforced"
 
   # Uploaded files are deleted a day after the longest they may live (CONTEXT_DROP_MAX_TTL, 7 days): the server does
-  # not delete them itself. Only files: the console's photos are in the same bucket and are kept.
+  # not delete them itself. Include legacy uploads, but keep the console's photos in the same bucket.
   lifecycle_rule {
     action {
       type = "Delete"
     }
     condition {
       age            = 8
-      matches_prefix = ["files/"]
+      matches_prefix = ["files/", "drops/"]
     }
   }
 

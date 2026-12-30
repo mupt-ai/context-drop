@@ -663,7 +663,7 @@ func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerCon
 			case err != nil:
 				slog.Warn("could not read the bucket lifecycle; make sure a delete rule removes expired files", "bucket", cfg.GCSBucket, "err", err)
 			case !ok:
-				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired files will never be deleted. See https://docs.cdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
+				slog.Warn("bucket lifecycle must delete expired uploads under both files/ and drops/. See https://docs.cdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
 			}
 		}()
 	}

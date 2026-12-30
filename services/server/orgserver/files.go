@@ -9,16 +9,9 @@ import (
 	"contextdrop.dev/context-drop/services/server/db"
 )
 
-// Carry policies across the rename in the schema transaction. As in migrateAgentChat,
-// the source is empty on fresh installs and subsequent starts. If both tables exist,
-// an old private policy takes precedence over a less restrictive setting.
-const filePolicySchema = `
-CREATE TABLE IF NOT EXISTS file_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS drop_policies AS SELECT * FROM file_policies WHERE FALSE;
-INSERT INTO file_policies (org, policy)
-SELECT org, policy FROM drop_policies WHERE TRUE
-ON CONFLICT (org) DO UPDATE SET policy=excluded.policy WHERE excluded.policy='private';
-DROP TABLE drop_policies`
+// Keep the persisted name so old and new revisions read and write the same
+// policy during a rolling deploy or rollback.
+const filePolicySchema = `CREATE TABLE IF NOT EXISTS drop_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL)`
 
 func (s *Server) setFilePolicy(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "can change file link access")
@@ -38,7 +31,7 @@ func (s *Server) setFilePolicy(w http.ResponseWriter, r *http.Request, c webCall
 		return
 	}
 	err := s.store.inOrg(org, func(tx *db.Tx) error {
-		_, err := tx.Exec(`INSERT INTO file_policies (org,policy) VALUES (?,?) ON CONFLICT (org) DO UPDATE SET policy=excluded.policy`, org, in.Policy)
+		_, err := tx.Exec(`INSERT INTO drop_policies (org,policy) VALUES (?,?) ON CONFLICT (org) DO UPDATE SET policy=excluded.policy`, org, in.Policy)
 		return err
 	})
 	if err != nil {
@@ -51,7 +44,7 @@ func (s *Server) setFilePolicy(w http.ResponseWriter, r *http.Request, c webCall
 
 // FilePolicy binds a link to this incarnation of the org, not a reusable name.
 func (s *Server) FilePolicy(org string) (policy, created string, err error) {
-	err = s.store.db.QueryRow(`SELECT COALESCE(p.policy,'public'),o.created_at FROM orgs o LEFT JOIN file_policies p ON p.org=o.id WHERE o.id=?`, org).Scan(&policy, &created)
+	err = s.store.db.QueryRow(`SELECT COALESCE(p.policy,'public'),o.created_at FROM orgs o LEFT JOIN drop_policies p ON p.org=o.id WHERE o.id=?`, org).Scan(&policy, &created)
 	if err == nil && policy != "private" && policy != "public" && policy != "decide" {
 		err = fmt.Errorf("invalid file link policy")
 	}
