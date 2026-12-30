@@ -482,7 +482,7 @@ func (r *runner) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.Send
 		if len(c.Pending) >= maxPending {
 			return errQueueFull
 		}
-		if o := in.Origin; o != nil && !o.Human && o.Machine != "" && o.StarterRecorded && j.OrgKey == "" && j.Grant == nil {
+		if o := in.Origin; o != nil && !o.Human && o.Machine != "" && (o.StarterRecorded || o.ReportRoute != "") && j.OrgKey == "" && j.Grant == nil {
 			j.ReportRoute = o.ReportRoute
 			j.ReplyAgent = in.ReplyTo
 			c.resume(&j, in.ReplyTo)

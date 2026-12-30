@@ -913,12 +913,9 @@ func (s *Server) finishStart(ctx context.Context, c Caller, req agentapi.StartRe
 	}
 	if bind, ok := ctx.Value(corehost.StartedAgentKey{}).(corehost.StartedAgent); ok {
 		if machine, _, valid := agentapi.SplitID(out.ID); valid && machine == req.Machine {
-			var joined string
-			if err := s.store.db.QueryRow("SELECT joined_at FROM machines WHERE org = ? AND name = ?", c.Org, machine).Scan(&joined); err != nil {
+			if source, err := s.store.machineSourceFor(c.Org, machine); err != nil {
 				s.log.Warn("delegation bind failed", "org", c.Org, "agent", out.ID, "err", err)
-			} else if at, err := time.Parse(time.RFC3339Nano, joined); err != nil {
-				s.log.Warn("delegation bind failed", "org", c.Org, "agent", out.ID, "err", err)
-			} else if err := bind(out.ID, (caller{machine: machine, joinedAt: at}).machineSource()); err != nil {
+			} else if err := bind(out.ID, source); err != nil {
 				s.log.Warn("delegation bind failed", "org", c.Org, "agent", out.ID, "err", err)
 			}
 		}

@@ -152,6 +152,19 @@ func (s *Server) starterOf(org, machine, agent string) (who string, recorded boo
 	return s.store.Owner(org, machine), false
 }
 
+// machineSourceFor identifies the recipient's current machine membership, the same way its sends do.
+func (s *Store) machineSourceFor(org, machine string) (string, error) {
+	var joined string
+	if err := s.db.QueryRow("SELECT joined_at FROM machines WHERE org = ? AND name = ?", org, machine).Scan(&joined); err != nil {
+		return "", err
+	}
+	at, err := time.Parse(time.RFC3339Nano, joined)
+	if err != nil {
+		return "", err
+	}
+	return (caller{machine: machine, joinedAt: at}).machineSource(), nil
+}
+
 // noteStarter records who started the agent a start call made, from the target machine's answer. asker
 // is the machine that asked, and agent the session on it, if any; requester, when set, is whose request it
 // was; target is where the agent started.
