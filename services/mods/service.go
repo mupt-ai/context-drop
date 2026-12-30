@@ -170,7 +170,12 @@ func (s *Service) Details(ctx context.Context, org string) ([]mods.Detail, error
 }
 
 func summaryOf(m *mods.Mod, stored int64) mods.Summary {
-	return mods.Summary{Stored: stored, Name: m.Name, Description: m.Description, Panel: m.Panel, Can: m.Can, Requires: m.Requires, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
+	summary := mods.Summary{Stored: stored, Name: m.Name, Description: m.Description, Can: m.Can, Requires: m.Requires, Input: m.Input, Author: m.Author, Deployed: m.Deployed}
+	// History remains readable after revoke, but the panel offers a Run button.
+	if !m.Revoked {
+		summary.Panel = m.Panel
+	}
+	return summary
 }
 
 // DeleteOrg removes every mod an org has and all of their data. It is idempotent.

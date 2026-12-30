@@ -80,7 +80,19 @@ func TestPluginOwnerReviewUpdateAndRevoke(t *testing.T) {
 	l.approved(t, c, route, update)
 	send(revoke, stale.Poll, nil, 410)
 	run("2")
+	refresh := func() mods.History {
+		t.Helper()
+		var page struct{ Mod mods.History }
+		labCall(t, l.bob, "GET", "mods/demo", nil, &page, 200)
+		return page.Mod
+	}
+	before := refresh()
 	l.approved(t, c, revoke, struct{}{})
+	labCall(t, l.bob, "POST", "mods/demo/call", map[string]any{"version": before.Deployed, "input": map[string]any{}}, nil, 409)
+	revoked := refresh()
+	if revoked.Panel != nil || revoked.Source != before.Source || len(revoked.Versions) != len(before.Versions)+1 || revoked.Versions[1].Source != before.Source {
+		t.Fatalf("revoked history: panel=%+v, versions=%d", revoked.Panel, len(revoked.Versions))
+	}
 	if _, err := call(c, "demo", nil); code(err) != "not_found" {
 		t.Fatalf("revoked call = %v", err)
 	}
@@ -89,7 +101,15 @@ func TestPluginOwnerReviewUpdateAndRevoke(t *testing.T) {
 		t.Fatalf("revoked list = %+v, %v", list, err)
 	}
 	l.approved(t, c, route, initial)
-	run("3")
+	restored := refresh()
+	if restored.Panel == nil || restored.Panel.Title != "Demo" || !restored.Deployed.After(revoked.Deployed) {
+		t.Fatalf("reinstalled panel = %+v", restored.Panel)
+	}
+	var result struct{ Output int }
+	labCall(t, l.bob, "POST", "mods/demo/call", map[string]any{"version": restored.Deployed, "input": map[string]any{}}, &result, 200)
+	if result.Output != 3 {
+		t.Fatalf("reinstalled counter = %d", result.Output)
+	}
 	// A CLI plugin with no panel stays subject to review on legacy deploy.
 	plain := strings.Replace(stuckMod, `"stuck"`, `"plain"`, 1)
 	l.approved(t, c, route, map[string]any{"plugin": true, "source": plain})
