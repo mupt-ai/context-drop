@@ -36,6 +36,10 @@ async function check(browser, width) {
   assert.ok(await fits());
   assert.doesNotMatch(await panel.textContent(), /Trouble opening|404 guidance|Your Apps/);
   assert.equal(await panel.getByText("Edit App").getAttribute("href"), integrations[0].link);
+  assert.deepEqual(await panel.locator(".conn-top :is(a,button)").allTextContents(), ["Docs"]);
+  assert.ok(await panel.locator(".conn-acts").getByText("Edit App").isVisible());
+  assert.ok(await panel.locator(".conn-acts").getByText("Change Icon").isVisible());
+  assert.equal(await panel.getByText(/Who Answers/).count(), 0);
   await page.locator('.conn-pick[href="#connections/github"]').click();
   const summary = panel.locator("summary");
   await summary.waitFor();

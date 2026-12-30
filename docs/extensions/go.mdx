@@ -107,3 +107,9 @@ Each optional interface in `sdk` maps to a manifest `Feature`:
 | `commands` | `CommandHandler` / `Manifest.Commands` | Declarative server-executed CLI commands |
 
 See the [manifest](/extensions/manifest) for every field `Manifest()` returns.
+
+## Messaging a hire
+
+Implement `sdk.Source` in a compiled extension to add a card under **Hires → Extensions → Messaging**. The host calls `Apps` with the org and full agent ID. Return an `sdk.AgentSource` with a title, optional plain-text help, connection and readiness state, and the apps for that hire. The host supplies the extension name and detects `Iconer` and `AgentIconer` separately. A matching organization summary supplies the icon and setup page.
+
+Owners can create an app when the source is ready. Supply an install URL for approvals and a settings URL for editing when available. Console messaging and hire API keys are built in.

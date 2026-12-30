@@ -405,6 +405,7 @@ func TestOrgAppAttachmentValidationAndLimits(t *testing.T) {
 	agents := newAgents(t, "")
 	o := staffedOrg(t, agents)
 	ops, w := o.ops(t), fakeWorkerOf(t, agents)
+	priorRoute(t, o.Server.Store(), "acme", ops, "D0000ALX", "")
 	var elsewhere atomic.Int32
 	away := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
 	t.Cleanup(away.Close)

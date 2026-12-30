@@ -71,11 +71,13 @@ function connectionPanel(connection, catalog) {
   const top = el("div", { class: "conn-top" },
     mark(connection) && el("span", { class: "conn-mark" }, mark(connection)),
     el("div", { class: "conn-name" }, el("h2", {}, connection.title), status(connection.connected ? "online" : "offline", statusLine(connection))),
-    el("div", { class: "conn-acts" },
-      connection.docs && outLink("btn outline sm", /^https?:\/\//.test(connection.docs) ? connection.docs : DOCS + connection.docs, "Docs"),
-      canManage() && connection.icon_app && changeIconButton(connection, iconError),
-      connection.link && outLink("btn outline sm", connection.link, connection.link_text || "Open"),
-      !connection.connected && connect));
+    connection.docs && outLink("btn outline sm", /^https?:\/\//.test(connection.docs) ? connection.docs : DOCS + connection.docs, "Docs"));
+  const actions = [
+    connection.link && outLink("btn outline sm", connection.link, connection.link_text || "Open"),
+    canManage() && connection.icon_app && changeIconButton(connection, iconError),
+    !connection.connected && connect,
+  ].filter(Boolean);
+  const controls = actions.length > 0 && el("div", { class: "conn-acts" }, actions);
   // Where setting it up takes more than a click, an owner fills the server's form in here. The command is
   // for whoever has no button for it: it asks an owner where the person isn't one.
   const form = canManage() && connection.form?.length > 0 && setupForm(connection);
@@ -83,9 +85,9 @@ function connectionPanel(connection, catalog) {
   if (!connection.connected && !connection.server) {
     // The form folds away under its title only beside a button it is the other way to: alone, it is the way.
     const setup = form && connection.form_title && connect ? el("details", { class: "conn-block" }, el("summary", {}, connection.form_title), form) : form;
-    return el("div", { class: "conn-open" }, top, iconError, setup, command && block("Connect From a Terminal", command));
+    return el("div", { class: "conn-open" }, top, controls, iconError, setup, command && block("Connect From a Terminal", command));
   }
-  return el("div", { class: "conn-open" }, top, iconError,
+  return el("div", { class: "conn-open" }, top, controls, iconError,
     // Connected, with something still to do: the server's sentence says what.
     connection.setup && el("div", { class: "conn-next" }, el("p", {}, connection.setup_note || "One step is left."), connect, command),
     catalog && block(catalog.error || !catalog.repos?.length ? "Repositories" : "", repositoryList(catalog)),

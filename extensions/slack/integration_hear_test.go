@@ -88,11 +88,11 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 		bot := o.ownBotNamed(t, "Deploy Watcher", "agent-ops")
 
 		for _, f := range o.ext.Summary(t.Context(), "acme").Facts {
-			if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Heard Where Agents' Bots Are Invited; Not Through the Org's App (Auto Mode Off)" {
+			if f.Label == "Channel Messages Nobody Tagged" && f.Value != "Heard Only Where Agents' Bots Are Invited" {
 				t.Fatalf("console fact = %q", f.Value)
 			}
 		}
-		// Send mode ignores channel chatter; auto mode ignores ungranted channels, skips hires with own bots, and passes prompt without handle.
+		// Neither mode lets channel chatter start a hire through the org app.
 		o.slackEvent(t, "E1", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing", slackTS(1)))
 		time.Sleep(300 * time.Millisecond)
 		requiretest.Equal(t, len(o.posts()), 0)
@@ -100,17 +100,14 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 		o.slackEvent(t, "E2", msgEvent("U0000ALX", "C0000OTH", "the deploy is failing", slackTS(2)))
 		ts := slackTS(3)
 		o.slackEvent(t, "E3", msgEvent("U0000ALX", "C0000DEP", "the deploy is failing again", ts))
-		waitFor(t, "org app overhear", func() bool { return len(o.posts()) == 1 })
 		time.Sleep(300 * time.Millisecond)
-		if p := o.posts(); len(p) != 1 || p[0]["channel"] != "C0000DEP" || p[0]["thread_ts"] != ts || p[0]["text"] != "you said: the deploy is failing again" {
-			t.Fatalf("org app posted %v", p)
-		}
+		requiretest.Equal(t, len(o.posts()), 0)
 		o.botEvent(t, bot.AppID, "own-signing", "E4", msgEvent("U0000ALX", "C0000DEP", "deploy watcher, is the deploy done", slackTS(4)))
-		waitFor(t, "own bot answer", func() bool { return len(o.posts()) == 2 })
+		waitFor(t, "own bot answer", func() bool { return len(o.posts()) == 1 })
 		mu.Lock()
 		orgL, botL := weighed["the deploy is failing again"], weighed["deploy watcher, is the deploy done"]
 		mu.Unlock()
-		requiretest.That(t, len(orgL) == 1 && orgL[0].Name == "watch" && orgL[0].Prompt == prompt && orgL[0].Handle == "", "org app weighed %+v", orgL)
+		requiretest.That(t, len(orgL) == 0, "org app weighed %+v", orgL)
 		requiretest.That(t, len(botL) == 1 && botL[0].Name == "ops" && botL[0].Handle == "Deploy Watcher", "own bot weighed %+v", botL)
 
 		// Invited channels (including private by name) read via own bot; uninvited falls back to org app.
@@ -191,7 +188,7 @@ func TestOrgAppAndOwnBotOverhearingAndChannelAccess(t *testing.T) {
 		requiretest.NoError(t, c.Post(t.Context(), "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1", Name: "Acme Agents"}, nil))
 		o.installOAuth(t, bots(t, c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0].InstallURL)
 		for _, f := range ext.Summary(t.Context(), "acme").Facts {
-			requiretest.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Auto Mode Off)"), "session bot console fact = %q", f.Value)
+			requiretest.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard"), "session bot console fact = %q", f.Value)
 		}
 	})
 }

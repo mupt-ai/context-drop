@@ -156,6 +156,10 @@ type AgentSource struct {
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
 	Apps  []App  `json:"apps"`
+	// Help explains how people message a hire here. The host fills in the icon capabilities.
+	Help        string `json:"help,omitempty"`
+	CanSetIcon  bool   `json:"can_set_icon,omitempty"`
+	CanUsePhoto bool   `json:"can_use_photo,omitempty"`
 	// Ready is whether the org can make an agent an app here now. When not, Setup is the command that
 	// makes it so.
 	Ready bool   `json:"ready"`

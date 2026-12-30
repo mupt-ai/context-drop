@@ -104,10 +104,10 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	requiretest.Equal(t, end.Fragment, "connections/slack=connected")
 	i := integration(t, a, "acme", "slack")
 	requiretest.That(t, i.Connected && !i.Connect && strings.HasPrefix(i.Detail, "Acme · “Lab Agents”"), "Slack after: %+v", i)
-	if i.LinkText != "Edit App" || i.Link != "https://api.slack.com/apps/A0000001/general" || i.IconApp != "A0000001" {
+	if i.FrontPicker || i.LinkText != "Edit App" || i.Link != "https://api.slack.com/apps/A0000001/general" || i.IconApp != "A0000001" {
 		t.Fatalf("app link and icon: %q %q %q", i.LinkText, i.Link, i.IconApp)
 	}
-	if want := []sdk.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard (Auto Mode Off)"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
+	if want := []sdk.Fact{{Label: "Workspace", Value: "Acme"}, {Label: "App", Value: "Lab Agents"}, {Label: "Who Reaches Agents", Value: "Anyone in the Workspace"}, {Label: "Messages to Agents", Value: "Queued"}, {Label: "Channel Messages Nobody Tagged", Value: "Not Heard"}}; !slices.Equal(i.Facts, want) || i.By != "Ada Lovelace" || i.Since.IsZero() || i.Setup != "" {
 		t.Fatalf("Slack's facts: %+v by %q since %v setup %q, want %+v by Ada and nothing left to do", i.Facts, i.By, i.Since, i.Setup, want)
 	}
 	if got := logged(t, a, "acme", evConnected); len(got) != 1 || got[0] != "connection.added | Ada Lovelace | Slack | Acme" {
@@ -167,6 +167,7 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 		})
 	}
 
+	priorRoute(t, o.Server.Store(), "acme", ops, "D0000ALX", "")
 	o.dm(t, "E1", "through the app", "1700000080.000000")
 	answered("through the app")
 	o.botEvent(t, own, "own-signing", "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "through its bot", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000081.000000"})
@@ -336,16 +337,10 @@ func TestAHiresSlackTabSaysWhetherItHearsWhatNobodyTagged(t *testing.T) {
 		t.Fatalf("before Slack is connected: %+v, want it said that nobody reaches the agent there", s)
 	}
 	connect(t, l.Org, ext, "lab")
-	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Auto Mode Off" || s.OverhearSetup != "cdrop slack mode auto" {
-		t.Fatalf("connected, with messages queued: %+v, want the command that turns auto mode on", s)
-	}
 	approved(t, l.Ada, laptop.Client, "extensions/slack/command", map[string]any{"command": []string{"mode"}, "args": []string{slack.ModeAuto}})
-	if s := slackOf(); s.Overhears || s.OverhearOff != "Relevance Model Unavailable" || s.OverhearSetup != "" {
-		t.Fatalf("in auto mode with no model: %+v, want it said the server can't tell, and no command", s)
-	}
 	ext.Relevant = func(context.Context, sdk.Listener, string) (bool, string, error) { return true, "", nil }
-	if s := slackOf(); !s.Overhears || s.OverhearOff != "" || s.OverhearSetup != "" {
-		t.Fatalf("in auto mode with a model: %+v, want it heard", s)
+	if s := slackOf(); !s.Connected || s.Overhears || s.OverhearOff != "Needs an Installed Bot" || s.OverhearSetup != "" {
+		t.Fatalf("auto mode without an installed bot: %+v", s)
 	}
 }
 

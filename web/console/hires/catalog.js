@@ -1,5 +1,6 @@
 // The models hires can think with, and the credentials that pay for them.
 
+import { state } from "../session.js";
 import { status } from "../components/agent-mark.js";
 import { creds, roster } from "./store.js";
 
@@ -66,8 +67,12 @@ export const standing = (hire) => {
   if (hire.parked) return status("blocked", hire.parked.active_scope ? "Conversation Paused" : "Unresolved Input");
   return hire.running ? status("online", "Running") : status("offline", "Not Running");
 };
+// Use the extension's organization icon when it has one.
+export const sourceConnection = (source) => state?.integrations?.find((item) => item.name === source.kind);
+export const sourceIcon = (source) => sourceConnection(source)?.icon || "plug";
+
 // answersAs is whom people see a hire as in one of the places it hears them.
-export const answersAs = (source) => source.apps[0]?.name || "The Org's App";
+export const answersAs = (source) => source.apps[0]?.name || source.title;
 
 export const providerName = (hire) => (hire.provider && hire.provider !== "custom" ? hire.subscription || provider(hire.provider).name : "");
 export const modelName = (hire) => (hire.sender_plan ? "Sender’s Choice" : [providerName(hire), hire.model].filter(Boolean).join(" · ") || "None");

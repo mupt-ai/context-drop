@@ -80,7 +80,7 @@ function machineServer(owner) {
     }
     return { providers: [], tools: [], sandbox_tools: [], agents: [{
       name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, tools: ["start_agent"], machines: [], denied: [],
-      sources: [{ kind: "chat", title: "Chat", apps: [] }],
+      sources: [{ kind: "dispatch", title: "Dispatch", help: "Open a queue", ready: true, apps: [] }],
     }] };
   } };
 }
@@ -119,19 +119,30 @@ async function check(browser, mobile) {
     await page.evaluate(() => scrollTo(0, 0));
     await checkMachines(page, server, mobile);
     await nav.evaluate(n => n.scrollLeft = 100);
-    await nav.getByText("Messaging").tap();
+    await nav.getByText("Extensions").tap();
   } else {
     await page.setViewportSize({ width: 861, height: 900 });
     await checkRow();
     assert.ok(await nav.evaluate(n => n.scrollWidth <= n.clientWidth + 1));
     await checkMachines(page, server, mobile);
-    await nav.getByText("Messaging").focus();
+    await nav.getByText("Extensions").focus();
     await page.keyboard.press("Enter");
-    await page.waitForSelector('.hire-tabs [aria-current][data-title="Messaging"]');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Messaging");
+    await page.waitForSelector('.hire-tabs [aria-current][data-title="Extensions"]');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Extensions");
   }
   await page.waitForSelector('.hire-stack[data-tab="atlas/messaging"]');
   await checkRow();
+  assert.equal(await nav.getByText("API", { exact: true }).count(), 0);
+  await page.getByRole("heading", { name: "Dispatch" }).waitFor();
+  const added = page.waitForRequest(r => r.url().includes("/agents/atlas/apps/dispatch") && r.method() === "POST");
+  await page.getByRole("button", { name: "Add App" }).click();
+  assert.equal(new URL((await added).url()).searchParams.get("org"), "studio");
+  const sections = page.getByRole("navigation", { name: "Hire Extensions" });
+  await sections.getByText("API").click();
+  await page.waitForSelector('.hire-stack[data-tab="atlas/api"]');
+  assert.equal(await nav.locator("[aria-current]").textContent(), "Extensions");
+  await sections.getByText("Messaging").click();
+  await page.getByRole("switch", { name: "Console Messaging" }).waitFor();
   await checkTools(page, server);
   await checkPlans(page, server);
   assert.deepEqual(errors, []);

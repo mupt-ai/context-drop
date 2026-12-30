@@ -16,7 +16,7 @@ cdrop hire create sam --machines laptop
 - With [saved credentials](#saved-credentials) or a server model, a name is enough.
 - Model keys are tested first, then stored sealed.
 
-**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). DMs and mentions of the org's own app go to its front hire (`--front`).
+**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). The org's Slack app forwards replies to agents that reached out first.
 
 ```text
 you    @ops who is on the login bug?
@@ -41,7 +41,7 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 | `--channels` | Slack channels to post in and read: `#names`, IDs, `all`, `none`. It always answers where messaged; a hire with a bot also uses channels the bot is invited to. See [overhearing](/slack#what-hires-overhear) for untagged messages |
 | `--deny`, `--allow` | Remove or restore tools |
 | `--prompt`, `--prompt-file` | Added to its system prompt (up to 20,000 characters). `-` reads stdin; `edit --prompt ''` removes it. Applies from the next message |
-| `--front` | Route mentions and unmatched DMs to this hire. Needs owner approval; never automatic |
+| `--front` | Select a default hire for extensions that support it. Slack ignores this setting. |
 | `--e2b-key` | Its own E2B key, or `saved` |
 | `--key`, `--model`, `--provider`, `--base-url` | Its model. `--key saved` uses [saved credentials](#saved-credentials). See [Dari routers](#a-dari-router) |
 
@@ -303,8 +303,8 @@ For a coding agent, choose **Message** in **Agents**. Your message goes into its
 | Prompt | Instructions | `--prompt`, `--prompt-file` |
 | Model | Provider, model (with prices), API key | `--provider`, `--model`, `--base-url`, `--key` |
 | Computer | E2B account; switching discards the computer and files | `--e2b-key` |
-| Messaging | Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
-| API | [Keys](/agent-api) for apps that message it | |
+| Extensions → Messaging | Console direct messages and apps from messaging extensions. Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. | `--channels`, `cdrop hire app` |
+| Extensions → API | Built-in [keys](/agent-api) for apps that message it | |
 | Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `hire permissions`, `--machines`, `hire start-here`, `--allow`, `--deny` |
 
 Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**.

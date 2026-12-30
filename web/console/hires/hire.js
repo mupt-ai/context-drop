@@ -13,7 +13,7 @@ import { newMessage } from "../messages/compose.js";
 import { me, noSignIn, orgName } from "../session.js";
 import { messagingTab } from "./bots.js";
 import { card, cardOnce, chip, keyOf, row } from "./cards.js";
-import { answersAs, modelLabel, standing } from "./catalog.js";
+import { answersAs, sourceIcon, modelLabel, standing } from "./catalog.js";
 import { activityTab, loadingLog, readActivity } from "./hire-activity.js";
 import { keysTab, leaveKeys, loadingKeys } from "./hire-keys.js";
 import { modelTab } from "./model.js";
@@ -30,7 +30,7 @@ const TABS = {
   prompt: ["Prompt", promptTab],
   model: ["Model", modelTab],
   computer: ["Computer", computerTab],
-  messaging: ["Messaging", messagingTab],
+  messaging: ["Extensions", messagingTab],
   api: ["API", keysTab],
   permissions: ["Permissions", permissionsTab],
   tools: ["Tools", toolsTab],
@@ -57,7 +57,11 @@ export function drawHire(hire, wanted) {
   const model = head.querySelector(".hire-model-label");
   if (model) model.textContent = modelLabel(hire);
   leaveKeys(tab === "api" && hire.name);
-  sync(body, [!["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire, tab), ...TABS[tab][1](hire)].filter(Boolean));
+  const sections = (tab === "messaging" || tab === "api") && tabs.includes("api") &&
+    cardOnce(hire, "extension-sections", tab, () => el("nav", { class: "hire-acts", "aria-label": "Hire Extensions" },
+      ["messaging", "api"].map((id) => el("a", { href: hireHref(hire.name, id), class: "btn sm " + (id === tab ? "primary" : "outline"),
+        "aria-current": id === tab ? "page" : undefined }, id === "api" ? "API" : "Messaging"))));
+  sync(body, [sections, !["activity", "api"].includes(tab) && !hire.can_edit && readOnly(hire, tab), ...TABS[tab][1](hire)].filter(Boolean));
   if (activity) readActivity(hire);
 }
 
@@ -98,6 +102,9 @@ const backLink = () => el("a", { class: "back", href: "#hires", "aria-label": "B
 
 // drawFrame makes the page's parts once, and marks the tab on screen.
 function drawFrame(name, tabs, tab) {
+  // Messaging and the built-in API keep their addresses under one Extensions tab.
+  tabs = tabs.filter((id) => id !== "api");
+  if (tab === "api") tab = "messaging";
   const box = $("hire-detail");
   if (!box.firstChild) {
     box.append(el("div", { class: "page-head" }), el("div", { class: "notice hire-picture-note", role: "status", hidden: "" }),
@@ -144,7 +151,7 @@ function heading(hire) {
     el("h1", {}, hire.name), standing(hire),
     el("span", { class: "hire-facts" }, chip("Created by " + (hire.by || "—")),
       hire.model && el("span", { class: "chip hire-model-label" }),
-      hire.sender_plan ? chip("Sender’s Choice") : hire.sources.map((source) => chip(icon(source.kind, "conn-logo"), answersAs(source))),
+      hire.sender_plan ? chip("Sender’s Choice") : hire.sources.map((source) => chip(icon(sourceIcon(source), "conn-logo"), answersAs(source))),
       hire.waiting > 0 && chip(hire.waiting + " Waiting"))),
   el("div", { class: "page-actions" },
     hire.can_message && hire.running && button("outline sm", "Chat", () => newMessage(hire.agent)),

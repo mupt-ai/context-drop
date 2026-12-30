@@ -4,8 +4,7 @@ package slack
 // mention of it, and every reply in a thread it is in, from people and from the other agents there.
 // What nobody addressed to anyone in a channel stays there to be read, except that a hire
 // hears it when a small model finds it is for the agent, a question or request it could take or its
-// business by what it was told to do: in a channel someone invited the agent's own bot to, or, through the
-// org's app in auto mode, in a channel it was given.
+// business by what it was told to do: in a channel someone invited the agent's own bot to.
 
 import (
 	"cmp"
@@ -59,66 +58,49 @@ func (e *Ext) elsewhere(ctx context.Context, cl Client, org, text, self string) 
 // the server was away, is no longer news to interrupt an agent with.
 const maxOverheard = 10 * time.Minute
 
-// overhear hands a channel message nobody tagged anyone in to the hires that may hear it, when
-// the model finds it is for each (see classify.go). bot, when set, is the agent's own bot
-// whose event this is: the agent alone may hear it, the bot having been invited to the channel, and it
-// may answer in a thread under the message and nowhere else it was not given. The org's app hears for the
-// agents that were given the channel and have no bot of their own, since one with a bot hears what its
-// bot is in.
-func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev event, bot *Bot) {
-	via := viaApp
-	if bot != nil {
-		via = viaBot
-	}
+// Only a dedicated bot can overhear an unaddressed message in a channel it joined.
+// The invitation lets its hire answer in the thread without granting the whole channel.
+func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev event, bot Bot) {
 	switch {
 	case e.Relevant == nil:
-		e.count(org, via, notNoModel)
+		e.count(org, viaBot, notNoModel)
 		return
 	case strings.TrimSpace(ev.Text) == "":
-		e.count(org, via, notNoText)
+		e.count(org, viaBot, notNoText)
 		return
 	case len(mentions(ev.Text)) > 0:
-		e.count(org, via, notMentions)
+		e.count(org, viaBot, notMentions)
 		return
 	case quotedOnly(ev.Text):
-		e.count(org, via, notQuoted)
+		e.count(org, viaBot, notQuoted)
 		return
 	case stale(ev.TS, maxOverheard):
-		e.count(org, via, notStale)
+		e.count(org, viaBot, notStale)
 		return
 	}
 	who := e.writer(org, ev.User)
 	if who.Person == "" && e.restricted(org) {
-		e.count(org, via, notSender)
+		e.count(org, viaBot, notSender)
 		return
 	}
-	from := sdk.Sender{Person: who.Person, Channel: ev.Channel, ReadTool: "read_slack"}
-	if bot != nil {
-		from.Invited = bot.Agent
-	}
+	from := sdk.Sender{Person: who.Person, Channel: ev.Channel, ReadTool: "read_slack", Invited: bot.Agent}
 	var listeners []sdk.Listener
 	for _, l := range e.host.Listeners(org, from) {
-		if bot != nil && l.Agent != bot.Agent {
+		if l.Agent != bot.Agent {
 			continue
 		}
-		if bot != nil && !strings.EqualFold(bot.Name, l.Name) {
+		if !strings.EqualFold(bot.Name, l.Name) {
 			l.Handle = bot.Name
-		}
-		if _, _, hasBot := e.botFor(org, l.Agent); bot == nil && hasBot {
-			continue
 		}
 		listeners = append(listeners, l)
 	}
 	if len(listeners) == 0 {
-		e.count(org, via, notListener)
+		e.count(org, viaBot, notListener)
 		return
 	}
 	who.Name = e.userName(ctx, cl, org, ev.User)
 	// Nobody asked the hires: the watch names no conversation, so there are no slow or ended notices.
-	app, as := "", "org"
-	if bot != nil {
-		app, as = bot.AppID, bot.AppID
-	}
+	app := bot.AppID
 	watch := sdk.Watch{Message: watched(ev.Channel, ev.TS, app)}
 	var wg sync.WaitGroup
 	for _, l := range listeners {
@@ -130,28 +112,26 @@ func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev even
 			cancel()
 			if err != nil {
 				e.host.Log().Info("slack relevance failed, not heard", "org", org, "agent", l.Agent, "err", err)
-				e.count(org, via, notRelevanceError)
+				e.count(org, viaBot, notRelevanceError)
 				return
 			}
 			if !hear {
-				e.count(org, via, cmp.Or(why, notBelowThreshold))
+				e.count(org, viaBot, cmp.Or(why, notBelowThreshold))
 				return
 			}
-			if bot != nil {
-				// Its bot is in the thread under the message from now on: replies there reach the agent, and it
-				// may answer there, though the channel itself stays as given.
-				if err := e.overheardRoute(org, bot.AppID, ev.Channel, ev.TS, l.Agent); err != nil {
-					e.host.Log().Warn("slack bot route", "err", err)
-					e.count(org, via, notDelivered)
-					return
-				}
+			// Its bot is in the thread under the message from now on: replies there reach the agent, and it
+			// may answer there, though the channel itself stays as given.
+			if err := e.overheardRoute(org, bot.AppID, ev.Channel, ev.TS, l.Agent); err != nil {
+				e.host.Log().Warn("slack bot route", "err", err)
+				e.count(org, viaBot, notDelivered)
+				return
 			}
-			if perr := e.host.DeliverWatched(e.asWriter(ctx, org, app, as, l.Agent, who, team, ev), org, l.Agent, overheardText(who, as, ev), who.Name+" on Slack", watch); perr != nil {
+			if perr := e.host.DeliverWatched(e.asWriter(ctx, org, app, app, l.Agent, who, team, ev), org, l.Agent, overheardText(who, app, ev), who.Name+" on Slack", watch); perr != nil {
 				e.host.Log().Info("slack overheard not delivered", "org", org, "agent", l.Agent, "err", perr.Message)
-				e.count(org, via, notDelivered)
+				e.count(org, viaBot, notDelivered)
 				return
 			}
-			e.count(org, via, heardIt)
+			e.count(org, viaBot, heardIt)
 		}()
 	}
 	wg.Wait()
@@ -164,11 +144,7 @@ func (e *Ext) overhear(ctx context.Context, org, team string, cl Client, ev even
 // "it never heard", each org counts what came of its channel messages by reason alone, and logs the counts
 // at most once every HeardEvery. The counts carry no text, IDs, names, prompts or scores.
 
-// The ways in: an agent's own bot, or the org's app.
-const (
-	viaBot = "bot"
-	viaApp = "app"
-)
+const viaBot = "bot"
 
 // What came of a channel message, for one agent that might have heard it.
 const (
