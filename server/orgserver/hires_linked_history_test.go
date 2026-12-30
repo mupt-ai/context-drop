@@ -270,11 +270,11 @@ func TestHireLegacyHistoryImportOnceAndArchiveIsolation(t *testing.T) {
 	secondDirect := waitTurnCount(t, w, 5)
 	requiretest.That(t, !strings.Contains(secondDirect.Text, "<previous_messages>"), "legacy history imported twice: %s", secondDirect.Text)
 
-	// Archive the direct scope (simulate parked archive) and clear Imported; archived direct scope starts empty and never imports.
+	// Archive the direct scope (simulate an uncertain outcome) and clear Imported; archived direct scope starts empty and never imports.
 	changeAgentsState(t, l, func(st map[string]any) {
 		a := st["agents"].(map[string]any)["ops"].(map[string]any)
 		delete(a, "imported")
-		a["scope_generation"] = map[string]string{firstDirect.Scope: "parked-1"}
+		a["scope_generation"] = map[string]string{firstDirect.Scope: "failed-1"}
 	})
 	deliver("@U_ADA", "after archive")
 	afterArchive := waitTurnCount(t, w, 6)

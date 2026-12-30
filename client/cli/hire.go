@@ -502,19 +502,8 @@ func describeHire(w io.Writer, st hireapi.Status, starts string) {
 	if st.Waiting > 0 {
 		rows = append(rows, [2]string{"waiting", fmt.Sprintf("%d messages", st.Waiting)})
 	}
-	if st.Parked != nil {
-		scope := "paused conversation"
-		if !st.Parked.ActiveScope {
-			scope = "earlier scope; current conversations continue"
-		}
-		rows = append(rows, [2]string{"parked", fmt.Sprintf("%d unresolved (%s)", st.Parked.Inputs, scope)})
-	}
 	if st.Failed != "" {
-		if st.Parked != nil {
-			rows = append(rows, [2]string{"notice", st.Failed})
-		} else {
-			rows = append(rows, [2]string{"failed", "its model could not answer the last message: " + st.Failed})
-		}
+		rows = append(rows, [2]string{"failed", st.Failed})
 	}
 	printRows(w, rows)
 }

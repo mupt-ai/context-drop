@@ -66,7 +66,7 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 		return a, refused, err
 	}
 	if !sender && j.App == nil {
-		for _, p := range st.runnable() {
+		for _, p := range st.Pending {
 			if p.ID == j.ID {
 				continue
 			}

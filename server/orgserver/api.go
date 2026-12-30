@@ -83,8 +83,6 @@ var consoleRoutes = []struct{ need, api, console string }{
 	{canRead, "GET /v1/hires/{name}/machine-access", "GET /api/agents/{name}/machine-access"},
 	{canManage, "POST /v1/hires/{name}/machine-access", "POST /api/agents/{name}/machine-access"},
 	{canStart, "DELETE /v1/hires/{name}/machine-access/{machine}", "DELETE /api/agents/{name}/machine-access/{machine}"},
-	{canManage, "GET /v1/hires/{name}/parked", "GET /api/agents/{name}/parked"},
-	{canManage, "POST /v1/hires/{name}/parked", "POST /api/agents/{name}/parked"},
 	{canManage, "PUT /v1/hires/{name}/photo", "PUT /api/agents/{name}/photo"},
 	{canManage, "DELETE /v1/hires/{name}/photo", "DELETE /api/agents/{name}/photo"},
 	{canManage, "POST /v1/hires/{name}/photo/{kind}/{app}", "POST /api/agents/{name}/photo/{kind}/{app}"},

@@ -58,13 +58,9 @@ export const usualModel = (p) => {
 
 // ———— A hire, in words ————
 
-// modelError is a real model failure, separate from parked-input notices carried in hire.failed for older clients.
-export const modelError = (hire) => hire.model_error || (hire.parked ? "" : hire.failed || "");
-
 // standing is how a hire is doing.
 export const standing = (hire) => {
-  if (modelError(hire)) return status("blocked", "Model Failed");
-  if (hire.parked) return status("blocked", hire.parked.active_scope ? "Conversation Paused" : "Unresolved Input");
+  if (hire.failed) return status("blocked", "Message Failed");
   return hire.running ? status("online", "Running") : status("offline", "Not Running");
 };
 // Use the extension's organization icon when it has one.

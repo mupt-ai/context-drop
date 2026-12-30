@@ -22,8 +22,6 @@ import (
 type webAgent struct {
 	Recent []activitySummary `json:"recent,omitempty"`
 	hireapi.Status
-	// ModelError is the pure model failure without parked-input notices, so the console separates them.
-	ModelError string `json:"model_error,omitempty"`
 	// CanEdit is whether whoever is looking may change it and remove it, and CanMessage whether they may message it.
 	CanEdit    bool `json:"can_edit"`
 	CanMessage bool `json:"can_message"`
@@ -112,8 +110,6 @@ func (e *Ext) registerWeb(mux *http.ServeMux, h sdk.Host) {
 	mux.HandleFunc("POST /api/agents/{name}/apps/{kind}", h.Web(e.handleWebAddApp))
 	mux.HandleFunc("DELETE /api/agents/{name}/apps/{kind}/{app}", h.Web(e.handleWebRemoveApp))
 	mux.HandleFunc("POST /api/agents/{name}/messages", h.Web(e.handleWebMessage))
-	mux.HandleFunc("GET /api/agents/{name}/parked", h.Web(e.handleWebParkedList))
-	mux.HandleFunc("POST /api/agents/{name}/parked", h.Web(e.handleWebArchiveParked))
 	mux.HandleFunc("GET /api/agents/{name}/machines", h.Web(e.handleWebMachines))
 	mux.HandleFunc("GET /api/agent-credentials", h.Web(e.handleWebCreds))
 	mux.HandleFunc("PUT /api/agent-credentials", h.Web(e.handleWebSaveCreds))
@@ -136,7 +132,7 @@ func (e *Ext) webAgent(r *http.Request, c sdk.WebCaller, st orgState, a hire, to
 	if c.UserID != "" {
 		dm = pool.ConversationID(c.UserID, status.Agent)
 	}
-	return webAgent{Status: status, ModelError: a.Failed, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "" && status.Console, DM: dm,
+	return webAgent{Status: status, Recent: a.Recent, CanEdit: mayEdit(c), CanMessage: c.UserID != "" && status.Console, DM: dm,
 		Subscription: hireapi.SubPlans[a.Provider], Sources: sources, Photo: e.host.AgentPhoto(c.Org, a.Name, instance(a))}
 }
 

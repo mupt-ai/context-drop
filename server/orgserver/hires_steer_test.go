@@ -201,7 +201,8 @@ func TestSteeringRechecksMembership(t *testing.T) {
 	})
 	l.server.store.signals.wake("hires/lab/team")
 	waitFor(t, "the revoked turn to stop", func() bool {
-		return strings.Contains(consoleAgents(t, l.ada)["team"].Failed, "conversation is paused")
+		a := consoleAgents(t, l.ada)["team"]
+		return a.Waiting == 0 && a.Failed != ""
 	})
 	tookNoSteer(t, w)
 	requiretest.Equal(t, len(w.Given()), 1)
