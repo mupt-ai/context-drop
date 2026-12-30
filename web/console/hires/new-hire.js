@@ -48,7 +48,7 @@ function hireForm(name) {
   const sandbox = el("div", { class: "muted", role: "status" });
   const account = el("select", { "aria-label": "E2B Account", onchange: update });
   const picker = dropdown(account);
-  const prompt = el("textarea", { class: "input style-input", rows: "4", maxlength: roster.max_prompt, placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
+  const prompt = el("textarea", { class: "input new-hire-prompt", rows: "4", maxlength: roster.max_prompt, placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
   const error = errorBox("hire-note");
   const go = submitButton("primary", "Make Agent");
   const model = el("div", { class: "form" });

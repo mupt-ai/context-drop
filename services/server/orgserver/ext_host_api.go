@@ -32,7 +32,6 @@ func (s *Server) registerExtHostAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/ext-host/routing/reached", s.extHostAuth(sdk.NeedRouting, s.handleExtHostRoutingReached))
 	mux.HandleFunc("POST /v1/ext-host/routing/listeners", s.extHostAuth(sdk.NeedRouting, s.handleExtHostRoutingListeners))
 	mux.HandleFunc("POST /v1/ext-host/routing/may-reach", s.extHostAuth(sdk.NeedRouting, s.handleExtHostRoutingMayReach))
-	mux.HandleFunc("POST /v1/ext-host/routing/style", s.extHostAuth(sdk.NeedRouting, s.handleExtHostRoutingStyle))
 	mux.HandleFunc("POST /v1/ext-host/routing/has-org", s.extHostAuth(sdk.NeedRouting, s.handleExtHostRoutingHasOrg))
 	mux.HandleFunc("POST /v1/ext-host/state/get", s.extHostAuth(sdk.NeedState, s.handleExtHostStateGet))
 	mux.HandleFunc("POST /v1/ext-host/state/put", s.extHostAuth(sdk.NeedState, s.handleExtHostStatePut))
@@ -553,20 +552,6 @@ func (s *Server) handleExtHostRoutingMayReach(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"allowed": true})
-}
-
-func (s *Server) handleExtHostRoutingStyle(w http.ResponseWriter, r *http.Request, g sdk.HostGrant) {
-	var in struct {
-		Org string `json:"org"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	org, ok := extHostCheckOrg(w, g, in.Org)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"style": s.store.Style(org)})
 }
 
 func (s *Server) handleExtHostRoutingHasOrg(w http.ResponseWriter, r *http.Request, g sdk.HostGrant) {

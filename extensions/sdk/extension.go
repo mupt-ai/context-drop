@@ -692,8 +692,6 @@ type Host interface {
 	RepoSetup(ctx context.Context, org, agent string, scope []string) ([]Setup, error)
 	ForgetRepoAgent(org, agent string)
 	NormalizeRepo(raw string) (string, error)
-	// Style is how the org's owners said agents write to people; empty when they haven't.
-	Style(org string) string
 	// HasOrg reports whether an org exists.
 	HasOrg(org string) bool
 	// Each calls fn with every org's saved state for the extension.

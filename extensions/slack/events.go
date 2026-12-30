@@ -200,8 +200,6 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	}
 	text := fmt.Sprintf("Slack message from %s, in %s:\n\n%s\n\n%s",
 		who.known(), where, said, replyLine(replyRef, dm && !threaded, ev))
-	style := e.host.Style(org)
-	text = agentapi.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
 	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
 	// answer says it. Nor does one for a hire, which reacts only by choice (see reactSlack).
@@ -221,7 +219,6 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	ask := note == "" && slices.ContainsFunc(agents, func(id string) bool { return !hireAgent(id) }) && e.asks(ctx, org, inst, ev.Text)
 	question := fmt.Sprintf("A question from %s, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
 		who.known(), where, content(ev))
-	question = agentapi.WithStyle(question, style) // a copy answers in the org's style too
 	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
 	type reached struct {
 		queued bool

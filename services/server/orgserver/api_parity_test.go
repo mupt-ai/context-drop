@@ -149,7 +149,6 @@ var apiCallFor = map[string]string{
 	"POST /v1/{org}/stop":                              "DELETE /v1/members/{id}",
 	"POST /v1/{org}/conversations":                     "GET /v1/messages/graph",
 	"POST /v1/{org}/invite":                            "POST /v1/invites",
-	"POST /v1/{org}/style":                             "GET /v1/org",
 	"POST /v1/{org}/mods":                              "GET /v1/mods",
 	"POST /v1/{org}/mods/deploy":                       "PUT /v1/mods/{name}",
 	"POST /v1/{org}/mods/{name}/call":                  "POST /v1/mods/{name}/call",
@@ -258,8 +257,8 @@ func TestAKeyDoesWhatItsPersonDoesInTheConsole(t *testing.T) {
 		want         int
 	}{
 		{read, "GET", "/v1/org", nil, 200},
-		{start, "PUT", "/v1/org/style", body{"text": "Be brief."}, 403},
-		{manage, "PUT", "/v1/org/style", body{"text": "Be brief."}, 200},
+		{start, "PUT", "/v1/org/name", body{"name": "Lab"}, 403},
+		{manage, "PUT", "/v1/org/name", body{"name": "Lab"}, 200},
 		{read, "PATCH", "/v1/members/me", body{"name": "countess"}, 403},
 		{message, "PATCH", "/v1/members/me", body{"name": "countess"}, 200},
 		{message, "PATCH", "/v1/members/bob", body{"name": "robert"}, 400},
@@ -313,5 +312,5 @@ func TestAKeyDoesWhatItsPersonDoesInTheConsole(t *testing.T) {
 	if _, err := l.server.store.db.Exec(`UPDATE org_members SET role = 'member' WHERE org = 'lab'`); err != nil {
 		t.Fatal(err)
 	}
-	requiretest.Equal(t, manage.call("PUT", "/v1/org/style", map[string]string{"text": ""}, nil), http.StatusForbidden)
+	requiretest.Equal(t, manage.call("PUT", "/v1/org/name", map[string]string{"name": "Lab"}, nil), http.StatusForbidden)
 }

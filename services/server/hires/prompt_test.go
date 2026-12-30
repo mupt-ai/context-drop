@@ -16,4 +16,8 @@ func TestAHiresPromptIsAddedToItsSystemPrompt(t *testing.T) {
 		t.Fatalf("org prompt not added after the base prompt:\n%s", org)
 	}
 	requiretest.Contains(t, plain, "agent-ops")
+	requiretest.Contains(t, plain, "\n\nYou coordinate work between people and agents. Pick the right agent for the task, give them the context they need, and check the result before reporting back.\n\n")
+	for _, rule := range []string{"Answer people fast", "tell the person now", "No preamble"} {
+		requiretest.That(t, !strings.Contains(plain, rule), "base prompt prescribes tone or update timing with %q", rule)
+	}
 }

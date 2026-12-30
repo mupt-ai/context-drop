@@ -61,7 +61,6 @@ const (
 	EventConnected    = evConnected
 	EventDisconnected = evDisconnected
 	EventChanged      = evChanged
-	EventOrgStyle     = evOrgStyle
 	EventApproved     = evChangeApproved
 	EventDenied       = evChangeDenied
 )

@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -317,9 +316,8 @@ func (e *Ext) echoText(ctx context.Context, org, to, from, name, channel, thread
 	if e.host.AsApp(org, to) {
 		return fmt.Sprintf("Slack message from agent %s (%s) in %s. %s\nchannel: %s\nthread: %s\nts: %s\n\n%s", name, from, where, why, channel, thread, ts, text)
 	}
-	out := fmt.Sprintf("Slack message from agent %s (`%s`) in %s:\n\n%s\n\n%s Reply in the thread with: cdrop send %s \"...\"",
+	return fmt.Sprintf("Slack message from agent %s (`%s`) in %s:\n\n%s\n\n%s Reply in the thread with: cdrop send %s \"...\"",
 		name, from, where, text, why, ref(channel, thread))
-	return agentapi.WithStyle(out, e.host.Style(org))
 }
 
 // inThread are the agents in a thread: those the org's app routes its replies to, and the agents of the

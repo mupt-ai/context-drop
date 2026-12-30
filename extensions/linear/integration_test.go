@@ -149,7 +149,7 @@ func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 	}
 }
 
-func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
+func TestLinearCommentReachesHireAndAgent(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, ""))
 	ctx := context.Background()
 	var st hireapi.Status
@@ -171,10 +171,6 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 		defer fl.mu.Unlock()
 		return len(fl.comments) == 2
 	})
-	style := "Two sentences. No headers."
-	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &style}, nil); err != nil {
-		t.Fatal(err)
-	}
 	if code := commentWebhook(t, o.Srv.URL, fl.secret, "c-9", "us-east-1, please"); code != http.StatusOK {
 		t.Fatalf("webhook status %d", code)
 	}
@@ -191,8 +187,8 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 			return false
 		}
 		var e struct{ Text string }
-		if err := json.Unmarshal([]byte(data), &e); err != nil || !strings.Contains(e.Text, "us-east-1, please") || strings.Contains(e.Text, agentapi.StyleNote(style)) {
-			t.Fatalf("the hire got %q, want the comment without the org's style: %v", e.Text, err)
+		if err := json.Unmarshal([]byte(data), &e); err != nil || !strings.Contains(e.Text, "us-east-1, please") {
+			t.Fatalf("the hire got %q, want the comment: %v", e.Text, err)
 		}
 		if !strings.HasPrefix(e.Text, `<message source="linear" thread="issue-uuid" channel="ENG-1" sender="Sam" id="c-9" reply_to="linear:ENG-1" reply="true"`) {
 			t.Fatalf("missing Linear routing: %s", e.Text)
@@ -216,8 +212,8 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	laptop.Mu.Lock()
 	defer laptop.Mu.Unlock()
 	for _, s := range laptop.Sent {
-		if strings.Contains(s.Text, "us-east-1, please") && !strings.HasSuffix(s.Text, agentapi.StyleNote(style)) {
-			t.Fatalf("the laptop's agent got %q, want the org's style under it", s.Text)
+		if strings.Contains(s.Text, "us-east-1, please") && !strings.HasSuffix(s.Text, `cdrop send linear:ENG-1 "..."`) {
+			t.Fatalf("the laptop's agent got %q, want reply instructions", s.Text)
 		}
 	}
 }
