@@ -124,6 +124,7 @@ export async function openAt() {
   const searched = target && searchedFor();
   if (searched) chat.expanded.add(target);
   drawThread();
+  if (trace) openChanged.send();
   if (trace) toBottom(false);
   else if (target) showTarget();
   else if (chat.firstNew) chat.nodes.get("new").scrollIntoView({ block: "start", behavior: "instant" });
@@ -145,7 +146,8 @@ export async function refreshTrace() {
     return;
   }
   const gen = chat.visit;
-  const got = await readTranscript(other.id, 100, "No activity yet.", { prompt: true });
+  const previous = chat.trace?.agentID === other.id ? chat.trace : null;
+  const got = await readTranscript(other.id, 100, "No activity yet.", { prompt: true }, previous);
   if (gen !== chat.visit) return;
   if (chat.trace?.agentID === other.id && chat.trace.key === got.key) return;
   const wasAtEnd = atBottom();

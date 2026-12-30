@@ -121,6 +121,7 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/session", s.webAPI(anyone, s.handleWebSession))
 	mux.HandleFunc("DELETE /api/session", s.webAPI(signedIn, s.handleWebSignOut))
 	mux.HandleFunc("GET /api/state", s.webAPI(signedIn, s.handleWebState))
+	mux.HandleFunc("POST /api/approvals/answer", s.webAPI(person, s.handleWebDecide))
 	mux.HandleFunc("POST /api/read", s.webAPI(signedIn, s.handleWebRead))
 	mux.HandleFunc("POST /api/invite", s.webAPI(signedIn, s.handleWebInvite))
 	mux.HandleFunc("POST /api/orgs", s.webAPI(person, s.handleWebCreateOrg))
@@ -1007,7 +1008,8 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	}
 	// A transcript can say "blocked" without recording the question. Only the
 	// signed-in machine owner may see its screen, even for a shared agent.
-	var prompt string
+	var prompt, asking string
+	var promptUnavailable, promptUnknown bool
 	if in.Prompt && !pool.IsAgentMachine(machine) && c.user != nil && c.key == nil &&
 		(res.Agent.Status == pool.StatusBlocked || res.Agent.Kind == pool.Codex && res.Agent.Status == pool.StatusWorking) &&
 		s.store.Owns(org, c.user.ID, machine) {
@@ -1015,10 +1017,12 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		owner.SameOwner = true
 		raw, err := s.callFor(r.Context(), apiApprovalWait, org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: &owner, Session: session})
 		var screens pool.ApprovalsResult
-		if err == nil && json.Unmarshal(raw, &screens) == nil {
+		promptUnavailable = err != nil && err.Code == pool.CodeNotAsking
+		promptUnknown = !promptUnavailable && (err != nil || json.Unmarshal(raw, &screens) != nil)
+		if !promptUnavailable && !promptUnknown {
 			for _, a := range screens.Approvals {
 				if a.Session == session {
-					prompt = a.Prompt
+					prompt, asking = a.Prompt, a.Asking
 					break
 				}
 			}
@@ -1026,8 +1030,11 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	}
 	writeJSON(w, http.StatusOK, struct {
 		pool.ReadResult
-		Prompt string `json:"prompt,omitempty"`
-	}{res, prompt})
+		Prompt            string `json:"prompt,omitempty"`
+		Asking            string `json:"asking,omitempty"`
+		PromptUnavailable bool   `json:"prompt_unavailable,omitempty"`
+		PromptUnknown     bool   `json:"prompt_unknown,omitempty"`
+	}{res, prompt, asking, promptUnavailable, promptUnknown})
 }
 
 // toolShown is how much of a tool call's input or result the console is sent: more than a line shows, for

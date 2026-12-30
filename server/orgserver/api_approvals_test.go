@@ -61,15 +61,28 @@ func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 		t.Helper()
 		var out struct {
 			Prompt string `json:"prompt"`
+			Asking string `json:"asking"`
 		}
 		in := map[string]any{"id": "desk/cc-00000001", "prompt": request}
-		if code := b.call("POST", "read?org=lab", true, in, &out); code != 200 || out.Prompt != want {
+		if code := b.call("POST", "read?org=lab", true, in, &out); code != 200 || out.Prompt != want || (out.Asking != "") != (want != "") {
 			t.Fatalf("console prompt: %d %q, want %q", code, out.Prompt, want)
 		}
 	}
 	checkPrompt(l.ada, true, "Bash command\n npm test\nDo you want to proceed?")
 	checkPrompt(l.ada, false, "")
 	checkPrompt(l.bob, true, "")
+	answer := func(b *browser, header bool, asking, choice string, want int) {
+		t.Helper()
+		in := map[string]string{"id": "desk/cc-00000001", "asking": asking, "choice": choice}
+		if code := b.call("POST", "approvals/answer?org=lab", header, in, nil); code != want {
+			t.Fatalf("console answer %s: got %d want %d", choice, code, want)
+		}
+	}
+	answer(l.bob, true, "ab12", "allow", 403)
+	answer(l.ada, false, "ab12", "allow", 403)
+	answer(l.ada, true, "", "allow", 400)
+	answer(l.ada, true, "ab12", "always", 400)
+	answer(l.ada, true, "old", "deny", 409)
 	without := l.makeKeyTo(l.ada, "all but", canStart).Key
 	if status, _, code := l.do(without, "GET", "/v1/approvals", nil); status != http.StatusForbidden || code != "not_allowed" {
 		t.Fatalf("a key not made to approve: %d %s", status, code)
@@ -107,4 +120,15 @@ func TestOnlyAKeyMadeToApproveAnswersAndOnlyOnItsOwnersMachines(t *testing.T) {
 		t.Errorf("answering twice: %d %s", status, code)
 	}
 	checkPrompt(l.ada, true, "")
+	answer(l.ada, true, "ab12", "allow", 409)
+	desk.mu.Lock()
+	desk.decided = nil
+	desk.mu.Unlock()
+	answer(l.ada, true, "ab12", "allow", 200)
+	answer(l.ada, true, "ab12", "deny", 409)
+	desk.mu.Lock()
+	defer desk.mu.Unlock()
+	if len(desk.decided) != 1 || !desk.decided[0].Allow || !desk.decided[0].Origin.SameOwner || !desk.decided[0].Origin.Human {
+		t.Fatalf("console decision %+v", desk.decided)
+	}
 }

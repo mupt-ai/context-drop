@@ -2,14 +2,14 @@ package agents
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"regexp"
-	"slices"
 	"strings"
+	"sync"
 	"time"
-	"unicode"
 
 	"contextdrop.dev/context-drop/core/pool"
 )
@@ -30,27 +30,79 @@ var (
 	// approvalMenu is a permission prompt with "yes, this once" selected, as Claude Code, Codex and
 	// Antigravity draw it, so Enter allows just that. A prompt whose first answer does more, such as Claude
 	// Code's "Yes, and auto-accept edits", is not one.
-	approvalMenu   = regexp.MustCompile(`^\s*[❯›>]\s*1\.\s*Yes(,\s*(proceed|run\s*command)\b.*)?\s*$`)
+	approvalMenu   = regexp.MustCompile(`^\s*[❯›>]\s*1\.\s*Yes(,\s*(proceed|run\s*command)(\s*\(y\))?)?\s*$`)
 	approvalFooter = regexp.MustCompile(`(?i)esc\s*to\s*cancel`)
-	// promptStart is where a prompt begins: under a rule across the screen, or at Codex's question.
-	promptStart = regexp.MustCompile(`^\s*(─{10,}|Would you like to)`)
+	promptRule     = regexp.MustCompile(`^\s*─{10,}\s*$`)
+	codexQuestion  = regexp.MustCompile(`(?m)^[ \t]*Would\s+you\s+like\s+to\s+run\s+the\s+following\s+command\?[ \t]*$`)
 )
 
-const (
-	// promptFooter is how near the end of the screen a prompt's last line is: below it there is no input box,
-	// so text that only looks like a prompt, further up, is not taken for one.
-	promptFooter = 3
-	// promptLines is the most of a prompt that is told.
-	promptLines = 40
-)
+// Serialize screen checks and answers per session. A token survives polling,
+// but never a daemon restart, a changed screen prompt or a decision.
+type pendingPrompt struct {
+	sync.Mutex
+	pid                int
+	fingerprint, token string
+	expires            time.Time
+}
+
+const promptLifetime = 5 * time.Minute
+
+var pendingPrompts sync.Map
+
+func lockPrompt(id string) *pendingPrompt {
+	for {
+		v, loaded := pendingPrompts.LoadOrStore(id, &pendingPrompt{})
+		state := v.(*pendingPrompt)
+		state.Lock()
+		if !loaded {
+			time.AfterFunc(promptLifetime, func() { state.expire(id) })
+		}
+		if current, _ := pendingPrompts.Load(id); current == state {
+			return state
+		}
+		state.Unlock()
+	}
+}
+
+func (state *pendingPrompt) expire(id string) {
+	state.Lock()
+	defer state.Unlock()
+	if left := time.Until(state.expires); left > 0 {
+		time.AfterFunc(left, func() { state.expire(id) })
+		return
+	}
+	pendingPrompts.CompareAndDelete(id, state)
+}
 
 // PendingApproval is the prompt s waits at, or nil when it asks nothing that can be answered from here.
 func PendingApproval(ctx context.Context, env *Env, s Session) (*Approval, error) {
+	state := lockPrompt(s.ID)
+	defer state.Unlock()
 	a, term, err := promptOf(ctx, env, s)
 	if term != nil {
 		term.close()
 	}
-	return a, err
+	if err != nil {
+		return nil, err
+	}
+	if a == nil {
+		if term == nil && state.fingerprint != "" {
+			return nil, ErrNotAsking
+		}
+		state.fingerprint = ""
+		return nil, nil
+	}
+	if state.pid != s.PID || state.fingerprint != a.ID || time.Now().After(state.expires) {
+		state.pid = s.PID
+		state.fingerprint = a.ID
+		state.token = rand.Text()
+		state.expires = time.Now().Add(promptLifetime)
+	}
+	if state.token == "" {
+		return nil, ErrNotAsking
+	}
+	a.ID = state.token
+	return a, nil
 }
 
 // ErrReasonNotSent means the prompt was denied and the reason for it could not be typed to the agent.
@@ -62,6 +114,8 @@ var afterDenial = 1500 * time.Millisecond
 // Decide allows or denies the prompt named id, if s still waits at it. A reason for a denial is typed to
 // the agent as what to do instead: a message queued for Codex would wait until someone typed to it.
 func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, reason string) error {
+	state := lockPrompt(s.ID)
+	defer state.Unlock()
 	a, term, err := promptOf(ctx, env, s)
 	if term != nil {
 		defer term.close()
@@ -69,9 +123,18 @@ func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, rea
 	if err != nil {
 		return err
 	}
-	if a == nil || a.ID != id {
+	if term == nil {
 		return ErrNotAsking
 	}
+	if a == nil || state.pid != s.PID || a.ID != state.fingerprint {
+		state.fingerprint = ""
+		return ErrNotAsking
+	}
+	if id == "" || state.token != id || time.Now().After(state.expires) {
+		return ErrNotAsking
+	}
+	// Consume before the terminal write, whose outcome can be uncertain.
+	state.token = ""
 	if allow {
 		return term.press(ctx, "enter")
 	}
@@ -101,7 +164,7 @@ func tellInstead(ctx context.Context, env *Env, s Session, reason string) error 
 		defer term.close()
 		screen, err = term.screen(ctx)
 	}
-	clear := err == nil && readPrompt(screen) == nil
+	clear := err == nil && !approvalFooter.MatchString(lastLines(screen, 3))
 	// Claude Code's box may hold a suggestion or someone's draft, which look the same. Neither is typed over:
 	// the reason goes over its socket, which answers no prompt, as it does when the screen cannot be read.
 	if s.Agent == pool.Claude && !(clear && emptyInput.MatchString(lastLines(screen, inputLines))) {
@@ -130,14 +193,23 @@ func promptOf(ctx context.Context, env *Env, s Session) (*Approval, terminal, er
 	if err != nil {
 		return nil, term, err
 	}
-	return readPrompt(screen), term, nil
+	if strings.TrimSpace(screen) == "" || screen == "[redacted]" {
+		return nil, term, errors.New("screen unavailable")
+	}
+	a := readPrompt(screen)
+	// An incomplete or unsupported menu isn't evidence that the agent
+	// resumed. Keep its token but withhold actions until a complete read.
+	if a == nil && approvalFooter.MatchString(lastLines(strings.TrimSpace(screen), 3)) {
+		return nil, term, ErrNotAsking
+	}
+	return a, term, nil
 }
 
 // readPrompt is the permission prompt at the end of a screen, or nil.
 func readPrompt(screen string) *Approval {
-	lines := slices.DeleteFunc(strings.Split(screen, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
+	lines := strings.Split(strings.TrimRight(screen, " \t\n"), "\n")
 	footer := -1
-	for i := len(lines) - 1; i >= max(0, len(lines)-promptFooter) && footer < 0; i-- {
+	for i := len(lines) - 1; i >= max(0, len(lines)-3) && footer < 0; i-- {
 		if approvalFooter.MatchString(lines[i]) {
 			footer = i
 		}
@@ -150,26 +222,30 @@ func readPrompt(screen string) *Approval {
 	if menu < 0 || footer-menu > 10 {
 		return nil
 	}
-	start := menu
-	for start > 0 && menu-start < promptLines && !promptStart.MatchString(lines[start-1]) {
-		start--
-	}
-	if start > 0 && strings.Contains(lines[start-1], "Would you like to") {
-		start--
-	}
-	told := make([]string, 0, menu-start)
-	for _, l := range lines[start:menu] {
-		if strings.Trim(l, " \t─╌") != "" {
-			told = append(told, strings.TrimRight(l, " \t"))
+	// Only Codex's proceed menu uses a question as the boundary. Text
+	// inside a Claude heredoc can itself contain a Codex question.
+	var prompt string
+	if strings.Contains(lines[menu], "proceed") {
+		body := strings.Join(lines[:menu], "\n")
+		matches := codexQuestion.FindAllStringIndex(body, -1)
+		if len(matches) != 1 {
+			return nil
 		}
-	}
-	prompt := strings.Join(told, "\n")
-	// Spacing and rules change with the width of the screen; the words do not.
-	sum := sha256.Sum256([]byte(strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || r >= 0x2500 && r <= 0x257f {
-			return -1
+		prompt = body[matches[0][0]:]
+	} else {
+		start := menu
+		for start > 0 && !promptRule.MatchString(lines[start-1]) {
+			start--
 		}
-		return r
-	}, prompt)))
-	return &Approval{ID: hex.EncodeToString(sum[:8]), Prompt: prompt}
+		if start == 0 {
+			return nil
+		}
+		prompt = strings.Join(lines[start:menu], "\n")
+	}
+	prompt = strings.TrimRight(prompt, "\n")
+	if strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(prompt))
+	return &Approval{ID: hex.EncodeToString(sum[:]), Prompt: prompt}
 }
