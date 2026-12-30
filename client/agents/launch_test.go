@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -521,5 +522,29 @@ func TestScopedCodexLaunchInSharedRexDirectory(t *testing.T) {
 	}
 	if _, err := Stop(t.Context(), env, s, StopOptions{StartedBy: owner}); err != nil || closed != 1 {
 		t.Fatalf("owner stop: %v, closed %d", err, closed)
+	}
+}
+
+func TestScopedCodexOnPanePathOnly(t *testing.T) {
+	h := muxHost(t)
+	h.respond = func(args []string) ([]byte, error) {
+		if args[1] == "run" {
+			return []byte(`{"window_id":"window:w","block_ids":["block:a"]}`), nil
+		}
+		return nil, nil
+	}
+	newEnv := func() (*Env, error) {
+		e := h.env()
+		e.Converse = func(context.Context, string, ...string) (Dialog, error) {
+			return nil, fmt.Errorf("codex: %w", exec.ErrNotFound)
+		}
+		return e, nil
+	}
+	res, err := Launch(t.Context(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
+		Kind: pool.Codex, Dir: t.TempDir(), Mux: pool.MuxRex, At: Placement{Session: "session:s"},
+		Args: []string{"--yolo"}, Prompt: "review", PinCodexThread: true, Timeout: time.Millisecond, Interval: time.Millisecond,
+	})
+	if err != nil || res.Pane != "block:a" || res.Registered || res.Command != "codex --yolo -- review" {
+		t.Fatalf("launch: %+v %v", res, err)
 	}
 }

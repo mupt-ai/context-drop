@@ -229,14 +229,19 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 	var thread string
 	if opts.PinCodexThread {
 		thread, err = codexNewThread(ctx, env, argv[0], opts.Dir, pool.Title(opts.Kind, opts.Dir, opts.Name))
-		if err != nil {
+		switch {
+		case err == nil:
+			// Keep the unattended flags before the subcommand and the prompt after --.
+			argv = slices.Insert(argv, 1+len(opts.Args), "resume", thread)
+		case errors.Is(err, exec.ErrNotFound):
+			// The pane's shell may have Codex on its PATH. Launch normally,
+			// but still require a live match in the new pane below.
+		default:
 			if w.Worktree != "" {
 				err = errors.Join(err, w.rollback(env))
 			}
 			return LaunchResult{}, err
 		}
-		// Keep the unattended flags before the subcommand and the prompt after --.
-		argv = slices.Insert(argv, 1+len(opts.Args), "resume", thread)
 	}
 	launchedAt := time.Now()
 
@@ -295,9 +300,9 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 		if !res.Registered {
 			var fresh []Session
 			for _, s := range Discover(ctx, env, []Provider{provider}).Sessions {
-				if thread != "" {
+				if opts.PinCodexThread {
 					// Never bind the shared daemon or another concurrent start by time.
-					if s.NativeID != thread {
+					if thread != "" && s.NativeID != thread {
 						continue
 					}
 					loc, ok := mux.locate(ctx, env, s.PID, s.TTY)
