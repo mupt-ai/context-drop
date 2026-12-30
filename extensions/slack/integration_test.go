@@ -508,15 +508,10 @@ func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
 	// A reply in the thread the agent started, then one at the top of the DM: told once, not twice.
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000050.000000", "thread_ts": ts})
 	waitFor(t, "the notice that the agent ended", func() bool { return ended() == 1 })
+	before := len(fs.called("chat.postMessage"))
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000051.000000"})
-	waitFor(t, "the DM to say no agent is waiting", func() bool {
-		for _, m := range fs.called("chat.postMessage") {
-			if strings.Contains(m["text"].(string), "No agent is waiting") {
-				return true
-			}
-		}
-		return false
-	})
+	time.Sleep(300 * time.Millisecond)
+	requiretest.Equal(t, len(fs.called("chat.postMessage")), before)
 	requiretest.Equal(t, ended(), 1)
 }
 
@@ -1001,7 +996,7 @@ func TestTheConsoleSaysAutoModeQueuesEverythingWithoutAKey(t *testing.T) {
 		}
 		for _, f := range sum.Summary(context.Background(), "acme").Facts {
 			requiretest.That(t, !(f.Label == "Messages to Agents" && f.Value != "Queued (Auto Needs OPENAI_API_KEY)"), "console says %q", f.Value)
-			requiretest.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard (Relevance Model Unavailable)"), "console says hires' channels are %q", f.Value)
+			requiretest.That(t, !(f.Label == "Channel Messages Nobody Tagged" && f.Value != "Not Heard"), "console says hires' channels are %q", f.Value)
 		}
 	}
 }

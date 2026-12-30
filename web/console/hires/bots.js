@@ -8,13 +8,13 @@ import { confirmDo } from "../components/dialog.js";
 import { menuButton } from "../components/menu.js";
 import { changeAppIcon } from "../connections/app-icon.js";
 import { card, cardOnce, saveChange, tick } from "./cards.js";
-import { sourceIcon } from "./catalog.js";
+import { sourceConnection, sourceIcon } from "./catalog.js";
 import { giveBot } from "./picture.js";
-import { hireNamed, loadHires, ownsOrg, sameHire } from "./store.js";
+import { hireNamed, hirePath, loadHires, ownsOrg, sameHire } from "./store.js";
 
 export const messagingTab = (hire) => [
   cardOnce(hire, "console", [hire.agent, hire.console !== false, hire.can_edit], () => consoleCard(hire)),
-  ...hire.sources.map((source) => cardOnce(hire, source.kind + "/bot", [source, sourceIcon(source), hire.can_edit, ownsOrg(), hire.photo, hire.at], () => botCard(hire, source))),
+  ...hire.sources.map((source) => cardOnce(hire, source.kind + "/bot", [source, sourceConnection(source)?.icon, !!sourceConnection(source), hire.can_edit, ownsOrg(), hire.photo, hire.at], () => botCard(hire, source))),
 ];
 
 function consoleCard(hire) {
@@ -59,9 +59,10 @@ function botCard(hire, source) {
 function nextStep(hire, source, error) {
   const connection = (words) => el("a", { class: "btn primary sm", href: "#connections/" + encodeURIComponent(source.kind) }, words);
   if (hire.can_edit && source.ready) {
-    const add = button("primary sm", [icon("plus"), "Add App"], () => saveChange(add, error, () => api("POST", sameHire(hire, "/apps/" + encodeURIComponent(source.kind)))));
+    const add = button("primary sm", [icon("plus"), "Add App"], () => saveChange(add, error, () => api("POST", hirePath(hire, "/apps/" + encodeURIComponent(source.kind)))));
     return add;
   }
+  if (!sourceConnection(source)) return ownsOrg() && source.setup && el("code", {}, source.setup);
   if (source.connected) return hire.can_edit && connection("Set Up Apps");
   return ownsOrg() && connection("Connect " + source.title);
 }
@@ -105,6 +106,6 @@ const confirmRemove = (hire, source, app) => confirmDo({
   title: "Remove " + app.name + "?",
   text: "Its app is deleted from " + source.title + ".",
   yes: "Remove App",
-  does: () => api("DELETE", sameHire(hire, "/apps/" + encodeURIComponent(source.kind) + "/" + encodeURIComponent(app.name))),
+  does: () => api("DELETE", hirePath(hire, "/apps/" + encodeURIComponent(source.kind) + "/" + encodeURIComponent(app.name))),
   after: loadHires,
 });

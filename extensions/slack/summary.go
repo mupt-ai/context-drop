@@ -11,7 +11,7 @@ import (
 
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
 func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
-	out := sdk.Summary{Title: "Slack", Icon: "slack", Docs: "slack", Order: 1, FrontPicker: true}
+	out := sdk.Summary{Title: "Slack", Icon: "slack", Docs: "slack", Order: 1}
 	st, err := e.get(org)
 	if err != nil {
 		out.Detail = "Could not read the org's Slack state."
@@ -76,16 +76,12 @@ func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
 			mode = "Queued (Auto Needs OPENAI_API_KEY)"
 		}
 		out.Facts = append(out.Facts, sdk.Fact{Label: "Messages to Agents", Value: mode})
-		// This is the org's app: hires with installed bots of their own hear where their bots were
-		// invited, whatever the mode. Other agents' bots overhear nothing.
-		heard := "Heard by Hires When Relevant"
+		heard := "Not Heard"
 		hearingBot := func(b Bot) bool {
 			return b.TokenSealed != "" && !b.Archived && b.Agent != "" && e.host.AsApp(org, b.Agent)
 		}
-		if on, _, off := e.overhearing(in, true, false); !on && e.Relevant != nil && slices.ContainsFunc(st.Bots, hearingBot) {
-			heard = "Heard Where Agents' Bots Are Invited; Not Through the Org's App (" + off + ")"
-		} else if !on {
-			heard = "Not Heard (" + off + ")"
+		if e.Relevant != nil && slices.ContainsFunc(st.Bots, hearingBot) {
+			heard = "Heard Only Where Agents' Bots Are Invited"
 		}
 		out.Facts = append(out.Facts, sdk.Fact{Label: "Channel Messages Nobody Tagged", Value: heard})
 		out.Since, out.By = in.InstalledAt, in.InstalledBy

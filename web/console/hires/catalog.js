@@ -68,7 +68,8 @@ export const standing = (hire) => {
   return hire.running ? status("online", "Running") : status("offline", "Not Running");
 };
 // Use the extension's organization icon when it has one.
-export const sourceIcon = (source) => state.integrations?.find((item) => item.name === source.kind)?.icon || "plug";
+export const sourceConnection = (source) => state?.integrations?.find((item) => item.name === source.kind);
+export const sourceIcon = (source) => sourceConnection(source)?.icon || "plug";
 
 // answersAs is whom people see a hire as in one of the places it hears them.
 export const answersAs = (source) => source.apps[0]?.name || source.title;

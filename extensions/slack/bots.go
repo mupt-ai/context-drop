@@ -257,7 +257,7 @@ func (e *Ext) Apps(_ context.Context, org, agent string) sdk.AgentSource {
 	if out.Ready = st.BotConfig != nil; out.Ready {
 		out.Setup = ""
 	}
-	in, _, werr := e.workspaceIn(st)
+	_, _, werr := e.workspaceIn(st)
 	out.Connected = werr == nil
 	ownBot := false
 	for _, b := range st.Bots {
@@ -268,22 +268,17 @@ func (e *Ext) Apps(_ context.Context, org, agent string) sdk.AgentSource {
 			ownBot = ownBot || app.Installed
 		}
 	}
-	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(in, out.Connected, ownBot)
+	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(out.Connected, ownBot)
 	return out
 }
 
-// overhearing says whether a hire hears what nobody addressed to anyone in its channels, as
-// overhear decides it: with a model to tell what is an agent's business, and, for one with no installed
-// bot of its own (ownBot), through the org's app in auto mode. One with a bot hears wherever the bot was
-// invited, whatever the org's app and mode. When it doesn't hear, it gives the command that turns it on,
-// where one does, and why it is off in a few words.
-func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup, off string) {
-	switch {
-	case ownBot:
-	case !connected:
-		return false, "", "Slack Not Connected"
-	case modeOf(in) != ModeAuto:
-		return false, "cdrop slack mode auto", "Auto Mode Off"
+// Only a hire's own installed bot can overhear messages in channels it joined.
+func (e *Ext) overhearing(connected, ownBot bool) (on bool, setup, off string) {
+	if !ownBot {
+		if !connected {
+			return false, "", "Slack Not Connected"
+		}
+		return false, "", "Needs an Installed Bot"
 	}
 	if e.Relevant == nil {
 		return false, "", "Relevance Model Unavailable"

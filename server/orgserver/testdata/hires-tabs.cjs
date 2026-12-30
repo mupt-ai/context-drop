@@ -26,7 +26,7 @@ async function open(browser, options, server) {
     if (file === "/state") return route.fulfill({ json: { ...state, integrations: server.integrations } });
     if (file === "/links") return route.fulfill({ json: { links: [{ id: "app", verified: 1 }], channels: [] } });
     if (/^\/(conversations|read|repos)/.test(file)) return route.fulfill({ json: { conversations: [], entries: [], repos: ["team/demo"] } });
-    const body = route.request().postDataJSON() ?? undefined;
+    const body = method === "GET" ? undefined : route.request().postDataJSON() ?? undefined;
     if (method !== "GET") server.writes.push({ method, path: file, body, org: url.searchParams.get("org"), hire: url.searchParams.get("agent") });
     const answer = await server.answer(method, file, body);
     if (answer instanceof Error) return route.fulfill({ status: 403, json: { error: { message: answer.message } } });
@@ -136,7 +136,7 @@ async function check(browser, mobile) {
   await page.getByRole("heading", { name: "Dispatch" }).waitFor();
   const added = page.waitForRequest(r => r.url().includes("/agents/atlas/apps/dispatch") && r.method() === "POST");
   await page.getByRole("button", { name: "Add App" }).click();
-  assert.equal(new URL((await added).url()).searchParams.get("agent"), "agent-atlas/pi-test");
+  assert.equal(new URL((await added).url()).searchParams.get("org"), "studio");
   const sections = page.getByRole("navigation", { name: "Hire Extensions" });
   await sections.getByText("API").click();
   await page.waitForSelector('.hire-stack[data-tab="atlas/api"]');

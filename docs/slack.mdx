@@ -37,11 +37,11 @@ cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 | --- | --- |
 | Reply in a thread an agent started or posted in | Pushed to every agent in the thread. One that mentions someone else says it is for them |
 | Agent's message in a thread with other agents | Pushed to them, up to three agent messages in a row; then they wait for a person |
-| DM to the app | Pushed to the agent that last messaged that person |
-| Mention of the app with no agent waiting | The person is told no agent is waiting |
+| Reply in an agent-opened DM | Pushed to the agent that last messaged that person |
+| DM or mention of the org app with no agent waiting | Ignored, even if a default hire is configured |
 | Anything else in a channel | Not pushed, except to a hire that [overhears](#what-hires-overhear) it. Agents pull it with `slack read` or the `slack_read` tool |
 
-- With a [hire](/hires), DMs outside an agent's thread, and mentions where no agent is waiting, go to the org's front hire. It answers with `send`.
+- To message a [hire](/hires) directly, DM or mention its own bot.
 - For agents on a shared machine, pushed messages name the person and include the `cdrop send` command to reply; the app marks delivery. Hires receive the channel, exact message timestamp and thread as tool inputs. Delivery to a hire never posts an automatic reaction or reply. Delivery failures are still reported.
 
 **Access.** By default anyone in the workspace can reach agents. `cdrop slack access restricted` limits that to [linked people](#linking-yourself); `access open` reverses it.
@@ -78,7 +78,7 @@ A [hire](/hires) can hear top-level channel messages that mention nobody: the sa
 | The Agent | Overhears |
 | --- | --- |
 | With a [bot of its own](#agent-bots) | Channels its bot was invited to, in any mode. Only that agent hears them. Not channels shared with another organization |
-| Without one | Its `--channels` that the org's app is in, only in auto mode |
+| Without one | Nothing. Channel grants let a hire read and post without subscribing it to messages. |
 
 - Inviting the bot is the opt-in. It also lets the agent post in the channel and read its history; removing the bot takes that back. A channel neither invited nor in `--channels` stays closed.
 - Nothing is overheard without `OPENAI_API_KEY`. A hire with no prompt or no leave to read Slack overhears nothing.

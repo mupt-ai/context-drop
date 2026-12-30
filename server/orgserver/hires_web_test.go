@@ -389,7 +389,8 @@ func TestHireMessagingSource(t *testing.T) {
 	if s.Kind != "dispatch" || s.Help != "Open a queue for "+hire.Agent || !s.Ready || s.Apps == nil || s.CanSetIcon || s.CanUsePhoto {
 		t.Fatalf("unexpected source: %+v", s)
 	}
-	path := "agents/ops/apps/dispatch?agent=" + hire.Agent
+	// Creation provisions the first app. Only the owner can add another.
+	path := "agents/ops/apps/dispatch"
 	runCalls(t, callCase{l.bob, "POST", path, nil, 403}, callCase{l.ada, "POST", path, nil, 200})
 	source.mu.Lock()
 	defer source.mu.Unlock()
