@@ -22,7 +22,8 @@ export function showPermission(box, { agentID, asking, prompt }, answer) {
       status.textContent = choice === "allow" ? "Allowed once" : "Denied";
     } catch (e) {
       status.textContent = e.status === 409 ? "Prompt changed" : "Check terminal";
-      if (e.status !== 409) allow.disabled = deny.disabled = false;
+      // Rebuild on the next draw even if polling confirms the same ID.
+      delete panel.dataset.approval;
     }
   }
 }

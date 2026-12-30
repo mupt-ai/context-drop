@@ -47,7 +47,7 @@ Run this command?
 esc to cancel                    auto`
 
 func TestReadPrompt(t *testing.T) {
-	for name, screen := range map[string]string{"claude": claudePrompt, "codex": codexPrompt, "agy": agyPrompt} {
+	for name, screen := range map[string]string{"claude": claudePrompt, "codex": codexPrompt, "wrapped": strings.Replace(codexPrompt, "the following", "the\n following", 1), "agy": agyPrompt} {
 		a := readPrompt(screen)
 		if a == nil || !strings.Contains(a.Prompt, "touch /tmp/one") || strings.Contains(a.Prompt, "1. Yes") || strings.Contains(a.Prompt, "⏺") || strings.Contains(a.Prompt, "I’ll") {
 			t.Errorf("%s: read %+v", name, a)
@@ -196,6 +196,14 @@ func TestApprovalToken(t *testing.T) {
 	first := pending()
 	if first != pending() {
 		t.Fatal("poll rotated token")
+	}
+	screen = claudePrompt[strings.Index(claudePrompt, "touch "):]
+	if a, err := PendingApproval(t.Context(), env, s); a != nil || err == nil {
+		t.Fatal("offered partial prompt")
+	}
+	screen = claudePrompt
+	if first != pending() {
+		t.Fatal("partial read discarded decision")
 	}
 	screen = strings.Replace(screen, "touch ", "touch  ", 1)
 	if err := Decide(t.Context(), env, s, first, false, ""); err != ErrNotAsking || escaped {

@@ -13,8 +13,9 @@ export async function readTranscript(id, last, none, extra) {
     entries = read.entries || [];
     prompt = read.prompt;
     asking = read.asking;
-    blocked = read.agent?.status === "blocked";
+    blocked = read.agent?.status === "blocked" || read.prompt_unavailable;
   } catch (e) {
+    blocked = extra?.prompt;
     why = "Can't read it right now: " + e.message;
   }
   return {

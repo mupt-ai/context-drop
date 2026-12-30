@@ -33,7 +33,7 @@ var (
 	approvalMenu   = regexp.MustCompile(`^\s*[❯›>]\s*1\.\s*Yes(,\s*(proceed|run\s*command)(\s*\(y\))?)?\s*$`)
 	approvalFooter = regexp.MustCompile(`(?i)esc\s*to\s*cancel`)
 	// promptStart is where a prompt begins: under a rule across the screen, or at Codex's question.
-	promptStart = regexp.MustCompile(`^\s*(─{10,}\s*$|Would you like to .+\?\s*$)`)
+	promptStart = regexp.MustCompile(`^\s*(─{10,}\s*$|Would you like to\b)`)
 )
 
 // Serialize screen checks and answers per session. A token survives polling,
@@ -82,9 +82,15 @@ func PendingApproval(ctx context.Context, env *Env, s Session) (*Approval, error
 	if term != nil {
 		term.close()
 	}
-	if a == nil {
-		state.fingerprint = ""
+	if err != nil {
 		return nil, err
+	}
+	if a == nil {
+		if term == nil && state.fingerprint != "" {
+			return nil, ErrNotAsking
+		}
+		state.fingerprint = ""
+		return nil, nil
 	}
 	if state.pid != s.PID || state.fingerprint != a.ID || time.Now().After(state.expires) {
 		state.pid = s.PID
@@ -93,7 +99,7 @@ func PendingApproval(ctx context.Context, env *Env, s Session) (*Approval, error
 		state.expires = time.Now().Add(promptLifetime)
 	}
 	if state.token == "" {
-		return nil, nil
+		return nil, ErrNotAsking
 	}
 	a.ID = state.token
 	return a, nil
@@ -116,6 +122,9 @@ func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, rea
 	}
 	if err != nil {
 		return err
+	}
+	if term == nil {
+		return ErrNotAsking
 	}
 	if a == nil || state.pid != s.PID || a.ID != state.fingerprint {
 		state.fingerprint = ""
@@ -184,7 +193,16 @@ func promptOf(ctx context.Context, env *Env, s Session) (*Approval, terminal, er
 	if err != nil {
 		return nil, term, err
 	}
-	return readPrompt(screen), term, nil
+	if strings.TrimSpace(screen) == "" || screen == "[redacted]" {
+		return nil, term, ErrNotAsking
+	}
+	a := readPrompt(screen)
+	// An incomplete or unsupported menu isn't evidence that the agent
+	// resumed. Keep its token but withhold actions until a complete read.
+	if a == nil && approvalFooter.MatchString(lastLines(strings.TrimSpace(screen), 3)) {
+		return nil, term, ErrNotAsking
+	}
+	return a, term, nil
 }
 
 // readPrompt is the permission prompt at the end of a screen, or nil.

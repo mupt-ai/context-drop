@@ -1009,6 +1009,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	// A transcript can say "blocked" without recording the question. Only the
 	// signed-in machine owner may see its screen, even for a shared agent.
 	var prompt, asking string
+	var promptUnavailable bool
 	if in.Prompt && !pool.IsAgentMachine(machine) && c.user != nil && c.key == nil &&
 		(res.Agent.Status == pool.StatusBlocked || res.Agent.Kind == pool.Codex && res.Agent.Status == pool.StatusWorking) &&
 		s.store.Owns(org, c.user.ID, machine) {
@@ -1016,7 +1017,8 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		owner.SameOwner = true
 		raw, err := s.callFor(r.Context(), apiApprovalWait, org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: &owner, Session: session})
 		var screens pool.ApprovalsResult
-		if err == nil && json.Unmarshal(raw, &screens) == nil {
+		promptUnavailable = err != nil || json.Unmarshal(raw, &screens) != nil
+		if !promptUnavailable {
 			for _, a := range screens.Approvals {
 				if a.Session == session {
 					prompt, asking = a.Prompt, a.Asking
@@ -1027,9 +1029,10 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 	}
 	writeJSON(w, http.StatusOK, struct {
 		pool.ReadResult
-		Prompt string `json:"prompt,omitempty"`
-		Asking string `json:"asking,omitempty"`
-	}{res, prompt, asking})
+		Prompt            string `json:"prompt,omitempty"`
+		Asking            string `json:"asking,omitempty"`
+		PromptUnavailable bool   `json:"prompt_unavailable,omitempty"`
+	}{res, prompt, asking, promptUnavailable})
 }
 
 // toolShown is how much of a tool call's input or result the console is sent: more than a line shows, for

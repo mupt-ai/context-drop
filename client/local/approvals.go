@@ -25,6 +25,11 @@ func (s Shared) Approvals(ctx context.Context, in pool.LocalApprovals) (pool.App
 	if err != nil {
 		return pool.ApprovalsResult{}, err
 	}
+	if in.Session != "" {
+		if err := s.admit(ctx, in.Session); err != nil {
+			return pool.ApprovalsResult{}, err
+		}
+	}
 	out, err := a.Approvals(ctx, in)
 	if err != nil {
 		return out, err
@@ -69,7 +74,11 @@ func (m Machine) Approvals(ctx context.Context, in pool.LocalApprovals) (pool.Ap
 			continue
 		}
 		// One agent that cannot be read leaves the others to be answered.
-		if a, err := agents.PendingApproval(ctx, env, s); err == nil && a != nil {
+		a, err := agents.PendingApproval(ctx, env, s)
+		if err != nil && in.Session != "" {
+			return out, err
+		}
+		if err == nil && a != nil {
 			out.Approvals = append(out.Approvals, pool.AgentApproval{Session: s.ID, Asking: a.ID, Prompt: a.Prompt})
 		}
 	}
