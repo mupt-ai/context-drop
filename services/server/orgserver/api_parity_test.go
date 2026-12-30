@@ -173,6 +173,7 @@ var apiCallFor = map[string]string{
 
 // noAPICall are the routes with no call in the API, by why.
 var noAPICall = map[string][]string{
+	"a machine requests owner approval to disable a plugin while retaining its data": {"POST /v1/{org}/plugins/{name}/revoke"},
 	"only a person signed in does it themselves, or what holds a key could give itself more": {
 		"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "POST /api/reached/{token}",
 		"GET /api/approval", "POST /api/approval", "GET /api/device", "POST /api/device",

@@ -121,10 +121,8 @@ func TestModMorningBriefing(t *testing.T) {
 		t.Fatalf("other org = %+v, %v", other, err)
 	}
 	out, err := call(c, m.Name, map[string]any{})
-	var panel struct {
-		Lines []string `json:"lines"`
-	}
-	if err != nil || json.Unmarshal(out, &panel) != nil || !reflect.DeepEqual(panel.Lines, []string{"1 of 2 agents waiting for input", blocked.ID}) {
+	var panel string
+	if err != nil || json.Unmarshal(out, &panel) != nil || panel != "1 of 2 agents waiting for input\n"+blocked.ID {
 		t.Fatalf("briefing = %s, %v", out, err)
 	}
 	// Declaring a panel does not grant list access.

@@ -573,7 +573,11 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "bad_request", "this is the mod "+name+": its source names the mod "+meta.Name)
 		return
 	}
-	res, err := s.Mods.Put(r.Context(), org, c.user.Name, in.Source, meta)
+	version, ok := s.reviewDeployment(w, r, org, c.user.Name, &meta, in.Source, nil)
+	if !ok {
+		return
+	}
+	res, err := s.Mods.PutIfVersion(r.Context(), org, c.user.Name, in.Source, meta, version)
 	if err != nil {
 		modError(w, err)
 		return

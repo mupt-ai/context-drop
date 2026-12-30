@@ -273,6 +273,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/{org}/stop", s.authed(s.joinedOrMod(s.handleStop)))
 	mux.HandleFunc("POST /v1/{org}/plugins", s.authed(s.handleMachinePlugins))
 	mux.HandleFunc("POST /v1/{org}/mods", s.authed(s.handleMods))
+	mux.HandleFunc("POST /v1/{org}/plugins/{name}/revoke", s.authed(s.handlePluginRevoke))
 	mux.HandleFunc("POST /v1/{org}/mods/deploy", s.authed(s.handleDeploy))
 	mux.HandleFunc("POST /v1/{org}/mods/{name}/call", s.authed(s.handleCall))
 	mux.HandleFunc("POST /v1/mods/revoke", s.handleModRevoke)

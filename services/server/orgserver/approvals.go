@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS approvals (
 // The changes an owner approves. Extensions also ask approval with "<ext>.connect" and "<ext>.disconnect", and
 // with "<ext>.access" for who reaches agents there and how, whose subject says what would be so.
 const (
+	actPluginDeploy  = "plugin.deploy"
+	actPluginRevoke  = "plugin.revoke"
 	actMachineRemove = "machine.remove" // subject is the machine
 	// A hire's, which its package names: hires.Name and what is done to it.
 	actAgentCreate = "agents.create"
@@ -63,11 +65,15 @@ const (
 
 // change is what a machine asks to do to its org. An approval is for one change: the same action on
 // the same subject, and where the subject does not pin it down, the same binding.
-type change struct{ action, subject, binding string }
+type change struct{ action, subject, binding, detail string }
 
 // phrase says a change in a sentence: "removing extension tickets".
 func (c change) phrase() string {
 	switch c.action {
+	case actPluginDeploy:
+		return "deploying plugin " + c.subject
+	case actPluginRevoke:
+		return "revoking plugin " + c.subject
 	case actMachineRemove:
 		return "removing " + c.subject + ", which chose whose messages it takes,"
 	case actAgentCreate:
@@ -106,8 +112,8 @@ var errApprovalGone = errors.New("this request expired, was turned down, or was 
 // approves it by and the secret the machine waits and then acts with.
 func (s *Store) StartApproval(org, machine string, c change, ip string) (code, poll string, err error) {
 	code, poll = deviceCode(), "cda_"+secret()
-	_, err = s.db.Exec(`INSERT INTO approvals (code_hash, poll_hash, org, machine, action, subject, binding, ip, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		hash(plainCode(code)), hash(poll), org, machine, c.action, c.subject, c.binding, ip, time.Now().UnixMilli(), time.Now().Add(approvalTTL).UnixMilli())
+	_, err = s.db.Exec(`INSERT INTO approvals (code_hash, poll_hash, org, machine, action, subject, binding, ip, created, expires, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		hash(plainCode(code)), hash(poll), org, machine, c.action, c.subject, c.binding, ip, time.Now().UnixMilli(), time.Now().Add(approvalTTL).UnixMilli(), c.detail)
 	return code, poll, err
 }
 
@@ -118,8 +124,9 @@ type ApprovalRequest struct {
 	Action  string `json:"action"`
 	Subject string `json:"subject,omitempty"`
 	// IP is the address the request came from, and Requested when, in Unix milliseconds.
-	IP        string `json:"ip,omitempty"`
-	Requested int64  `json:"requested"`
+	IP        string        `json:"ip,omitempty"`
+	Requested int64         `json:"requested"`
+	Plugin    *pluginReview `json:"plugin,omitempty"`
 	// Start is what a hire asks to start, for an agents.start request.
 	Start *startDetail `json:"start,omitempty"`
 	// startReplyTo is the requesting hire's full ID from stored execution metadata (not exposed via JSON).
@@ -133,6 +140,9 @@ func (s *Store) Approval(code string) (req ApprovalRequest, err error) {
 		hash(plainCode(code)), time.Now().UnixMilli()).Scan(&req.Org, &req.Machine, &req.Action, &req.Subject, &req.IP, &req.Requested, &detail)
 	if db.NoRows(err) {
 		return req, errApprovalGone
+	}
+	if err == nil && (req.Action == actPluginDeploy || req.Action == actPluginRevoke) {
+		err = json.Unmarshal([]byte(detail), &req.Plugin)
 	}
 	if err == nil && req.Action == actAgentStart && detail != "" {
 		var stored storedStart
@@ -314,8 +324,12 @@ func (s *Server) handleWebApproval(w http.ResponseWriter, r *http.Request, c web
 		storeError(w, err)
 		return
 	}
+	canDecide := s.decides(req, c.user.ID, role)
+	if !canDecide {
+		req.Plugin = nil
+	}
 	writeJSON(w, http.StatusOK, webApproval{ApprovalRequest: req, OtherNetwork: req.IP != "" && req.IP != s.client(r), Role: role, Owners: owners,
-		CanDecide: s.decides(req, c.user.ID, role)})
+		CanDecide: canDecide})
 }
 
 // handleWebApprovalDecide approves a machine's request, or turns it down; only an owner may.

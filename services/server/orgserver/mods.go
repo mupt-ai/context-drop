@@ -203,6 +203,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	var in struct {
+		Plugin bool   `json:"plugin"`
 		Source string `json:"source"`
 		Agent  string `json:"agent"`
 	}
@@ -222,7 +223,12 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 	if in.Agent != "" {
 		author = c.machine + "/" + in.Agent
 	}
-	res, err := s.Mods.Put(r.Context(), c.org, author, in.Source, meta)
+	meta.Plugin = in.Plugin
+	version, ok := s.reviewDeployment(w, r, c.org, author, &meta, in.Source, &c)
+	if !ok {
+		return
+	}
+	res, err := s.Mods.PutIfVersion(r.Context(), c.org, author, in.Source, meta, version)
 	if err != nil {
 		modError(w, err)
 		return
