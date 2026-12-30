@@ -7,8 +7,9 @@ async function check(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: "dark" });
   page.setDefaultTimeout(4000);
   const user = { id: "ada", name: "Ada", added_at: "2025-01-01", email: "ada@example.invalid", role: "owner" };
+  const logo = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>').toString("base64");
   const integrations = [
-    { name: "slack", title: "Slack", icon: "slack", docs: "slack", detail: "Demo · Lab Agents", link: "https://example.invalid/edit",
+    { name: "slack", title: "Slack", icon: logo, docs: "slack", detail: "Demo · Lab Agents", link: "https://example.invalid/edit",
       link_text: "Edit App", icon_app: "A001", apps_url: "https://example.invalid/apps", link_note: "404 guidance", connect: true, connect_label: "Install App" },
     { name: "github", title: "GitHub", icon: "github", docs: "github", detail: "studio · GitHub App", connected: true,
       link: "https://example.invalid/configure", link_text: "Configure on GitHub", repos_endpoint: "repos" },
@@ -40,6 +41,8 @@ async function check(browser, width) {
   assert.ok(await fits());
   assert.doesNotMatch(await panel.textContent(), /Trouble opening|404 guidance|Your Apps/);
   assert.equal(await panel.getByText("Edit App").getAttribute("href"), integrations[0].link);
+  await panel.locator(".conn-mark img").evaluate(img => img.decode());
+  assert.equal(await panel.locator(".conn-mark img").getAttribute("src"), logo);
   assert.deepEqual(await panel.locator(".conn-top :is(a,button)").allTextContents(), ["Docs"]);
   assert.ok(await panel.locator(".conn-acts").getByText("Edit App").isVisible());
   assert.ok(await panel.locator(".conn-acts").getByText("Change Icon").isVisible());

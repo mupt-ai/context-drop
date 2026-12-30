@@ -74,7 +74,7 @@ func (e *Ext) Manifest() sdk.Manifest {
 		},
 		Summary: &sdk.SummaryDescriptor{
 			Title: "Linear",
-			Icon:  "list-check",
+			Icon:  logoURL,
 			Setup: "cdrop linear install",
 		},
 		Connect: &sdk.ConnectDescriptor{

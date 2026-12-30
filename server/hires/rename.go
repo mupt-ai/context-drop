@@ -131,7 +131,7 @@ func (e *Ext) rename(w http.ResponseWriter, r *http.Request, org, by string, cur
 // renameAppsWait is the longest a rename waits on the agent's apps at its sources.
 const renameAppsWait = 30 * time.Second
 
-// renameApps gives the agent's own apps named for it, such as its Slack bot, the name it has now. The agent
+// renameApps gives the agent's own apps named for it the name it has now. The agent
 // is renamed whatever comes of it: the error says which apps keep their old name, and why. Renames take
 // turns, and each reads the agent's names again in its turn, so the last leaves its apps on its latest
 // name whichever rename got there first.

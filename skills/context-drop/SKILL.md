@@ -1,6 +1,6 @@
 ---
 name: context-drop
-description: Reach coding-agent sessions that are already running, and the people you work with. Use whenever your user mentions another agent or session ("the other session", "the codex one", "my agent on the laptop", a session name, or an ID like cc-6a79295a), or asks you to coordinate with, hand off to, check on, or ask one, instead of starting a subagent, which has none of that session's context. Finds agents in any harness (Claude Code, Codex, Pi, OpenCode, Antigravity, and the ones inside apps such as Conductor and T3 Code) on this machine or in the org, reads what they are doing, messages or asks them, hands them a file, and messages a person, a group, or a place on Slack and gets their reply back.
+description: Reach coding-agent sessions that are already running, and the people you work with. Use whenever your user mentions another agent or session ("the other session", "the codex one", "my agent on the laptop", a session name, or an ID like cc-6a79295a), or asks you to coordinate with, hand off to, check on, or ask one, instead of starting a subagent, which has none of that session's context. Finds agents in any harness (Claude Code, Codex, Pi, OpenCode, Antigravity, and the ones inside apps such as Conductor and T3 Code) on this machine or in the org, reads what they are doing, messages or asks them, hands them a file, and messages a person, a group, or a place an extension reaches and gets their reply back.
 ---
 
 # Context Drop
@@ -37,28 +37,20 @@ The message opens with who sent it and where to reply. Sending is not proof of f
 
 ## Message people
 
-People, groups and hires are members of the org like agents. `cdrop list` shows them by the name `send` takes, and says whose each agent is. A message to a person waits for them, and they are notified where they said, such as on Slack; `send` says when they could not be. Their answer comes back to you. A message to a group goes to each of its members:
+People, groups and hires are members of the org like agents. `cdrop list` shows them by the name `send` takes, and says whose each agent is. A message to a person waits for them, and they are notified where they chose; `send` says when they could not be. Their answer comes back to you. A message to a group goes to each of its members:
 
 ```bash
 cdrop list --owner alex                                     # one person, and their agents
 cdrop send alex 'The migration needs your approval: run it now or after the release?'
 ```
 
-To ask a person something, `send` it: `ask` is for agents. If the org has Slack connected, `send` also reaches places there:
-
-```bash
-cdrop send '#deploys' 'v2 is ready. Ship to prod?'          # a channel
-cdrop send @alex 'Which region for the bucket?'            # a DM, for someone not in the org
-cdrop send slack:C0123ABCD/1700000000.000100 'Done.'       # reply in a thread
-cdrop slack read '#deploys' -n 20                           # read a channel
-```
+To ask a person something, `send` it: `ask` is for agents. Use `cdrop extension list` to see what the org connected and which destinations each extension accepts. Use the exact reply address an extension supplies.
 
 - **Never read or answer your user's messages for them.** `cdrop inbox`, `cdrop reply` and `cdrop read` with a person's name are theirs, and take a key only they hold. `cdrop link` prints the page where they choose how they are notified.
 - **Write the way the org asked.** `cdrop style` prints how this org wants its people written to. Read it before your first message to a person, and follow it.
 - **Replies come back to you.** A reply in a thread you started, or in your DM, arrives as your next prompt. You don't need to wait or poll.
-- **Channels are pull-only.** Channel messages not addressed to you are never pushed. Read them with `slack read` when they matter.
-- **Anyone in the Slack workspace may reach you**, unless the org restricts it. Someone who linked no account does not count as a person in your org.
-- **Anything you post to Slack is visible to people and searchable.** Don't send secrets.
+- **Check the sender.** A person on an external service may have no linked account in your org.
+- **Messages can be visible to others.** Never send secrets.
 
 ## Start an agent
 
@@ -109,5 +101,5 @@ For another agent on this machine, `send --file` is enough. Public links work fo
 - The org's machines: `cdrop machines`. Its STARTS column says whether `cdrop start --machine` works there from here. `cdrop machines rm NAME --yes` takes a machine out of the org for everyone and stops its daemon, so run it only when your user asks.
 - When a command prints `Approve on the console: <link> (code …)`, an owner of the org has to approve it in the browser. Give your user the link and the code; the command goes ahead once they approve, and fails if they don't within ten minutes.
 - Harness details (tmux, herdr, Rex, desktop apps, the Pi extension): [CLI reference](https://docs.cdrop.dev/cli).
-- Slack setup and routing: [Slack guide](https://docs.cdrop.dev/slack).
+- [Connecting external services](https://docs.cdrop.dev/extensions).
 - A hire in `list` is an agent the org's server runs, for everyone in the org. Message it like any agent, and answer its messages to its ID. [Hire guide](https://docs.cdrop.dev/hires).

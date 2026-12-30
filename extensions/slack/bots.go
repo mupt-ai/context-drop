@@ -415,15 +415,22 @@ func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app string, from [
 	})
 }
 
-// Places implements sdk.Source: the places an agent is given on Slack are channels, named as
-// "#deploys" or by ID.
+// LegacyPlaceID recognizes channel and DM IDs in existing grants and reply routes.
+func (e *Ext) LegacyPlaceID(id string) bool { return channelID.MatchString(id) }
+
+// Places resolves names and accepts IDs even before the workspace is connected.
 func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
-	cl, _, perr := e.client(org)
-	if perr != nil {
-		return nil, perr
-	}
 	ids := make([]string, 0, len(names))
 	for _, name := range names {
+		name = strings.TrimPrefix(name, Name+":")
+		if channelID.MatchString(name) {
+			ids = append(ids, name)
+			continue
+		}
+		cl, _, perr := e.client(org)
+		if perr != nil {
+			return nil, perr
+		}
 		id, err := e.findChannel(ctx, cl, org, name)
 		if err != nil {
 			return nil, err

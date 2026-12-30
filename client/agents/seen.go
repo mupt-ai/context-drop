@@ -56,7 +56,7 @@ const seenSlack = 2 * time.Second
 // TakenIn returns when a transcript first shows text as a prompt, at or after since (when it was
 // delivered), or the zero time while it does not. Wrapping (a sender line, a forwarding note) and
 // spacing don't matter; a message with no time counts whenever it was. Unlike sentMatches, the whole
-// text must be there: messages from one Slack thread all open the same way.
+// text must be there: messages from one conversation all open the same way.
 func TakenIn(msgs []Message, text string, since time.Time) time.Time {
 	want := strings.Join(strings.Fields(text), "")
 	if want == "" {

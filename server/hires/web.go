@@ -196,8 +196,8 @@ func webOwner(w http.ResponseWriter, c sdk.WebCaller) bool {
 	return mayEdit(c)
 }
 
-// webSettings reads the settings a console call sends. Channel names ("#deploys", all, none) are
-// resolved through the server's messaging source extension; when they will not do, it has answered.
+// webSettings reads the settings a console call sends. Channel names are
+// resolved by the messaging extension that owns each destination.
 func (e *Ext) webSettings(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) (hireapi.Settings, bool) {
 	var in hireapi.Settings
 	if !sdk.Decode(w, r, &in) {

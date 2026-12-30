@@ -14,8 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	_ "image/jpeg" // icons are PNG or JPEG
-	_ "image/png"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -115,7 +116,11 @@ func (e *Ext) SetIcon(ctx context.Context, org, app string, raw []byte) error {
 // refused. Slack's call itself holds no lock, so a bot given to another agent while Slack is changing its
 // icon still gets the picture it was sent.
 func (e *Ext) SetAgentIcon(ctx context.Context, org, agent, app string, raw []byte) error {
-	return e.setIcon(ctx, org, app, raw, func(st state) bool {
+	icon, err := iconOf(raw)
+	if err != nil {
+		return err
+	}
+	return e.setIcon(ctx, org, app, icon, func(st state) bool {
 		return slices.ContainsFunc(st.Bots, func(b Bot) bool { return b.AppID == app && b.Agent == agent && !b.Archived })
 	}, fmt.Sprintf("%s has no Slack bot %s of its own", agent, app))
 }
@@ -294,4 +299,37 @@ func (e *Ext) pictureData(ctx context.Context, addr string) string {
 		return ""
 	}
 	return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(raw)
+}
+
+// iconOf is a kept picture as an app's icon: as it is when it is a square of at least IconMinSide pixels,
+// and otherwise drawn again, scaled to fit, in the middle of a clear IconMinSide square, as a PNG.
+func iconOf(raw []byte) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	if b.Dx() == b.Dy() && b.Dx() >= IconMinSide {
+		return raw, nil
+	}
+	scale := float64(IconMinSide) / float64(max(b.Dx(), b.Dy()))
+	w, h := max(1, int(float64(b.Dx())*scale)), max(1, int(float64(b.Dy())*scale))
+	off := image.Pt((IconMinSide-w)/2, (IconMinSide-h)/2)
+	out := image.NewRGBA(image.Rect(0, 0, IconMinSide, IconMinSide))
+	src := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(src, src.Bounds(), img, b.Min, draw.Src)
+	// Each pixel of the square takes the source pixel it falls on: a picture this small has no detail to
+	// lose by it.
+	for y := 0; y < h; y++ {
+		sy := min(b.Dy()-1, y*b.Dy()/h)
+		for x := 0; x < w; x++ {
+			sx := min(b.Dx()-1, x*b.Dx()/w)
+			copy(out.Pix[(off.Y+y)*out.Stride+(off.X+x)*4:][:4], src.Pix[sy*src.Stride+sx*4:][:4])
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

@@ -93,7 +93,7 @@ type hire struct {
 	// Empty means no machine access, including after a restart.
 	Machines      []string                       `json:"machines"`
 	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
-	// Channels are the Slack channels it posts in and reads, by ID, beside the conversations people
+	// Channels are the channels it posts in and reads, by ID, beside the conversations people
 	// messaged it in; All is every one. ChannelNames are how they were given, to show.
 	Repos        []string `json:"repos,omitempty"`
 	Channels     []string `json:"channels,omitempty"`
@@ -115,7 +115,7 @@ type hire struct {
 	Sandbox   bool   `json:"sandbox,omitempty"`
 	E2BSealed string `json:"e2b_sealed,omitempty"`
 	E2BFrom   string `json:"e2b_from,omitempty"`
-	// Convos are the Slack conversations people reached it in, newest last: it
+	// Convos are the conversations people reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`
 	// Recent holds only counts and outcomes. No sender, message, tool or error text.

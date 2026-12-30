@@ -106,7 +106,7 @@ var toolDefs = map[string]toolSpec{
 }
 
 // sendAbout says how the hire sends to each destination of the core's it was given, as its send tool tells the model. An
-// extension's is the description of its own grant (send_to_slack).
+// extension's is the description of its own grant.
 var sendAbout = map[string]string{
 	hireapi.SendAgents: "To an agent, by its ID (laptop/cc-1234abcd) or a hire's name: it arrives as the agent's next prompt (queued if it is working), " +
 		"naming you as the sender, and what the agent sends back arrives as a message to you later. The agent sees nothing of your " +

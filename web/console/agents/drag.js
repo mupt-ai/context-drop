@@ -167,11 +167,11 @@ function retarget(d) {
   // folded group, or a little past its edges, takes it.
   let over = null;
   if (d.key.startsWith("m:")) {
-    const slack = 14;
+    const tolerance = 14;
     for (const g of panel.querySelectorAll(".machine-group")) {
       const r = settled(g);
       const shut = g.classList.contains("folded");
-      if (head < r.top + (shut ? -slack : slack) || head > groupBottom(g) + slack) continue;
+      if (head < r.top + (shut ? -tolerance : tolerance) || head > groupBottom(g) + tolerance) continue;
       over = g;
       if (shut) into = g;
       else parent = g.querySelector(".machine-group-body");

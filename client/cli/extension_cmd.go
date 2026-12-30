@@ -48,7 +48,7 @@ func newExtensionAddCommand() *cobra.Command {
 		Long: "Add what is at URL to the org, once an org owner approves: an extension, which serves a manifest at\n" +
 			"URL/manifest, or a remote MCP server. An MCP server that has people sign in opens the browser for\n" +
 			"an owner to connect it.",
-		Example: "  cdrop extension add https://mcp.linear.app/mcp\n" +
+		Example: "  cdrop extension add https://tickets.example.com/mcp\n" +
 			"  cdrop extension add https://mcp.example.com/mcp --header 'Authorization: Bearer KEY'",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -41,7 +41,7 @@ type Server struct {
 	ModInstanceTTL time.Duration
 	modsCacheMu    sync.Mutex
 	modsCache      map[string]cachedModList
-	// Extensions connect orgs to where their people talk, such as Slack and Linear.
+	// Extensions connect orgs to where their people talk.
 	Extensions []sdk.Extension
 	// ExtensionsOff is set where the server was built with extensions and runs none of them, for want of the
 	// key their tokens are sealed with (CONTEXT_DROP_TOKEN_KEY): the console says so where it would list them.

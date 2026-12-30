@@ -213,11 +213,12 @@ func (h host) AsApp(org, agent string) bool {
 func (h host) Reached(org, agent, channel string) {
 	for _, e := range h.s.Extensions {
 		if f, ok := e.(sdk.Fronter); ok {
-			f.Reached(org, agent, channel)
+			f.Reached(org, agent, h.placeKey(h.ext, channel))
 		}
 	}
 }
 func (h host) Listeners(org string, from sdk.Sender) []sdk.Listener {
+	from.Channel = h.placeKey(h.ext, from.Channel)
 	var out []sdk.Listener
 	for _, e := range h.s.Extensions {
 		if o, ok := e.(sdk.Overhearer); ok {
@@ -227,6 +228,11 @@ func (h host) Listeners(org string, from sdk.Sender) []sdk.Listener {
 	return out
 }
 func (h host) MayReach(org, machine string, r sdk.Reach) error {
+	if r.Kind != "" && r.Kind != h.ext {
+		return fmt.Errorf("extension %q cannot check access as %q", h.ext, r.Kind)
+	}
+	r.Kind = h.ext
+	r.Channel = h.placeKey(h.ext, r.Channel)
 	for _, e := range h.s.Extensions {
 		if l, ok := e.(sdk.Limiter); ok {
 			if err := l.MayReach(org, machine, r); err != nil {

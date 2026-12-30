@@ -256,16 +256,27 @@ func (h host) Sources(ctx context.Context, org, agent string) []sdk.AgentSource 
 	return out
 }
 
-// source is the extension named kind that hires hear people through, or the first
-// registered Source when kind is empty.
-func (h host) source(kind string) (sdk.Source, error) {
+type messagingSource interface {
+	sdk.Extension
+	sdk.Source
+}
+
+// source selects an explicitly named source, or the only source if the caller omitted it.
+func (h host) source(kind string) (messagingSource, error) {
+	var found messagingSource
 	for _, e := range h.s.Extensions {
-		if src, ok := e.(sdk.Source); ok && (kind == "" || e.Name() == kind) {
-			return src, nil
+		if src, ok := e.(messagingSource); ok && (kind == "" || e.Name() == kind) {
+			if found != nil {
+				return nil, errors.New("multiple messaging sources: specify the extension")
+			}
+			found = src
 		}
 	}
+	if found != nil {
+		return found, nil
+	}
 	if kind == "" {
-		return nil, errors.New("this server has no messaging source extension")
+		return nil, sdk.Errorf("no_source", "this server has no messaging source extension")
 	}
 	return nil, fmt.Errorf("this server reaches nobody on %s", kind)
 }
@@ -306,12 +317,58 @@ func (h host) RenameApps(ctx context.Context, org, agent string, from []string, 
 	return errors.Join(errs...)
 }
 
-func (h host) Places(ctx context.Context, kind, org string, names []string) ([]string, error) {
-	src, err := h.source(kind)
-	if err != nil {
-		return nil, err
+// placeKey keeps grants and reply permissions for identical IDs on different
+// services separate. Only a compiled source can recognize its own old IDs.
+func (h host) placeKey(kind, id string) string {
+	if id == "" {
+		return ""
 	}
-	return src.Places(ctx, org, names)
+	for _, e := range h.s.Extensions {
+		if old, ok := e.(sdk.LegacyPlaces); ok && e.Name() == kind && old.LegacyPlaceID(id) {
+			return id
+		}
+	}
+	return kind + ":" + id
+}
+
+func (h host) Places(ctx context.Context, kind, org string, names []string) ([]string, error) {
+	if kind != "" {
+		src, err := h.source(kind)
+		if err != nil {
+			return nil, err
+		}
+		return src.Places(ctx, org, names)
+	}
+	// Hire settings may include destinations from different sources. A bare name
+	// is unambiguous only when the server has a single messaging source.
+	var ids []string
+	bindings := h.s.registry().All(org)
+	for _, name := range names {
+		var owner string
+		for _, b := range bindings {
+			e := b.InProcess()
+			legacy, _ := e.(sdk.LegacyPlaces)
+			if _, ok := e.(sdk.Source); ok && (b.Owns(name) || legacy != nil && legacy.LegacyPlaceID(name)) {
+				if owner != "" {
+					return nil, fmt.Errorf("multiple messaging sources claim %q", name)
+				}
+				owner = e.Name()
+			}
+		}
+		src, err := h.source(owner)
+		if err != nil {
+			return nil, err
+		}
+		resolved, err := src.Places(ctx, org, []string{name})
+		if err != nil {
+			return nil, err
+		}
+		if len(resolved) != 1 || resolved[0] == "" {
+			return nil, fmt.Errorf("could not resolve %q to one channel", name)
+		}
+		ids = append(ids, h.placeKey(src.Name(), resolved[0]))
+	}
+	return ids, nil
 }
 
 func (h host) repoProvider() sdk.RepoProvider {

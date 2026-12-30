@@ -1,5 +1,5 @@
-// The ways the person looking is reached in the org on screen, and adding one: this browser, an account such as
-// Slack, or an app of their own. A way counts once they open the test message sent there (links.go).
+// The ways the person looking is reached in the org on screen, and adding one: this browser, a linked
+// account, or an app of their own. A way counts once they open the test message sent there (links.go).
 
 import { api } from "../api.js";
 import { replaceAddress } from "../router.js";
