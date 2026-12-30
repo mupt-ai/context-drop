@@ -622,8 +622,11 @@ func (s *Server) handleExtensionsCatalog(w http.ResponseWriter, r *http.Request,
 	if in.Audience == "" {
 		in.Audience = sdk.AudienceAgents
 	}
-	s.syncOrgExtensions(c.org)
-	cat := s.extensionCatalog(r.Context(), c.org, in.Audience)
+	cat, err := extensionCatalog.Run(r.Context(), s.pluginHost(c.org, c.actor("")), catalogInput{s, in.Audience})
+	if err != nil {
+		failAs(w, err, http.StatusInternalServerError, "catalog")
+		return
+	}
 	writeJSON(w, http.StatusOK, cat)
 }
 
@@ -670,15 +673,19 @@ func (s *Server) handleExtensionToolCall(w http.ResponseWriter, r *http.Request,
 	if !decode(w, r, &in) {
 		return
 	}
-	s.syncOrgExtensions(c.org)
-	if bt, ok := s.registry().FindTool(c.org, toolName, ""); ok && !mayCall(w, bt.Binding, c) {
+	bt, perr := s.resolveExtensionTool(c.org, toolName)
+	if perr != nil {
+		fail(w, perr)
+		return
+	}
+	if !mayCall(w, bt.Binding, c) {
 		return
 	}
 	extCaller := c.ext()
 	if c.mod == nil {
 		extCaller.ReplyTo = c.session(in.Agent)
 	}
-	text, err := s.callExtensionTool(r.Context(), c.org, extCaller, toolName, in.Args)
+	text, err := s.callBoundTool(r.Context(), extCaller, bt, in.Args)
 	if err != nil {
 		failAs(w, err, http.StatusUnprocessableEntity, "tool")
 		return
@@ -687,26 +694,42 @@ func (s *Server) handleExtensionToolCall(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) callExtensionTool(ctx context.Context, org string, c sdk.Caller, toolName string, args json.RawMessage) (string, error) {
+	if c.Org != org {
+		return "", agentapi.Errorf("forbidden", "wrong extension org")
+	}
+	bt, perr := s.resolveExtensionTool(org, toolName)
+	if perr != nil {
+		return "", perr
+	}
+	return s.callBoundTool(ctx, c, bt, args)
+}
+
+func (s *Server) resolveExtensionTool(org, toolName string) (sdk.BoundTool, *agentapi.Error) {
 	s.syncOrgExtensions(org)
 	bt, ok := s.registry().FindTool(org, toolName, "")
 	if !ok {
-		return "", agentapi.Errorf("not_found", "no extension tool named %q", toolName)
+		return sdk.BoundTool{}, agentapi.Errorf("not_found", "no extension tool named %q", toolName)
 	}
+	return bt, nil
+}
+
+func (s *Server) callBoundTool(ctx context.Context, c sdk.Caller, bt sdk.BoundTool, args json.RawMessage) (string, error) {
 	if bt.Tool.Capability != "" && !c.May(bt.Tool.Capability) {
 		return "", agentapi.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, bt.Tool.Capability)
 	}
 	c.FollowUpRef = ""
 	if bt.Tool.FollowUpRead != "" {
-		if c.Org != org {
-			return "", agentapi.Errorf("forbidden", "wrong follow-up org")
-		}
 		ref, err := (host{s: s, ext: bt.Extension}).bindFollowUp(c, bt, args)
 		if err != nil {
 			return "", err
 		}
 		c.FollowUpRef = ref
 	}
-	text, err := bt.Binding.CallTool(ctx, c, toolName, args)
+	actor := c.Machine
+	if c.Mod != "" {
+		actor = "mod " + c.Mod
+	}
+	text, err := extensionCall.Run(ctx, s.pluginHost(c.Org, actor), extensionCallInput{c, bt, args})
 	// Only an extension built into the server is taken at its word that a tool sends people a message.
 	if err == nil && bt.Tool.Sends && s.via(bt.Extension) != viaExtension {
 		from := partyUnknown
@@ -716,7 +739,7 @@ func (s *Server) callExtensionTool(ctx context.Context, org string, c sdk.Caller
 		case c.ReplyTo != "":
 			from = partyAgent
 		}
-		s.trackSent(ctx, sentMessage{org: org, from: from, to: partyHuman, via: bt.Extension, reached: 1})
+		s.trackSent(ctx, sentMessage{org: c.Org, from: from, to: partyHuman, via: bt.Extension, reached: 1})
 	}
 	return text, err
 }
