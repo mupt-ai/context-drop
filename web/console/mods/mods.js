@@ -4,8 +4,8 @@
 import { $, el, icon, show } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { agentID } from "../components/agent-mark.js";
-import { actions, button, fail, fillOnce, showError, working } from "../components/controls.js";
-import { confirmDo } from "../components/dialog.js";
+import { actions, button, errorBox, fail, fillOnce, showError, working } from "../components/controls.js";
+import { confirmDo, notify } from "../components/dialog.js";
 import { bone, loadingTable, pending } from "../components/loading.js";
 import { dayTime, plural } from "../format.js";
 import { page, routeParts } from "../router.js";
@@ -20,7 +20,7 @@ let loads = 0; // only the latest load is drawn: an older answer must not put an
 let sort = { by: "name", down: false };
 
 const openMod = () => (page() === "mods" && routeParts()[0]) || "";
-const modPath = (name) => inOrg("mods/" + encodeURIComponent(name));
+const modPath = (name, suffix = "") => inOrg("mods/" + encodeURIComponent(name) + suffix);
 
 export async function loadMods() {
   const name = openMod(), load = ++loads;
@@ -63,7 +63,7 @@ export function drawMods() {
   show("mods-off", !enabled);
   show("mods-empty", enabled && !mods.length);
   show("mods-panel", mods.length > 0);
-  $("n-mods").textContent = mods.length || "";
+  if ($("n-mods")) $("n-mods").textContent = mods.length || "";
   for (const head of sortButtons) {
     if (head.dataset.sort === sort.by) head.parentNode.setAttribute("aria-sort", sort.down ? "descending" : "ascending");
     else head.parentNode.removeAttribute("aria-sort");
@@ -107,9 +107,42 @@ function drawMod(name) {
       el("span", {}, mod.calls ? plural(mod.calls, "call") : "Never Used", mod.failed > 0 && ", " + failures(mod)),
       (mod.stored > 0 || mod.can.includes("kv")) && el("span", {}, storedText(mod.stored, limit)),
       el("span", {}, "Deployed " + dayTime(mod.deployed) + " by ", agentID(mod.author))),
+    mod.panel && modPanel(mod),
     el("div", { class: "section", id: "mod-editor", hidden: "" }),
     modSource(mod),
     el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, "Current Input")), inputTable(mod.input))]);
+}
+
+// Calls change the usage counters on the next poll. Keep the result for this
+// deployment even when the rest of the detail page is redrawn.
+let panel;
+function modPanel(mod) {
+  if (panel?.name === mod.name && panel.deployed === mod.deployed) return panel.node;
+  const result = el("div", { role: "status" });
+  const error = errorBox();
+  const run = button("primary sm", "Run", () => working(run, async () => {
+    error.hidden = true;
+    result.textContent = "Running…";
+    try {
+      const { output } = await api("POST", modPath(mod.name, "/call"), { input: {}, version: mod.deployed });
+      const lines = output?.lines;
+      if (!Array.isArray(lines) || lines.length > 100 || !lines.every(line => typeof line === "string" && line.length <= 2000)) {
+        throw new Error("Expected up to 100 lines of text, each at most 2,000 characters.");
+      }
+      result.replaceChildren(...(lines.length ? lines : ["No results."]).map(line => el("p", {}, line)));
+    } catch (e) {
+      result.replaceChildren();
+      if (e.status === 409 && openMod() === mod.name) {
+        notify("Mod Changed", "The mod changed before it could run. Review the latest version before running it again.");
+        return loadMods();
+      }
+      showError(error, e.message);
+    }
+  }));
+  const node = el("section", { class: "section panel mod-panel" },
+    el("div", { class: "page-head" }, el("h2", {}, mod.panel.title), run), result, error);
+  panel = { name: mod.name, deployed: mod.deployed, node };
+  return node;
 }
 
 function loadingMod() {

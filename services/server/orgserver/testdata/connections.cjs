@@ -5,6 +5,7 @@ const { chromium } = require("playwright");
 
 async function check(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: "dark" });
+  page.on("pageerror", e => { throw e; });
   page.setDefaultTimeout(4000);
   const user = { id: "ada", name: "Ada", added_at: "2025-01-01", email: "ada@example.invalid", role: "owner" };
   const logo = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>').toString("base64");
@@ -20,11 +21,23 @@ async function check(browser, width) {
     state: { org: "demo", role: "owner", people: [user], machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }], agents: [], integrations },
     repos: { repo_base_url: "https://example.invalid/", repos: Array.from({ length: 101 }, (_, i) => `studio/project-${i}`) },
   };
+  let calls = 0;
   await page.route("**/*", route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "console/index.html";
     if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../../../../web", file) });
     if (file === "api/plugins" && data.me.user && new URL(route.request().url()).searchParams.get("org") !== "demo") {
       return route.fulfill({ status: 403 });
+    }
+    if (file === "api/mods/briefing/call") {
+      calls++;
+      assert.equal(route.request().method(), "POST");
+      assert.equal(new URL(route.request().url()).searchParams.get("org"), "demo");
+      assert.deepEqual(route.request().postDataJSON(), { input: {}, version: user.added_at });
+      if (calls === 3) {
+        data["mods/briefing"].mod.deployed = "2025-01-02";
+        data["mods/briefing"].mod.panel.title = "Revised briefing";
+        return route.fulfill({ status: 409, json: {} });
+      }
     }
     if (file === "api/repos" && !data.repos) return route.fulfill({ status: 503, json: { error: { message: "Catalog unavailable" } } });
     return route.fulfill({ json: data[file.slice(4)] || {} });
@@ -95,7 +108,15 @@ async function check(browser, width) {
   const mods = sidebar.locator('[href="#mods"]');
   const extensions = sidebar.locator('[href="#connections"]');
   const fill = target => ({ slot: "console.navigation", target });
+  data.plugins = { plugins: [] };
+  await open("slack");
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  await showSidebar();
+  assert.ok(await mods.isVisible() && await extensions.isVisible());
   data.plugins = { plugins: [
+    { id: "console", slots: ["navigation"] },
+    { id: "mod.briefing", title: "Morning briefing", fills: [fill("mods/briefing"), fill("mods/briefing")] },
+    { id: "mod.fake", title: "Fake", fills: [fill("mods/other"), fill("mods/../settings")] },
     { id: "mods", fills: [fill("mods"), fill("mods")] },
     { id: "other", fills: [fill("javascript:alert(1)"), { slot: "other.navigation", target: "connections" }] },
   ] };
@@ -104,10 +125,40 @@ async function check(browser, width) {
   await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
   await showSidebar();
   await extensions.waitFor({ state: "hidden" });
+  if (width < 600) await page.waitForFunction(() => document.querySelector("#sidebar").contains(document.activeElement));
+  assert.equal(await sidebar.locator('a[href^="#mods/"]').count(), 1);
   assert.equal(await sidebar.locator('a[href^="javascript:"]').count(), 0);
   await mods.click();
   await page.locator("#mods-empty").waitFor();
   assert.equal(await mods.getAttribute("aria-current"), "page");
+
+  data["mods/briefing"] = { mod: {
+    name: "briefing", panel: { title: "Morning briefing" }, description: "Today's updates",
+    can: ["list"], calls: 0, deployed: user.added_at, author: "desk", source: "// mod",
+  } };
+  const output = { lines: ["<img src=x onerror=alert(1)>", "x".repeat(2000)] };
+  data["mods/briefing/call"] = { output };
+  await showSidebar();
+  const briefing = sidebar.locator('[href="#mods/briefing"]');
+  await briefing.click();
+  const card = page.locator(".mod-panel");
+  const run = card.getByRole("button", { name: "Run" });
+  await run.waitFor();
+  assert.equal(await briefing.getAttribute("aria-current"), "page");
+  assert.equal(await mods.getAttribute("aria-current"), null);
+  assert.equal(calls, 0);
+  await run.click();
+  await card.getByText(output.lines[0], { exact: true }).waitFor();
+  assert.equal(calls, 1);
+  assert.equal(await card.locator("img").count(), 0);
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+  output.lines = [42];
+  await run.click();
+  await card.getByRole("alert").waitFor();
+  await run.click();
+  await page.getByText("Mod Changed", { exact: true }).waitFor();
+  await card.getByText("Revised briefing").waitFor();
+  assert.equal(calls, 3);
 
   data.plugins.plugins.push({ id: "extensions", fills: [fill("connections")] });
   await page.goto("about:blank");
@@ -123,7 +174,7 @@ async function check(browser, width) {
   await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
   await showSidebar();
   assert.ok(await sidebar.getByText("Setup", { exact: true }).isHidden());
-  assert.ok(await sidebar.locator('[href="#mods"]').isHidden());
+  assert.ok(await mods.isHidden() && await briefing.isHidden());
   assert.ok(await sidebar.locator('[href="#connections"][aria-current="page"]').isVisible());
   await page.goto("about:blank");
   await page.goto("https://console.invalid/?org=demo#mods");

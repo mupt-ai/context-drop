@@ -174,11 +174,10 @@ async function start() {
   const refused = connectReturned();
   pickOrg(params);
   try {
-    await reachFirst();
+    await Promise.all([reachFirst(), loadNavigation()]);
   } catch (e) {
     return unreachable(e);
   }
-  loadNavigation();
   loadLayout();
   loadAgentReader();
   if (me.user) loadReader();

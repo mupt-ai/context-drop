@@ -65,3 +65,8 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 #mod-detail .actions { display: flex; gap: 8px; margin-top: 12px; }
 #mod-detail .page-head .actions { margin-top: 0; }
 .form-error { margin-top: 8px; font-size: 13px; color: hsl(var(--destructive)); }
+
+.mod-panel { padding: 16px; overflow-wrap: anywhere; }
+.mod-panel .page-head { margin: 0; gap: 12px; }
+.mod-panel h2 { min-width: 0; }
+.mod-panel p { margin-top: 8px; white-space: pre-wrap; }

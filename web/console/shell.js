@@ -10,7 +10,7 @@ import { menu } from "./components/menu.js";
 import { connections } from "./connections/connections.js";
 import { initials } from "./format.js";
 import { labelAddMachine } from "./machines.js";
-import { hasPage, PAGES } from "./router.js";
+import { hasPage, PAGES, routeParts } from "./router.js";
 import { grantsOnly, inOrg, me, onTailnet, org, orgName, orgURL, state } from "./session.js";
 
 export function drawShell() {
@@ -20,42 +20,63 @@ export function drawShell() {
   $("n-agents").textContent = listedAgents().length || "";
   $("n-machines").textContent = state.machines.length || "";
   $("n-people").textContent = state.people?.length || "";
-  $("n-conn").textContent = connections().filter((i) => i.connected).length || "";
+  if ($("n-conn")) $("n-conn").textContent = connections().filter((i) => i.connected).length || "";
   labelAddMachine();
   drawAccount();
 }
 
-const pageLinks = document.querySelectorAll(".nav-item[data-view]");
+const links = () => document.querySelectorAll(".nav-item[data-view]");
 
-// A fill selects a link the console already owns. Keep the built-in links available
-// when the catalog is unavailable, including on servers predating plugins.
-let fills = null;
-
+// Only the host defines routes. A deployed mod can contribute a label and a
+// shortcut to its own detail page, never a URL, handler or permission.
 export async function loadNavigation() {
-  const catalog = await api("GET", inOrg("plugins")).catch(() => null);
-  if (!Array.isArray(catalog?.plugins)) return;
-  fills = catalog.plugins.flatMap(plugin => Array.isArray(plugin?.fills) ? plugin.fills : []);
-  if (state) drawNavigation();
+  if (!me.user) return;
+  const catalog = await Promise.race([
+    api("GET", inOrg("plugins")).catch(() => null),
+    new Promise(resolve => setTimeout(resolve, 3000)),
+  ]);
+  const plugins = catalog?.plugins;
+  if (!Array.isArray(plugins) || !plugins.some(p => p?.id === "console" && Array.isArray(p.slots) && p.slots.includes("navigation"))) return;
+  const targets = new Set();
+  for (const plugin of plugins) {
+    if (!Array.isArray(plugin?.fills)) continue;
+    for (const fill of plugin.fills) {
+      const target = fill?.target;
+      if (fill?.slot !== "console.navigation" || typeof target !== "string" || targets.has(target)) continue;
+      if (!target.includes("/")) {
+        targets.add(target);
+        continue;
+      }
+      const name = /^mods\/([a-z][a-z0-9-]{0,39})$/.exec(target)?.[1];
+      if (!name || plugin.id !== "mod." + name || typeof plugin.title !== "string" || !plugin.title.trim()) continue;
+      targets.add(target);
+      $("toolbox").append(el("li", { hidden: "" },
+        el("a", { class: "nav-item", href: "#" + target, "data-view": "mods" },
+          icon("terminal"), el("span", { class: "clip" }, plugin.title.slice(0, 160)))));
+    }
+  }
+  for (const link of links()) {
+    if (link.dataset.slot === "console.navigation" && !targets.has(link.dataset.view)) link.parentNode.remove();
+  }
 }
 
 function drawNavigation() {
-  for (const link of pageLinks) {
-    const { slot, view } = link.dataset;
-    const included = !slot || !fills || fills.some(fill => fill?.slot === slot && fill.target === view);
-    link.parentNode.hidden = !included || !hasPage(view);
-  }
+  for (const link of links()) link.parentNode.hidden = !hasPage(link.dataset.view);
 }
 
 // nameEveryPage has the sidebar name every page while who is looking, and what they have, is unknown.
 export function nameEveryPage() {
-  for (const link of pageLinks) link.parentNode.hidden = false;
+  for (const link of links()) link.parentNode.hidden = false;
 }
 
 // markPage shows page id, and marks it in the sidebar.
 export function markPage(id) {
   for (const p of Object.keys(PAGES)) show("v-" + p, p === id);
-  for (const link of pageLinks) {
-    if (link.dataset.view === id) link.setAttribute("aria-current", "page");
+  const items = [...links()].filter(link => link.dataset.view === id && !link.parentNode.hidden);
+  const [detail] = routeParts();
+  const current = (detail && items.find(link => link.hash === "#" + id + "/" + detail)) || items.find(link => link.hash === "#" + id);
+  for (const link of links()) {
+    if (link === current) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
 }
@@ -106,7 +127,7 @@ function drawer(on) {
   $("content").inert = on;
   document.querySelector(".topbar").inert = on;
   // The drawer is hidden until its class applies, so focus moves once it shows.
-  if (on) requestAnimationFrame(() => ($("sidebar").querySelector(".nav-item[aria-current]") || [...pageLinks].find((link) => !link.parentNode.hidden))?.focus());
+  if (on) requestAnimationFrame(() => ($("sidebar").querySelector("li:not([hidden]) > .nav-item[aria-current]") || [...links()].find((link) => !link.parentNode.hidden))?.focus());
   else if ($("sidebar").contains(document.activeElement) || document.activeElement === document.body) $("drawer-open").focus();
 }
 
