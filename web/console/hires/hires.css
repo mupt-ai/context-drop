@@ -250,7 +250,6 @@
 .hire-access-footer > p { flex: 1 1 140px; }
 .hire-access-footer .hire-acts { margin-left: auto; }
 .hire-access-error:empty, .hire-access-footer > p:empty { position: absolute; }
-.hire-tools-break { flex-basis: 100%; }
 #machine-access-body { display: grid; gap: 16px; }
 #machine-access-body .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 600px) {

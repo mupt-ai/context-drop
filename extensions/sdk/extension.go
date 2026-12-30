@@ -400,6 +400,20 @@ type RepoProvider interface {
 	NormalizeRepo(raw string) (string, error)
 }
 
+// RepoCatalogProvider supplies the repository inventory for the host's grant editor.
+// Only the active in-process RepoProvider can supply a catalog.
+type RepoCatalogProvider interface {
+	RepoProvider
+	RepoCatalog(ctx context.Context, org string) (RepoCatalog, error)
+}
+
+type RepoCatalog struct {
+	Connected bool     `json:"connected"`
+	App       bool     `json:"app"`
+	Repos     []string `json:"repos"`
+	BaseURL   string   `json:"repo_base_url,omitempty"`
+}
+
 // RepoScoper is an extension that enforces per-agent repository grants and tool access policies
 // when a RepoProvider handles a call on behalf of a hire.
 type RepoScoper interface {
@@ -460,7 +474,8 @@ type Summary struct {
 	FormNote      string  `json:"form_note,omitempty"`
 	FormLink      string  `json:"form_link,omitempty"`
 	FormRefreshes bool    `json:"form_refreshes,omitempty"`
-	// ReposEndpoint is an optional console API path (relative to /api/) listing connected repositories.
+	// Deprecated: the server sets this for RepoCatalogProvider. Only legacy in-process
+	// repository providers may supply their own catalog path.
 	ReposEndpoint string `json:"repos_endpoint,omitempty"`
 	// Order places the connection in the console's list: lower first, and ones with none after the rest in
 	// the order the server lists them.

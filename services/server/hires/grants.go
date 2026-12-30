@@ -117,15 +117,9 @@ func (e *Ext) agentToolsFrom(ctx context.Context, org string, c hire, extTools [
 
 func agentToolsWithSources(c hire, extTools []sdk.RegisteredTool, sources func() []sdk.AgentSource) []string {
 	sources = sync.OnceValue(sources)
-	// An extension is active for the hire when the org connected it, or the hire has an app of its own there.
-	active := func(rt sdk.RegisteredTool) bool {
-		return rt.Connected || slices.ContainsFunc(sources(), func(s sdk.AgentSource) bool {
-			return s.Kind == rt.Extension && slices.ContainsFunc(s.Apps, func(a sdk.App) bool { return a.Installed })
-		})
-	}
 	out := c.tools()
 	for _, rt := range extTools {
-		if !slices.Contains(out, rt.Tool.Name) && c.permitsExtension(rt.Tool) && active(rt) {
+		if !slices.Contains(out, rt.Tool.Name) && c.permitsExtension(rt.Tool) && activeExtension(rt, sources) {
 			out = append(out, rt.Tool.Name)
 		}
 	}
@@ -156,8 +150,19 @@ func (c hire) needsGrant(t sdk.ToolSpec) bool {
 	return t.DefaultDenied || (slices.Contains(c.Denied, appCatalog) && !slices.Contains(c.Denied, appCatalog+t.Name))
 }
 
+// A hire may have an installed app even when the org has no connection.
+func activeExtension(rt sdk.RegisteredTool, sources func() []sdk.AgentSource) bool {
+	return rt.Connected || slices.ContainsFunc(sources(), func(s sdk.AgentSource) bool {
+		return s.Kind == rt.Extension && slices.ContainsFunc(s.Apps, func(a sdk.App) bool { return a.Installed })
+	})
+}
+
+func (c hire) hasScope(t sdk.ToolSpec) bool {
+	return !t.RequiresRepos || len(c.Repos) > 0
+}
+
 func (c hire) permitsExtension(t sdk.ToolSpec) bool {
-	return (!t.RequiresRepos || len(c.Repos) > 0) && !slices.Contains(c.Denied, t.Name) &&
+	return c.hasScope(t) && !slices.Contains(c.Denied, t.Name) &&
 		(!c.needsGrant(t) || slices.Contains(c.EnabledWrites, t.Name))
 }
 

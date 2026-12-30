@@ -185,6 +185,7 @@ var noAPICall = map[string][]string{
 	},
 	"it ends in the browser that began it":                         {"POST /api/connections/{name}/connect", "POST /api/connections/{name}/items/{item}/connect"},
 	"web thread attachments are private to signed-in participants": {"GET /api/messages/files/{id}"},
+	"the repository inventory populates the console grant editor":  {"GET /api/repositories"},
 	"it is the console's own": {
 		"GET /api/me", "POST /api/session", "DELETE /api/session", "POST /api/telemetry",
 		"GET /api/photos/people/{id}", "GET /api/photos/machines/{name}", "GET /api/photos/orgs/{org}", "GET /api/photos/agents/{name}",

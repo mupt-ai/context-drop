@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,4 +228,38 @@ func TestNewHireGitHubGrants(t *testing.T) {
 	check("github_comment", true)
 	check("github_read_pr", false)
 	check("github_read_job_log", false)
+}
+
+func TestRepositoryCatalogForConsoleAndLegacyClients(t *testing.T) {
+	l := orgtest.NewLab(t, &github.Ext{})
+	sum := orgtest.Integration(t, l.Ada, "lab", "github")
+	requiretest.Equal(t, sum.ReposEndpoint, "repositories")
+	for _, path := range []string{sum.ReposEndpoint, "github/repos"} {
+		var catalog sdk.RepoCatalog
+		requiretest.Equal(t, l.Ada.Call("GET", path+"?org=lab", true, nil, &catalog), http.StatusOK)
+		requiretest.Equal(t, catalog.BaseURL, "https://github.com/")
+		requiretest.That(t, !catalog.Connected && len(catalog.Repos) == 0, "unexpected catalog %+v", catalog)
+	}
+}
+
+func TestHireToolAvailabilityFollowsRepositoryGrants(t *testing.T) {
+	l := orgtest.NewLab(t, orgtest.NewAgents(t, ""), &github.Ext{})
+	var connection map[string]string
+	requiretest.NoError(t, l.Server.Store().UpdateExtension(t.Context(), "github", "lab", &connection, func() error {
+		connection = map[string]string{"Account": "octo"}
+		return nil
+	}))
+	var hire struct {
+		hireapi.Status
+		Unavailable []string `json:"unavailable_tools"`
+	}
+	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &hire), 201)
+	requiretest.Equal(t, slices.Contains(hire.Unavailable, "github_list"), true)
+	grant := hireapi.Settings{Repos: []string{"octo/docs"}}
+	requiretest.Equal(t, l.Bob.Call("PUT", "agents/ops?org=lab", true, grant, nil), 403)
+	hire.Unavailable = nil
+	requiretest.Equal(t, l.Ada.Call("PUT", "agents/ops?org=lab", true, grant, &hire), 200)
+	requiretest.Equal(t, slices.Contains(hire.Unavailable, "github_list"), false)
+	requiretest.Equal(t, slices.Contains(hire.Tools, "github_list"), true)
+	requiretest.Equal(t, slices.Contains(hire.Denied, "github_comment"), true)
 }
