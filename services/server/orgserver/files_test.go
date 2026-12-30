@@ -9,9 +9,61 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/services/server/db"
 	"contextdrop.dev/context-drop/services/server/files"
 	"contextdrop.dev/context-drop/services/server/storage"
 )
+
+func TestFilePolicyUpgrade(t *testing.T) {
+	addr := testDatabase(t)
+	old, err := db.Open(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = old.Migrate(schema + `;
+CREATE TABLE drop_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL);
+INSERT INTO orgs (id, join_token_hash, created_at) VALUES ('lab', 'a', '1'), ('team', 'b', '2');
+INSERT INTO drop_policies (org, policy) VALUES ('lab', 'private'), ('team', 'decide')`)
+	old.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	open := func() *Server {
+		t.Helper()
+		store, err := OpenStore(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Close() })
+		return &Server{store: store}
+	}
+	check := func(s *Server, org, want string) {
+		t.Helper()
+		got, _, err := s.FilePolicy(org)
+		if err != nil || got != want {
+			t.Fatalf("FilePolicy(%q) = %q, %v, want %q", org, got, err, want)
+		}
+	}
+
+	s := open()
+	check(s, "lab", "private")
+	check(s, "team", "decide")
+	// An owner can change the policy after the upgrade. Reopening must not replay it.
+	if _, err := s.store.db.Exec("UPDATE file_policies SET policy='public' WHERE org='lab'"); err != nil {
+		t.Fatal(err)
+	}
+	reopened := open()
+	check(reopened, "lab", "public")
+	check(reopened, "team", "decide")
+
+	// If both tables were populated, a saved private policy wins.
+	if err := reopened.store.db.Migrate(`CREATE TABLE drop_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL);
+INSERT INTO drop_policies (org, policy) VALUES ('lab', 'private')`); err != nil {
+		t.Fatal(err)
+	}
+	check(open(), "lab", "private")
+}
 
 func TestFileAccess(t *testing.T) {
 	l := newLab(t)

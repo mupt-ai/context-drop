@@ -9,7 +9,16 @@ import (
 	"contextdrop.dev/context-drop/services/server/db"
 )
 
-const filePolicySchema = `CREATE TABLE IF NOT EXISTS file_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL)`
+// Carry policies across the rename in the schema transaction. As in migrateAgentChat,
+// the source is empty on fresh installs and subsequent starts. If both tables exist,
+// an old private policy takes precedence over a less restrictive setting.
+const filePolicySchema = `
+CREATE TABLE IF NOT EXISTS file_policies (org TEXT PRIMARY KEY, policy TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS drop_policies AS SELECT * FROM file_policies WHERE FALSE;
+INSERT INTO file_policies (org, policy)
+SELECT org, policy FROM drop_policies WHERE TRUE
+ON CONFLICT (org) DO UPDATE SET policy=excluded.policy WHERE excluded.policy='private';
+DROP TABLE drop_policies`
 
 func (s *Server) setFilePolicy(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "can change file link access")

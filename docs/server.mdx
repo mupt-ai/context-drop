@@ -46,7 +46,7 @@ The org API has [its own page](/api). The server also serves:
 - Safe image, PDF and text types may render inline. Others download. There is no listing endpoint.
 - Local storage deletes expired files hourly. GCS needs a lifecycle rule.
 
-**Upgrading to the files API** requires updating clients and the server together. Old upload endpoints and download links stop working. The server reads only the `files/` storage prefix and the `file_policies` table. It does not move existing objects or policies. Before allowing uploads, restore each org’s file policy. An org without a saved policy defaults to public links. Account for previous objects separately when configuring expiration.
+**Upgrading to the files API** requires updating clients and the server together. Old upload endpoints and download links stop working. On startup, the server transfers saved policies to `file_policies` in a single transaction. Private orgs keep private links. The server reads only the `files/` storage prefix and does not move existing objects. Account for previous objects separately when configuring expiration.
 
 ## Public Hosting
 
