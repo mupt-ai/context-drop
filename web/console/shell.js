@@ -2,6 +2,7 @@
 // is on a phone.
 
 import { $, el, icon, show } from "../shared/dom.js";
+import { api } from "./api.js";
 import { listedAgents } from "./agents/roster.js";
 import { fillAvatar, machineMark, orgMark } from "./components/avatar.js";
 import { dialogOpen } from "./components/dialog.js";
@@ -10,12 +11,12 @@ import { connections } from "./connections/connections.js";
 import { initials } from "./format.js";
 import { labelAddMachine } from "./machines.js";
 import { hasPage, PAGES } from "./router.js";
-import { grantsOnly, me, onTailnet, org, orgName, orgURL, state } from "./session.js";
+import { grantsOnly, inOrg, me, onTailnet, org, orgName, orgURL, state } from "./session.js";
 
 export function drawShell() {
   $("org-name").textContent = $("topbar-org").textContent = orgName();
   orgMark($("org-letter"), state.org, state.org_photo);
-  for (const link of pageLinks) link.parentNode.hidden = !hasPage(link.dataset.view);
+  drawNavigation();
   $("n-agents").textContent = listedAgents().length || "";
   $("n-machines").textContent = state.machines.length || "";
   $("n-people").textContent = state.people?.length || "";
@@ -25,6 +26,25 @@ export function drawShell() {
 }
 
 const pageLinks = document.querySelectorAll(".nav-item[data-view]");
+
+// A fill selects a link the console already owns. Keep the built-in links available
+// when the catalog is unavailable, including on servers predating plugins.
+let fills = null;
+
+export async function loadNavigation() {
+  const catalog = await api("GET", inOrg("plugins")).catch(() => null);
+  if (!Array.isArray(catalog?.plugins)) return;
+  fills = catalog.plugins.flatMap(plugin => Array.isArray(plugin?.fills) ? plugin.fills : []);
+  if (state) drawNavigation();
+}
+
+function drawNavigation() {
+  for (const link of pageLinks) {
+    const { slot, view } = link.dataset;
+    const included = !slot || !fills || fills.some(fill => fill?.slot === slot && fill.target === view);
+    link.parentNode.hidden = !included || !hasPage(view);
+  }
+}
 
 // nameEveryPage has the sidebar name every page while who is looking, and what they have, is unknown.
 export function nameEveryPage() {

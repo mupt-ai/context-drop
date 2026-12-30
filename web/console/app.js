@@ -36,7 +36,7 @@ import { drawApiKeys, leaveApiKeys } from "./settings/api-keys.js";
 import { drawBilling, leaveBilling, loadingBilling } from "./settings/billing.js";
 import { drawOrgSettings, loadingOrgSettings } from "./settings/org.js";
 import { drawProfile } from "./settings/profile.js";
-import { drawAccount, drawOrgs, drawShell, markPage, nameEveryPage } from "./shell.js";
+import { drawAccount, drawOrgs, drawShell, loadNavigation, markPage, nameEveryPage } from "./shell.js";
 import { readStored, writeStored } from "./storage.js";
 import { trackView } from "./telemetry.js";
 
@@ -178,6 +178,7 @@ async function start() {
   } catch (e) {
     return unreachable(e);
   }
+  loadNavigation();
   loadLayout();
   loadAgentReader();
   if (me.user) loadReader();

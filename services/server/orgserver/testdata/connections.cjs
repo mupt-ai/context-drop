@@ -23,6 +23,9 @@ async function check(browser, width) {
   await page.route("**/*", route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "console/index.html";
     if (!file.startsWith("api/")) return route.fulfill({ path: path.join(__dirname, "../../../../web", file) });
+    if (file === "api/plugins" && data.me.user && new URL(route.request().url()).searchParams.get("org") !== "demo") {
+      return route.fulfill({ status: 403 });
+    }
     if (file === "api/repos" && !data.repos) return route.fulfill({ status: 503, json: { error: { message: "Catalog unavailable" } } });
     return route.fulfill({ json: data[file.slice(4)] || {} });
   });
@@ -85,15 +88,47 @@ async function check(browser, width) {
   data.state.extensions_off = true;
   await open("slack");
   await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  const sidebar = page.locator("#sidebar");
+  const showSidebar = async () => {
+    if (width < 600) await page.locator("#drawer-open").click();
+  };
+  const mods = sidebar.locator('[href="#mods"]');
+  const extensions = sidebar.locator('[href="#connections"]');
+  const fill = target => ({ slot: "console.navigation", target });
+  data.plugins = { plugins: [
+    { id: "mods", fills: [fill("mods"), fill("mods")] },
+    { id: "other", fills: [fill("javascript:alert(1)"), { slot: "other.navigation", target: "connections" }] },
+  ] };
+  data.mods = { mods: [], enabled: true };
+  await open("slack");
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  await showSidebar();
+  await extensions.waitFor({ state: "hidden" });
+  assert.equal(await sidebar.locator('a[href^="javascript:"]').count(), 0);
+  await mods.click();
+  await page.locator("#mods-empty").waitFor();
+  assert.equal(await mods.getAttribute("aria-current"), "page");
+
+  data.plugins.plugins.push({ id: "extensions", fills: [fill("connections")] });
+  await page.goto("about:blank");
+  await page.goto("https://console.invalid/?org=demo#mods");
+  await page.locator("#mods-empty").waitFor();
+  await showSidebar();
+  await extensions.click();
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+
   data.me = { machine: "desk", logins: ["github"], orgs: [{ id: "demo" }] };
   data.state.role = "member";
   await open("slack");
   await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
-  if (width < 600) await page.locator("#drawer-open").click();
-  const sidebar = page.locator("#sidebar");
+  await showSidebar();
   assert.ok(await sidebar.getByText("Setup", { exact: true }).isHidden());
   assert.ok(await sidebar.locator('[href="#mods"]').isHidden());
   assert.ok(await sidebar.locator('[href="#connections"][aria-current="page"]').isVisible());
+  await page.goto("about:blank");
+  await page.goto("https://console.invalid/?org=demo#mods");
+  await page.locator('[data-view="agents"][aria-current="page"]').waitFor({ state: "attached" });
+  assert.ok(await page.locator("#v-mods").isHidden());
   await page.close();
 }
 
