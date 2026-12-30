@@ -473,7 +473,7 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 					writeError(w, http.StatusUnauthorized, "unauthorized", "this mods service instance is no longer live")
 					return
 				}
-				curCan, exists, err := s.currentModCan(r.Context(), g.Org, g.Mod)
+				curCan, exists, err := s.currentModCan(r.Context(), g.Org, g.Mod, g.Version)
 				if err != nil {
 					s.log.Warn("checking mod permissions", "org", g.Org, "mod", g.Mod, "err", err)
 					writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not check this mod's permissions just now; try again")

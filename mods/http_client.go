@@ -270,6 +270,16 @@ func (c *HTTPClient) Put(ctx context.Context, org, author, source string, meta M
 	return out, err
 }
 
+// PutIfVersion uses a separate endpoint so an older service cannot silently
+// ignore a precondition during a rolling upgrade.
+func (c *HTTPClient) PutIfVersion(ctx context.Context, org, author, source string, meta Meta, version time.Time) (Summary, error) {
+	var out Summary
+	err := c.do(ctx, c.requestTimeout(), http.MethodPut, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(meta.Name)+"/reviewed", map[string]any{
+		"author": author, "source": source, "meta": meta, "version": version,
+	}, &out)
+	return out, err
+}
+
 // List returns the org's mods.
 func (c *HTTPClient) List(ctx context.Context, org string) ([]Summary, error) {
 	var out []Summary
@@ -297,6 +307,7 @@ func (c *HTTPClient) Delete(ctx context.Context, org, name string) error {
 
 // CallRequest is the wire payload for POST /v1/orgs/{org}/mods/{name}/call.
 type CallRequest struct {
+	PanelVersion   string            `json:"panel_version,omitempty"`
 	Input          json.RawMessage   `json:"input"`
 	Caller         Caller            `json:"caller"`
 	OriginHost     string            `json:"origin_host,omitempty"`
@@ -312,7 +323,12 @@ func (c *HTTPClient) Call(ctx context.Context, org, name string, input json.RawM
 	var out struct {
 		Output json.RawMessage `json:"output"`
 	}
-	err := c.do(ctx, c.callRequestTimeout(), http.MethodPost, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+"/call", CallRequest{
+	action := "/call"
+	if caller.PanelVersion != "" {
+		action = "/panel"
+	}
+	err := c.do(ctx, c.callRequestTimeout(), http.MethodPost, "/v1/orgs/"+url.PathEscape(org)+"/mods/"+url.PathEscape(name)+action, CallRequest{
+		PanelVersion:   caller.PanelVersion,
 		Input:          input,
 		Caller:         caller,
 		OriginHost:     caller.OriginHost,

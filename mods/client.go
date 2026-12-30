@@ -16,6 +16,8 @@ type ModsClient interface {
 	Describe(ctx context.Context, source string, capabilities []string) (Meta, error)
 	// Put stores a mod that Describe validated, replacing any earlier version of the same name.
 	Put(ctx context.Context, org, author, source string, meta Meta) (Summary, error)
+	// PutIfVersion replaces exactly the reviewed deployment. Zero requires absence.
+	PutIfVersion(ctx context.Context, org, author, source string, meta Meta, version time.Time) (Summary, error)
 	// List returns the org's mods.
 	List(ctx context.Context, org string) ([]Summary, error)
 	// Get returns a deployed mod and its source.

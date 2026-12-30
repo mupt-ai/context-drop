@@ -90,7 +90,11 @@ func (s *Service) Describe(ctx context.Context, source string, capabilities []st
 
 // Put stores source, which Describe said is meta, as the org's mod of that name.
 func (s *Service) Put(_ context.Context, org, author, source string, meta mods.Meta) (mods.Summary, error) {
-	m, err := s.store.Put(org, meta, source, author)
+	return s.put(org, author, source, meta, nil)
+}
+
+func (s *Service) put(org, author, source string, meta mods.Meta, version *time.Time) (mods.Summary, error) {
+	m, err := s.store.put(org, meta, source, author, version)
 	if err != nil {
 		return mods.Summary{}, err
 	}
@@ -186,7 +190,9 @@ func (s *Service) List(_ context.Context, org string) ([]mods.Summary, error) {
 	}
 	out := []mods.Summary{}
 	for _, m := range list {
-		out = append(out, summaryOf(m, stored[m.Name]))
+		if !m.Revoked {
+			out = append(out, summaryOf(m, stored[m.Name]))
+		}
 	}
 	return out, nil
 }
@@ -197,7 +203,10 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 		return nil, mods.Errorf("bad_request", "mods called each other more than 4 deep")
 	}
 	m, src, err := s.store.Get(org, name)
-	if errors.Is(err, mods.ErrNotFound) {
+	if caller.PanelVersion != "" && (errors.Is(err, mods.ErrNotFound) || (err == nil && (m.Revoked || m.Panel == nil || m.Deployed.Format(time.RFC3339Nano) != caller.PanelVersion))) {
+		return nil, mods.Errorf("conflict", "panel changed; refresh before running")
+	}
+	if errors.Is(err, mods.ErrNotFound) || (err == nil && m.Revoked) {
 		return nil, mods.Errorf("not_found", "org %s has no mod %q", org, name)
 	}
 	if err != nil {
@@ -212,6 +221,9 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 	callID := newRandomID()
 	expires := time.Now().Add(s.Timeout + time.Minute)
 	grant := mods.Grant{CallID: callID, InstanceID: s.InstanceID, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
+	if m.Plugin || m.Panel != nil {
+		grant.Version = m.Deployed.Format(time.RFC3339Nano)
+	}
 	tok, err := mods.SignGrant(s.Secret, grant, expires)
 	if err != nil {
 		return nil, err

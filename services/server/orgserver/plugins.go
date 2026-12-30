@@ -3,6 +3,7 @@ package orgserver
 import (
 	"contextdrop.dev/context-drop/core/plugin"
 	"contextdrop.dev/context-drop/mods"
+	"encoding/json"
 	"net/http"
 )
 
@@ -57,5 +58,16 @@ func (s *Server) handlePanelCall(w http.ResponseWriter, r *http.Request, c webCa
 	if !ok || !s.modsOn(w) {
 		return
 	}
-	s.handleAPICallMod(w, r, apiCaller{org: org, user: c.user.ID})
+	var in struct {
+		Version string          `json:"version"`
+		Input   json.RawMessage `json:"input"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Version == "" {
+		writeError(w, http.StatusConflict, "conflict", "refresh before running this panel")
+		return
+	}
+	s.callMod(w, r, org, in.Input, mods.Caller{Kind: kindPerson, Person: c.user.ID, PanelVersion: in.Version}, 0)
 }

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/plugin"
@@ -131,5 +133,42 @@ func TestModMorningBriefing(t *testing.T) {
 	}
 	if _, err := call(c, m.Name, nil); err == nil || !strings.Contains(err.Error(), `needs "list"`) {
 		t.Fatalf("briefing without list = %v", err)
+	}
+}
+
+func TestPanelCallPinsDeployedSnapshot(t *testing.T) {
+	if _, err := exec.LookPath("deno"); err != nil {
+		t.Skip("deno is not installed")
+	}
+	l := newLab(t)
+	l.runMods()
+	const src = `import {mod} from "@contextdrop/mod"
+ export default mod({name:"demo",description:"",panel:{title:"Demo"},async run(_,cd){return ["A",cd.caller.kind]}})`
+	put := func(source string) string {
+		t.Helper()
+		var m mods.Summary
+		labCall(t, l.ada, "PUT", "mods/demo", map[string]string{"source": source}, &m, 200)
+		return m.Deployed.Format(time.RFC3339Nano)
+	}
+	run := func(version string, status int) string {
+		t.Helper()
+		var out struct{ Output json.RawMessage }
+		labCall(t, l.bob, "POST", "mods/demo/call", map[string]any{"version": version, "input": map[string]any{}}, &out, status)
+		return string(out.Output)
+	}
+	a := put(src)
+	if got := run(a, 200); got != `["A","person"]` {
+		t.Fatal(got)
+	}
+	b := put(strings.Replace(src, `"A"`, `"B"`, 1))
+	run(a, 409)
+	run("", 409)
+	if got := run(b, 200); got != `["B","person"]` {
+		t.Fatal(got)
+	}
+	run(put(strings.Replace(src, `panel:{title:"Demo"},`, "", 1)), 409)
+	h, err := l.server.Mods.History(t.Context(), "lab", "demo")
+	if err != nil || h.Calls != 2 {
+		t.Fatalf("calls = %d, %v", h.Calls, err)
 	}
 }

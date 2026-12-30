@@ -128,13 +128,40 @@ const stamp = "2006-01-02T15:04:05.000000000Z07:00"
 
 // Put stores a mod, replacing any earlier one of the same name. Its key-value data is kept.
 func (s *Store) Put(org string, meta mods.Meta, source, author string) (mods.Mod, error) {
+	return s.put(org, meta, source, author, nil)
+}
+
+func (s *Store) put(org string, meta mods.Meta, source, author string, version *time.Time) (mods.Mod, error) {
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		return mods.Mod{}, err
 	}
-	m := mods.Mod{Meta: meta, Author: author, Deployed: time.Now().UTC()}
-	at := m.Deployed.Format(stamp)
+	m := mods.Mod{Meta: meta, Author: author}
 	err = s.db.InTx(context.Background(), func(tx *db.Tx) error {
+		// Serialize the review check with all replacements and deletes, including
+		// first inserts where there is no row to lock.
+		if err := s.lockOrg(tx, org); err != nil {
+			return err
+		}
+		var current string
+		err := tx.QueryRow("SELECT deployed FROM mods WHERE org = ? AND name = ?", org, meta.Name).Scan(&current)
+		if err != nil && !db.NoRows(err) {
+			return err
+		}
+		if version != nil && ((!version.IsZero() && current != version.UTC().Format(stamp)) || (version.IsZero() && current != "")) {
+			return mods.Errorf("conflict", "deployment changed; review again")
+		}
+		m.Deployed = time.Now().UTC()
+		if current != "" {
+			prev, err := time.Parse(stamp, current)
+			if err != nil {
+				return err
+			}
+			if !m.Deployed.After(prev) {
+				m.Deployed = prev.Add(time.Nanosecond)
+			}
+		}
+		at := m.Deployed.Format(stamp)
 		if _, err := tx.Exec(`INSERT INTO mod_versions SELECT org, name, deployed, author, source FROM mods WHERE org = ? AND name = ?
 			ON CONFLICT (org, mod, deployed) DO NOTHING`, org, meta.Name); err != nil {
 			return err
@@ -143,7 +170,7 @@ func (s *Store) Put(org string, meta mods.Meta, source, author string) (mods.Mod
 			SET author = excluded.author, source = excluded.source`, org, meta.Name, at, author, source); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO mods VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (org, name) DO UPDATE
+		_, err = tx.Exec(`INSERT INTO mods VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (org, name) DO UPDATE
 			SET meta = excluded.meta, source = excluded.source, author = excluded.author, deployed = excluded.deployed
 			WHERE excluded.deployed >= mods.deployed`, org, meta.Name, string(raw), source, author, at)
 		return err

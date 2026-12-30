@@ -31,6 +31,8 @@ func NewHandler(svc *Service, log *slog.Logger) http.Handler {
 
 	mux.HandleFunc("POST /v1/describe", h.authed(h.handleDescribe))
 	mux.HandleFunc("PUT /v1/orgs/{org}/mods/{name}", h.authed(h.handlePut))
+	mux.HandleFunc("PUT /v1/orgs/{org}/mods/{name}/reviewed", h.authed(h.handlePut))
+	mux.HandleFunc("POST /v1/orgs/{org}/mods/{name}/panel", h.authed(h.handleCall))
 	mux.HandleFunc("GET /v1/orgs/{org}/mods", h.authed(h.handleList))
 	mux.HandleFunc("GET /v1/orgs/{org}/mods/{name}", h.authed(h.handleGet))
 	mux.HandleFunc("DELETE /v1/orgs/{org}/mods/{name}", h.authed(h.handleDelete))
@@ -83,9 +85,10 @@ func (h *handler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handlePut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Author string    `json:"author"`
-		Source string    `json:"source"`
-		Meta   mods.Meta `json:"meta"`
+		Version *time.Time `json:"version"`
+		Author  string     `json:"author"`
+		Source  string     `json:"source"`
+		Meta    mods.Meta  `json:"meta"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -99,7 +102,11 @@ func (h *handler) handlePut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("mod name %q does not match path %q", in.Meta.Name, name))
 		return
 	}
-	sum, err := h.svc.Put(r.Context(), org, in.Author, in.Source, in.Meta)
+	if strings.HasSuffix(r.Pattern, "/reviewed") && in.Version == nil {
+		writeError(w, 400, "bad_request", "missing deployment version")
+		return
+	}
+	sum, err := h.svc.put(org, in.Author, in.Source, in.Meta, in.Version)
 	if err != nil {
 		writeModError(w, err)
 		return
@@ -140,6 +147,7 @@ func (h *handler) handleCall(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.svc.Timeout + time.Minute))
 	caller := in.Caller
+	caller.PanelVersion = in.PanelVersion
 	caller.OriginHost = in.OriginHost
 	caller.OriginMachine = in.OriginMachine
 	caller.BlockedCaps = in.BlockedCaps
@@ -196,7 +204,7 @@ func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "could not check mod permissions")
 		return
 	}
-	if !g.Can["kv"] || !slices.Contains(m.Can, "kv") {
+	if m.Revoked || (g.Version != "" && g.Version != m.Deployed.Format(time.RFC3339Nano)) || !g.Can["kv"] || !slices.Contains(m.Can, "kv") {
 		writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", g.Mod, "kv"))
 		return
 	}
@@ -262,6 +270,7 @@ func writeModError(w http.ResponseWriter, err error) {
 	var e *mods.Error
 	if errors.As(err, &e) {
 		status := map[string]int{
+			"conflict":    http.StatusConflict,
 			"not_found":   http.StatusNotFound,
 			"bad_request": http.StatusBadRequest,
 			"mod_failed":  http.StatusUnprocessableEntity,

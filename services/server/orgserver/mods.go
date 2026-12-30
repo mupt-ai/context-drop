@@ -30,6 +30,7 @@ func modError(w http.ResponseWriter, err error) {
 	var e *mods.Error
 	if errors.As(err, &e) {
 		status := map[string]int{
+			"conflict":    http.StatusConflict,
 			"not_found":   http.StatusNotFound,
 			"bad_request": http.StatusBadRequest,
 			"mod_failed":  http.StatusUnprocessableEntity,
@@ -88,7 +89,7 @@ func (s *Server) invalidateModsCache(org string) {
 // currentModCan performs an authoritative, fail-closed lookup of a mod's live existence and
 // current capability set directly against the mods service. It bypasses s.modsCache so deletions,
 // redeploys on any org-server instance, and mods-service outages take effect immediately.
-func (s *Server) currentModCan(ctx context.Context, org, name string) (map[string]bool, bool, error) {
+func (s *Server) currentModCan(ctx context.Context, org, name, version string) (map[string]bool, bool, error) {
 	m, _, err := s.Mods.Get(ctx, org, name)
 	if err != nil {
 		var me *mods.Error
@@ -97,7 +98,7 @@ func (s *Server) currentModCan(ctx context.Context, org, name string) (map[strin
 		}
 		return nil, false, err
 	}
-	if m == nil {
+	if m == nil || m.Revoked || (version != "" && m.Deployed.Format(time.RFC3339Nano) != version) {
 		return nil, false, nil
 	}
 	return normalizeModCan(m.Can), true, nil

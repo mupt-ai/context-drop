@@ -48,6 +48,8 @@ type Panel struct {
 
 // Meta is what a mod says about itself.
 type Meta struct {
+	Plugin      bool              `json:"plugin,omitempty"`
+	Revoked     bool              `json:"revoked,omitempty"`
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
 	Panel       *Panel            `json:"panel,omitempty"`
@@ -105,6 +107,7 @@ type History struct {
 
 // Caller is who a mod call is for.
 type Caller struct {
+	PanelVersion  string   `json:"-"`
 	OriginHost    string   `json:"-"`
 	OriginMachine string   `json:"-"`
 	BlockedCaps   []string `json:"-"`
@@ -117,6 +120,7 @@ type Caller struct {
 
 // Grant is what a running mod's token allows.
 type Grant struct {
+	Version       string
 	CallID        string
 	InstanceID    string
 	Expires       time.Time
