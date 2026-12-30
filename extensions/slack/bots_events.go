@@ -56,7 +56,14 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		_ = e.withBot(org, appID, func(b *Bot) error { b.TokenSealed, b.BotUserID = "", ""; return nil })
 		return
 	}
+	if ev.Type == "reaction_added" {
+		e.reaction(ctx, org, appID, env)
+		return
+	}
 	if (ev.Type != "message" && ev.Type != "app_mention") || ev.BotID != "" || ev.User == "" || ev.User == b.BotUserID {
+		return
+	}
+	if !e.receives(org, b.Agent, "message") {
 		return
 	}
 	if b.TokenSealed == "" {

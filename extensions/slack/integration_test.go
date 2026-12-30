@@ -214,7 +214,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	appID, stuck, avatarGate, isolatedDMs := fmt.Sprintf("A%07d", f.apps), f.stuck, f.avatarGate, f.isolatedDMs
 	f.mu.Unlock()
-	user := map[string]any{"id": "U0000ALX", "name": "alex", "profile": map[string]any{"display_name": "Alex"}}
+	user := map[string]any{"team_id": "T1", "id": "U0000ALX", "name": "alex", "profile": map[string]any{"display_name": "Alex"}}
 	var out map[string]any
 	switch method {
 	case "users.list":
@@ -279,7 +279,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = map[string]any{}
 	case "oauth.v2.access":
 		f.mu.Lock()
-		granted := cmp.Or(f.granted, "app_mentions:read,im:history,chat:write,files:read")
+		granted := cmp.Or(f.granted, "app_mentions:read,im:history,chat:write,files:read,reactions:read")
 		f.mu.Unlock()
 		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000ALX"},
 			"team": map[string]any{"id": "T1", "name": "Acme"}, "scope": granted}

@@ -63,9 +63,9 @@ async function saveTools(id, edit) {
 export function toolsTab(hire) {
   const { tools, sandbox_tools, extension_tools = [] } = roster;
   if (!edits.has(hire.agent)) edits.set(hire.agent, { next: new Map(), saving: null, labels: new Map(), error: "" });
-  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, hire.unavailable_tools, tools, extension_tools, roster.extension_triggers, sandbox_tools, connections().map((i) => [i.name, i.title])],
+  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, hire.unavailable_tools, tools, extension_tools, roster.extension_triggers, hire.sources, sandbox_tools, connections().map((i) => [i.name, i.title, i.connected])],
     () => toolCards(hire));
-  node.show(hire.denied, hire.triggers || []);
+  node.show(hire.denied, hire.triggers || {});
   return [node];
 }
 
@@ -83,9 +83,16 @@ function extensionGroups() {
 
 function toolCards(hire) {
   const { tools, sandbox_tools } = roster, edit = edits.get(hire.agent);
-  const triggers = Object.entries(roster.extension_triggers || {}).map(([ext, specs]) => [
+  const defaults = new Map();
+  const connected = (ext) => connections().some((i) => i.name === ext && i.connected) ||
+    hire.sources?.some((s) => s.kind === ext && s.apps?.some((a) => a.installed));
+  const triggers = Object.entries(roster.extension_triggers || {}).filter(([ext]) => connected(ext)).map(([ext, specs]) => [
     connections().find((i) => i.name === ext)?.title || ext,
-    Object.fromEntries(specs.map((t) => [ext + "/" + t.name, t.label])),
+    Object.fromEntries(specs.map((t) => {
+      const key = ext + "/" + t.name;
+      defaults.set(key, !!t.default_on);
+      return [key, t.label];
+    })),
   ]);
   const extensions = new Map((roster.extension_tools || []).map((tool) => [tool.name, tool]));
   const available = (name) => !hire.unavailable_tools?.includes(name) && (hire.sandbox || !sandbox_tools.includes(name));
@@ -146,7 +153,7 @@ function toolCards(hire) {
   // show presses what the hire has, with the choices still being saved over what the server last said.
   node.show = (denied, subscribed) => {
     const pending = new Map([...(edit.saving || []), ...edit.next]);
-    const on = (name) => available(name) && (pending.get(name) ?? (name.includes("/") ? subscribed.includes(name) : !denied.includes(name)));
+    const on = (name) => available(name) && (pending.get(name) ?? (defaults.has(name) ? subscribed[name] ?? defaults.get(name) : !denied.includes(name)));
     for (const [name, press] of presses) {
       press.setAttribute("aria-pressed", String(on(name)));
       press.setAttribute("aria-busy", String(pending.has(name)));

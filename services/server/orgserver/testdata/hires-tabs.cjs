@@ -388,13 +388,13 @@ async function checkTools(page, server) {
     if (file.includes("/machine")) return { machines: [] };
     if (method === "PUT") return new Promise(resolve => answers.push(error => {
       if (error) return resolve(error);
-      if (body.trigger_changes) hire.triggers = Object.keys(body.trigger_changes).filter(key => body.trigger_changes[key]);
+      if (body.trigger_changes) hire.triggers = { ...hire.triggers, ...body.trigger_changes };
       hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
       hire.tools = tools.filter(t => !hire.denied.includes(t));
       resolve(structuredClone(hire));
     }));
     return { agents: [hire], providers: [], sandbox_tools: [], tools,
-      extension_triggers: { code: [{ name: "red", label: "PR goes red" }] },
+      extension_triggers: { chat: [{ name: "message", label: "Message received", default_on: true }, { name: "reaction", label: "Reaction received" }], code: [{ name: "red", label: "PR goes red" }] },
       extension_tools: [{ name: "send_to_chat", label: "Post", extension: "chat" },
         ...["watch", "merge"].map(name => ({ name, extension: "code", safe: name === "watch", default_denied: name === "merge" }))] };
   };
@@ -447,16 +447,20 @@ async function checkTools(page, server) {
   assert.equal(await advanced.getAttribute("aria-expanded"), "false");
   const red = page.getByRole("region", { name: "Extension Triggers" }).getByRole("button", { name: "Code: PR goes red" });
   assert.equal(await red.getAttribute("aria-pressed"), "false");
-  for (const on of [true, false]) {
+  const message = button("Chat: Message received"), reaction = button("Chat: Reaction received");
+  assert.equal(await message.getAttribute("aria-pressed"), "true");
+  assert.equal(await reaction.getAttribute("aria-pressed"), "false");
+  for (const [control, key, on] of [[red, "code/red", true], [red, "code/red", false], [reaction, "chat/reaction", true], [message, "chat/message", false]]) {
     const request = page.waitForRequest(r => r.method() === "PUT");
     const n = answers.length;
-    await red.click();
-    assert.deepEqual((await request).postDataJSON(), { allow: [], deny: [], trigger_changes: { "code/red": on } });
+    await control.click();
+    assert.deepEqual((await request).postDataJSON(), { allow: [], deny: [], trigger_changes: { [key]: on } });
     while (answers.length === n) await page.waitForTimeout(10);
     answers[n]();
-    await page.waitForFunction(() => document.querySelector('[aria-label="Code: PR goes red"]').getAttribute("aria-busy") === "false");
-    assert.equal(await red.getAttribute("aria-pressed"), String(on));
+    await page.waitForFunction(() => !document.querySelector('.hire-tool[aria-busy="true"]'));
+    assert.equal(await control.getAttribute("aria-pressed"), String(on));
   }
+  assert.equal(await reaction.getAttribute("aria-pressed"), "true");
   assert.ok(await page.locator(".hire-tools").evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth)));
 }
 

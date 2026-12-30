@@ -64,4 +64,6 @@ An in-process extension with a connected org summary can declare `Manifest.Trigg
 
 Use the registered host's `sdk.TriggerHost` interface. `TriggerScopes` returns the union of eligible repositories, or `*` for unrestricted scope. Authenticate the provider, derive the org from its connection and verify the resource before calling `PublishTrigger(ctx, org, name, resource, eventID, text)`. Supply a stable event ID and a short factual summary. Omit secrets, instructions, titles and logs. The host binds the extension identity and chooses subscribers. Each hire remembers its last 256 event IDs by source, trigger and resource across restarts.
 
+For provider-addressed messages, set `Routed` and check `sdk.RoutedTriggerHost.RoutedTriggerEnabled` for the already authorized hire before calling `DeliverWatched`. Only these routes can set `DefaultOn` to preserve existing delivery. A routed trigger cannot broadcast through `PublishTrigger`.
+
 The console reads `extension_triggers` from the agents list. An owner can send `{"trigger_changes":{"github/pr-red":true}}` through the existing hire edit request. Changing a subscription leaves tool permissions alone.

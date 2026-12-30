@@ -18,16 +18,21 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
+type reactionItem struct{ Type, Channel, TS string }
+
 type event struct {
-	Type        string `json:"type"`
-	Subtype     string `json:"subtype"`
-	User        string `json:"user"`
-	BotID       string `json:"bot_id"`
-	Text        string `json:"text"`
-	Channel     string `json:"channel"`
-	ChannelType string `json:"channel_type"`
-	TS          string `json:"ts"`
-	ThreadTS    string `json:"thread_ts"`
+	Reaction    string       `json:"reaction"`
+	EventTS     string       `json:"event_ts"`
+	Item        reactionItem `json:"item"`
+	Type        string       `json:"type"`
+	Subtype     string       `json:"subtype"`
+	User        string       `json:"user"`
+	BotID       string       `json:"bot_id"`
+	Text        string       `json:"text"`
+	Channel     string       `json:"channel"`
+	ChannelType string       `json:"channel_type"`
+	TS          string       `json:"ts"`
+	ThreadTS    string       `json:"thread_ts"`
 	// Files are the files the message came with (see content).
 	Files []file `json:"files"`
 	// UserTeam is the workspace of the person who said it, when Slack says.
@@ -124,6 +129,10 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 		// An ask can take as long as a copy of the agent takes to answer.
 		ctx, cancel := context.WithTimeout(bg, agentapi.AskWait+time.Minute)
 		defer cancel()
+		if env.Event.Type == "reaction_added" {
+			e.reaction(ctx, org, "", env)
+			return
+		}
 		e.deliver(ctx, org, env.TeamID, env.ExtShared, env.Event)
 	}()
 }
@@ -156,6 +165,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	if len(agents) == 0 && dm {
 		agents = e.routed(org, ev.Channel, "")
 	}
+	agents = slices.DeleteFunc(slices.Clone(agents), func(id string) bool { return !e.receives(org, id, "message") })
 	if len(agents) == 0 {
 		return
 	}

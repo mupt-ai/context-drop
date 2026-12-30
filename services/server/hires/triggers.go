@@ -21,22 +21,19 @@ func (e *Ext) triggers(ctx context.Context, org string) map[string][]sdk.Trigger
 func (c *hire) changeTriggers(changes map[string]bool, available map[string][]sdk.TriggerSpec) error {
 	for key, on := range changes {
 		ext, name, _ := strings.Cut(key, "/")
-		if !on {
-			c.Triggers = slices.DeleteFunc(c.Triggers, func(t string) bool { return t == key })
-			continue
-		}
 		if c.ModelFrom == senderPlan || !slices.ContainsFunc(available[ext], func(t sdk.TriggerSpec) bool { return t.Name == name }) {
 			return refuse("trigger %q is unavailable", key)
 		}
-		if !slices.Contains(c.Triggers, key) {
-			c.Triggers = append(c.Triggers, key)
+		if c.Triggers == nil {
+			c.Triggers = map[string]bool{}
 		}
+		c.Triggers[key] = on
 	}
 	return nil
 }
 
 func (c hire) subscribed(key string, read sdk.ToolSpec) bool {
-	return c.ModelFrom != senderPlan && slices.Contains(c.Triggers, key) && (read.Name == "" || c.permitsExtension(read))
+	return c.ModelFrom != senderPlan && c.Triggers[key] && (read.Name == "" || c.permitsExtension(read))
 }
 
 // TriggerRecipients returns a non-nil map on success, even with no subscribers.
@@ -77,4 +74,16 @@ func (c *hire) acceptTrigger(o *agentapi.Origin) error {
 		c.RecentEvents = c.RecentEvents[1:]
 	}
 	return nil
+}
+
+func (e *Ext) RoutedTriggerEnabled(org, agent, key string, defaultOn bool) bool {
+	if !e.ready {
+		return false
+	}
+	c, err := e.byID(org, agent)
+	if err != nil || c.ModelFrom == senderPlan {
+		return false
+	}
+	on, set := c.Triggers[key]
+	return on || (!set && defaultOn)
 }

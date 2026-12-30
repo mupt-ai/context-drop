@@ -22,6 +22,13 @@ func (h host) ExtensionTriggers(ctx context.Context, org string) map[string][]sd
 		}
 		if summary, ok := binding.Summary(ctx, org); ok && summary.Connected {
 			out[m.Name] = m.Triggers
+		} else {
+			// A dedicated app can be installed without an org-wide connection.
+			for _, t := range m.Triggers {
+				if t.Routed {
+					out[m.Name] = append(out[m.Name], t)
+				}
+			}
 		}
 	}
 	return out
@@ -34,7 +41,7 @@ type triggerRouter interface {
 func (h host) recipients(ctx context.Context, org, name string) (map[string][]string, sdk.ToolSpec) {
 	var read sdk.ToolSpec
 	for _, t := range h.ExtensionTriggers(ctx, org)[h.ext] {
-		if t.Name != name {
+		if t.Routed || t.Name != name {
 			continue
 		}
 		if t.ReadTool != "" {
@@ -91,4 +98,24 @@ func (h host) PublishTrigger(ctx context.Context, org, name, resource, id, text 
 		}
 	}
 	return err
+}
+
+func (h host) RoutedTriggerEnabled(org, agent, name string) bool {
+	b, ok := h.s.registry().Get(org, h.ext)
+	if !ok || b.InProcess() == nil {
+		return false
+	}
+	for _, t := range b.Manifest().Triggers {
+		if !t.Routed || t.Name != name {
+			continue
+		}
+		for _, e := range h.s.Extensions {
+			if r, ok := e.(interface {
+				RoutedTriggerEnabled(string, string, string, bool) bool
+			}); ok {
+				return r.RoutedTriggerEnabled(org, agent, h.ext+"/"+name, t.DefaultOn)
+			}
+		}
+	}
+	return false
 }

@@ -46,6 +46,17 @@ cdrop send slack:C0123ABCD/1700000000.000100 'Done, it is live.'
 
 **Access.** By default anyone in the workspace can reach agents. `cdrop slack access restricted` limits that to [linked people](#linking-yourself); `access open` reverses it.
 
+### Hire triggers
+
+In the hire’s **Tools → Extension Triggers**, an owner can change two Slack settings independently.
+
+- **Message received** starts on. The usual DM, mention, thread, group DM and overhearing rules still apply. Switching it off mutes those deliveries to this hire.
+- **Reaction received** starts off. A person adding an emoji to a post by this hire can wake it with the actor, emoji, channel, target timestamp, thread and an excerpt. In a channel or group DM, reacting to somebody else’s post never wakes this hire. A reaction grants no reply access and carries no human authority.
+
+The app must still have a route to the conversation. The server matches the exact author using its last 64 sealed top-level posts and 64 replies per org, for up to seven days. It ignores Slack Connect events, bots, unverified actors, expired posts and reactions outside the workspace. Linked-only restrictions apply.
+
+New manifests subscribe to [reaction_added](https://docs.slack.dev/reference/events/reaction_added/) and request `reactions:read` and `users:read`. For existing apps, update the bot event subscriptions and reinstall if scopes are missing. Reapprove older dedicated bots using their install link. Keep the existing message events and history scopes. Receiving reactions does not enable the `react_slack` tool.
+
 ### Files People Attach
 
 Agents are told each file's name, type and size, never where Slack keeps it. A file with no text is still a message.

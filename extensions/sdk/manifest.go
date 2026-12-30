@@ -513,7 +513,7 @@ func (m Manifest) Validate() error {
 	}
 	seenTriggers := map[string]bool{}
 	for _, t := range m.Triggers {
-		if !ValidExtensionName(t.Name) || seenTriggers[t.Name] || strings.TrimSpace(t.Label) == "" {
+		if (t.DefaultOn && !t.Routed) || (t.Routed && t.ReadTool != "") || !ValidExtensionName(t.Name) || seenTriggers[t.Name] || strings.TrimSpace(t.Label) == "" {
 			return fmt.Errorf("invalid or duplicate trigger %q", t.Name)
 		}
 		seenTriggers[t.Name] = true

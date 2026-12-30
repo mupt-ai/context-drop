@@ -92,14 +92,14 @@ type Status struct {
 	// Machines are the machines it reads and messages agents on: "*" for every one.
 	Machines []string `json:"machines"`
 	// Channels are the channels it was given, as they were given.
-	Channels []string `json:"channels"`
-	Repos    []string `json:"repos,omitempty"`
-	Tools    []string `json:"tools"`
-	Triggers []string `json:"triggers,omitempty"`
-	Denied   []string `json:"denied"`
-	Prompt   string   `json:"prompt,omitempty"`
-	Front    bool     `json:"front"`
-	Console  bool     `json:"console"`
+	Channels []string        `json:"channels"`
+	Repos    []string        `json:"repos,omitempty"`
+	Tools    []string        `json:"tools"`
+	Triggers map[string]bool `json:"triggers,omitempty"`
+	Denied   []string        `json:"denied"`
+	Prompt   string          `json:"prompt,omitempty"`
+	Front    bool            `json:"front"`
+	Console  bool            `json:"console"`
 	// Sandbox is set when it has a computer of its own.
 	// OwnE2B is set when it is on an E2B key the org brought, and E2BFrom whose saved key that is, as KeyFrom.
 	Sandbox bool   `json:"sandbox"`

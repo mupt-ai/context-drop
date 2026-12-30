@@ -74,6 +74,7 @@ type Typing struct {
 
 // state is what the extension saves for an org.
 type state struct {
+	Replies  []parentPost `json:"replies,omitempty"`
 	Parents  []parentPost `json:"parents,omitempty"`
 	App      *OrgApp      `json:"app,omitempty"`
 	Installs []Workspace  `json:"installs,omitempty"`
