@@ -1,0 +1,12 @@
+[Service]
+User=pi
+WorkingDirectory=/workspace/repo
+Environment=HOME=/run/cdrop/home PI_CODING_AGENT_SESSION_DIR=/workspace/.sessions PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8
+ExecStart=/usr/local/bin/cdrop daemon --allow-start mine
+Restart=on-failure
+KillMode=process
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+StandardOutput=null
+StandardError=null

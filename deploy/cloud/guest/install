@@ -1,0 +1,16 @@
+#!/bin/sh
+# Build on a Debian 13 Incus VM image with incus-agent and /usr/local/bin/cdrop.
+set -eu
+cd "$(dirname "$0")"
+test -x /usr/local/bin/cdrop
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends git gh lsof tmux python3 procps ca-certificates chromium fonts-liberation curl xz-utils
+# Use an image-builder supplied, verified Node 24 distribution.
+tar -xJf "${NODE_ARCHIVE:?path to verified Node 24 linux tar.xz}" --strip-components=1 -C /usr/local
+npm install -g @earendil-works/pi-coding-agent@1.12.0
+useradd --no-create-home --home-dir /run/cdrop/home --shell /bin/bash pi
+install -m755 guest.py /usr/local/bin/cdrop-guest
+if test -f cdrop-inspect; then install -m755 cdrop-inspect /usr/local/bin/; fi
+install -m644 cdrop-guest.service /etc/systemd/system/
+systemctl daemon-reload
