@@ -65,7 +65,7 @@ func deploySource(cmd *cobra.Command, path string, plugin bool) error {
 	if plugin {
 		fmt.Fprintf(cmd.OutOrStdout(), "Deployed mod.%s. Run with cdrop plugin run mod.%s\n", res.Name, res.Name)
 	} else {
-		fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: cdrop %s\n", res.Name,
+		fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: cdrop call %s\n", res.Name,
 			cmp.Or(strings.Join(res.Can, ", "), "nothing"), res.Name)
 	}
 	if res.Panel != nil {

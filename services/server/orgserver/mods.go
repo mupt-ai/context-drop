@@ -224,18 +224,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 		author = c.machine + "/" + in.Agent
 	}
 	meta.Plugin = in.Plugin
-	version, ok := s.reviewDeployment(w, r, c.org, author, &meta, in.Source, &c)
-	if !ok {
-		return
-	}
-	res, err := s.Mods.PutIfVersion(r.Context(), c.org, author, in.Source, meta, version)
-	if err != nil {
-		modError(w, err)
-		return
-	}
-	s.invalidateModsCache(c.org)
-	s.record(r, c.org, Event{Event: evModDeployed, Actor: author, Target: meta.Name})
-	writeJSON(w, http.StatusOK, res)
+	s.deployMod(w, r, c.org, author, meta, in.Source, &c)
 }
 
 // handleCall runs a mod for a machine (the CLI, an agent) or for another mod with "call".

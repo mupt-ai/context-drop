@@ -80,8 +80,8 @@ func (s *Server) handlePanelCall(w http.ResponseWriter, r *http.Request, c webCa
 		return
 	}
 	var in struct {
-		Version string          `json:"version"`
-		Input   json.RawMessage `json:"input"`
+		Version string                     `json:"version"`
+		Input   map[string]json.RawMessage `json:"input"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -90,5 +90,9 @@ func (s *Server) handlePanelCall(w http.ResponseWriter, r *http.Request, c webCa
 		writeError(w, http.StatusConflict, "conflict", "refresh before running this panel")
 		return
 	}
-	s.callMod(w, r, org, in.Input, mods.Caller{Kind: kindPerson, Person: c.user.ID, PanelVersion: in.Version}, 0)
+	if len(in.Input) > 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "console panels take no input")
+		return
+	}
+	s.callMod(w, r, org, json.RawMessage(`{}`), mods.Caller{Kind: kindPerson, Person: c.user.ID, PanelVersion: in.Version}, 0)
 }

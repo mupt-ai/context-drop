@@ -39,28 +39,42 @@ func pluginChange(action, author, source string, meta mods.Meta, version time.Ti
 
 // A console owner edits directly. A machine cannot drop a plugin's review
 // requirement by using legacy deploy, removing its panel, or reinstalling it.
-func (s *Server) reviewDeployment(w http.ResponseWriter, r *http.Request, org, author string, meta *mods.Meta, source string, machine *caller) (time.Time, bool) {
+func (s *Server) deployMod(w http.ResponseWriter, r *http.Request, org, author string, meta mods.Meta, source string, machine *caller) {
 	var version time.Time
-	if slices.Contains(agentapi.CLICommands, meta.Name) {
-		writeError(w, http.StatusBadRequest, "bad_request", "choose another name: cdrop "+meta.Name+" is a built-in command")
-		return version, false
-	}
 	old, _, err := s.Mods.Get(r.Context(), org, meta.Name)
 	if err != nil {
 		var me *mods.Error
 		if !errors.Is(err, mods.ErrNotFound) && (!errors.As(err, &me) || me.Code != "not_found") {
 			modError(w, err)
-			return version, false
+			return
 		}
 	} else {
 		version = old.Deployed
 		meta.Plugin = meta.Plugin || old.Plugin || old.Panel != nil
 	}
 	meta.Plugin = meta.Plugin || meta.Panel != nil
-	if machine != nil && meta.Plugin && !s.approved(w, r, org, machine.machine, pluginChange(actPluginDeploy, author, source, *meta, version)) {
-		return version, false
+	var result mods.Summary
+	if !meta.Plugin {
+		// Keep ordinary mods compatible with older services. The store also
+		// checks the current row under lock so this cannot overwrite a plugin.
+		result, err = s.Mods.Put(r.Context(), org, author, source, meta)
+	} else {
+		if slices.Contains(agentapi.CLICommands, meta.Name) {
+			writeError(w, http.StatusBadRequest, "bad_request", "choose another name: cdrop "+meta.Name+" is a built-in command")
+			return
+		}
+		if machine != nil && !s.approved(w, r, org, machine.machine, pluginChange(actPluginDeploy, author, source, meta, version)) {
+			return
+		}
+		result, err = s.Mods.PutIfVersion(r.Context(), org, author, source, meta, version)
 	}
-	return version, true
+	if err != nil {
+		modError(w, err)
+		return
+	}
+	s.invalidateModsCache(org)
+	s.record(r, org, Event{Event: evModDeployed, Actor: author, Target: meta.Name})
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handlePluginRevoke(w http.ResponseWriter, r *http.Request, c caller) {
@@ -75,6 +89,10 @@ func (s *Server) handlePluginRevoke(w http.ResponseWriter, r *http.Request, c ca
 	m, source, err := s.Mods.Get(r.Context(), c.org, name)
 	if err != nil {
 		modError(w, err)
+		return
+	}
+	if !m.Plugin && m.Panel == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "only a plugin can be revoked")
 		return
 	}
 	if m.Revoked {

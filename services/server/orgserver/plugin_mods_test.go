@@ -155,6 +155,7 @@ func TestPanelCallPinsDeployedSnapshot(t *testing.T) {
 		return string(out.Output)
 	}
 	a := put(src)
+	labCall(t, l.bob, "POST", "mods/demo/call", map[string]any{"version": a, "input": map[string]any{"optional": true}}, nil, 400)
 	if got := run(a, 200); got != `["A","person"]` {
 		t.Fatal(got)
 	}

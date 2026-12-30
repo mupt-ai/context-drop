@@ -37,12 +37,26 @@ export async function loadNavigation() {
   const serial = ++discovery;
   pendingNavigation = null;
   if (!state) $("toolbox").setAttribute("aria-busy", "true");
-  const catalog = await Promise.race([
-    api("GET", inOrg("plugins")).catch(() => null),
-    new Promise(resolve => setTimeout(resolve, 1500)),
-  ]);
+  // Let the fallback links appear promptly without discarding a late catalog.
+  const reveal = () => {
+    if (serial === discovery) $("toolbox").removeAttribute("aria-busy");
+  };
+  const timer = setTimeout(reveal, 1500);
+  let catalog;
+  try {
+    catalog = await api("GET", inOrg("plugins"));
+  } catch (error) {
+    if (!error.status || error.status >= 500) {
+      setTimeout(() => {
+        if (serial === discovery) loadNavigation();
+      }, 5000);
+    }
+    return;
+  } finally {
+    clearTimeout(timer);
+    reveal();
+  }
   if (serial !== discovery) return;
-  $("toolbox").removeAttribute("aria-busy");
   const plugins = catalog?.plugins;
   if (!Array.isArray(plugins) || !plugins.some(p => p?.id === "console" && Array.isArray(p.slots) && p.slots.includes("navigation"))) return;
   if (drawerOpen()) pendingNavigation = plugins;

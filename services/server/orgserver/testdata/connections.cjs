@@ -121,6 +121,11 @@ async function check(browser, width) {
     { id: "other", fills: [fill("javascript:alert(1)"), { slot: "other.navigation", target: "connections" }] },
   ] };
   data.mods = { mods: [], enabled: true };
+  if (width === 1366) {
+    await page.route("**/api/plugins?org=demo", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await open("slack");
+    await sidebar.locator('[href="#mods/briefing"]').waitFor({ timeout: 8000 });
+  }
   // Keep discovery pending until the user can interact with the sidebar.
   let release;
   const gate = new Promise(resolve => { release = resolve; });
@@ -134,8 +139,10 @@ async function check(browser, width) {
   assert.ok(await sidebar.locator('[data-view="agents"]').isVisible());
   assert.equal(await page.locator("#toolbox").getAttribute("aria-busy"), "true");
   if (width < 600) await page.waitForFunction(() => document.querySelector("#sidebar").contains(document.activeElement));
-  release();
   await page.locator("#toolbox:not([aria-busy])").waitFor({ state: "attached" });
+  const received = page.waitForResponse(r => r.url().includes("/api/plugins"));
+  release();
+  await received;
   if (width < 600) {
     assert.ok(await extensions.isVisible());
     await page.keyboard.press("Escape");

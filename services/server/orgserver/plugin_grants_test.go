@@ -160,3 +160,22 @@ func TestPluginConditionalWritesAreOrgScoped(t *testing.T) {
 		t.Fatalf("history = %+v, %v", h, err)
 	}
 }
+
+func TestPluginRevokeLeavesOrdinaryModsAlone(t *testing.T) {
+	o := withMods(t)
+	c := o.join(&fakeMachine{name: "laptop"})
+	const src = `import {mod} from "@contextdrop/mod"
+ export default mod({name:"briefing",description:"legacy",run(){return "first"}})`
+	for _, value := range []string{"first", "second"} {
+		if _, err := deploy(t, c, strings.Replace(src, "first", value, 1)); err != nil {
+			t.Fatal(err)
+		}
+		status, e := post(t, c, "plugins/briefing/revoke", agentapi.ApprovalAsk, struct{}{})
+		if status != 400 || e.Approval != nil {
+			t.Fatalf("ordinary revoke = %d %+v", status, e)
+		}
+		if out, err := call(c, "briefing", nil); err != nil || string(out) != `"`+value+`"` {
+			t.Fatalf("ordinary call = %s %v", out, err)
+		}
+	}
+}

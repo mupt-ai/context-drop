@@ -573,18 +573,7 @@ func (s *Server) handleWebEditMod(w http.ResponseWriter, r *http.Request, c webC
 		writeError(w, http.StatusBadRequest, "bad_request", "this is the mod "+name+": its source names the mod "+meta.Name)
 		return
 	}
-	version, ok := s.reviewDeployment(w, r, org, c.user.Name, &meta, in.Source, nil)
-	if !ok {
-		return
-	}
-	res, err := s.Mods.PutIfVersion(r.Context(), org, c.user.Name, in.Source, meta, version)
-	if err != nil {
-		modError(w, err)
-		return
-	}
-	s.invalidateModsCache(org)
-	s.record(r, org, Event{Event: evModDeployed, Actor: c.user.Name, Target: name})
-	writeJSON(w, http.StatusOK, res)
+	s.deployMod(w, r, org, c.user.Name, meta, in.Source, nil)
 }
 
 // handleWebRemoveMod deletes a mod and what it stored; only an owner may.
