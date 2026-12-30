@@ -126,6 +126,28 @@ async function check(browser, width) {
     await open("slack");
     await sidebar.locator('[href="#mods/briefing"]').waitFor({ timeout: 8000 });
   }
+  if (width === 1366) {
+    await page.clock.install();
+    let attempts = 0;
+    const fail = route => {
+      attempts++;
+      return route.fulfill({ status: 503, json: {} });
+    };
+    await page.route("**/api/plugins?org=demo", fail);
+    await open("slack");
+    await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+    await page.locator("#toolbox:not([aria-busy])").waitFor({ state: "attached" });
+    for (const delay of [5000, 10000, 20000]) {
+      const failed = page.waitForResponse(r => r.url().includes("/api/plugins") && r.status() === 503);
+      await page.clock.fastForward(delay);
+      await (await failed).finished();
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 20)));
+    }
+    await page.clock.fastForward(60000);
+    assert.equal(attempts, 4);
+    assert.ok(await mods.isVisible());
+    await page.unroute("**/api/plugins?org=demo", fail);
+  }
   // Keep discovery pending until the user can interact with the sidebar.
   let release;
   const gate = new Promise(resolve => { release = resolve; });

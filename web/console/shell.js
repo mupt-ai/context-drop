@@ -32,7 +32,7 @@ let discovery = 0;
 
 // Discovery runs alongside startup. Only the toolbox waits, and a slow
 // catalog never replaces links under someone already using the drawer.
-export async function loadNavigation() {
+export async function loadNavigation(attempt = 0) {
   if (!me.user) return;
   const serial = ++discovery;
   pendingNavigation = null;
@@ -46,10 +46,10 @@ export async function loadNavigation() {
   try {
     catalog = await api("GET", inOrg("plugins"));
   } catch (error) {
-    if (!error.status || error.status >= 500) {
+    if (attempt < 3 && (!error.status || error.status >= 500)) {
       setTimeout(() => {
-        if (serial === discovery) loadNavigation();
-      }, 5000);
+        if (serial === discovery) loadNavigation(attempt + 1);
+      }, 5000 * 2 ** attempt);
     }
     return;
   } finally {
