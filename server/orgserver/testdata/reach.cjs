@@ -114,12 +114,17 @@ async function webChat(browser) {
       return { conversation: thread, messages: pair };
     }
     if (path === "conversations" && query.has("conv")) return { found: query.get("conv") === "archived" };
+    if (path === "messages" && query.get("conv") === "lead") return { conversation: { id: "lead", a: ada, b: coding }, messages: [] };
     if (path === "messages" && query.get("conv") === "archived") {
       const last = said("3", "archived", hire, ada, "Outside the inbox list");
       return { messages: [last], conversation: { ...conversation, id: "archived", last } };
     }
     if (path === "conversations") return { conversations: [conversation], seen: String(messages.length) };
     if (path === "read") {
+      if (body.activity) {
+        assert.equal(body.id, hire.id);
+        return { entries: [{ type: "assistant", text: "Activity from ops" }] };
+      }
       reads.push(body.id);
       return { entries: [{ type: "assistant", text: sends.some(m => m.to === coding.id) ? "Trace answer" : "Existing trace" }] };
     }
@@ -175,8 +180,8 @@ async function webChat(browser) {
   await page.waitForURL("**#inbox/archived");
   await page.locator("#chat-thread").getByText("Outside the inbox list").waitFor();
   await page.goto("https://console.invalid/?org=demo#hires/ops/activity");
-  await page.locator("#hire-detail").getByText("2 messages").waitFor();
-  await page.locator("#hire-detail").getByText("Handled 3 messages").waitFor();
+  await page.locator("#hire-detail").getByRole("log").waitFor();
+  await page.locator("#hire-detail").getByText("Activity from ops").waitFor();
   assert.equal(await page.locator("#hire-detail textarea").count(), 0);
   await page.locator('a.nav-item[href="#inbox"]').click();
   await page.locator("#chat-thread").getByText("reply.txt").click();
@@ -200,7 +205,9 @@ async function webChat(browser) {
   await input.press("Shift+Enter");
   await input.pressSequentially("line two");
   await page.locator('#chat-reply input[type=file]').setInputFiles({ name: "question.txt", mimeType: "text/plain", buffer: Buffer.from("bytes") });
+  const sent = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/messages");
   await input.press("Enter");
+  await sent;
   await page.locator("#chat-thread").getByText(/line one/).waitFor();
   assert.equal(sends[0].text, "line one\nline two");
   assert.equal(sends[0].files[0].data, btoa("bytes"));
@@ -210,8 +217,14 @@ async function webChat(browser) {
   await page.evaluate(() => { location.hash = "agents"; });
   const action = page.locator("#agents-panel").getByRole("button", { name: "Message Lead", exact: true });
   await action.click();
-  const box = page.locator(".agent-details textarea");
-  assert.ok(await box.evaluate(node => node === document.activeElement));
+  // Without a DM address the new-message dialog focuses the composer.
+  await page.locator("dialog textarea:focus").waitFor();
+  await page.keyboard.press("Escape");
+  state.agent_dms = { [coding.id]: "lead" };
+  await page.evaluate(async () => (await import("/console/session.js")).refresh());
+  await action.click();
+  await page.waitForURL("**#inbox/lead");
+  const box = page.locator("#chat-reply-text");
   await page.getByText("Existing trace").waitFor();
   await box.fill("continue");
   await box.press("Enter");

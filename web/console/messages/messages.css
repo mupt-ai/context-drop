@@ -40,10 +40,16 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 /* ———— The list ———— */
 .chat-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid hsl(var(--border)); }
 .chat-list-head { flex-shrink: 0; }
-/* The page has no visible title. All Messages fills a band as tall as the sidebar's logo row, with a
-   rule under it in line with the logo's; the search sits under it on the org selector's line, as tall. */
-.chat-all-band { display: flex; align-items: center; height: 56px; padding: 0 8px; border-bottom: 1px solid hsl(var(--border)); }
-.chat-all-band > .chat-all { flex: 1; margin: 0; }
+.chat-all-band { display: flex; align-items: center; height: 56px; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
+.chat-all-band h2 { margin: 0; font-size: 15px; font-weight: 550; }
+.chat-all-band a { color: inherit; text-decoration: none; }
+.chat-all-band a[aria-current] { color: hsl(var(--brand)); }
+.chat-all-band a[href]:hover, .chat-all-band a.marked { text-decoration: underline; text-underline-offset: 3px; }
+.chat-all-band button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; border: 0; background: none; color: hsl(var(--muted-foreground)); cursor: pointer; }
+.chat-all-band button:hover { color: hsl(var(--foreground)); }
+.chat-all-band .icon { width: 14px; height: 14px; }
+.chat-all-band [aria-expanded="true"] .icon { transform: rotate(180deg); }
+.chat-all-band :focus-visible { outline: 1px solid hsl(var(--brand)); outline-offset: 2px; }
 .chat-find { display: flex; align-items: center; gap: 4px; margin: 12px 8px 8px 12px; }
 .chat-search { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; }
 .chat-search > .icon { position: absolute; left: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
@@ -66,12 +72,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .names { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; font-size: 13.5px; line-height: 20px; color: hsl(var(--foreground)); }
 .names > .clip { flex: 0 1 auto; min-width: 24px; }
 .chat-row time { flex-shrink: 0; font-size: 11px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
-/* All Messages is a full row in its band: a tile with the two-way mark, its name, and what it shows. */
-.chat-all { padding: 6px 8px; }
-.chat-all .ava-face > svg { width: 15px; height: 15px; }
-.chat-all-sub { font-size: 12.5px; line-height: 18px; color: hsl(var(--muted-foreground)); }
 /* Personal web threads share the grid with the agent log, but have room for a preview. */
-#v-inbox { --list-width: clamp(300px, 26vw, 376px); }
+:where(#v-inbox) { --list-width: clamp(300px, 26vw, 376px); }
 .inbox-row { gap: 12px; padding: 12px 10px; border-radius: 12px; }
 .inbox-row > :is(.ava, .avatar) { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 50%; font-size: 18px; }
 .inbox-row .ava-person { border-radius: inherit; font-size: inherit; }
@@ -201,6 +203,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .typing-indicator .dots { gap: 3px; }
 .typing-indicator .dots i { width: 4px; height: 4px; }
 .chat-readonly { padding: 10px 14px; border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--card)); font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); text-align: center; }
+.chat-permission { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
 .entries.chat-trace { max-height: none; overflow: visible; padding: 8px 0 12px calc(var(--rail) + var(--to-text)); }
 .dots { display: inline-flex; gap: 4px; }
 .dots i { width: 5px; height: 5px; border-radius: 50%; background: hsl(var(--brand)); animation: chat-dot 1.3s ease-in-out infinite; }
@@ -365,12 +368,19 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .msg { padding-right: 48px; }
   .msg.right { padding-left: 48px; }
 }
+@media (width > 860px) {
+  .chat.list-closed { --list-width: 48px; }
+  .list-closed .chat-all-band { justify-content: center; padding: 0; }
+  .list-closed .chat-all-band h2, .list-closed .chat-list-head > :is(.chat-search, .chat-find),
+  .list-closed .chat-rows { display: none; }
+}
 /* A phone shows the list, then the conversation it opens. */
 @media (max-width: 860px) {
   .side-head .input { font-size: 16px; }
   .content.fill { height: calc(100vh - 56px); height: calc(100svh - 56px); }
   .chat { grid-template-columns: minmax(0, 1fr); }
   .chat-list { border-right: 0; }
+  .chat-all-band button { display: none; }
   .chat-main, .chat.reading .chat-list { display: none; }
   .chat.reading .chat-main { display: flex; }
   .chat-head { flex-basis: 48px; }

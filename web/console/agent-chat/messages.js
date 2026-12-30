@@ -13,7 +13,7 @@ import { drawerOpen } from "../shell.js";
 import { ALL, chat, chatFail, chatHref, kept, listed, phone, readChat, roomy, startReading } from "./chat.js";
 import { catchUp, jump, openAt, readToEnd } from "./conversation.js";
 import { drawHead, drawSide, peek, toggleSide } from "./details.js";
-import { drawBadge, drawList, markResult, openNext, openResult, search } from "./list.js";
+import { drawBadge, drawList, expandList, markResult, openNext, openResult, search } from "./list.js";
 import { drawDay, drawLive, loadingThread } from "./thread.js";
 
 let reading = false; // the server is being asked what changed
@@ -128,6 +128,7 @@ addEventListener("keydown", (e) => {
   if ((e.key === "/" && !command && !typing) || (e.key === "k" && command)) {
     e.preventDefault();
     if (phone.matches && chat.openID) location.hash = "#messages";
+    expandList(true);
     box.focus();
     return box.select();
   }
@@ -157,8 +158,8 @@ function leaveSearch() {
 }
 
 function shortcuts() {
-  const keys = [["Search agents and messages", "/"], ["Next and previous conversation", "J", "K"], ["All messages", "A"],
-    ["Show or hide details", "I"], ["Jump to the latest message", "End"], ["Show these shortcuts", "?"]];
+  const keys = [["Search Agents and Messages", "/"], ["Next and Previous Conversation", "J", "K"], ["All Messages", "A"],
+    ["Show or Hide Details", "I"], ["Jump to the Latest Message", "End"], ["Show These Shortcuts", "?"]];
   openDialog("Keyboard Shortcuts", "", el("div", { class: "rows info" }, keys.map(([does, ...pressed]) =>
     el("div", { class: "row" }, el("span", { class: "faint" }, does), el("strong", { class: "keys" }, pressed.map((key) => el("kbd", {}, key)))))));
 }

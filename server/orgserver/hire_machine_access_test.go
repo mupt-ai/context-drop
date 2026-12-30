@@ -130,14 +130,16 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 	if got := f.chat(f.ada, `call request_machine_access {}`, "request_machine_access", 1); !strings.Contains(got, "which joined machine") || machineRequestLink.MatchString(got) {
 		t.Fatal(got)
 	}
-	requiretest.Contains(t, f.chat(f.bob, command, "request_machine_access", 2), "only an owner of the org can request access")
-	got := f.chat(f.ada, command, "request_machine_access", 3)
+	requiretest.Contains(t, f.chat(f.bob, strings.Replace(command, "fixture-desk", "fixture-laptop", 1), "request_machine_access", 2), "only the machine owner or an org owner can request access")
+	own := f.chat(f.bob, command, "request_machine_access", 3)
+	requiretest.That(t, machineRequestLink.MatchString(own) && string(f.machineRow(f.bob).Grant) == "null", "expected pending self-request: %s", own)
+	got := f.chat(f.ada, command, "request_machine_access", 4)
 	match := machineRequestLink.FindStringSubmatch(got)
 	if len(match) != 2 || !strings.Contains(got, "Nothing has changed yet") {
 		t.Fatal(got)
 	}
 	row := f.machineRow(f.bob)
-	if row.CanRequest || !row.CanManage || !row.CanRevoke || row.LegacyGiven || string(row.Grant) != "null" || len(row.Pending) != 1 || row.Pending[0].ID != match[1] || !row.Pending[0].CanConfirm {
+	if !row.CanRequest || !row.CanManage || !row.CanRevoke || row.LegacyGiven || string(row.Grant) != "null" || len(row.Pending) != 1 || row.Pending[0].ID != match[1] || !row.Pending[0].CanConfirm {
 		t.Fatalf("owner's row: %+v", row)
 	}
 	if got := f.chat(f.bob, start, "start_agent", 1); !strings.Contains(got, "was not given machine") || f.machine.starts() != 0 {
@@ -174,9 +176,13 @@ func TestHireMachineAccessChatApprovalAndRevocation(t *testing.T) {
 func TestHireMachineAccessRequestsAreBoundToCurrentPeopleAndInstances(t *testing.T) {
 	f := newAccessFixture(t)
 	read := map[string]bool{"read": true}
-	_ = f.stage(f.bob, 403, read)
+	// Bob can request only his own desk. An org owner can still request it on his behalf.
+	own := f.stage(f.bob, 201, read)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
 	requiretest.Equal(t, f.ada.call("POST", accessCollection+"?org=lab&agent=old", true, nil, nil), 409)
 	first := f.stage(f.ada, 201, read)
+	status, _ := f.decide(f.bob, own.ID, true)
+	requiretest.Equal(t, status, 404)
 	same := f.stage(f.ada, 201, read)
 	requiretest.Equal(t, same.ID, first.ID)
 	newer := f.stage(f.ada, 201, map[string]bool{"start": true, "all_folders": true})
@@ -403,12 +409,12 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	// A follow-up message from the same user must NOT steer into the pre-grant turn; instead it runs in a new scope with desk access.
 	consoleSend(t, l.ada, "scout", `call members {"machine":"fixture-desk"}`)
 	tookNoSteer(t, w)
-	// Releasing turn 1 has FakeWorker commit its journal entries on turn1.Scope; it must finish cleanly without parking.
+	// Releasing turn 1 has FakeWorker commit its journal entries on turn1.Scope; it must finish cleanly.
 	release1()
 
-	waitFor(t, "both turns finish cleanly with zero parked inputs", func() bool {
+	waitFor(t, "both turns finish cleanly", func() bool {
 		a := consoleAgents(t, l.ada)["scout"]
-		return len(w.Given()) == 2 && a.Waiting == 0 && a.Parked == nil && a.Failed == ""
+		return len(w.Given()) == 2 && a.Waiting == 0 && a.Failed == ""
 	})
 	turn2 := w.Given()[1]
 	requiretest.That(t, turn2.Scope != turn1.Scope, "post-grant turn reused pre-grant scope %q", turn1.Scope)
@@ -425,7 +431,7 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	}), "post-grant turn did not gain desk access: %+v", readOut.Entries)
 
 	// 2. Mid-turn revocation: revoking fixture-desk fences the active turn immediately (403 tool, 409 log commit),
-	// parks the uncertain turn on retry, reports a superseded-scope notice, and keeps unaffected conversations running.
+	// fails the uncertain turn on retry, and keeps unaffected conversations running.
 	release3 := w.HoldTurns()
 	defer release3()
 	consoleSend(t, l.ada, "scout", "check before revoke")
@@ -443,40 +449,16 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	}, nil)
 	requiretest.Equal(t, commitCode, http.StatusConflict)
 
-	// Releasing turn 3 lets FakeWorker hit the real 409 conflict on its journal, retry, and park the uncertain turn.
+	// Releasing turn 3 lets FakeWorker hit the real 409 conflict on its journal, retry, and fail the uncertain turn.
 	release3()
-	waitFor(t, "revoked turn parked with superseded-scope status", func() bool {
+	waitFor(t, "revoked turn failed", func() bool {
 		a := consoleAgents(t, l.ada)["scout"]
-		return a.Parked != nil && a.Parked.Inputs == 1
+		return a.Waiting == 0 && strings.Contains(a.Failed, "could not confirm")
 	})
 
-	scout := consoleAgents(t, l.ada)["scout"]
-	requiretest.That(t, scout.Parked != nil && scout.Parked.Inputs == 1 && !scout.Parked.ActiveScope, "expected superseded-scope parked summary: %+v", scout.Parked)
-	requiretest.Equal(t, scout.ModelError, "")
-	requiretest.Contains(t, scout.Failed, "current conversations continue normally")
-	requiretest.That(t, !strings.Contains(scout.Failed, "A conversation is paused"), "superseded parked input should not claim a conversation is paused: %q", scout.Failed)
-
-	// Current conversations continue normally even while the earlier parked input stays visible.
 	consoleSend(t, l.bob, "scout", "unaffected conversation check")
-	waitFor(t, "unaffected conversation runs while earlier parked input stays visible", func() bool {
-		return len(w.Given()) == 4 && consoleAgents(t, l.ada)["scout"].Waiting == 1
-	})
-	scout = consoleAgents(t, l.ada)["scout"]
-	requiretest.That(t, scout.Parked != nil && scout.Parked.Inputs == 1 && !scout.Parked.ActiveScope, "parked input should remain visible until archived: %+v", scout.Parked)
-
-	// Owner archives the parked input via the parked endpoint -> clears the notice cleanly.
-	var parkedList struct {
-		Agent  string `json:"agent"`
-		Parked []struct {
-			ID string `json:"id"`
-		} `json:"parked"`
-	}
-	requiretest.Equal(t, l.ada.call("GET", "agents/scout/parked?org=lab", true, nil, &parkedList), http.StatusOK)
-	requiretest.Equal(t, len(parkedList.Parked), 1)
-	requiretest.Equal(t, archiveParked(l.ada, "agents/scout/parked?org=lab", parkedList.Agent, parkedList.Parked[0].ID, true), http.StatusNoContent)
-	waitFor(t, "parked notice cleared after archive", func() bool {
-		a := consoleAgents(t, l.ada)["scout"]
-		return a.Waiting == 0 && a.Parked == nil && a.Failed == ""
+	waitFor(t, "next conversation runs", func() bool {
+		return len(w.Given()) == 4 && consoleAgents(t, l.ada)["scout"].Waiting == 0
 	})
 }
 
@@ -556,4 +538,100 @@ func TestHireMachineAccessPiStarter(t *testing.T) {
 	waitFor(t, "Pi process attribution", own)
 	requiretest.NoError(t, f.server.store.RecordStarter("lab", pi.ID, Started{From: "agent-other/pi-12345678"}))
 	requiretest.That(t, !own(), "provisional ID overrode a different direct starter")
+}
+
+func TestMemberManagesHireAccessOnlyOnOwnMachine(t *testing.T) {
+	f := newAccessFixture(t)
+	read := map[string]bool{"read": true}
+	var all struct {
+		Machines []accessRowSnapshot `json:"machines"`
+	}
+	requiretest.Equal(t, f.ada.call("GET", accessCollection+"?org=lab", true, nil, &all), 200)
+	other := slices.IndexFunc(all.Machines, func(row accessRowSnapshot) bool { return row.Name == "fixture-laptop" })
+	requiretest.That(t, other >= 0, "missing org owner's laptop")
+	key := all.Machines[other].ID
+	requiretest.Equal(t, f.bob.call("POST", accessCollection+"?org=lab", true, map[string]any{"machine": key, "scope": read}, nil), 403)
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/"+key+"?org=lab", true, nil, nil), 403)
+
+	pending := f.stage(f.bob, 201, read)
+	requiretest.That(t, pending.CanConfirm && pending.Status == "pending", "request not pending: %+v", pending)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
+	status, _ := f.decide(f.ada, pending.ID, true)
+	requiretest.Equal(t, status, 403)
+	// Even the same signed-in person owning another org cannot use the link there.
+	requiretest.Equal(t, f.bob.call("POST", "orgs", true, map[string]string{"name": "elsewhere"}, nil), 201)
+	requiretest.Equal(t, f.bob.call("POST", "agent-machine-access/"+pending.ID+"/confirm?org=elsewhere", true, map[string]bool{"approve": true}, nil), 404)
+	status, _ = f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 200)
+	var grant struct{ Read, Start bool }
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, grant.Read && !grant.Start, "unexpected read grant: %+v", grant)
+	edit := f.stage(f.bob, 201, map[string]any{"start": true, "folders": []string{f.folder}})
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, grant.Read && !grant.Start, "pending edit changed access")
+	status, _ = f.decide(f.bob, edit.ID, true)
+	requiretest.Equal(t, status, 200)
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, !grant.Read && grant.Start, "unexpected replacement: %+v", grant)
+	pending = f.stage(f.bob, 201, read)
+	requiretest.Equal(t, f.bob.call("DELETE", accessCollection+"/"+pending.Machine+"?org=lab", true, nil, nil), 204)
+	status, _ = f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
+}
+
+func TestHireMachineAccessRechecksOrgOwnerForSomeoneElsesMachine(t *testing.T) {
+	f := newAccessFixture(t)
+	pending := f.stage(f.ada, 201, map[string]bool{"read": true})
+	_, err := f.server.store.db.Exec("UPDATE org_members SET role='member' WHERE org='lab' AND user_id=?", f.ada.me().User.ID)
+	requiretest.NoError(t, err)
+	status, _ := f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 410)
+	requiretest.Equal(t, string(f.machineRow(f.bob).Grant), "null")
+}
+
+func TestMemberMachineRequestExpiresWithOwnershipOrMembership(t *testing.T) {
+	f := newAccessFixture(t)
+	read := map[string]bool{"read": true}
+	pending := f.stage(f.bob, 201, read)
+	_, err := f.server.store.db.Exec(`UPDATE org_members SET added_at=? WHERE org='lab' AND user_id=(SELECT user_id FROM machine_owners WHERE org='lab' AND machine=?)`, now(), f.machine.name)
+	requiretest.NoError(t, err)
+	status, _ := f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	pending = f.stage(f.bob, 201, read)
+	_, err = f.server.store.db.Exec(`UPDATE machine_owners SET user_id=(SELECT user_id FROM org_members WHERE org='lab' AND role=?) WHERE org='lab' AND machine=?`, roleOwner, f.machine.name)
+	requiretest.NoError(t, err)
+	status, _ = f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 403)
+	status, _ = f.decide(f.ada, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	requiretest.Equal(t, string(f.machineRow(f.ada).Grant), "null")
+}
+
+func TestHireMachineAccessOwnerSave(t *testing.T) {
+	f := newAccessFixture(t)
+	pending := f.stage(f.ada, 201, map[string]bool{"read": true})
+	scope := map[string]any{"start": true, "folders": []string{f.folder}, "stop_own": true, "args": true}
+	save := func(b *browser) int {
+		return b.call("PUT", accessCollection+"?org=lab&agent="+f.hire.Agent, true, map[string]any{"machine": pending.Machine, "scope": scope}, nil)
+	}
+	requiretest.Equal(t, save(f.ada), 403)
+	requiretest.Equal(t, save(f.bob), 400)
+	f.stage(f.ada, 400, scope)
+	scope["args"] = false
+	requiretest.Equal(t, save(f.bob), 204)
+	row := f.machineRow(f.bob)
+	requiretest.Equal(t, len(row.Pending), 0)
+	var grant struct {
+		pool.HireStartScope
+		Start, Read bool
+	}
+	requiretest.NoError(t, json.Unmarshal(row.Grant, &grant))
+	requiretest.That(t, grant.Start && grant.StopOwn && !grant.Read && !grant.Args && !grant.AllFolders && slices.Equal(grant.Folders, []string{f.folder}), "wrong grant: %s", row.Grant)
+	status, _ := f.decide(f.bob, pending.ID, true)
+	requiretest.Equal(t, status, 404)
+	scope = map[string]any{"start": true, "all_folders": true, "args": true}
+	requiretest.Equal(t, save(f.bob), 204)
+	requiretest.NoError(t, json.Unmarshal(f.machineRow(f.bob).Grant, &grant))
+	requiretest.That(t, grant.AllFolders && grant.Args, "missing launch arguments")
 }

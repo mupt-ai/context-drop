@@ -102,7 +102,7 @@ func (r *runner) serveInbox(ctx context.Context, token string, wake <-chan struc
 		if !st.hosts(token) {
 			return
 		}
-		busy := len(st.runnable()) > 0
+		busy := len(st.Pending) > 0
 		r.busyNow(busy)
 		if !busy {
 			select {
@@ -145,7 +145,9 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 			return err
 		case refused != "" && j.Tries > 1:
 			// An earlier start may have done some of it: nobody can say it was refused.
-			return r.park(j)
+			if err := r.failUncertain(j); err != nil {
+				return err
+			}
 		case refused != "":
 			r.finish(ctx, j, turnResult{failed: refused, with: &attempt.with})
 		default:
@@ -175,7 +177,7 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 	case receipt.Type != "receipt" || receipt.ID != j.ID || !validReceipt(a.request.Replay, sent, receipt.Result.Steered):
 		return errors.New("invalid worker receipt")
 	case receipt.Status == http.StatusLocked:
-		return r.park(j)
+		return r.failUncertain(j)
 	case receipt.Status != http.StatusOK:
 		return fmt.Errorf("worker did not confirm input (%d)", receipt.Status)
 	}
@@ -251,12 +253,12 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 // source/callback in the same shared scope): the turn is then to end after its current tools, rather than keep that
 // one waiting.
 func handoffNeeded(st hire, active job, offered []string) bool {
-	for _, next := range st.runnable() {
+	for _, next := range st.Pending {
 		if next.ID == active.ID || slices.Contains(offered, next.ID) {
 			continue
 		}
 		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope) ||
-			(active.Direct && next.Direct && (active.Sender != next.Sender || active.Callback != next.Callback))
+			(active.Direct && next.Direct && !sameSource(active, next))
 	}
 	return false
 }

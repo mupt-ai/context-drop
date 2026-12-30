@@ -118,6 +118,23 @@ func stallWorker(t *testing.T, w *fakeWorker) func() {
 	return resume
 }
 
+func TestNewHireServerComputer(t *testing.T) {
+	ext := newAgents(t, "")
+	w := fakeWorkerOf(t, ext)
+	l := newLab(t, ext)
+	runCalls(t,
+		callCase{l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right", E2BKey: "e2b-org-key"}, 200},
+		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true}, 403},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true, E2BSaved: true}, 400},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true, E2BKey: "e2b-own-key"}, 400},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true}, 201},
+		callCase{l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", E2BServer: true}, 400},
+	)
+	say(t, l, "run: echo one")
+	c := wantWorkerTurn(t, w, 0).Computer
+	requiretest.That(t, c != nil && c.Key == ext.E2BKey, "worker did not get the server computer key")
+}
+
 func TestSavedKeysLifecycle(t *testing.T) {
 	ext := newAgents(t, "")
 	ext.E2BKey = ""
@@ -138,6 +155,7 @@ func TestSavedKeysLifecycle(t *testing.T) {
 	requiretest.That(t, len(saved.Org) == 2 && saved.Org[0].Kind == "anthropic" && saved.Org[1].Kind == "e2b" && saved.Org[0].Model == "" && saved.CanOrg, "saved org creds: %+v", saved)
 	assertNotStored(t, l, "sk-ant-right", "e2b-org-key")
 
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true}, nil, 400)
 	var ops consoleAgent
 	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops"}, &ops, 201)
 	requiretest.That(t, ops.Model == (hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}) && ops.OwnKey && ops.KeyFrom == "org" && ops.Sandbox && ops.OwnE2B && ops.E2BFrom == "org", "ops: %+v", ops.Status)

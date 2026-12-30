@@ -130,11 +130,7 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 
 // deliver pushes a person's message to the agents waiting on it: a reply in a thread an agent posted
 // in goes to every agent in that thread, and a DM goes to the agent that last opened the DM. Anything
-// else in a channel stays there, for agents to pull with a read, unless a hire overhears it
-// (see hear.go).
-//
-// An org with a front agent (a hire) has someone to take what people say to the app itself:
-// a DM outside any agent's thread, and a message that mentions the app where no agent is waiting.
+// else stays in Slack. Only an explicit send establishes a route, even if a front hire is configured.
 func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev event) {
 	if ev.Type != "message" || ev.BotID != "" || ev.User == "" {
 		return
@@ -150,8 +146,6 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	threaded := ev.ThreadTS != "" && ev.ThreadTS != ev.TS
 	dm := ev.ChannelType == "im"
 	mentioned := inst.BotUserID != "" && strings.Contains(ev.Text, "<@"+inst.BotUserID+">")
-	who := e.writer(org, ev.User)
-	front, hasFront := e.host.Front(org, sdk.Sender{Person: who.Person, Channel: ev.Channel})
 	var agents []string
 	replyRef := ref(ev.Channel, "")
 	if threaded {
@@ -159,27 +153,13 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		agents = e.routed(org, ev.Channel, ev.ThreadTS)
 		replyRef = ref(ev.Channel, ev.ThreadTS)
 	}
-	// opened is the agent that last opened this DM. With a front agent the DM is the front's, and it is
-	// told which agent may be waiting on the answer.
-	opened := ""
 	if len(agents) == 0 && dm {
-		if last := e.routed(org, ev.Channel, ""); !hasFront {
-			agents = last
-		} else if len(last) > 0 && last[0] != front {
-			opened = last[0]
-		}
+		agents = e.routed(org, ev.Channel, "")
 	}
-	if len(agents) == 0 && hasFront && (dm || mentioned) {
-		agents = []string{front}
-	}
-	if len(agents) == 0 && !dm && !mentioned {
-		// A channel message no agent is waiting on, and not said to the app: pull only, unless a hire
-		// given the channel overhears it, which through the org's app is in auto mode.
-		if !threaded && modeOf(inst) == ModeAuto {
-			e.overhear(ctx, org, team, cl, ev, nil)
-		}
+	if len(agents) == 0 {
 		return
 	}
+	who := e.writer(org, ev.User)
 	notice := func(text string) {
 		args := map[string]any{"channel": ev.Channel, "text": text}
 		if threaded {
@@ -194,10 +174,6 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		return
 	}
 	who.Name = e.userName(ctx, cl, org, ev.User)
-	if len(agents) == 0 {
-		notice("No agent is waiting on you here. Agents reach you first; reply in the thread or DM they open.")
-		return
-	}
 	where := "a DM"
 	if !dm {
 		where = "a thread in <#" + ev.Channel + ">"
@@ -249,8 +225,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// The org's front agent answers with its own tools, so it gets the message itself, as it was said,
-			// and the images of one said to it.
+			// A hire answers with its own tools and gets images addressed to it.
 			hire := hireAgent(id)
 			prompt, asked := text, ask && !hire
 			var files []pool.Attachment
@@ -259,7 +234,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 				if dm || mentioned {
 					files = give(&given, team, "", shared)
 				}
-				prompt, asked = frontText(who, opened, note, "org", given), false
+				prompt, asked = hireText(who, note, "org", given), false
 			}
 			mark, watch := handOff, watch
 			if hire {
@@ -577,11 +552,9 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 	return err
 }
 
-// frontText is a person's message as the org's front agent gets it. The front agent answers with its
-// own tools rather than a command, so it is given what those take: where an answer
-// goes, and the channel and thread to read. A message in a channel is answered in a thread under it, and a DM in the DM. note,
-// when set, says the message is addressed to someone else, and as is the app it came through, as react_slack takes it.
-func frontText(w writer, opened, note, as string, ev event) string {
+// hireText includes the addresses a hire needs for replies and reactions. A channel
+// reply belongs in the thread, while an unthreaded DM stays in the DM.
+func hireText(w writer, note, as string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
 	if thread == ev.TS {
 		thread = ""
@@ -601,9 +574,6 @@ func frontText(w writer, opened, note, as string, ev event) string {
 		fmt.Fprintf(&b, "thread: %s\n", thread)
 	}
 	fmt.Fprintf(&b, "ts: %s\nslack app: %s\n", ev.TS, as)
-	if opened != "" {
-		fmt.Fprintf(&b, "Agent %s last messaged this person in this DM, and may be waiting on this answer.\n", opened)
-	}
 	if note != "" {
 		b.WriteString(note + "\n")
 	}

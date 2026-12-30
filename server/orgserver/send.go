@@ -14,6 +14,7 @@ import (
 
 	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/server/corehost"
 )
 
 // Every message a member, a machine, or a mod sends goes through here, whatever it was sent with, so what its
@@ -30,13 +31,16 @@ type author struct {
 	// human is set for a person's own words, and for nothing sent on their behalf.
 	human bool
 	// replyTo is what an answer is sent to: an agent's ID or a person's handle. Empty for a machine or a mod.
-	replyTo string
+	replyTo     string
+	reportRoute string // opaque return route for a delegated report
 	// consolePeople applies only to people in a mixed group, never to its agents.
 	consolePeople bool
 	// only is the one hire an app's key reaches, by its full ID; empty for any other author.
 	only string
 	// caller is the author as an extension that carries the message, or limits who may send one, sees them.
 	caller sdk.Caller
+	// recipients maps each app address in a send (possibly to a group) to its intended org person.
+	recipients map[string]string
 	// origin is what the machine that runs an agent is told of them, to take the message or refuse it.
 	origin func(machine string) *pool.Origin
 	// request is the one that asked, for the activity log; nil for a hire's tool.
@@ -297,6 +301,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 		}
 		m.To, id = describe(full), full
 		origin := a.origin(machine)
+		origin.ReportRoute = a.reportRoute
 		if a.human && pool.IsAgentMachine(machine) {
 			source := "web"
 			if origin.APIKey != "" {
@@ -311,6 +316,15 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			origin.App = &pool.App{Thread: m.Thread, Message: m.ID}
 		}
 		in := pool.LocalSend{ID: session, Text: m.Text, From: a.from, ReplyTo: a.replyTo, Origin: origin, AsPerson: a.human, ReportDelivery: a.human}
+		if reply, ok := ctx.Value(corehost.AgentReplyKey{}).(corehost.AgentReply); ok && !pool.IsAgentMachine(machine) {
+			route, err := reply(full)
+			if err != nil {
+				return pool.SendResult{ID: full, Error: pool.AsError(err)}
+			}
+			if route != "" {
+				in.ReplyTo = "report:" + a.replyTo + ":" + route
+			}
+		}
 		codingWeb := m.web && !pool.IsAgentMachine(machine)
 		wasWorking := false
 		if m.web {
@@ -374,6 +388,7 @@ func (s *Server) sendOne(ctx context.Context, a author, id string, m Message, de
 			return pool.SendResult{ID: id, Error: pool.Errorf("unsupported", "no extension on this server sends to %q", id)}
 		}
 		var perr *pool.Error
+		a.caller.Recipient = a.recipients[id]
 		res, perr = ext.Send(ctx, a.caller, id, m.Text, s.shownAs(a), a.agent())
 		res.Error = perr
 	}

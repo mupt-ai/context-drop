@@ -31,7 +31,7 @@ const (
 	FeatureItemConnect Feature = "item_connect"
 	// FeatureForm maps to Former (dashboard setup form).
 	FeatureForm Feature = "form"
-	// FeatureSummary maps to Summarizer (dashboard Connections page status).
+	// FeatureSummary maps to Summarizer (dashboard Extensions page status).
 	FeatureSummary Feature = "summary"
 	// FeatureDisconnect maps to Disconnecter (disconnecting an org from the console or on org deletion).
 	FeatureDisconnect Feature = "disconnect"
@@ -153,7 +153,7 @@ func (a *ToolAudience) UnmarshalJSON(b []byte) error {
 
 // TargetSpec describes a send target pattern an extension owns.
 type TargetSpec struct {
-	// Prefix matches targets starting with this string (e.g. "#", "@", "slack:", "linear:").
+	// Prefix matches targets starting with this string (e.g. "#", "@", "chat:").
 	Prefix string `json:"prefix,omitempty"`
 	// Regex matches targets against a Go regular expression.
 	Regex string `json:"regex,omitempty"`
@@ -190,7 +190,7 @@ type SendWording struct {
 	TargetHint string `json:"target_hint,omitempty"`
 	// ReplyHint explains how replies come back (e.g. "later comments on that issue").
 	ReplyHint string `json:"reply_hint,omitempty"`
-	// Format names the markup format for messages (e.g. "Slack mrkdwn" or "Linear Markdown").
+	// Format names the markup format for messages (e.g. "Markdown").
 	Format string `json:"format,omitempty"`
 }
 
@@ -373,7 +373,7 @@ func StepResponse(steps ...CommandStep) CommandResponse {
 	return CommandResponse{Steps: steps, Done: true}
 }
 
-// SummaryDescriptor describes static defaults for the console Connections page.
+// SummaryDescriptor describes static defaults for the console Extensions page.
 type SummaryDescriptor struct {
 	Title     string `json:"title,omitempty"`
 	Icon      string `json:"icon,omitempty"`
@@ -381,7 +381,7 @@ type SummaryDescriptor struct {
 	SetupNote string `json:"setup_note,omitempty"`
 }
 
-// ConnectDescriptor describes how an owner connects an org on the console Connections page.
+// ConnectDescriptor describes how an owner connects an org on the console Extensions page.
 type ConnectDescriptor struct {
 	Kind         string  `json:"kind,omitempty"` // "oauth", "form", "command", "none"
 	CallbackPath string  `json:"callback_path,omitempty"`

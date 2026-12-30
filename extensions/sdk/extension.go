@@ -121,8 +121,8 @@ type Iconer interface {
 	SetIcon(ctx context.Context, org, app string, image []byte) error
 }
 
-// AgentIconer is an Iconer that changes the icon of one agent's own app alone: app must be agent's (its ID)
-// when the provider is asked, or the error has the code "not_found".
+// AgentIconer receives the stored agent photo. The provider adapts its dimensions
+// and checks that the app still belongs to the agent, returning not_found otherwise.
 type AgentIconer interface {
 	SetAgentIcon(ctx context.Context, org, agent, app string, image []byte) error
 }
@@ -142,6 +142,12 @@ type Source interface {
 	Places(ctx context.Context, org string, names []string) ([]string, error)
 }
 
+// LegacyPlaces identifies a source's channel IDs stored before grants were scoped
+// to a source. New sources need only implement Source.
+type LegacyPlaces interface {
+	LegacyPlaceID(id string) bool
+}
+
 // AppRenamer is a Source that renames an agent's own apps when the agent is renamed. Only apps that are
 // agent's (its full ID) and still called one of from, the names the agent went by, are renamed to to:
 // another agent's app, the org's own, one someone named otherwise, and one the org brought keep their
@@ -156,6 +162,10 @@ type AgentSource struct {
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
 	Apps  []App  `json:"apps"`
+	// Help explains how people message a hire here. The host fills in the icon capabilities.
+	Help        string `json:"help,omitempty"`
+	CanSetIcon  bool   `json:"can_set_icon,omitempty"`
+	CanUsePhoto bool   `json:"can_use_photo,omitempty"`
 	// Ready is whether the org can make an agent an app here now. When not, Setup is the command that
 	// makes it so.
 	Ready bool   `json:"ready"`
@@ -316,7 +326,7 @@ func SenderOf(ctx context.Context) string {
 type messageKey struct{}
 
 // WithMessage says that everything delivered with ctx is one message, which the extension calls id, such as
-// a Slack message's channel and time. A message handed to several agents, or heard of twice, is then
+// a message's channel and time. A message handed to several agents, or heard of twice, is then
 // counted once where messages are counted. The ID stays in the server.
 func WithMessage(ctx context.Context, id string) context.Context {
 	if id == "" {
@@ -357,7 +367,7 @@ type Limiter interface {
 type Reach struct {
 	// Kind is the extension's name.
 	Kind string
-	// Tool is the hire tool name being checked (e.g. "send_to_slack" or "read_slack").
+	// Tool is the hire tool name being checked.
 	Tool string
 	// Channel is the conversation, and User the person when it is a DM with one person and they are known.
 	Channel, User string
@@ -553,6 +563,9 @@ type Caller struct {
 	ReplyTo       string // sending agent's org ID, when acting on behalf of an agent
 	// Requester is the ID of the person whose message a hire is working on, for the activity log.
 	Requester string `json:"-"`
+	// Recipient is the org person selected by send before resolving the app address.
+	// Empty for an explicit app address. The extension must verify the address belongs to them.
+	Recipient string `json:"-"`
 	can       map[string]bool
 }
 

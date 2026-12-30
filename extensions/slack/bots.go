@@ -248,7 +248,8 @@ func (e *Ext) renewing(ctx context.Context, org string, do func() error) error {
 // Apps implements sdk.Source: an agent's apps on Slack are its bots, which the org makes once it
 // has an app of its own.
 func (e *Ext) Apps(_ context.Context, org, agent string) sdk.AgentSource {
-	out := sdk.AgentSource{Title: "Slack", Setup: "cdrop slack setup"}
+	out := sdk.AgentSource{Title: "Slack", Setup: "cdrop slack setup",
+		Help: "People @mention and DM its bot, and invite the bot to channels, by its name."}
 	st, err := e.get(org)
 	if err != nil {
 		return out
@@ -256,7 +257,7 @@ func (e *Ext) Apps(_ context.Context, org, agent string) sdk.AgentSource {
 	if out.Ready = st.BotConfig != nil; out.Ready {
 		out.Setup = ""
 	}
-	in, _, werr := e.workspaceIn(st)
+	_, _, werr := e.workspaceIn(st)
 	out.Connected = werr == nil
 	ownBot := false
 	for _, b := range st.Bots {
@@ -267,22 +268,17 @@ func (e *Ext) Apps(_ context.Context, org, agent string) sdk.AgentSource {
 			ownBot = ownBot || app.Installed
 		}
 	}
-	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(in, out.Connected, ownBot)
+	out.Overhears, out.OverhearSetup, out.OverhearOff = e.overhearing(out.Connected, ownBot)
 	return out
 }
 
-// overhearing says whether a hire hears what nobody addressed to anyone in its channels, as
-// overhear decides it: with a model to tell what is an agent's business, and, for one with no installed
-// bot of its own (ownBot), through the org's app in auto mode. One with a bot hears wherever the bot was
-// invited, whatever the org's app and mode. When it doesn't hear, it gives the command that turns it on,
-// where one does, and why it is off in a few words.
-func (e *Ext) overhearing(in Workspace, connected, ownBot bool) (on bool, setup, off string) {
-	switch {
-	case ownBot:
-	case !connected:
-		return false, "", "Slack Not Connected"
-	case modeOf(in) != ModeAuto:
-		return false, "cdrop slack mode auto", "Auto Mode Off"
+// Only a hire's own installed bot can overhear messages in channels it joined.
+func (e *Ext) overhearing(connected, ownBot bool) (on bool, setup, off string) {
+	if !ownBot {
+		if !connected {
+			return false, "", "Slack Not Connected"
+		}
+		return false, "", "Needs an Installed Bot"
 	}
 	if e.Relevant == nil {
 		return false, "", "Relevance Model Unavailable"
@@ -419,15 +415,22 @@ func (e *Ext) renameAgentBot(ctx context.Context, org, agent, app string, from [
 	})
 }
 
-// Places implements sdk.Source: the places an agent is given on Slack are channels, named as
-// "#deploys" or by ID.
+// LegacyPlaceID recognizes channel and DM IDs in existing grants and reply routes.
+func (e *Ext) LegacyPlaceID(id string) bool { return channelID.MatchString(id) }
+
+// Places resolves names and accepts IDs even before the workspace is connected.
 func (e *Ext) Places(ctx context.Context, org string, names []string) ([]string, error) {
-	cl, _, perr := e.client(org)
-	if perr != nil {
-		return nil, perr
-	}
 	ids := make([]string, 0, len(names))
 	for _, name := range names {
+		name = strings.TrimPrefix(name, Name+":")
+		if channelID.MatchString(name) {
+			ids = append(ids, name)
+			continue
+		}
+		cl, _, perr := e.client(org)
+		if perr != nil {
+			return nil, perr
+		}
 		id, err := e.findChannel(ctx, cl, org, name)
 		if err != nil {
 			return nil, err

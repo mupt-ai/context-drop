@@ -77,7 +77,7 @@ async function crashTest(t: TestContext, kind: "generation" | "compaction") {
 test("crash after committed intent never re-enters an opaque subscription SDK", { timeout: 10000 }, (t) => crashTest(t, "generation"));
 test("compaction has its own intent and is not reissued after a pre-SDK crash", { timeout: 10000 }, (t) => crashTest(t, "compaction"));
 
-test("unterminated stream parks without retrying; definite refusal settles and stays bounded", { timeout: 15000 }, async (t) => {
+test("unterminated stream reports uncertainty without retrying; definite refusal settles and stays bounded", { timeout: 15000 }, async (t) => {
 	const org1 = await intentGate(t);
 	let requests = 0;
 	const upstream = await listen(async (req, res) => {

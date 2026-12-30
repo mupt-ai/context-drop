@@ -115,6 +115,59 @@ func TestADaemonCountsTheCallsItIsAnswering(t *testing.T) {
 	waitFor(t, func() bool { return answering.Load() == 0 }, "the answered call to be uncounted")
 }
 
+func TestADaemonLeavesAConnectionThatWentSilent(t *testing.T) {
+	const ping = 200 * time.Millisecond
+	var tries atomic.Int32
+	again := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		try := tries.Add(1)
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if try == 1 {
+			// Nothing reads the first connection, so no ping on it is answered, and it stays open.
+			select {
+			case <-again:
+			case <-ctx.Done():
+			}
+			return
+		}
+		if try == 2 {
+			close(again)
+		}
+		for {
+			var f pool.Frame
+			if wsjson.Read(r.Context(), conn, &f) != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		Daemon{Membership: pool.Membership{Server: srv.URL, Org: "lab", Machine: "laptop", Credential: "cdm_x"}, Local: &machineStub{},
+			Heartbeat: time.Hour, PingEvery: ping}.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	select {
+	case <-again:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the daemon stayed on a connection that went silent")
+	}
+	// Longer than a ping, its answer and the wait before reconnecting take together.
+	time.Sleep(2*ping + 1500*time.Millisecond)
+	if n := tries.Load(); n != 2 {
+		t.Fatalf("the daemon connected %d times, leaving a connection that answers its pings", n)
+	}
+}
+
 // blockingRead answers a read once release is closed.
 type blockingRead struct {
 	*machineStub

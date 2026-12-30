@@ -507,6 +507,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			app = sendAppConsole
 		}
 	}
+	recipients := make(map[string]string)
 	untaken := fmt.Errorf("%s did not take the message: nobody by that name or ID takes messages from you, or it is not running right now", in.To)
 
 	switch {
@@ -582,6 +583,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 				if slices.Contains(may, target) {
 					continue
 				}
+				recipients[target] = id
 				id = target
 			}
 			may = append(may, id)
@@ -652,6 +654,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 						continue
 					}
 					if !slices.Contains(may, target) {
+						recipients[target] = id
 						may = append(may, target)
 					}
 				}
@@ -685,7 +688,7 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	from.Name = c.from()
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
-	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, via: viaTools,
+	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, recipients: recipients, via: viaTools,
 		consolePeople: origin == sendAppConsole,
 		origin:        func(machine string) *pool.Origin { return originOf(c, machine) }}
 	var said []string

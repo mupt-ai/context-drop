@@ -44,10 +44,16 @@ export type ContextDrop = {
   }
 }
 
+// Discovery uses toJSON. Each call passes the parsed value to run.
+export interface InputSchema<I> {
+  toJSON(): JSONSchema
+  parse(value: unknown): I
+}
+
 export type ModDefinition<I> = {
   name: string
   description: string
-  input?: Schema<I>
+  input?: InputSchema<I>
   can?: Capability[]
   requires?: Record<string, string>
   run(input: I, cd: ContextDrop): unknown | Promise<unknown>

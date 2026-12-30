@@ -4,9 +4,12 @@ import { $, el, icon, sync } from "../../shared/dom.js";
 import { KINDS } from "../components/agent-mark.js";
 import { updateBadge } from "./badge.js";
 import { agentLabel, ALL, chat, chatHref, doingNow, face, isMine, kindAndID, listChanged, listed, memberPicture, nameOf, otherThanMe, plainName, readChat, threadChanged } from "./chat.js";
+import { listHeading } from "./list-heading.js";
 import { snippet, unmarked } from "./markdown.js";
 import { isoTime, listTime } from "./time.js";
 
+const { updateHeading, expand } = listHeading("chat", chatHref(ALL));
+export { expand as expandList };
 const rows = new Map(); // each row drawn, by key, kept while it says the same thing
 
 let hits = []; // messages the search found
@@ -39,27 +42,17 @@ export function drawList() {
   if (!chat.onScreen || !chat.conversations) return;
   const typed = chat.query.trim(), query = typed.toLowerCase();
   const found = chat.conversations.filter((c) => [c.a, c.b].some((agent) => !isMine(agent) && (nameOf(agent) + " " + agent.id + " " + (KINDS[agent.kind] || "")).toLowerCase().includes(query)));
-  // All Messages sits in its own band at the top of the list, in line with the sidebar's logo, and
-  // stays there while a search narrows the rows under it.
-  const band = chat.conversations.length > 1 ? [allRow()] : [];
+  updateHeading(chat.conversations.length > 1, chat.openID === ALL);
   const nodes = [
     ...found.filter(otherThanMe).map(conversationRow),
     searching ? heading("Searching…") : hits.length && heading("Messages"),
     ...hits.map((m) => hitRow(m, query)),
   ].filter(Boolean);
   if (!nodes.length && query) nodes.push(el("p", { class: "chat-note" }, "Nothing matches “" + typed + "”."));
-  sync($("chat-all-band"), band);
   sync($("chat-rows"), nodes);
-  const used = new Set([...band, ...nodes].map((node) => node.key));
+  const used = new Set(nodes.map((node) => node.key));
   for (const key of rows.keys()) if (!used.has(key)) rows.delete(key);
 }
-
-const allRow = () => row(ALL, chatHref(ALL), chat.openID === ALL, "", () =>
-  el("a", { class: "chat-row chat-all" },
-    el("span", { class: "ava", "aria-hidden": "true" }, el("span", { class: "ava-face" }, icon("between"))),
-    el("span", { class: "chat-row-text" },
-      el("span", { class: "names" }, el("span", { class: "clip" }, "All Messages")),
-      el("span", { class: "chat-all-sub clip" }, "Every conversation, as it happens"))));
 
 // The web conversation already includes its latest visible message. File-only
 // sends carry the first filename as their text.
@@ -70,7 +63,7 @@ function preview(message) {
   if (files.length && (!caption || text === files[0].name)) {
     return prefix + (files.length === 1 ? "Attachment · " + files[0].name : files.length + " attachments");
   }
-  return caption ? prefix + caption : "No messages yet";
+  return caption ? prefix + caption : "No Messages Yet";
 }
 
 function conversationRow(c) {
@@ -126,7 +119,7 @@ export function search() {
   }, 220);
 }
 
-const drawnRows = () => [...document.querySelectorAll("#chat-all-band .chat-row, #chat-rows .chat-row")];
+const drawnRows = () => [...document.querySelectorAll("#chat-all-band a[href], #chat-rows .chat-row")];
 const clamp = (i, list) => list[Math.max(0, Math.min(list.length - 1, i))];
 
 // markResult moves a mark down the results from the search box, and openResult opens the marked one.

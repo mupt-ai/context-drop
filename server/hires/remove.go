@@ -10,7 +10,7 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
-// remove deletes a hire and all that was its: its runner stops, its apps (its Slack bot) are
+// remove deletes a hire and all that was its: its runner stops, its apps are
 // deleted, and its computer and conversation are thrown away. One made again under its name is a new agent.
 // It reports whether there was one, and, apart, why an app it had is still there.
 func (e *Ext) remove(ctx context.Context, org, name string) (removed bool, apps, err error) {

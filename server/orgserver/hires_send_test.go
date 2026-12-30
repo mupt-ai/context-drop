@@ -246,6 +246,10 @@ func TestTeammateDeliveryStaysInApp(t *testing.T) {
 	}
 	requiretest.Contains(t, receive(2, `{"to":"bob","text":"from chat"}`), "Delivered to chat:bob")
 	requiretest.Equal(t, chat.last(), "chat:bob from chat")
+	chat.mu.Lock()
+	recipient := chat.recipient
+	chat.mu.Unlock()
+	requiretest.Equal(t, recipient, bob)
 	requiretest.Equal(t, len(inbox()), 1)
 	requiretest.Equal(t, mail.last(), "")
 	var incoming messagesPage

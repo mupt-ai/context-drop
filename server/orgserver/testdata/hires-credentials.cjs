@@ -121,7 +121,7 @@ async function check(browser, mobile) {
     assert.match(await shared.innerText(), /Anthropic · API Key · Ends in demo · Fingerprint eb92f0ad13a219e3/);
     assert.match(await shared.innerText(), /Used by atlas/);
     assert.ok(await shared.getByLabel("1 credential").isVisible());
-    assert.ok(await page.getByText("Not connected", { exact: true }).isVisible());
+    assert.ok(await page.getByText("Not Connected", { exact: true }).isVisible());
     await redraw();
     await page.waitForTimeout(80);
     assert.deepEqual(reads, ["plan-studio"]);
@@ -199,7 +199,7 @@ async function check(browser, mobile) {
     await choose("Saved Credential", "Team Route");
     await dialog.getByLabel("Model ID", { exact: true }).fill("demo-model");
     assert.equal(await dialog.getByLabel(/E2B API Key/i).count(), 0);
-    await dialog.getByText("E2B Account: Team Computer").waitFor();
+    await dialog.getByRole("combobox", { name: "E2B Account" }).getByText("Team Computer").waitFor();
     await make.click();
     assert.deepEqual(writes.at(-1).body,
       { name: "router", provider: "custom", credential: "saved-endpoint", key_saved: true, base_url: "https://router.example.invalid/v1", model: "demo-model", e2b_saved: true });

@@ -15,7 +15,7 @@ A mod is one TypeScript file whose default export is `mod({...})`. It can import
 |---|---|
 | `name` | Lowercase letters, digits, dashes. Built-in names win; `claude`, `codex`, `pi`, `opencode`, `agy` are not allowed (they start agents) |
 | `description` | One line, shown in `cdrop mods` and to agents |
-| `input` | A `z` schema: CLI flags and tool parameters |
+| `input` | A `z` schema or your own `InputSchema` for CLI flags and tool parameters |
 | `can` | Capabilities used. Anything not listed fails |
 | `requires` | Optional extension semver ranges, such as `{ slack: ">=1.0.0" }`, checked at deploy |
 | `run(input, cd)` | Returns the result: text prints as is, a list of objects as a table, else JSON |
@@ -30,6 +30,22 @@ Each field is a command flag and a tool parameter; `.describe()` is its `--help`
 cdrop stuck --machine devbox
 cdrop call stuck --json '{"machine": "devbox"}'
 ```
+
+### Custom input
+
+Import `type InputSchema` from `@contextdrop/mod` to define how callers supply input and what `run` receives. Implement two synchronous methods in your mod file.
+
+- `toJSON()` returns an object JSON Schema. The CLI and console read its properties, and MCP publishes it as the tool schema.
+- `parse(value: unknown)` validates the entire input on every call and returns the value passed to `run`. Throw an error to reject a call. The runtime does not enforce the advertised JSON Schema for you.
+
+The [median mod](https://github.com/mupt-ai/context-drop/blob/main/mods/service/examples/median.ts) uses `z` to describe and check a `sample` flag. Its parser rejects empty samples and sorts the numbers so `run` receives a sorted array.
+
+```bash
+cdrop median --sample 10 --sample 1 --sample 4
+cdrop median --sample '[10,1,4]'
+```
+
+Both print `4`. For repeated array flags, the CLI reads `items.type` to convert numbers, integers, booleans and JSON objects. Use a complete JSON array for nested arrays or `--json` for the whole input.
 
 ## The `cd` Handle
 

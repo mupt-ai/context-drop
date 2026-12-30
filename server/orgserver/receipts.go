@@ -14,7 +14,7 @@ import (
 // takes it in only later: at its next tool call, or when its turn ends, which can be half an hour on.
 // The server watches for that by asking the machine, every few seconds and then less often, whether the
 // message is in the agent's transcript yet (a "seen" call). What it finds goes on the console's
-// Messages page, and to the extension that delivered the message, such as Slack, which tells the person.
+// Messages page, and to the extension that delivered the message, which tells the person.
 //
 // Receipts live in the database, so any server sharing it may check one, and a restart loses none. A
 // receipt keeps the message's text only until the agent takes it in or the server stops looking.

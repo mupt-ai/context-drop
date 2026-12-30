@@ -46,7 +46,7 @@ function inline(text) {
 function codeBlock(lang, code) {
   const { svg, mark } = copyIcon();
   const body = el("code", {}, code);
-  const copy = el("button", { type: "button", class: "icon-btn sm code-copy", "aria-label": "Copy the code", title: "Copy", onclick: () => copyText(code, body, (on) => {
+  const copy = el("button", { type: "button", class: "icon-btn sm code-copy", "aria-label": "Copy the Code", title: "Copy", onclick: () => copyText(code, body, (on) => {
     copy.classList.toggle("copied", on);
     mark(on);
   }) }, svg);

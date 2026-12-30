@@ -70,7 +70,7 @@ Every extension has a `Manifest`. Remote extensions serve it at `GET /manifest`:
 - **`capabilities`**: [mod capabilities](/mods/extensions). `requires_owner: true` requires an org owner to deploy a mod using it.
 - **`commands`**: CLI command trees: subcommands, positional `args`, typed `flags` (`string`, `int`, `bool`, `string_slice`).
 - **`webhooks`**: inbound paths. With Tailscale Funnel, **only `"public": true` webhooks are exposed**; others stay on the tailnet/main listener.
-- **`summary`**, **`connect`**: console Connections defaults. `connect.kind`: `"oauth"`, `"form"`, `"command"`, `"none"`.
+- **`summary`**, **`connect`**: console Extensions defaults. `connect.kind`: `"oauth"`, `"form"`, `"command"`, `"none"`.
 - **`needs`**: [Host API](/extensions/protocol#extension-to-core-host-api) permissions an owner approves at install.
 - **`mod_types`**: optional TypeScript for mods, imported as `@contextdrop/ext/<name>`.
 

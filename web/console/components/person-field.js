@@ -20,7 +20,7 @@ export function personField(people, chosen, choose) {
   let fresh = false; // focus just came, so the next click selects the name to type over
 
   const mark = el("span", { class: "photo-person-mark", "aria-hidden": "true" });
-  const input = el("input", { id: "machine-person", class: "input", type: "text", role: "combobox", placeholder: "Choose a person",
+  const input = el("input", { id: "machine-person", class: "input", type: "text", role: "combobox", placeholder: "Choose a Person",
     autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", "data-photo-choice": "person",
     "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": "machine-person-list", "aria-describedby": "machine-person-hint" });
   const list = el("ul", { id: "machine-person-list", class: "float-options", role: "listbox", "aria-label": "People" });

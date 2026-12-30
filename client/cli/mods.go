@@ -151,12 +151,15 @@ func callMod(cmd *cobra.Command, name string, args []string) error {
 }
 
 type inputSchema struct {
-	Properties map[string]struct {
-		Type        string `json:"type"`
-		Description string `json:"description"`
-		Default     any    `json:"default"`
-	} `json:"properties"`
-	Required []string `json:"required"`
+	Properties map[string]inputField `json:"properties"`
+	Required   []string              `json:"required"`
+}
+
+type inputField struct {
+	Type        string          `json:"type"`
+	Description string          `json:"description"`
+	Default     any             `json:"default"`
+	Items       json.RawMessage `json:"items"`
 }
 
 func listMods(ctx context.Context, c pool.Client) ([]mods.Summary, error) {
@@ -243,6 +246,9 @@ func modInput(schema inputSchema, args []string) (map[string]any, bool, error) {
 			if err := json.Unmarshal([]byte(val), &input); err != nil {
 				return nil, false, fmt.Errorf("--json: %w", err)
 			}
+			if input == nil {
+				return nil, false, errors.New("--json needs an object")
+			}
 			continue
 		}
 		prop, known := schema.Properties[key]
@@ -260,7 +266,7 @@ func modInput(schema inputSchema, args []string) (map[string]any, bool, error) {
 			i++
 			val = args[i]
 		}
-		v, err := coerce(prop.Type, val)
+		v, err := prop.coerce(val)
 		if err != nil {
 			return nil, false, fmt.Errorf("--%s: %w", key, err)
 		}
@@ -281,7 +287,7 @@ func modInput(schema inputSchema, args []string) (map[string]any, bool, error) {
 		if len(missing) != 1 {
 			return nil, false, fmt.Errorf("unexpected argument %q; pass input as --FIELD VALUE", positional[0])
 		}
-		v, err := coerce(schema.Properties[missing[0]].Type, strings.Join(positional, " "))
+		v, err := schema.Properties[missing[0]].coerce(strings.Join(positional, " "))
 		if err != nil {
 			return nil, false, err
 		}
@@ -290,8 +296,10 @@ func modInput(schema inputSchema, args []string) (map[string]any, bool, error) {
 	return input, raw, nil
 }
 
-func coerce(typ, val string) (any, error) {
-	switch typ {
+func (field inputField) coerce(val string) (any, error) {
+	switch field.Type {
+	case "integer":
+		return strconv.ParseInt(val, 10, 64)
 	case "number":
 		return strconv.ParseFloat(val, 64)
 	case "boolean":
@@ -302,7 +310,14 @@ func coerce(typ, val string) (any, error) {
 			err := json.Unmarshal([]byte(val), &list)
 			return list, err
 		}
-		return []any{val}, nil
+		// A repeated flag contributes one item. Unknown item schemas keep
+		// the original string. Nested arrays use the full JSON form above.
+		var item inputField
+		if json.Unmarshal(field.Items, &item) != nil || item.Type == "array" {
+			return []any{val}, nil
+		}
+		value, err := item.coerce(val)
+		return []any{value}, err
 	case "object":
 		var obj map[string]any
 		err := json.Unmarshal([]byte(val), &obj)

@@ -10,7 +10,7 @@ export const PAGES = {
   activity: "Activity",
   people: "People",
   machines: "Machines",
-  connections: "Connections",
+  connections: "Extensions",
   credentials: "Credentials",
   "api-keys": "API Keys",
   mods: "Mods",
@@ -42,6 +42,14 @@ export function routeParts() {
   return location.hash.slice(1).split("/").slice(1).map((part) => {
     try { return decodeURIComponent(part); } catch { return part; }
   });
+}
+
+// Machine permissions links keep their org when the user switches organizations.
+export const machinePermissionsHref = (id, machine, hire) =>
+  "#machines/permissions/" + [id, machine, ...(hire ? [hire] : [])].map(encodeURIComponent).join("/");
+export function machinePermissionsRoute() {
+  const [part, org, machine, hire] = routeParts();
+  if (page() === "machines" && part === "permissions") return { org, machine, hire };
 }
 
 // replaceAddress changes the address without adding to the browser's history.

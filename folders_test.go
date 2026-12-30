@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -150,6 +152,39 @@ func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
 			if name, ours := inModule(dep); ours && under(name, "extensions") && !under(name, "extensions/sdk") {
 				t.Errorf("%s is built with %s", p.ImportPath, dep)
 			}
+		}
+	}
+}
+
+// Import checks miss provider routes, commands and icons embedded as strings.
+// The managed entrypoint assembles extensions. Tests can exercise real providers.
+func TestCoreHasNoSlackDependenciesInSource(t *testing.T) {
+	provider := regexp.MustCompile(`(?i)(^|[^a-z0-9])slack([^a-z0-9]|$)`)
+	for _, root := range []string{"client", "core", "server", "extensions/sdk", "web/console", "web/shared", "hires/src", "cmd/cdrop", "cmd/context-drop-server", "cmd/context-drop-mods"} {
+		err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && (d.Name() == "testdata" || d.Name() == "node_modules" || testHelper(file)) {
+				return fs.SkipDir
+			}
+			if d.IsDir() || strings.HasSuffix(file, "_test.go") || strings.Contains(file, ".test.") {
+				return nil
+			}
+			switch filepath.Ext(file) {
+			case ".go", ".js", ".ts", ".css", ".html", ".md":
+				b, err := os.ReadFile(file)
+				if err != nil {
+					return err
+				}
+				if provider.Match(b) {
+					t.Errorf("%s contains a Slack reference, keep provider behavior in the extension", file)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -53,6 +53,8 @@ type Origin struct {
 	// The rest is for a hire, which keeps apart what it hears from each sender.
 	// Direct marks private deliveries verified by the org server.
 	Direct bool `json:"direct,omitempty"`
+	// ReportRoute selects a return address verified by the receiving hire.
+	ReportRoute string `json:"report_route,omitempty"`
 	// StarterRecorded is true when Requester came from an explicit recorded agent start,
 	// not a fallback to machine ownership.
 	StarterRecorded bool                `json:"starter_recorded,omitempty"`

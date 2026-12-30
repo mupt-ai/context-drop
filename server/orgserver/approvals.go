@@ -12,7 +12,7 @@ import (
 )
 
 // Once an org has an owner, its machines no longer change it on their own say. Connecting or
-// disconnecting Slack or Linear, deploying a mod, and removing a machine that chose whose messages it
+// disconnecting an extension, deploying a mod, and removing a machine that chose whose messages it
 // takes each need an owner to approve them in the browser, as `cdrop join` needs a person to approve a
 // machine: the command shows a short code and a link, the owner sees which machine asks for
 // what and from where, and one approval lets that one change through. An org with no people in it, on
@@ -65,7 +65,7 @@ const (
 // the same subject, and where the subject does not pin it down, the same binding.
 type change struct{ action, subject, binding string }
 
-// phrase says a change in a sentence: "removing extension linear".
+// phrase says a change in a sentence: "removing extension tickets".
 func (c change) phrase() string {
 	switch c.action {
 	case actMachineRemove:

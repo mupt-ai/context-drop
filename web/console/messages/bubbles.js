@@ -24,7 +24,7 @@ export function messageRow({ m, side, first, all, others }, query, newest) {
   const head = first && el("div", { class: "msg-head" },
     !all && !isMine(m.from) && memberPicture(m.from),
     all
-      ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open this conversation" }, speaker(m.from), icon("to", "icon between"),
+      ? el("a", { class: "msg-who", href: chatHref(m.conv, m.id), title: "Open This Conversation" }, speaker(m.from), icon("to", "icon between"),
         others.length ? el("span", { class: "clip" }, sent.length + " members") : agentLabel(m.to))
       : el("span", { class: "msg-who", title: kindAndID(m.from) }, speaker(m.from)),
     sentTime(m.at));
@@ -32,7 +32,7 @@ export function messageRow({ m, side, first, all, others }, query, newest) {
   const beside = !first && el("time", { class: "msg-at", datetime: isoTime(m.at), title: exactTime(m.at) }, minute(m.at));
   const foot = [
     others.length ? recipients(sent)
-      : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also sent to " + otherMembers(m)),
+      : m.batch_size > 1 && el("button", { type: "button", class: "msg-chip", onclick: () => batchInfo(m) }, icon("group"), "Also Sent to " + otherMembers(m)),
     failed ? failure(m.error, ["timeout", "unconfirmed"].includes(m.error.code) ? "Delivery unconfirmed" : "") : !ask && !all && (isMine(m.from) ? receipt(m) : newest && arrival(m)),
     m.retry && el("button", { type: "button", class: "msg-chip", onclick: m.retry }, "Retry"),
   ].filter(Boolean);
@@ -63,6 +63,10 @@ export function answerRow({ m, side }, query) {
 export const dots = () => el("span", { class: "dots", "aria-hidden": "true" }, el("i"), el("i"), el("i"));
 
 function receipt(m) {
+  if (chat.trace?.agentID === m.to.id) {
+    if (m.receipt === "waiting") return el("span", { class: "msg-state", role: "status" }, "Queued");
+    if (m.receipt) return arrival(m);
+  }
   if (m.local && !m.accepted) return el("span", { class: "msg-state", role: "status" }, "Sending…");
   const read = m.receipt === "read" && m.read_at > 0;
   const accepted = m.receipt === "sending" || m.receipt === "unconfirmed";
@@ -207,7 +211,7 @@ function messageInfo(m) {
       ask && m.answer_at && !m.error ? row("Answered", exactTime(m.answer_at)) : null,
       m.error ? row(m.error.code === "forbidden" ? "Refused" : ask ? "Not Answered" : "Not Delivered", m.error.message) : null,
       !m.error && !ask ? row("Delivered By", m.via || "–") : null,
-      !m.error && !ask && m.receipt ? row("Read", m.receipt === "read" ? exactTime(m.read_at) : m.receipt === "ended" ? "Never: it ended first" : "Not yet") : null,
+      !m.error && !ask && m.receipt ? row("Read", m.receipt === "read" ? exactTime(m.read_at) : m.receipt === "ended" ? "Never: it ended first" : "Not Yet") : null,
       m.batch_size > 1 ? row("Also Sent To", el("button", { type: "button", class: "text-btn", onclick: () => batchInfo(m) }, otherMembers(m))) : null));
 }
 

@@ -57,8 +57,40 @@ func hireCommand(env hireEnv) *cobra.Command {
 			"Once made it is an agent like any other: `cdrop list` shows it, `read` shows what it did, and\n" +
 			"`cdrop send agent-NAME \"…\"` messages it.",
 	}
-	cmd.AddCommand(hireRenameCommand(env), hireAppCommand(env))
+	cmd.AddCommand(hireRenameCommand(env), hireAppCommand(env), hirePermissionsCommand(env))
 	cmd.AddCommand(hireCreateCommand(env), hireEditCommand(env), hireListCommand(env), startHereCommand(env), hireCredentialsCommand(env), hireRemoveCommand(env))
+	return cmd
+}
+
+// The link selects a machine. The browser signs in separately and the server checks ownership.
+func hirePermissionsCommand(env hireEnv) *cobra.Command {
+	var printOnly bool
+	cmd := &cobra.Command{
+		Use:   "permissions [NAME]",
+		Short: "Review, request or revoke a hire's access to this machine in the console",
+		Long: "Open this joined machine's Hire Permissions in the console. Choose a hire there or name one here. " +
+			"Sign in as the machine owner to request, approve or revoke access. " +
+			"Opening the link never grants access or changes the local daemon.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			m, err := env.org()
+			if err != nil {
+				return err
+			}
+			u, err := url.Parse(m.Server)
+			if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+				return errors.New("invalid joined server URL")
+			}
+			q := url.Values{"org": {m.Org}, "hire_access": {m.Machine}}
+			if len(args) != 0 {
+				q.Set("hire", args[0])
+			}
+			u.Path, u.RawPath, u.RawQuery, u.Fragment = "/", "", q.Encode(), ""
+			showLink(cmd, u.String(), !printOnly)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&printOnly, "print", false, "print the console link without opening it")
 	return cmd
 }
 
@@ -78,9 +110,9 @@ func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 	fs.StringVar(&f.baseURL, "base-url", "", "an OpenAI-compatible endpoint to use instead of a provider, which needs --model and --key; with a Dari key, the router's endpoint (default: the account's default router)")
 	fs.StringSliceVar(&f.repos, "repos", nil, "repositories its tools may access: owner/repo names, all, or none")
 	fs.StringSliceVar(&f.machines, "machines", nil, "machines whose agents it reads and messages: names, all, or none (default: none)")
-	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: #names or IDs, all, or none (default: none; it still answers where it is messaged)")
+	fs.StringSliceVar(&f.channels, "channels", nil, "channels it posts in and reads: source names or IDs, all, or none (default: none; it still answers where it is messaged)")
 	fs.StringSliceVar(&f.deny, "deny", nil, "tools to take away: "+strings.Join(hireapi.Tools, ", "))
-	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (linear) for all it has now, or linear:read for the ones that only read")
+	fs.StringSliceVar(&f.allow, "allow", nil, "tools to enable, including opt-in app tools; an extension's name (tickets) for all it has now, or tickets:read for the ones that only read")
 	fs.BoolVar(&f.front, "front", false, "take what people say to the org's messaging app")
 	promptHelp := "what it is told to do and be, added to its system prompt"
 	if edit {
@@ -216,7 +248,7 @@ func hireCreateCommand(env hireEnv) *cobra.Command {
 			"--key). The server tries the model first, and keeps the key sealed.",
 		Example: "  cdrop hire create ops\n" +
 			"  cdrop hire create sam --machines laptop\n" +
-			"  cdrop hire create releases --channels '#deploys,#releases' --machines ci-runner --deny send_to_agents\n" +
+			"  cdrop hire create releases --machines ci-runner --deny send_to_agents\n" +
 			"  cdrop hire create triage --prompt 'You triage bug reports. Ask the owning agent before answering.'\n" +
 			"  cdrop hire create docs --prompt-file docs-agent.md",
 		Args: cobra.MaximumNArgs(1),
@@ -470,19 +502,8 @@ func describeHire(w io.Writer, st hireapi.Status, starts string) {
 	if st.Waiting > 0 {
 		rows = append(rows, [2]string{"waiting", fmt.Sprintf("%d messages", st.Waiting)})
 	}
-	if st.Parked != nil {
-		scope := "paused conversation"
-		if !st.Parked.ActiveScope {
-			scope = "earlier scope; current conversations continue"
-		}
-		rows = append(rows, [2]string{"parked", fmt.Sprintf("%d unresolved (%s)", st.Parked.Inputs, scope)})
-	}
 	if st.Failed != "" {
-		if st.Parked != nil {
-			rows = append(rows, [2]string{"notice", st.Failed})
-		} else {
-			rows = append(rows, [2]string{"failed", "its model could not answer the last message: " + st.Failed})
-		}
+		rows = append(rows, [2]string{"failed", st.Failed})
 	}
 	printRows(w, rows)
 }

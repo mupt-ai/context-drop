@@ -30,11 +30,11 @@ async function callTool(
 	context: Context,
 ) {
 	const body: Record<string, unknown> = { tool, args: args ?? {}, turn: req.id, scope: req.scope };
-	if (tool === "send") {
-		await bridge.drainInputs();
+	if (tool === "send" || tool === "start_agent") {
+		if (tool === "send") await bridge.drainInputs();
 		const inbox = await api.snapshot(durable.InboxDoc, api.conversationId, context);
 		const items = inbox?.items ?? [];
-		if (items.some((item) => item.mode === "steer")) {
+		if (tool === "send" && items.some((item) => item.mode === "steer")) {
 			return { output: [{ type: "text" as const, text: DEFER_SEND_MESSAGE }], isError: true };
 		}
 		body.seen = bridge.seenOffers(new Set(items.map((item) => item.id)));

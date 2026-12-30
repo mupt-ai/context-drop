@@ -16,7 +16,7 @@ cdrop hire create sam --machines laptop
 - With [saved credentials](#saved-credentials) or a server model, a name is enough.
 - Model keys are tested first, then stored sealed.
 
-**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). DMs and mentions of the org's own app go to its front hire (`--front`).
+**Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). The org's Slack app forwards replies to agents that reached out first.
 
 ```text
 you    @ops who is on the login bug?
@@ -25,7 +25,7 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 
 ## Permissions
 
-- A new hire has **no machine access**. In the console, open the hire’s **Settings → Permissions → Machines** to request access, or ask the hire in chat. The machine owner approves the exact scope.
+- A new hire has **no machine access**. Run `cdrop hire permissions` on a joined machine, open **Machines → Hire Permissions** in the console, or ask the hire in chat. The machine owner approves the exact scope.
 - A hire belongs to the org. Its owners make, change and remove hires, in the console or by approving the request of a machine that runs `cdrop hire`. Everyone in the org, and every agent, may message any hire.
 - A hire acts as itself, for whoever sent the message it is on. On a message from a mod, a Slack account nobody linked, or an agent nobody started, it acts for nobody. Messaging access never grants machine access.
 - You read your own conversation with a hire, not other people's. It reads a Slack DM only for the person the DM is with.
@@ -41,7 +41,7 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 | `--channels` | Slack channels to post in and read: `#names`, IDs, `all`, `none`. It always answers where messaged; a hire with a bot also uses channels the bot is invited to. See [overhearing](/slack#what-hires-overhear) for untagged messages |
 | `--deny`, `--allow` | Remove or restore tools |
 | `--prompt`, `--prompt-file` | Added to its system prompt (up to 20,000 characters). `-` reads stdin; `edit --prompt ''` removes it. Applies from the next message |
-| `--front` | Route mentions and unmatched DMs to this hire. Needs owner approval; never automatic |
+| `--front` | Select a default hire for extensions that support it. Slack ignores this setting. |
 | `--e2b-key` | Its own E2B key, or `saved` |
 | `--key`, `--model`, `--provider`, `--base-url` | Its model. `--key saved` uses [saved credentials](#saved-credentials). See [Dari routers](#a-dari-router) |
 
@@ -147,7 +147,7 @@ A hire's plain output is seen by nobody; it speaks only through messaging tools.
 | `members` | The org's people and groups, and the agents on its machines |
 | `read_agent`, `ask_agent`, `agent_messages` | Transcripts of agents on its machines, and what agents say to each other |
 | `list_machines()` | Its machines: owners, online, agent counts, where it can start agents |
-| `request_machine_access(machine, scope)` | Stage a request for access to one joined machine, for a signed-in owner |
+| `request_machine_access(machine, scope)` | Stage a request for a member’s own machine or for an org owner. The machine owner confirms in the console |
 | `start_agent(machine, harness, name, prompt, cwd, session, launcher, launcher_args, args, worktree)`, `stop_agent(id, force, remove_worktree)` | [Start and stop agents](#starting-agents) |
 | `peek_pane(id, lines?)` | Reads a shared agent's live terminal |
 | `send_keys(id, key)` | Presses a control key in an agent's terminal (needs start access) |
@@ -173,12 +173,28 @@ Each destination is granted on its own, with `--allow` or `--deny`. Without any,
 
 **Hire to hire.** `send` reaches other hires regardless of `--machines`; `--deny send_to_agents` stops it. Recipients cannot read the sender's transcript, and answer only if they choose.
 
+## Manage Hire Access on This Machine
+
+Any current org member can manage hire access on a machine they own. You can start from your computer without asking a hire or an org owner first.
+
+```sh
+cdrop hire permissions                 # choose a hire in the console
+cdrop hire permissions ops             # open this machine for ops
+cdrop hire permissions ops --print     # print the link without opening it
+```
+
+1. Sign in as the machine owner. You can also open **Machines → Hire Permissions** beside your computer and choose a hire.
+2. Select **Grant** or **Change**. Check the hire, machine, permissions and folders, then choose **Save Changes**. This applies the new scope immediately and cancels any pending request.
+3. To remove access, open the same view and confirm **Revoke**. This also cancels any pending request.
+
+The link selects an org, machine and optional hire. It carries no machine credential and grants nothing. The command leaves daemon settings unchanged. Use the local `start-here` controls below for older setups without signed-in owners.
+
 ## Set Up a Hire on Your Machine without a Terminal
 
 Ask your hire, “Set yourself up on `build-box` so you can read shared sessions and start agents in `/Users/sam/code/site`.” Use the name of an already joined machine. “This machine” is ambiguous in cloud chat: the hire asks which joined machine you mean rather than picking one. You can also request the same access under **Settings → Permissions → Machines**.
 
-1. Choose **Read and message shared agents**, **Start agents**, or both. For starts, choose exact absolute folders (including subfolders) or explicitly allow any folder. Custom launch arguments are a separate choice; they can bypass folder restrictions.
-2. Open the approval link. The signed-in machine owner reviews the hire, machine and scope, then approves or denies the request. An owner of the org can request access but cannot approve it for the machine's owner. The link expires after 30 minutes. Chat text cannot confirm a grant.
+1. Choose **Read and message shared agents**, **Start agents**, or both. In the console, **Selected Folders** includes subfolders and excludes custom launch arguments. **Any Folder** includes custom launch arguments, which can change harness approval prompts.
+2. If you own the machine and are editing access in the console, choose **Save Changes**. For requests from chat or another person, the signed-in machine owner opens the approval link and reviews the exact scope before approving or denying it. The link expires after 30 minutes. Chat text cannot confirm a grant.
 3. Return to **Machines** to request a scope change or revoke. A new request leaves current access intact until confirmed. Either the machine's owner or an owner of the org can revoke; revocation also cancels the pending link. It stops future calls, not agents already running. A replacement hire or rejoined machine does not inherit an old approval.
 
 Read access does not share new folders or sessions and does not bypass the machine's message-acceptance rules. Starts use the machine's normal launcher and still require per-start approval when requested by someone other than its owner. Starts alone grant no terminal control. The owner can separately approve **Stop Own Agents** with start access. This lets the hire close only idle sessions it directly launched, including earlier launches that the server and updated daemon can still verify by exact ID, process and pane. It cannot force a stop, remove a worktree or send keystrokes. Ask the owner to close unverifiable sessions.
@@ -186,6 +202,8 @@ Read access does not share new folders or sessions and does not bypass the machi
 Existing CLI grants continue working unless explicitly replaced or revoked for that hire and machine. Existing automatic machine lists can still be reduced in the console. Older local-only setups without signed-in machine owners use the CLI controls below.
 
 ## Starting Agents
+
+When a hire reuses a coding agent across private conversations, the agent should use the exact `cdrop send` command in the heading of the request it is answering. A `report:` address sends progress and final results back to the hire for that request. The hire’s bare ID still refers to the conversation that started the agent.
 
 `start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
 
@@ -257,6 +275,7 @@ cdrop hire edit NAME [flags]
 cdrop hire rename NAME NEW-NAME
 cdrop hire list
 cdrop hire app NAME [--remove] [--on slack] [--no-open]  # its Slack bot
+cdrop hire permissions [NAME] [--print]
 cdrop hire start-here NAME [DIR...] [--anywhere | --off] [--args | --no-args]
 cdrop hire remove NAME
 ```
@@ -269,7 +288,7 @@ cdrop hire remove NAME
 
 ## In the Console
 
-Open **Messages** to browse or search conversations between agents in your org. Select a pair or choose **All Messages** to follow them together. Private web chats stay in **Direct Messages**.
+Open **Messages** to browse or search conversations between agents in your org. Select a pair to read its conversation or the **Chats** heading to follow all conversations. On larger screens, use the chevron to collapse the list to the left edge or reopen it. Private web chats stay in **Direct Messages**.
 
 Use **Direct Messages** for your website conversation with a hire. Only messages sent there and explicit replies appear, including files. Older messages without a recorded source stay out. Attach up to four files (10 MB total). Hires can read plain text (up to 512 KB total for the model), and PNG and JPEG images (up to 10 MB total and 40 megapixels each, fitted to 2000px and 1.5 MB). Larger text files and other file types are still stored for console download. In its single `send` tool, the hire uses the exact `web:` address from your message and can include `files` (up to four files, 10 MB total) with a name and text or base64 data. Website replies require `send_to_people`. They stay on the site. Other destinations keep their own grants.
 
@@ -283,9 +302,9 @@ For a coding agent, choose **Message** in **Agents**. Your message goes into its
 | Prompt | Instructions | `--prompt`, `--prompt-file` |
 | Model | Provider, model (with prices), API key | `--provider`, `--model`, `--base-url`, `--key` |
 | Computer | E2B account; switching discards the computer and files | `--e2b-key` |
-| Messaging | Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. Owners set the org app's default hire under **Who Answers** on the Slack connection page | `--channels`, `cdrop hire app`, `--front` |
-| API | [Keys](/agent-api) for apps that message it | |
-| Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `--machines`, `hire start-here`, `--allow`, `--deny` |
+| Extensions → Messaging | Console direct messages and apps from messaging extensions. Slack bot: install or approve, change icon, edit, remove, create or connect Slack. Channels are joined by inviting the bot. | `--channels`, `cdrop hire app` |
+| Extensions → API | Built-in [keys](/agent-api) for apps that message it | |
+| Permissions | Machine access, start locations (only the machine owner can allow), tools. **Granted** filters machines | `hire permissions`, `--machines`, `hire start-here`, `--allow`, `--deny` |
 
 Machine access granted in the console is managed per machine. `--machines none` clears the legacy machine selector; revoke owner-approved grants in **Machines**.
 
@@ -300,7 +319,7 @@ An owner's upload also updates the hire's own installed Slack bots (never the or
 Hires run on pi-durable, Pi's durable agent harness. The server stores separate logs for each hire and authorization scope (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
 
 - **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
-- **Interrupted work** resumes from the last commit. A model call with an unknown outcome parks that conversation instead of spending again. Other scopes can continue. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
+- **Interrupted work** resumes from the last commit. If the outcome of a model call is unknown, the message and any follow-ups already offered to the worker fail together. Queued and new messages continue in a fresh conversation. Check for completed actions before resending. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
 
 ## The Worker

@@ -89,6 +89,56 @@ function startNote(empty) {
 const traceBox = el("div", { class: "entries chat-trace" });
 let traceSig = "";
 
+// Terminal paste joins lines and removes controls. Website attachments
+// follow the message as named sections, with their contents inline.
+const pasted = (text) => (text || "").replace(/\r\n?|\n/g, " ").replace(/\p{Cc}/gu, (c) => c === "\t" ? c : "").trim();
+
+function matchesPrompt(body, text, files, cut) {
+  if (cut) return body.startsWith(text);
+  if (!files?.length) return body === text;
+  if (!body.startsWith(text) || !body.slice(text.length).trimStart().startsWith("[Attachment ")) return false;
+  let start = text.length;
+  for (const file of files) {
+    const marker = "[Attachment " + pasted(file.name) + "]";
+    const index = body.indexOf(marker, start);
+    if (index < 0) return false;
+    start = index + marker.length;
+  }
+  return true;
+}
+
+// Receipts can lag the trace. Consume each timestamped prompt once, including
+// those already read, so sending the same words twice keeps the second row.
+function tracePending(opened, other) {
+  const prompts = chat.trace.entries.filter((e) => e.type === "user" && e.time)
+    .map((e) => ({ at: Date.parse(e.time), body: pasted(e.text) }));
+  return withOutbox(chat.messages, opened).filter((m) => {
+    if (!isMine(m.from) || m.to.id !== other.id || m.kind === "ask") return false;
+    if (m.error || m.receipt === "ended") return true;
+    const text = pasted(m.text);
+    const match = text ? prompts.findIndex(({ at, body }) => {
+      if (!Number.isFinite(at) || at < m.at - 2000) return false;
+      if (matchesPrompt(body, text, m.files, m.cut)) return true;
+      // A non-owner DM can carry the sender line from agents.SenderLine.
+      if (!body.startsWith("[context-drop] From a person in your org: ")) return false;
+      // Names may contain periods. Check the whole message at each possible
+      // boundary, including the end of an optional reply instruction.
+      for (const end of ['"..." ', ". "]) {
+        const boundary = end + text;
+        for (let i = body.indexOf(boundary); i >= 0; i = body.indexOf(boundary, i + 1)) {
+          if (matchesPrompt(body.slice(i + end.length), text, m.files, m.cut)) return true;
+        }
+      }
+      return false;
+    }) : -1;
+    if (match >= 0) {
+      prompts.splice(match, 1);
+      return false;
+    }
+    return m.local || ["sending", "waiting", "unconfirmed"].includes(m.receipt);
+  });
+}
+
 export function drawThread() {
   if (!chat.onScreen) return;
   if (chat.openID && chat.loadedID !== chat.openID) return; // loadingThread stands in for it
@@ -99,11 +149,14 @@ export function drawThread() {
         traceSig = chat.trace.agentID + "\n" + chat.trace.key;
         traceBox.replaceChildren(...chat.trace.draw());
       }
-      const pending = withOutbox(chat.messages, opened)
-        .filter((m) => (m.local && !m.accepted) || (m.error && m.local))
+      const pending = tracePending(opened, other)
         .map((m) => messageRow({ m, side: "right", first: true, all: false, others: [] }, "", false));
       chat.nodes.clear();
-      sync($("chat-thread"), [traceBox, ...pending, live]);
+      const prompt = chat.trace.prompt;
+      const permission = prompt && el("div", { class: "notice warning", role: "status" },
+        el("strong", {}, "Permission requested"),
+        el("div", { class: "chat-permission" }, prompt));
+      sync($("chat-thread"), [traceBox, ...pending, permission, live].filter(Boolean));
       drawLive();
       drawDay();
       return;

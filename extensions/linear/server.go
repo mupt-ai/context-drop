@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +23,11 @@ import (
 
 // Name is the extension's name and the capability a mod needs to use it.
 const Name = "linear"
+
+//go:embed logo.svg
+var logo []byte
+
+var logoURL = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(logo)
 
 func init() {
 	sdk.Register(Name, Build)
@@ -508,7 +515,7 @@ func (e *Ext) Summary(_ context.Context, org string) sdk.Summary {
 	if !ok {
 		// With the server's Linear app, an owner connects it from the dashboard; without one, the CLI
 		// asks for an API key.
-		return sdk.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Setup: "cdrop linear install", Connect: e.oauth()}
+		return sdk.Summary{Title: "Linear", Icon: logoURL, Docs: "linear", Order: 2, Setup: "cdrop linear install", Connect: e.oauth()}
 	}
 	detail := in.Name
 	if in.UserName != "" {
@@ -518,5 +525,5 @@ func (e *Ext) Summary(_ context.Context, org string) sdk.Summary {
 	if in.UserName != "" {
 		facts = append(facts, sdk.Fact{Label: "Comments As", Value: in.UserName})
 	}
-	return sdk.Summary{Title: "Linear", Icon: "linear", Docs: "linear", Order: 2, Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
+	return sdk.Summary{Title: "Linear", Icon: logoURL, Docs: "linear", Order: 2, Connected: true, Detail: detail, Facts: facts, Since: in.InstalledAt, By: in.InstalledBy}
 }

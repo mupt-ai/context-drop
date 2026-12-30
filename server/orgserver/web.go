@@ -94,6 +94,16 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 			s.handleConsole(w, r)
 			return
 		}
+		// The CLI knows the join host. Forward only its selectors to the configured console.
+		if q := r.URL.Query(); q.Get("hire_access") != "" && q.Get("org") != "" {
+			target := url.Values{"org": {q.Get("org")}, "hire_access": {q.Get("hire_access")}}
+			if hire := q.Get("hire"); hire != "" {
+				target.Set("hire", hire)
+			}
+			// An explicit empty fragment prevents the browser inheriting a login fragment.
+			http.Redirect(w, r, s.consoleBase()+"/?"+target.Encode()+"#", http.StatusFound)
+			return
+		}
 		s.handleHome(w, r)
 	})
 	// One page serves every view; its script reads the address.
@@ -627,7 +637,7 @@ func (s *Server) handleWebLeave(w http.ResponseWriter, r *http.Request, c webCal
 }
 
 // handleWebDeleteOrg deletes the org, for an owner who typed its name: its machines stop working and
-// their daemons are told why, Slack and Linear are disconnected, and its people, invites, mods, and
+// their daemons are told why, extensions are disconnected, and its people, invites, mods, and
 // activity go with it. The server's own log keeps who deleted it.
 func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "deletes it")
@@ -650,7 +660,7 @@ func (s *Server) handleWebDeleteOrg(w http.ResponseWriter, r *http.Request, c we
 }
 
 // deleteOrg deletes an org for actor, and reports whether it did; when not, it has answered the
-// request. Slack and Linear are disconnected first, then the org and everything kept under its name
+// request. Extensions are disconnected first, then the org and everything kept under its name
 // go in one transaction, and its machines' daemons are disconnected and told who deleted it. The
 // activity log goes with the org, so the server's own log keeps who deleted it: actor, and who's more
 // key-value pairs saying who that is.
@@ -918,6 +928,7 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		ID       string `json:"id"`
 		Last     int    `json:"last"`
 		Activity bool   `json:"activity"`
+		Prompt   bool   `json:"prompt"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -994,7 +1005,29 @@ func (s *Server) handleWebRead(w http.ResponseWriter, r *http.Request, c webCall
 		e.Summary = ""
 		e.Input, e.Result = toolLine(e.Input), toolLine(e.Result)
 	}
-	writeJSON(w, http.StatusOK, res)
+	// A transcript can say "blocked" without recording the question. Only the
+	// signed-in machine owner may see its screen, even for a shared agent.
+	var prompt string
+	if in.Prompt && !pool.IsAgentMachine(machine) && c.user != nil && c.key == nil &&
+		(res.Agent.Status == pool.StatusBlocked || res.Agent.Kind == pool.Codex && res.Agent.Status == pool.StatusWorking) &&
+		s.store.Owns(org, c.user.ID, machine) {
+		owner := *origin
+		owner.SameOwner = true
+		raw, err := s.callFor(r.Context(), apiApprovalWait, org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: &owner, Session: session})
+		var screens pool.ApprovalsResult
+		if err == nil && json.Unmarshal(raw, &screens) == nil {
+			for _, a := range screens.Approvals {
+				if a.Session == session {
+					prompt = a.Prompt
+					break
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		pool.ReadResult
+		Prompt string `json:"prompt,omitempty"`
+	}{res, prompt})
 }
 
 // toolShown is how much of a tool call's input or result the console is sent: more than a line shows, for

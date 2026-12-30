@@ -9,7 +9,7 @@ import (
 )
 
 // The activity log records who got into each org and what crossed it: machines joining and leaving,
-// invites, people, sign-ins, connections to Slack and Linear, and every message between agents. A
+// invites, people, sign-ins, extension connections, and every message between agents. A
 // message is recorded by who sent it, to whom, and how, never by what it said. Rows are only ever
 // added, and go after auditKept.
 
@@ -48,7 +48,7 @@ const (
 	evChangeApproved  = "change.approved"  // actor approved what machine target asked to do; detail is the action and its subject
 	evChangeDenied    = "change.denied"    // actor turned it down
 	evSignIn          = "console.signin"   // actor opened the console
-	evConnected       = "connection.added" // target is Slack or Linear; detail its workspace
+	evConnected       = "connection.added" // target is the extension, detail its workspace
 	evDisconnected    = "connection.removed"
 	evModDeployed     = "mod.deployed"    // actor deployed the mod target
 	evModRemoved      = "mod.removed"     // actor removed the mod target in the console

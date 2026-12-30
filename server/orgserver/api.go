@@ -71,7 +71,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 // consoleRoutes are the calls of the API that are ones of the console's: the same handler answers, for the person
 // whose key it is, who counts as an owner of the org only with a key that manages it.
 //
-// Nothing here makes keys, changes how someone is notified, or changes who reaches agents from Slack: a person signed
+// Nothing here makes keys, changes how someone is notified, or changes who reaches agents through extensions: a person signed
 // in does those themselves (see TestEveryActionHasAnAPICall for these and the other exceptions).
 var consoleRoutes = []struct{ need, api, console string }{
 	{canRead, "GET /v1/messages/{id}", "GET /api/messages/{id}"},
@@ -83,8 +83,6 @@ var consoleRoutes = []struct{ need, api, console string }{
 	{canRead, "GET /v1/hires/{name}/machine-access", "GET /api/agents/{name}/machine-access"},
 	{canManage, "POST /v1/hires/{name}/machine-access", "POST /api/agents/{name}/machine-access"},
 	{canStart, "DELETE /v1/hires/{name}/machine-access/{machine}", "DELETE /api/agents/{name}/machine-access/{machine}"},
-	{canManage, "GET /v1/hires/{name}/parked", "GET /api/agents/{name}/parked"},
-	{canManage, "POST /v1/hires/{name}/parked", "POST /api/agents/{name}/parked"},
 	{canManage, "PUT /v1/hires/{name}/photo", "PUT /api/agents/{name}/photo"},
 	{canManage, "DELETE /v1/hires/{name}/photo", "DELETE /api/agents/{name}/photo"},
 	{canManage, "POST /v1/hires/{name}/photo/{kind}/{app}", "POST /api/agents/{name}/photo/{kind}/{app}"},

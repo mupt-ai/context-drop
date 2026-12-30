@@ -19,17 +19,19 @@ import (
 // closed takes nothing.
 type accountExt struct {
 	*fakeExt
-	mu     sync.Mutex
-	sent   []string
-	closed string
+	mu        sync.Mutex
+	sent      []string
+	recipient string
+	closed    string
 }
 
-func (e *accountExt) Send(_ context.Context, _ sdk.Caller, target, text, _, _ string) (sdk.SendResult, *sdk.Error) {
+func (e *accountExt) Send(_ context.Context, caller sdk.Caller, target, text, _, _ string) (sdk.SendResult, *sdk.Error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if target == e.closed {
 		return sdk.SendResult{}, sdk.Errorf("not_found", "that account is closed")
 	}
+	e.recipient = caller.Recipient
 	e.sent = append(e.sent, target+" "+text)
 	return sdk.SendResult{ID: target, Delivered: true, Via: e.name}, nil
 }

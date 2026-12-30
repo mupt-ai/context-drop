@@ -15,7 +15,7 @@ import (
 	"contextdrop.dev/context-drop/core/pool"
 )
 
-// Context Drop names each agent for what it is doing, so a list of them reads like a team: "Slack read
+// Context Drop names each agent for what it is doing, so a list of them reads like a team: "Message read
 // receipts", "OpenCode steering", rather than "context-drop-8d". A small model reads the start and the
 // end of the agent's transcript and gives it a name of a few words: the org server's model when it has
 // one, else whichever agent's program is installed here. A name the agent's user chose is kept; only an
@@ -296,7 +296,7 @@ var nameRuns = map[string]askFunc{
 func namePrompt(s Session, branch string, msgs []Message, current string) string {
 	var t strings.Builder
 	t.WriteString("Name this coding agent for what it is working on.\n\n" +
-		"- A few plain words, at most " + fmt.Sprint(nameMax) + " characters: the thing it is doing, like \"Slack read receipts\", " +
+		"- A few plain words, at most " + fmt.Sprint(nameMax) + " characters: the thing it is doing, like \"Message read receipts\", " +
 		"\"OpenCode steering fix\", or \"Billing page redesign\".\n" +
 		"- Say the subject, not the activity: no \"Working on\", \"Helping with\", or \"Agent for\".\n" +
 		"- No quotes, IDs, hashes, emoji, or trailing punctuation. Leave out the machine, the agent's program, and the " +

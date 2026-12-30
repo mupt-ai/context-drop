@@ -2,10 +2,10 @@
 // on anyone's computer. An org has none until someone makes one.
 //
 // A hire is the org's: everyone in it messages one, and its owners make them, and choose what each is given: the
-// machines whose agents it reads and messages, the Slack channels it posts in and reads, and its tools.
+// machines whose agents it reads and messages, the channels it posts in and reads, and its tools.
 // Each has a computer of its own (an E2B sandbox), and thinks on pi-durable, in the agents' worker (see
 // worker.go), as one more agent in the org, `agent-<name>`, listed, read, and messaged like any other.
-// What people say to the org's Slack app goes to its front hire. It acts for whoever sent the message it is
+// A hire acts for whoever sent the message it is
 // on, and reaches the org only through its tools, each checked here against what it was given. People hear
 // from it only when it calls one that messages them.
 //

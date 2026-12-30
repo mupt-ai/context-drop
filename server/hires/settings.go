@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/pool"
 )
 
 // binding is what an owner's approval of a change is for: the settings, with keys as hashes.
@@ -108,15 +110,19 @@ func (e *Ext) applyRepos(c *hire, repos []string) error {
 }
 
 func (e *Ext) applyChannels(org string, c *hire, in hireapi.Settings) error {
-	named := func(ch string) bool { return strings.HasPrefix(ch, "#") }
 	switch {
 	case in.Channels == nil:
 	case slices.Equal(in.Channels, []string{hireapi.None}):
 		c.Channels, c.ChannelNames = nil, nil
 	case slices.Contains(in.Channels, hireapi.All):
 		c.Channels, c.ChannelNames = []string{hireapi.All}, []string{"all"}
-	case len(in.ChannelNames) == 0 && slices.ContainsFunc(in.Channels, named):
+	case len(in.ChannelNames) == 0:
 		ids, err := e.host.Places(context.Background(), "", org, in.Channels)
+		// A machine can still save bare IDs before a source is installed.
+		var problem *pool.Error
+		if errors.As(err, &problem) && problem.Code == "no_source" && !slices.ContainsFunc(in.Channels, pool.IsPeopleTarget) {
+			ids, err = in.Channels, nil
+		}
 		if err != nil {
 			return refuse("%v", err)
 		}
@@ -154,6 +160,14 @@ func (e *Ext) applyComputer(c *hire, in hireapi.Settings, fresh bool) error {
 func (e *Ext) useSavedComputerKey(org string, draft *hire, in hireapi.Settings, fresh bool) error {
 	own := strings.TrimSpace(in.E2BKey) != ""
 	switch {
+	case in.E2BServer:
+		if !fresh || own || in.E2BSaved {
+			return refuse("choose the server's E2B account only when creating a hire with no other computer key")
+		}
+		if e.E2BKey == "" {
+			return refuse("this server has no E2B account for hires")
+		}
+		return nil
 	case own && in.E2BSaved:
 		return refuse("give its computer a key of its own or put it on the saved one, not both")
 	case own || !fresh && !in.E2BSaved:

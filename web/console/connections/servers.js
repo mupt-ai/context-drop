@@ -32,9 +32,9 @@ export function serverControls(connection) {
 // addServer adds an MCP server by its URL, and goes on to its sign-in where it has one. A key or a name is
 // asked for only when the server's answer says one is missing.
 function addServer() {
-  const url = textInput({ type: "url", required: "", placeholder: "https://mcp.linear.app/mcp" });
+  const url = textInput({ type: "url", required: "", placeholder: "https://tickets.example.com/mcp" });
   const key = textInput({ type: "password" }), keyField = field("Key", key);
-  const name = textInput({ placeholder: "linear" }), nameField = field("Name", name);
+  const name = textInput({ placeholder: "tickets" }), nameField = field("Name", name);
   keyField.hidden = nameField.hidden = true;
   const error = errorBox();
   const go = submitButton("primary", "Add");

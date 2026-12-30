@@ -45,7 +45,7 @@ async function check(browser, mobile) {
       const body = route.request().postDataJSON();
       writes.push(payload(method, pathname + search, body));
       if (body.e2b_saved && !inventory.org.length) return route.fulfill({ status: 400, json: { error: { message: "No E2B key is saved" } } });
-      if (method === "POST") roster.agents.push({ ...atlas, name: body.name, agent: `agent-${body.name}/pi-demo`, e2b_from: "org" });
+      if (method === "POST") roster.agents.push({ ...atlas, name: body.name, agent: `agent-${body.name}/pi-demo`, e2b_from: body.e2b_saved ? "org" : "" });
       if (body.e2b_saved && method === "PUT") atlas.e2b_from = "org";
       else if (body.use_plan) atlas.key_from = "Ada";
     }
@@ -55,7 +55,7 @@ async function check(browser, mobile) {
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   const newHire = () => page.locator("#hire-new").click();
   const make = button(dialog, "Make Agent");
-  const reload = () => page.evaluate(async () => (await import("/console/hires/hires.js")).drawHires());
+  const reload = () => page.evaluate(async () => (await import("/console/hires/store.js")).loadHires());
   const go = hash => page.evaluate(hash => { location.hash = hash; }, hash);
   const choose = async (scope, name, option) => {
     await scope.getByRole("combobox", { name, exact: true }).click();
@@ -83,7 +83,8 @@ async function check(browser, mobile) {
     await dialog.getByLabel("Name", { exact: true }).fill("scout");
     assert.equal(await make.count(), 0);
     release();
-    await dialog.getByText("E2B Account: Workshop Computer").waitFor();
+    const account = dialog.getByRole("combobox", { name: "E2B Account" });
+    await choose(dialog, "E2B Account", sandbox.label);
     assert.equal(await dialog.getByLabel("Name", { exact: true }).inputValue(), "scout");
     await capture("create-saved");
     await make.click();
@@ -111,8 +112,8 @@ async function check(browser, mobile) {
     await go("hires/atlas/model");
     const change = button(page, "Change");
     await change.click();
-    const editor = page.getByRole("form", { name: "Change model" });
-    await editor.getByRole("combobox", { name: "Plan" }).getByText("Choose your plan").waitFor();
+    const editor = page.getByRole("form", { name: "Change Model" });
+    await editor.getByRole("combobox", { name: "Plan" }).getByText("Choose Your Plan").waitFor();
     assert.ok(await button(editor, "Save").isDisabled());
     await choose(editor, "Plan", "ChatGPT · Workshop");
     const savePlan = button(editor, "Save · Use ChatGPT · Workshop Subscription");
@@ -130,6 +131,31 @@ async function check(browser, mobile) {
     await page.getByText("Ada's Subscription", { exact: true }).waitFor();
     assert.deepEqual(writes.at(-1), payload("PUT", editSandbox.url,
       { provider: plan.kind, credential: plan.id, model: model.id, use_plan: atlas.agent, plan_at: plan.at }));
+
+    await go("hires");
+    await newHire();
+    await account.getByText(sandbox.label).waitFor();
+    inventory.org = [];
+    await reload();
+    await account.getByText("Choose an E2B account").waitFor();
+    assert.ok(await make.isDisabled());
+    inventory.org = [sandbox];
+    await reload();
+    assert.ok(await make.isDisabled());
+    await choose(dialog, "E2B Account", sandbox.label);
+    await account.click();
+    await page.keyboard.press("ArrowDown");
+    await reload();
+    await page.keyboard.press("Enter");
+    await account.getByText("The Server’s E2B Account").waitFor();
+    await choose(dialog, "Provider", "Subscription");
+    await choose(dialog, "Provider", "The Server's Model");
+    await reload();
+    await account.getByText("The Server’s E2B Account").waitFor();
+    await dialog.getByLabel("Name", { exact: true }).fill("orbit");
+    await make.click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(writes.at(-1), payload("POST", "/api/agents?org=workshop", { name: "orbit", e2b_server: true }));
 
     inventory.org = [];
     roster.server_sandbox = false;

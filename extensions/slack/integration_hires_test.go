@@ -38,54 +38,52 @@ func TestHireOrgAppRoutingAndThreadLifecycle(t *testing.T) {
 	o := staffedOrg(t, agents)
 	ctx := t.Context()
 
-	// Without a hire, a mention gets a nobody-waiting reply.
-	o.slackEvent(t, "E0", msgEvent("U0000ALX", "C0000DEP", "<@U0000BOT> status?", "1700000010.000000"))
-	waitFor(t, "no-hire mention reply", func() bool { return len(o.posts()) == 1 })
-	if got := o.posts()[0]; !strings.Contains(got["text"].(string), "No agent is waiting") {
-		t.Fatalf("mention without hire got %v", got)
-	}
-
-	// With a front hire, top-level DM is answered as the org app without reaching laptop agents.
-	front := o.ops(t)
+	// A configured front hire and auto mode cannot claim unaddressed events.
+	ops := o.ops(t)
+	slackMode(t, o.c, slack.ModeAuto)
 	o.dm(t, "E1", "what is everyone doing?", "1700000020.000000")
-	waitFor(t, "hire DM answer", func() bool { return len(o.posts()) == 2 })
-	if got := o.posts()[1]; got["channel"] != "D0000ALX" || got["text"] != "you said: what is everyone doing?" || got["thread_ts"] != nil || got["username"] != nil || got["icon_url"] != nil || o.laptop.SentCount() != 0 {
-		t.Fatalf("DM posted %v (laptop sent=%d)", got, o.laptop.SentCount())
-	}
-
-	// Unmentioned chatter is ignored; mention is answered in a thread that stays routed to the hire.
 	o.slackEvent(t, "E2", msgEvent("U0000ALX", "C0000DEP", "lunch?", "1700000030.000000"))
 	o.slackEvent(t, "E3", msgEvent("U0000ALX", "C0000DEP", "<@U0000BOT> who has the login bug?", "1700000031.000000"))
-	waitFor(t, "mention answer", func() bool { return len(o.posts()) == 3 })
-	if got := o.posts()[2]; got["channel"] != "C0000DEP" || got["thread_ts"] != "1700000031.000000" {
-		t.Fatalf("mention posted %v", got)
-	}
-	waitFor(t, "thread routed to hire", func() bool {
-		var st struct{ Routes []struct{ TS string } }
-		ok, _ := o.Server.Store().GetExtension("slack", "acme", &st)
-		return ok && slices.ContainsFunc(st.Routes, func(r struct{ TS string }) bool { return r.TS == "1700000031.000000" })
-	})
-	o.slackEvent(t, "E4", threadEvent("U0000ALX", "C0000DEP", "1700000031.000000", "and the signup one?", "1700000032.000000"))
-	waitFor(t, "thread follow-up", func() bool { return len(o.posts()) == 4 })
-	if got := o.posts()[3]; got["text"] != "you said: and the signup one?" || got["thread_ts"] != "1700000031.000000" {
-		t.Fatalf("thread follow-up posted %v", got)
-	}
+	time.Sleep(300 * time.Millisecond)
+	requiretest.Equal(t, len(o.posts()), 0)
+	requiretest.Equal(t, len(o.slack.called("reactions.add")), 0)
+	requiretest.Equal(t, len(fakeWorkerOf(t, agents).Given()), 0)
+	requiretest.Equal(t, o.laptop.SentCount(), 0)
 
-	// An agent's DM thread stays its own while a top-level DM goes to the front hire with the waiting-agent hint.
+	// An explicit send opens a DM. Replies belong to the sender even with a front hire.
+	slackMode(t, o.c, slack.ModeSend)
 	out, err := o.c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	o.slackEvent(t, "E5", threadEvent("U0000ALX", "D0000ALX", ts, "us-east", "1700000041.000000"))
 	waitFor(t, "thread reply to laptop agent", func() bool { return o.laptop.SentCount() == 1 })
 	o.dm(t, "E6", "actually eu-west", "1700000042.000000")
-	if got := turnOf(t, fakeWorkerOf(t, agents), "ts: 1700000042.000000"); pool.AgentPrefix+got.Agent != front || !strings.Contains(got.Text, "actually eu-west") || !strings.Contains(got.Text, "Agent laptop/cc-00000001 last messaged this person") || o.laptop.SentCount() != 1 {
-		t.Fatalf("DM handoff: agent=%s text=%q laptopSent=%d", got.Agent, got.Text, o.laptop.SentCount())
-	}
+	waitFor(t, "DM reply to laptop agent", func() bool { return o.laptop.SentCount() == 2 })
+
+	// A hire can also start a conversation explicitly.
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil)
+	o.sendTo(t, ops, "post in C0000DEP: ready?")
+	waitFor(t, "hire sent", func() bool { return len(o.posts()) == 2 })
+	var thread string
+	waitFor(t, "thread routed to hire", func() bool {
+		var st struct{ Routes []slack.Route }
+		_, _ = o.Server.Store().GetExtension("slack", "acme", &st)
+		for _, r := range st.Routes {
+			if r.Channel == "C0000DEP" && slices.Contains(r.Agents, ops) {
+				thread = r.TS
+				return true
+			}
+		}
+		return false
+	})
+	o.slackEvent(t, "E4", threadEvent("U0000ALX", "C0000DEP", thread, "yes", "1700000032.000000"))
+	waitFor(t, "thread follow-up", func() bool { return len(o.posts()) == 3 })
+	requiretest.Equal(t, o.posts()[2]["thread_ts"], any(thread))
 
 	// Recreating the hire under the same name does not inherit old Slack threads.
 	o.post(t, "agents/remove", map[string]string{"name": "ops"}, nil)
 	fresh := o.ops(t)
-	o.slackEvent(t, "E7", threadEvent("U0000ALX", "C0000DEP", "1700000031.000000", "still on the old thread?", "1700000033.000000"))
+	o.slackEvent(t, "E7", threadEvent("U0000ALX", "C0000DEP", thread, "still on the old thread?", "1700000033.000000"))
 	time.Sleep(300 * time.Millisecond)
 	res, err := o.c.Read(ctx, fresh, pool.ReadOptions{})
 	requiretest.NoError(t, err)
@@ -117,6 +115,8 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	if _, err := o.c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: "ping", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
+	priorRoute(t, o.Server.Store(), "acme", ops, "D0000ALX", "")
+	priorRoute(t, o.Server.Store(), "acme", ops, "D0000BOB", "")
 	o.dm(t, "E2", "still there?", "1700000060.000000")
 	waitFor(t, "DM answer without send_to_agents", func() bool { return len(o.posts()) == 2 })
 	requiretest.Equal(t, o.laptop.SentCount(), 0)
@@ -139,18 +139,21 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 		t.Fatalf("scout members: %q", got)
 	}
 	before := len(o.posts())
+	o.slack.mu.Lock()
+	o.slack.isolatedDMs = true
+	o.slack.mu.Unlock()
 	o.sendTo(t, mine, "post in @bob: hello")
 	waitFor(t, "DM to Bob", func() bool { return len(o.posts()) == before+1 })
 	_, err := desk.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: mine}, Text: "do this for me"})
 	requiretest.NoError(t, err)
 
-	// Everyone's DMs to the app go to the front hire, whoever made the others.
+	// DMs follow the most recent sender.
 	o.dm(t, "E5", "what am I on today?", "1700000070.000000")
 	if got := turnOf(t, w, "ts: 1700000070.000000"); pool.AgentPrefix+got.Agent != ops || !strings.Contains(got.Text, "what am I on today?") {
 		t.Fatalf("Ada DM went to %s (%q)", got.Agent, got.Text)
 	}
 	o.slackEvent(t, "E6", msgEvent("U0000BOB", "D0000BOB", "who is on call?", "1700000071.000000"))
-	if got := turnOf(t, w, "ts: 1700000071.000000"); pool.AgentPrefix+got.Agent != ops || !strings.Contains(got.Text, "who is on call?") {
+	if got := turnOf(t, w, "ts: 1700000071.000000"); pool.AgentPrefix+got.Agent != mine || !strings.Contains(got.Text, "who is on call?") {
 		t.Fatalf("Bob DM went to %s (%q)", got.Agent, got.Text)
 	}
 }
@@ -200,6 +203,7 @@ func TestAHireReadsADMOnlyForWhoItIsWith(t *testing.T) {
 		requiretest.Equal(t, auths[len(auths)-1], "Bearer xoxb-own")
 
 		// Inbound DM from Ada via the org app (D0000ALX): read_slack still falls back to the org app for D0000ALX.
+		priorRoute(t, o.Server.Store(), "acme", ops, "D0000ALX", "")
 		orgTS := slackTS(20)
 		o.slackEvent(t, "OrgAda", msgEvent("U0000ALX", "D0000ALX", "read D0000ALX", orgTS))
 		_, gotOrg := o.slackTool(t, ops, orgTS, "read_slack")
@@ -240,6 +244,8 @@ func TestHireThreadParentWithoutSlackHistory(t *testing.T) {
 			app := ""
 			if own {
 				app = o.ownBot(t, "ops")
+			} else {
+				priorRoute(t, o.Server.Store(), "acme", hire, "D0000ALX", "")
 			}
 			o.slack.mu.Lock()
 			o.slack.noReplies = true
@@ -323,6 +329,10 @@ func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
 		requiretest.Equal(t, o.slackEventTo(t, "/v1/slack/events/lab", "signing", id, ev), http.StatusOK)
 	}
 
+	id := consoleAgents(t, l.Ada)["ops"].Agent
+	priorRoute(t, l.Server.Store(), "lab", id, "D0000ALX", "")
+	priorRoute(t, l.Server.Store(), "lab", id, "D0000NEW", "")
+	priorRoute(t, l.Server.Store(), "lab", id, "C0000DEP", "1700000100.000001")
 	// Linked Slack DM -> Console "hello from console" -> Slack DM recall shares one direct scope.
 	sendSlack("C1", msgEvent("U0000ALX", "D0000ALX", "hello from slack dm", "1700000100.000000"))
 	dmTurn := turnOf(t, w, "ts: 1700000100.000000")
@@ -342,7 +352,7 @@ func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
 
 	// Public channel mention from the same linked user stays out of the private direct scope.
 	before = len(fs.called("chat.postMessage"))
-	sendSlack("C3", msgEvent("U0000ALX", "C0000DEP", "<@U0000BOT> recall", "1700000102.000000"))
+	sendSlack("C3", threadEvent("U0000ALX", "C0000DEP", "1700000100.000001", "<@U0000BOT> recall", "1700000102.000000"))
 	waitFor(t, "Slack channel recall post", func() bool { return len(fs.called("chat.postMessage")) > before })
 	chanTurn := turnOf(t, w, "ts: 1700000102.000000")
 	posts = fs.called("chat.postMessage")
@@ -476,4 +486,84 @@ func TestHireSendAppSlackVsConsole(t *testing.T) {
 	posts = fs.called("chat.postMessage")
 	requiretest.Equal(t, len(posts), 7)
 	requiretest.Equal(t, posts[6]["channel"], "C0000DEP")
+}
+
+func TestHireBotFirstContactWithLinkedTeammate(t *testing.T) {
+	o := staffedOrg(t)
+	o.people(t)
+	db := o.Server.Store().DB()
+	_, err := db.Exec("INSERT INTO names VALUES ('acme', 'ada', 'u_ada'), ('acme', 'bob', 'u_bob')")
+	requiretest.NoError(t, err)
+	ops := o.ops(t)
+	o.ownBot(t, "ops")
+	o.slack.mu.Lock()
+	o.slack.isolatedDMs = true
+	o.slack.mu.Unlock()
+	send := func(to string) error {
+		raw, err := json.Marshal(map[string]string{"app": "slack", "to": to, "text": "hello"})
+		requiretest.NoError(t, err)
+		_, err = o.Server.CallTool(t.Context(), orgserver.Caller{Org: "acme", ToolCaller: sdk.ToolCaller{
+			Name: "ops", ReplyTo: ops, Sends: []string{hireapi.SendPeople, "slack"}, Requester: "u_bob",
+		}}, "send", raw)
+		return err
+	}
+	requiretest.NoError(t, send("ada"))
+	requiretest.Equal(t, len(o.posts()), 1)
+	requiretest.Equal(t, o.posts()[0]["channel"], "D1000ALX")
+	requiretest.Equal(t, o.slack.auths("chat.postMessage")[0], "Bearer xoxb-own")
+	for _, target := range []string{"slack:D1000ALX", "@U0000BOB", "@U0000STR", "#deploys"} {
+		err := send(target)
+		requiretest.That(t, err != nil && strings.Contains(err.Error(), "was not given channel"), "%s: %v", target, err)
+	}
+	// Simulate a link changing between name resolution and delivery, including a cached DM.
+	caller := sdk.NewCaller("acme", "agent-ops", "", nil)
+	deny := func(person, target string) {
+		t.Helper()
+		caller.Recipient = person
+		_, perr := o.ext.Send(t.Context(), caller, target, "hello", "ops", ops)
+		requiretest.That(t, perr != nil && perr.Code == "forbidden", "%s to %s: %v", person, target, perr)
+	}
+	deny("u_bob", "@U0000ALX")
+	// The non-isolated fixture returns Alex's DM even when asked for a different user.
+	o.slack.mu.Lock()
+	o.slack.isolatedDMs = false
+	o.slack.mu.Unlock()
+	link(t, o.org, "U0000EVE", "u_eve", "Eve")
+	deny("u_eve", "@U0000EVE")
+	o.slack.mu.Lock()
+	o.slack.isolatedDMs = true
+	o.slack.mu.Unlock()
+
+	_, err = db.Exec("UPDATE links SET verified = 0 WHERE id = 'link_u_bob'")
+	requiretest.NoError(t, err)
+	deny("u_bob", "@U0000BOB")
+	requiretest.That(t, send("bob") != nil, "unverified handle fallback allowed")
+	_, err = db.Exec("UPDATE links SET org = 'other', verified = 1 WHERE id = 'link_u_bob'")
+	requiretest.NoError(t, err)
+	_, err = db.Exec("INSERT INTO org_members (org, user_id, role, added_at) VALUES ('other', 'u_bob', 'member', '2026-01-01T00:00:00Z')")
+	requiretest.NoError(t, err)
+	deny("u_bob", "@U0000BOB")
+
+	requiretest.Equal(t, len(o.posts()), 1)
+	// An existing DM grant still permits the handle fallback without a verified link.
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"D1000BOB"}}, nil)
+	requiretest.NoError(t, send("bob"))
+	requiretest.Equal(t, len(o.posts()), 2)
+	requiretest.Equal(t, o.posts()[1]["channel"], "D1000BOB")
+
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Deny: []string{"send_to_slack"}}, nil)
+	err = send("ada")
+	requiretest.That(t, err != nil && strings.Contains(err.Error(), "was not given send_to_slack"), "missing send grant: %v", err)
+	requiretest.Equal(t, len(o.posts()), 2)
+}
+
+// priorRoute models the route persisted by an earlier agent send.
+func priorRoute(t *testing.T, store *orgserver.Store, org, agent, channel, thread string) {
+	t.Helper()
+	var state map[string]any
+	requiretest.NoError(t, store.UpdateExtension(t.Context(), "slack", org, &state, func() error {
+		routes, _ := state["routes"].([]any)
+		state["routes"] = append(routes, slack.Route{Org: org, Agents: []string{agent}, Channel: channel, TS: thread, At: time.Now()})
+		return nil
+	}))
 }

@@ -131,7 +131,7 @@ Take agents off the org's network. They stay off until you share them again.
 cdrop web [--print]
 ```
 
-Open the org's [console](/server#messages): machines, agents, messages, people, and connections. `--print` prints the link instead.
+Open the org's [console](/server#messages): machines, agents, messages, people, and extensions. `--print` prints the link instead.
 
 | Server | The Link |
 | --- | --- |
@@ -319,6 +319,7 @@ Hires are agents the org's server keeps running. See the [hire guide](/hires) fo
 | --- | --- |
 | `cdrop hire create [NAME]`, `edit NAME` | Make or change a hire: its machines (`--machines`), Slack channels (`--channels`), tools (`--allow`, `--deny`), and prompt (`--prompt`, `--prompt-file`). |
 | `cdrop hire list`, `remove NAME` | List hires, or delete one and its Slack bot. |
+| `cdrop hire permissions [NAME] [--print]` | Open [Hire Permissions](/hires#manage-hire-access-on-this-machine) for this joined machine. Sign in as its owner to request, approve, change or revoke access. |
 | `cdrop hire app NAME` | Make its Slack bot, or open the install link again. |
 | `cdrop hire credentials [set, remove KIND, connect]` | [Save credentials](/hires#saved-credentials) hires use, yours or the org's (`--org`). |
 

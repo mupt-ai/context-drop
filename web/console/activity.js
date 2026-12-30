@@ -77,7 +77,7 @@ function describe(e) {
     case "mod.deployed": return [a, " deployed the mod ", t];
     case "mod.removed": return [a, " removed the mod ", t];
     case "console.changed": return [a, /^(an|the|their|how) /.test(e.target) ? " changed " : " changed the ", t];
-    // A hire is logged as it was when Connections listed them.
+    // Older activity records used connection events for hires.
     case "connection.added":
       if (e.target?.startsWith(HIRE)) return [a, " made the hire ", e.target.slice(HIRE.length), e.detail ? " (" + e.detail + ")" : ""];
       return [a, " connected ", t, e.detail ? " (" + e.detail + ")" : ""];

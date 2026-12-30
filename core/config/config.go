@@ -346,7 +346,7 @@ type ServerConfig struct {
 	// TailscaleHostname is the server's name in the tailnet, and TailscaleDir where its device keys are kept.
 	TailscaleHostname string
 	TailscaleDir      string
-	// TailscaleFunnel also serves the webhooks Slack and Linear deliver to the public internet,
+	// TailscaleFunnel also serves the webhooks extensions expose to the public internet,
 	// through Tailscale Funnel; nothing else is public.
 	TailscaleFunnel bool
 	// TailscaleGrantsOnly takes orgs' people only from the tailnet's policy file.

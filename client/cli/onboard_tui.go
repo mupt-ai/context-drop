@@ -1256,7 +1256,7 @@ func (s *setupPages) finish() {
 		if s.alone() || p.how == howNewOrg {
 			next = append(next, [2]string{"cdrop machines invite", "add another machine"})
 		}
-		next = append(next, [2]string{"cdrop web", "open the console, and connect Slack"})
+		next = append(next, [2]string{"cdrop web", "open the console and connect extensions"})
 	}
 	if len(body) > 0 && len(next) > 0 {
 		body = append(body, "")

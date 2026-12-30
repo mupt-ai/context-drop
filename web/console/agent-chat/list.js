@@ -4,9 +4,12 @@ import { $, el, icon, sync } from "../../shared/dom.js";
 import { KINDS } from "../components/agent-mark.js";
 import { updateBadge } from "../messages/badge.js";
 import { agentLabel, agentPicture, ALL, chat, chatHref, doingNow, faces, isUnread, listChanged, nameOf, plainName, readChat, threadChanged } from "./chat.js";
+import { listHeading } from "../messages/list-heading.js";
 import { snippet, unmarked } from "../messages/markdown.js";
 import { isoTime, listTime } from "../messages/time.js";
 
+const { updateHeading, expand } = listHeading("agent-chat", chatHref(ALL));
+export { expand as expandList };
 const rows = new Map(); // each row drawn, by key, kept while it says the same thing
 
 let hits = []; // messages the search found
@@ -39,9 +42,7 @@ export function drawList() {
   if (!chat.onScreen || !chat.conversations) return;
   const typed = chat.query.trim(), query = typed.toLowerCase();
   const found = chat.conversations.filter((c) => [c.a, c.b].some((agent) => (nameOf(agent) + " " + agent.id + " " + (KINDS[agent.kind] || "")).toLowerCase().includes(query)));
-  // All Messages sits in its own band at the top of the list, in line with the sidebar's logo, and
-  // stays there while a search narrows the rows under it.
-  const band = chat.conversations.length > 1 ? [allRow()] : [];
+  updateHeading(chat.conversations.length > 1, chat.openID === ALL);
   const nodes = [
     query && found.length && heading("Conversations"),
     ...found.map(conversationRow),
@@ -49,18 +50,10 @@ export function drawList() {
     ...hits.map((m) => hitRow(m, query)),
   ].filter(Boolean);
   if (!nodes.length && query) nodes.push(el("p", { class: "chat-note" }, "Nothing matches “" + typed + "”."));
-  sync($("agent-chat-all-band"), band);
   sync($("agent-chat-rows"), nodes);
-  const used = new Set([...band, ...nodes].map((node) => node.key));
+  const used = new Set(nodes.map((node) => node.key));
   for (const key of rows.keys()) if (!used.has(key)) rows.delete(key);
 }
-
-const allRow = () => row(ALL, chatHref(ALL), chat.openID === ALL, "", () =>
-  el("a", { class: "chat-row chat-all" },
-    el("span", { class: "ava", "aria-hidden": "true" }, el("span", { class: "ava-face" }, icon("between"))),
-    el("span", { class: "chat-row-text" },
-      el("span", { class: "names" }, el("span", { class: "clip" }, "All Messages")),
-      el("span", { class: "chat-all-sub clip" }, "Every conversation, as it happens"))));
 
 function conversationRow(c) {
   const unread = isUnread(c) && c.id !== chat.openID;
@@ -111,7 +104,7 @@ export function search() {
   }, 220);
 }
 
-const drawnRows = () => [...document.querySelectorAll("#agent-chat-all-band .chat-row, #agent-chat-rows .chat-row")];
+const drawnRows = () => [...document.querySelectorAll("#agent-chat-all-band a[href], #agent-chat-rows .chat-row")];
 const clamp = (i, list) => list[Math.max(0, Math.min(list.length - 1, i))];
 
 // markResult moves a mark down the results from the search box, and openResult opens the marked one.

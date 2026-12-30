@@ -3,7 +3,7 @@ package orgserver
 import "testing"
 
 // A server built with extensions that runs none of them, for want of a token key, tells the console so:
-// its Connections page would otherwise say there is nothing to connect.
+// its Extensions page would otherwise say there is nothing to connect.
 func TestTheConsoleLearnsItsExtensionsAreOff(t *testing.T) {
 	l := newLab(t)
 	if st := l.state(l.ada); st.ExtensionsOff || len(st.Integrations) != 0 {

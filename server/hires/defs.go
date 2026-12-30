@@ -65,7 +65,7 @@ var toolDefs = map[string]toolSpec{
 			"stop_own":    map[string]any{"type": "boolean", "description": "Only when explicitly requested with start, allow stopping idle agents this hire launched. No force or worktree removal."},
 			"folders":     words("Exact absolute folder paths to allow for starts, including their subdirectories"),
 			"all_folders": map[string]any{"type": "boolean", "description": "Allow starts in any folder; use only when explicitly requested, instead of folders"},
-			"args":        map[string]any{"type": "boolean", "description": "Allow launch arguments which may escape the folder restriction; use only if explicitly requested"},
+			"args":        map[string]any{"type": "boolean", "description": "Allow custom launch arguments only with all_folders and explicit owner approval"},
 		})})},
 	"start_agent": {Name: "start_agent", Description: "Start a new coding agent on one of the machines you were given, for work no running agent has. " +
 		"It works only on a machine whose owner let you start agents there, and only in the folders they gave you; a machine that refuses says why, and how its owner changes that. " +
@@ -106,7 +106,7 @@ var toolDefs = map[string]toolSpec{
 }
 
 // sendAbout says how the hire sends to each destination of the core's it was given, as its send tool tells the model. An
-// extension's is the description of its own grant (send_to_slack).
+// extension's is the description of its own grant.
 var sendAbout = map[string]string{
 	hireapi.SendAgents: "To an agent, by its ID (laptop/cc-1234abcd) or a hire's name: it arrives as the agent's next prompt (queued if it is working), " +
 		"naming you as the sender, and what the agent sends back arrives as a message to you later. The agent sees nothing of your " +

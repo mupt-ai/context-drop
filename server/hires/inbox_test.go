@@ -209,7 +209,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		w.CloseNow()
 		requiretest.That(t, w.wait() != nil, "expected disconnect error")
 
-		// Reconnecting resumes primary in its original pre-grant scope without parking or expanding its permissions,
+		// Reconnecting resumes primary in its original pre-grant scope without expanding its permissions,
 		// and requests handoff because follow now belongs to the post-grant scope.
 		w.dial()
 		resumed := w.read("input", "primary")
@@ -225,7 +225,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		requiretest.That(t, len(w.agent.Pending) == 0 && w.agent.Turn == "", "turns did not settle cleanly: %+v", w.agent.Pending)
 	})
 
-	t.Run("locked receipt parks uncertain scope", func(t *testing.T) {
+	t.Run("locked receipt fails offers and releases queued followups", func(t *testing.T) {
 		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "alpha"}, job{ID: "other", Sender: "beta"}, job{ID: "later", Sender: "alpha"})
 		w.dial()
 		in := w.read("input", "primary")
@@ -234,10 +234,13 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		w.receipt("primary", 423)
 		other := w.read("input", "other")
 		requiretest.That(t, other.Scope != in.Scope && len(other.Replay) <= 0, "crossed scopes")
+		w.read("handoff", "other")
 		w.receipt("other", 200)
-		w.wait()
-		p := w.agent.Pending
-		requiretest.That(t, len(p) == 3 && p[0].Parked && p[1].Steer == "primary" && p[2].ID == "later" && p[2].Tries == 0, "uncertain scope lost or resumed")
+		later := w.read("input", "later")
+		requiretest.That(t, later.Scope != "" && later.Scope != in.Scope && len(later.Replay) == 0, "reopened uncertain journal")
+		w.receipt("later", 200)
+		requiretest.NoError(t, w.wait())
+		requiretest.That(t, len(w.agent.Pending) == 0 && len(w.agent.Recent) == 3 && w.agent.Recent[2].Failed && w.agent.Recent[2].Messages == 2, "lost failure or queued work: %+v", w.agent.Recent)
 	})
 
 	for _, kind := range []string{"member", "app"} {
@@ -259,10 +262,10 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 			}
 			w.wait()
 			w.dial()
-			w.wait()
-			if ready := w.agent.runnable(); len(ready) != 1 || ready[0].ID != "next" || !w.agent.Pending[0].Parked {
-				t.Fatal("revocation did not fence private journal")
-			}
+			w.read("input", "next")
+			w.receipt("next", 200)
+			requiretest.NoError(t, w.wait())
+			requiretest.That(t, len(w.agent.Pending) == 0 && w.agent.Recent[1].Failed, "revocation did not fence private journal")
 		})
 	}
 
@@ -343,7 +346,7 @@ func TestSenderRecovery(t *testing.T) {
 	}
 }
 
-func TestSteerHandoffAndParkedScope(t *testing.T) {
+func TestSteerHandoff(t *testing.T) {
 	app := &pool.App{Thread: "c1"}
 	for _, tc := range [][2]job{
 		{{ID: "a", App: app}, {ID: "b", App: app}}, {{ID: "a", Grant: &senderGrant{}}, {ID: "b", Steer: "a"}},
@@ -373,31 +376,47 @@ func TestSteerHandoffAndParkedScope(t *testing.T) {
 	for _, invalid := range [][]string{{"a", "a"}, {"b", "a"}, {"unknown"}} {
 		requiretest.That(t, !validReceipt([]string{"a"}, []string{"a", "b"}, invalid), "accepted invalid receipt %v", invalid)
 	}
+}
 
-	p := hire{scopePolicy: "p1"}
-	first := job{ID: "first", Sender: "alpha", Parked: true}
-	first.Scope = p.inputScope(first)
-	otherScope := p.inputScope(job{ID: "other", Sender: "beta"})
-	p.Pending = []job{first, {ID: "offer", Sender: "alpha", Scope: first.Scope, Steer: first.ID}, {ID: "next", Sender: "alpha"}}
-	p.scopePolicy = "p2"
-	if ready := p.runnable(); len(ready) != 1 || ready[0].ID != "next" {
-		t.Fatalf("policy change runnable: %+v", ready)
+func TestLegacyParkedRestart(t *testing.T) {
+	w := newInboxWorker(t)
+	first := job{ID: "first", Sender: "alpha", LegacyParked: true, Tries: 1}
+	first.Scope = w.agent.inputScope(first)
+	other := w.agent.inputScope(job{Sender: "beta"})
+	w.agent.Pending = []job{first, {ID: "offer", Steer: first.ID, Scope: first.Scope}, {ID: "legacy", LegacyParked: true}, {ID: "next", Sender: "alpha"}}
+	w.agent.Unsettled, w.agent.UnsettledScope = first.ID, first.Scope
+	for range 2 {
+		data, err := json.Marshal(orgState{Agents: map[string]*hire{"team": &w.agent}})
+		requiretest.NoError(t, err)
+		var state orgState
+		requiretest.NoError(t, json.Unmarshal(data, &state))
+		policy := w.agent.scopePolicy
+		w.agent = *state.Agents["team"]
+		w.agent.scopePolicy = policy
+		requiretest.That(t, len(w.agent.Pending) == 1 && w.agent.Pending[0].ID == "next" && w.agent.Unsettled == "" && w.agent.Failed == uncertainFailure && len(w.agent.Recent) == 2, "restart lost or replayed work: %+v", w.agent.Pending)
+		requiretest.Equal(t, w.agent.inputScope(job{Sender: "beta"}), other)
 	}
-	p.scopePolicy = "p1"
-	requiretest.Equal(t, len(p.runnable()), 0)
-	p.Denied = []string{"send_to_agents"}
-	requiretest.NoError(t, p.archiveParked(first.ID))
-	p.Denied = nil
-	gen2 := p.inputScope(job{ID: "next", Sender: "alpha"})
-	requiretest.That(t, gen2 != first.Scope && p.inputScope(job{ID: "other", Sender: "beta"}) == otherScope, "archive reopened parked scope or rotated other sender")
-	p.Pending = []job{{ID: "next", Sender: "alpha", Scope: gen2, Parked: true}}
-	requiretest.NoError(t, p.archiveParked("next"))
-	if gen3 := p.inputScope(job{ID: "third", Sender: "alpha"}); gen3 == first.Scope || gen3 == gen2 {
-		t.Fatal("second archive reopened retired generation")
-	}
-	leg := hire{Pending: []job{{ID: "leg", Tries: 2, Parked: true}, {ID: "off", Steer: "leg"}, {ID: "new", Sender: "alpha"}}, Unsettled: "leg"}
-	if len(leg.runnable()) != 0 || leg.archiveParked("leg") != nil || leg.Unsettled != "" || len(leg.Archived) != 2 || len(leg.runnable()) != 1 || leg.ScopeGeneration[""] != "" {
-		t.Fatalf("legacy parked archive failed: %+v", leg)
+	w.dial()
+	next := w.read("input", "next")
+	requiretest.That(t, next.Scope != first.Scope && len(next.Replay) == 0, "reopened retired scope")
+	w.receipt("next", 200)
+	requiretest.NoError(t, w.wait())
+}
+
+func TestLegacyRecoveryKeepsInFlightOffersTogether(t *testing.T) {
+	var st orgState
+	requiretest.NoError(t, json.Unmarshal([]byte(`{"agents":{"team":{"turn":"active","pending":[
+ {"id":"old","parked":true,"scope":"old-scope"},
+ {"id":"waiting"},
+ {"id":"active","tries":1,"scope":"other"},
+ {"id":"later"},
+ {"id":"offer","steer":"active","scope":"other"}
+ ]}}}`), &st))
+	c := st.Agents["team"]
+	requiretest.Equal(t, c.Turn, "active")
+	requiretest.Equal(t, len(c.Pending), 4)
+	for i, id := range []string{"active", "offer", "waiting", "later"} {
+		requiretest.Equal(t, c.Pending[i].ID, id)
 	}
 }
 
@@ -600,36 +619,6 @@ func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
 			requiretest.That(t, !c.turnScopeValid(turn), "expected fence for %s", tc.name)
 		})
 	}
-}
-
-func TestParkedSummaryDistinguishesActiveAndSupersededScopes(t *testing.T) {
-	t1 := time.Date(2026, 12, 29, 5, 7, 38, 0, time.UTC)
-	t2 := t1.Add(time.Minute)
-
-	h := hire{scopePolicy: "p1", Machines: []string{"mini"}}
-	first := job{ID: "p1", Sender: "slack/C1", At: t1, Parked: true}
-	first.Scope = h.inputScope(first)
-	follow := job{ID: "f1", Sender: "slack/C1", At: t2}
-	h.Pending = []job{first, follow}
-
-	// Active scope: parked input blocks follow-up in the same scope.
-	active := h.parkedSummary()
-	requiretest.That(t, active != nil && active.Inputs == 1 && active.Held == 1 && active.ActiveScope && active.OldestAt.Equal(t1),
-		"active parked summary: %+v", active)
-
-	// After a machine grant change, the parked input belongs to an earlier superseded scope;
-	// current conversations (including new messages in slack/C1) are not held.
-	h.MachineAccess = map[string]machineAccessPolicy{
-		"laptop": {Target: "m1", Generation: "g1", Grant: &machineScope{Read: true}},
-	}
-	superseded := h.parkedSummary()
-	requiretest.That(t, superseded != nil && superseded.Inputs == 1 && superseded.Held == 0 && !superseded.ActiveScope && superseded.OldestAt.Equal(t1),
-		"superseded parked summary: %+v", superseded)
-
-	// A legacy unscoped parked job always marks ActiveScope because runnable() halts the queue.
-	unscoped := (hire{Pending: []job{{ID: "legacy", At: t1, Parked: true}, {ID: "next", At: t2}}}).parkedSummary()
-	requiretest.That(t, unscoped != nil && unscoped.Inputs == 1 && unscoped.Held == 1 && unscoped.ActiveScope,
-		"unscoped parked summary: %+v", unscoped)
 }
 
 func TestDelegationCallbackSurvivesAdditiveMachineGrantButDetachesOnRevocation(t *testing.T) {

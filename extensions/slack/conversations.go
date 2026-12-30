@@ -399,7 +399,7 @@ func (e *Ext) AppTarget(target string, isPerson bool) string {
 // continues), and in a DM it opens, are routed back to that agent.
 func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
 	if b, tok, ok := e.botFor(c.Org, replyTo); ok {
-		return e.sendAsBot(ctx, c.Org, b, tok, target, text, replyTo)
+		return e.sendAsBot(ctx, c.Org, c.Recipient, b, tok, target, text, replyTo)
 	}
 	cl, inst, perr := e.client(c.Org)
 	if perr != nil {
@@ -415,8 +415,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	said := text
 	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
 	if e.host.AsApp(c.Org, replyTo) {
-		// The org's front agent is who people talk to when they message the app, so it posts as the app
-		// itself: under the app's name and picture, with nothing added.
+		// An explicit hire send uses the app's name and picture without a footer.
 	} else {
 		if replyTo != "" {
 			text += "\n\n_— agent `" + replyTo + "`; reply in this thread to answer_"

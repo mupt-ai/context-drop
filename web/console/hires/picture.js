@@ -5,7 +5,7 @@ import { api } from "../api.js";
 import { fillAvatar } from "../components/avatar.js";
 import { button, outLink, working } from "../components/controls.js";
 import { floatMenu } from "../components/menu.js";
-import { ICON_SIDES, pickPhoto } from "../components/photo-picker.js";
+import { pickPhoto } from "../components/photo-picker.js";
 import { initials, sentence } from "../format.js";
 import { routeParts } from "../router.js";
 import { withQuery } from "../session.js";
@@ -69,9 +69,10 @@ const setPicture = (hire, from, call) => working(from, async () => {
 const putPicture = (hire, from) => pickPhoto(from, async (picture) => {
   if (!await setPicture(hire, from, async () => api("PUT", photoPath(hire), await picture())) || !ownsOrg()) return;
   for (const source of hire.sources) {
+    if (!source.can_use_photo) continue;
     for (const app of source.apps) if (app.installed && app.id && !await giveBot(hire, source, app)) return;
   }
-}, { sides: ICON_SIDES });
+});
 
 // giveBot gives a hire's picture to its bot in a place, for an owner of the org, and says what came of
 // it. a is the hire as the page had it, so a bot that is another hire's by now is refused.

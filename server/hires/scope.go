@@ -21,7 +21,7 @@ func hashJSON(v any) string {
 	return hashBytes(data)
 }
 
-// inputScope is the scope of a message, past any that was left behind with a parked message (see archiveParked).
+// inputScope is the scope of a message, skipping journals with uncertain outcomes.
 func (c hire) inputScope(j job) string {
 	return c.advanceArchiveScope(c.baseInputScope(j))
 }

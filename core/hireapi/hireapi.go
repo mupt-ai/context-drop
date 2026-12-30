@@ -25,7 +25,7 @@ type Settings struct {
 	Model
 	// Machines are the machines whose agents it reads and messages: ["*"] for every one, or their names.
 	Machines []string `json:"machines"`
-	// Channels are the Slack channels it posts in and reads, by ID, or ["*"] for every one; "none"
+	// Channels are the channels it posts in and reads, by ID, or ["*"] for every one; "none"
 	// alone takes them all away. ChannelNames are how they were given, to show.
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
@@ -44,6 +44,8 @@ type Settings struct {
 	// E2BSaved moves its computer to the saved E2B key, from a key of its own or the server's account.
 	E2BKey   string `json:"e2b_key,omitempty"`
 	E2BSaved bool   `json:"e2b_saved,omitempty"`
+	// E2BServer requests the server's account at creation even when the org has a saved key.
+	E2BServer bool `json:"e2b_server,omitempty"`
 }
 
 // MaxPrompt is the most characters a hire's prompt may have.
@@ -67,16 +69,6 @@ type StatusApp struct {
 	Title      string `json:"title,omitempty"`
 	Name       string `json:"name"`
 	InstallURL string `json:"install_url,omitempty"`
-}
-
-// ParkedSummary describes unresolved inputs parked because delivery or authorization could not be confirmed.
-// When ActiveScope is false, the parked input belongs to an earlier scope superseded by a settings or
-// permission change and current conversations continue normally.
-type ParkedSummary struct {
-	Inputs      int       `json:"inputs"`
-	Held        int       `json:"held,omitempty"`
-	OldestAt    time.Time `json:"oldest_at,omitzero"`
-	ActiveScope bool      `json:"active_scope"`
 }
 
 // Status is a hire as `hire list` shows it.
@@ -110,14 +102,12 @@ type Status struct {
 	Sandbox bool   `json:"sandbox"`
 	OwnE2B  bool   `json:"own_e2b"`
 	E2BFrom string `json:"e2b_from,omitempty"`
-	// Waiting counts the messages it has not finished with, Failed is why its model could not answer
-	// the last one (or a parked-input notice for compatibility), and Parked summarizes unresolved parked inputs.
-	Waiting int            `json:"waiting"`
-	Failed  string         `json:"failed,omitempty"`
-	Parked  *ParkedSummary `json:"parked,omitempty"`
-	By      string         `json:"by,omitempty"`
-	At      time.Time      `json:"at,omitzero"`
-	Apps    []StatusApp    `json:"apps,omitempty"`
+	// Waiting counts the messages it has not finished with, Failed is why the last message failed.
+	Waiting int         `json:"waiting"`
+	Failed  string      `json:"failed,omitempty"`
+	By      string      `json:"by,omitempty"`
+	At      time.Time   `json:"at,omitzero"`
+	Apps    []StatusApp `json:"apps,omitempty"`
 }
 
 // List is what `hire list` returns.
@@ -135,7 +125,7 @@ func Machine(name string) string { return pool.AgentPrefix + name }
 
 // Tools are the core tools a hire can be given. Its model has them by these names, but for the ones that start with
 // SendsTo: it has one tool, send, for all the destinations it was given. Extension tools are added dynamically from
-// the org server's extension registry, and so are the destinations an extension reaches (send_to_slack).
+// the org server's extension registry, and so are the destinations an extension reaches.
 var Tools = []string{"members", "list_machines", "read_agent", SendsTo + SendAgents, SendsTo + SendPeople, "reply", "ask_agent",
 	"start_agent", "stop_agent", "request_machine_access", "peek_pane", "send_keys", "list_sessions", "agent_messages", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 

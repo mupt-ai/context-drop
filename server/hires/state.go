@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -76,14 +77,14 @@ type hire struct {
 	// and no later one. ModelFrom alone never authorizes spending it.
 	PlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// Unsettled is a sender-paid message, and its scope, that the worker was given and has not confirmed the end of.
-	Unsettled      string `json:"unsettled,omitempty"`
-	UnsettledScope string `json:"unsettled_scope,omitempty"`
-	// Scopes are the scopes it has a conversation in (see scope.go), and ScopeGeneration, by scope, the parked message
-	// that scope was left behind with. Archived are the messages archived with one (see parked.go).
-	Imported        map[string]bool   `json:"imported,omitempty"`
-	Scopes          []string          `json:"scopes,omitempty"`
+	Unsettled      string          `json:"unsettled,omitempty"`
+	UnsettledScope string          `json:"unsettled_scope,omitempty"`
+	Imported       map[string]bool `json:"imported,omitempty"`
+	Scopes         []string        `json:"scopes,omitempty"`
+	// ScopeGeneration points from a retired journal to the input that ended it.
 	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
-	Archived        []job             `json:"archived_parked,omitempty"`
+	// Preserve archives written by older servers.
+	Archived []job `json:"archived_parked,omitempty"`
 	// Activity holds the recent conversations started by verified human deliveries, by membership.
 	Activity map[string]activityHistory `json:"activity,omitempty"`
 	// PaidHistory is, by person, the scopes of the messages their subscription paid for lately.
@@ -93,7 +94,7 @@ type hire struct {
 	// Empty means no machine access, including after a restart.
 	Machines      []string                       `json:"machines"`
 	MachineAccess map[string]machineAccessPolicy `json:"machine_access,omitempty"`
-	// Channels are the Slack channels it posts in and reads, by ID, beside the conversations people
+	// Channels are the channels it posts in and reads, by ID, beside the conversations people
 	// messaged it in; All is every one. ChannelNames are how they were given, to show.
 	Repos        []string `json:"repos,omitempty"`
 	Channels     []string `json:"channels,omitempty"`
@@ -115,15 +116,16 @@ type hire struct {
 	Sandbox   bool   `json:"sandbox,omitempty"`
 	E2BSealed string `json:"e2b_sealed,omitempty"`
 	E2BFrom   string `json:"e2b_from,omitempty"`
-	// Convos are the Slack conversations people reached it in, newest last: it
+	// Convos are the conversations people reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`
 	// Recent holds only counts and outcomes. No sender, message, tool or error text.
 	Recent []activitySummary `json:"recent,omitempty"`
-	// Failed is why its model could not answer the last message it had, if it could not.
+	// Failed is why the last message failed, if it did.
 	Failed string `json:"failed,omitempty"`
 	// Delegates bind confirmed child sessions to the private turn that started them.
 	Delegates []delegation `json:"delegates,omitempty"`
+	Reports   []delegation `json:"reports,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
 	// middle of one leaves it for the next to pick up.
 	Pending []job `json:"pending,omitempty"`
@@ -156,6 +158,7 @@ type job struct {
 	WebMessage    string       `json:"web_message,omitempty"`
 	Callback      string       `json:"callback,omitempty"`
 	CallbackScope string       `json:"callback_scope,omitempty"`
+	ReportRoute   string       `json:"report_route,omitempty"`
 	ReplyAgent    string       `json:"reply_agent,omitempty"`
 	Direct        bool         `json:"direct,omitempty"`
 	Address       string       `json:"address,omitempty"`
@@ -164,14 +167,17 @@ type job struct {
 	ID            string       `json:"id"`
 	Text          string       `json:"text"`
 	At            time.Time    `json:"at"`
+	// Only a report bound during a website turn may finish its unattempted replies.
+	InterruptedTurn string   `json:"interrupted_turn,omitempty"`
+	InterruptedWeb  []string `json:"interrupted_web,omitempty"`
+	WebAttempted    bool     `json:"web_attempted,omitempty"`
 	// Steer names the turn this message was offered to, until it settles.
 	Steer string `json:"steer,omitempty"`
 	// Scope is the conversation it is worked on in, once it is started or offered to a turn.
 	Scope string `json:"scope,omitempty"`
 	// TurnAccess records the machine access active when this turn was claimed (see machine_access.go).
-	TurnAccess *turnMachineAccess `json:"turn_access,omitempty"`
-	// Parked is set when nobody can say what became of it (see parked.go).
-	Parked bool `json:"parked,omitempty"`
+	TurnAccess   *turnMachineAccess `json:"turn_access,omitempty"`
+	LegacyParked bool               `json:"parked,omitempty"`
 	// Tries counts the times the worker was given it, which tells one attempt from another. It is no limit.
 	Tries int `json:"tries,omitempty"`
 	// App is set for a message an app sent with a key to this hire alone (OrgKey): where its answers go.
@@ -338,6 +344,44 @@ func (e *Ext) forgetSession(org string, c hire) error {
 	for _, scope := range append(slices.Clone(c.Scopes), "") {
 		if err := e.host.Trim(c.scopedLog(scope), org, math.MaxInt64); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// UnmarshalJSON retires inputs parked by older servers before any reader can
+// dispatch them. The next state write persists the same deterministic rotation.
+func (st *orgState) UnmarshalJSON(data []byte) error {
+	type saved orgState
+	var state saved
+	if err := json.Unmarshal(data, &state); err != nil {
+		return err
+	}
+	*st = orgState(state)
+	for _, c := range st.Agents {
+		if c == nil || !slices.ContainsFunc(c.Pending, func(j job) bool { return j.LegacyParked }) {
+			continue
+		}
+		for {
+			i := slices.IndexFunc(c.Pending, func(j job) bool { return j.LegacyParked })
+			if i < 0 {
+				break
+			}
+			j := c.Pending[i]
+			c.failUncertain(j, j.At)
+		}
+		// A different turn may have skipped blocked inputs, even between
+		// offers. Keep that turn and all its offers together for recovery.
+		if c.turnJob() != nil {
+			slices.SortStableFunc(c.Pending, func(a, b job) int {
+				if c.taken(a) == c.taken(b) {
+					return 0
+				}
+				if c.taken(a) {
+					return -1
+				}
+				return 1
+			})
 		}
 	}
 	return nil

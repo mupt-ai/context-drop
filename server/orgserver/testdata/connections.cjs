@@ -7,8 +7,9 @@ async function check(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: "dark" });
   page.setDefaultTimeout(4000);
   const user = { id: "ada", name: "Ada", added_at: "2025-01-01", email: "ada@example.invalid", role: "owner" };
+  const logo = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>').toString("base64");
   const integrations = [
-    { name: "slack", title: "Slack", icon: "slack", docs: "slack", detail: "Demo · Lab Agents", link: "https://example.invalid/edit",
+    { name: "slack", title: "Slack", icon: logo, docs: "slack", detail: "Demo · Lab Agents", link: "https://example.invalid/edit",
       link_text: "Edit App", icon_app: "A001", apps_url: "https://example.invalid/apps", link_note: "404 guidance", connect: true, connect_label: "Install App" },
     { name: "github", title: "GitHub", icon: "github", docs: "github", detail: "studio · GitHub App", connected: true,
       link: "https://example.invalid/configure", link_text: "Configure on GitHub", repos_endpoint: "repos" },
@@ -33,9 +34,19 @@ async function check(browser, width) {
   const fits = () => panel.evaluate(n => n.scrollWidth <= n.clientWidth && document.documentElement.scrollWidth <= innerWidth);
   await open("slack");
   await panel.getByText("Install App").waitFor();
+  assert.equal(await page.locator('[data-view="connections"] span').first().textContent(), "Extensions");
+  assert.equal(await page.title(), "Extensions · demo · context-drop");
+  assert.ok(await page.getByRole("heading", { name: "Extensions", level: 1 }).isVisible());
+  assert.ok(await page.getByRole("navigation", { name: "Extensions" }).isVisible());
   assert.ok(await fits());
   assert.doesNotMatch(await panel.textContent(), /Trouble opening|404 guidance|Your Apps/);
   assert.equal(await panel.getByText("Edit App").getAttribute("href"), integrations[0].link);
+  await panel.locator(".conn-mark img").evaluate(img => img.decode());
+  assert.equal(await panel.locator(".conn-mark img").getAttribute("src"), logo);
+  assert.deepEqual(await panel.locator(".conn-top :is(a,button)").allTextContents(), ["Docs"]);
+  assert.ok(await panel.locator(".conn-acts").getByText("Edit App").isVisible());
+  assert.ok(await panel.locator(".conn-acts").getByText("Change Icon").isVisible());
+  assert.equal(await panel.getByText(/Who Answers/).count(), 0);
   await page.locator('.conn-pick[href="#connections/github"]').click();
   const summary = panel.locator("summary");
   await summary.waitFor();
@@ -54,7 +65,7 @@ async function check(browser, width) {
   assert.equal(await links.first().textContent(), "project-50");
   const search = panel.getByRole("searchbox");
   await search.fill("missing");
-  assert.ok(await panel.getByText("No matches").isVisible());
+  assert.ok(await panel.getByText("No Matches").isVisible());
   await search.fill("STUDIO/project-100");
   assert.equal(await links.getAttribute("href"), "https://example.invalid/studio/project-100");
   assert.ok(await fits());
@@ -64,10 +75,25 @@ async function check(browser, width) {
   assert.equal(await links.first().textContent(), "studio/site");
   data.repos.repos = [];
   await open("github");
-  await panel.getByText("No repositories").waitFor();
+  await panel.getByText("No Repositories").waitFor();
   delete data.repos;
   await open("github");
   await panel.getByRole("alert").filter({ hasText: "Catalog unavailable" }).waitFor();
+  data.state.integrations = [];
+  await open("slack");
+  await page.getByRole("heading", { name: "No Extensions Yet" }).waitFor();
+  data.state.extensions_off = true;
+  await open("slack");
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  data.me = { machine: "desk", logins: ["github"], orgs: [{ id: "demo" }] };
+  data.state.role = "member";
+  await open("slack");
+  await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
+  if (width < 600) await page.locator("#drawer-open").click();
+  const sidebar = page.locator("#sidebar");
+  assert.ok(await sidebar.getByText("Setup", { exact: true }).isHidden());
+  assert.ok(await sidebar.locator('[href="#mods"]').isHidden());
+  assert.ok(await sidebar.locator('[href="#connections"][aria-current="page"]').isVisible());
   await page.close();
 }
 

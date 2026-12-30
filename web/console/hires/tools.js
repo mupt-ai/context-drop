@@ -68,7 +68,7 @@ export function toolsTab(hire) {
 }
 
 // extensionGroups are the extensions' tools under their connections' titles, as TOOLS has the base ones
-// with the connection after, in the order the Connections page lists them.
+// with the connection after, in the order the Extensions page lists them.
 function extensionGroups() {
   const integrations = connections();
   const names = new Set([...integrations.filter((i) => i.repos_endpoint).map((i) => i.name), ...(roster.extension_tools || []).map((tool) => tool.extension)]);
@@ -97,8 +97,8 @@ function toolCards(hire, reposReady) {
   function toolRow([title, labels, integration]) {
     const has = Object.keys(labels).filter((name) => tools.includes(name));
     const links = integration?.repos_endpoint ? [
-      integration.connected ? el("a", { class: "link", href: hireHref(hire.name, "permissions") }, "Repository scope") : el("span", { class: "hire-faint" }, "Not connected"),
-      el("a", { class: "link", href: "#connections/" + encodeURIComponent(integration.name) }, "Organization connection"),
+      integration.connected ? el("a", { class: "link", href: hireHref(hire.name, "permissions") }, "Repository Scope") : el("span", { class: "hire-faint" }, "Not Connected"),
+      el("a", { class: "link", href: "#connections/" + encodeURIComponent(integration.name) }, "Organization Connection"),
     ] : [];
     if (!has.length && !links.length) return null;
     for (const name of has) {

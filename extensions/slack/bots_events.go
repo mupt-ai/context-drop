@@ -107,7 +107,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		case b.TeamID != "" && env.TeamID != b.TeamID:
 			e.count(org, viaBot, notOtherWorkspace)
 		default:
-			e.overhear(ctx, org, env.TeamID, cl, ev, &b)
+			e.overhear(ctx, org, env.TeamID, cl, ev, b)
 		}
 		return
 	}
@@ -167,7 +167,7 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		if team := cmp.Or(b.TeamID, env.TeamID); dm || mentioned {
 			files = give(&shown, team, appID, env.ExtShared || env.TeamID != team)
 		}
-		msg = frontText(who, "", note, appID, shown)
+		msg = hireText(who, note, appID, shown)
 	} else {
 		text := content(shown)
 		if note != "" {

@@ -1,12 +1,8 @@
 package orgserver
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"image"
-	"image/draw"
-	"image/png"
 	"net/http"
 	"net/url"
 
@@ -17,7 +13,7 @@ import (
 
 // A hire's picture. Whoever may change the agent puts it up (the hires extension says
 // who, through the host); everyone in the org sees it beside the agent in the console, and the agent's
-// own apps, such as its Slack bot, are given it when an owner of the org asks. It is kept as the other
+// own apps are given it when an owner of the org asks. It is kept as the other
 // photos are: drawn again here at most photoSide pixels a side, in the server's storage.
 //
 // A picture belongs to one agent, not to a name: each row names the agent's instance, a mark the
@@ -178,46 +174,5 @@ func (h host) AgentPhotoTo(ctx context.Context, kind, org, name, instance, agent
 	if !found {
 		return pool.Errorf("not_found", "%s has no picture to give its app", name)
 	}
-	icon, err := iconOf(p)
-	if err != nil {
-		return err
-	}
-	return iconer.SetAgentIcon(ctx, org, agent, app, icon)
-}
-
-// iconSide is the side of the square an agent's picture is drawn on for an app's icon when it is not
-// one already: Slack takes 512 to 2000 pixels a side.
-const iconSide = 512
-
-// iconOf is a kept picture as an app's icon: as it is when it is a square of at least iconSide pixels,
-// and otherwise drawn again, scaled to fit, in the middle of a clear iconSide square, as a PNG.
-func iconOf(p photo) ([]byte, error) {
-	img, _, err := image.Decode(bytes.NewReader(p.Data))
-	if err != nil {
-		return nil, err
-	}
-	b := img.Bounds()
-	if b.Dx() == b.Dy() && b.Dx() >= iconSide {
-		return p.Data, nil
-	}
-	scale := float64(iconSide) / float64(max(b.Dx(), b.Dy()))
-	w, h := max(1, int(float64(b.Dx())*scale)), max(1, int(float64(b.Dy())*scale))
-	off := image.Pt((iconSide-w)/2, (iconSide-h)/2)
-	out := image.NewRGBA(image.Rect(0, 0, iconSide, iconSide))
-	src := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Draw(src, src.Bounds(), img, b.Min, draw.Src)
-	// Each pixel of the square takes the source pixel it falls on: a picture this small has no detail to
-	// lose by it.
-	for y := 0; y < h; y++ {
-		sy := min(b.Dy()-1, y*b.Dy()/h)
-		for x := 0; x < w; x++ {
-			sx := min(b.Dx()-1, x*b.Dx()/w)
-			copy(out.Pix[(off.Y+y)*out.Stride+(off.X+x)*4:][:4], src.Pix[sy*src.Stride+sx*4:][:4])
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, out); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return iconer.SetAgentIcon(ctx, org, agent, app, p.Data)
 }

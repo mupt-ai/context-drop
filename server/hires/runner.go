@@ -219,11 +219,10 @@ func (e *Ext) lookAgain(org, agent string) {
 func (r *runner) claim() (hire, error) {
 	var state hire
 	err := r.update(func(c *hire) error {
-		ready := c.runnable()
-		if len(ready) == 0 {
+		if len(c.Pending) == 0 {
 			return errNoChange
 		}
-		c.Turn = ready[0].ID
+		c.Turn = c.Pending[0].ID
 		j := c.turnJob()
 		// One started before, or offered to another turn, keeps its scope: that conversation may have it already.
 		if j.Tries == 0 && j.Steer == "" {
@@ -235,6 +234,7 @@ func (r *runner) claim() (hire, error) {
 				// delegation against the live scope (additive machine grants stay bound; revocations
 				// or other policy changes fall back to the machine's scope).
 				agent := j.Callback
+				j.InterruptedWeb = nil
 				j.Direct, j.Address, j.Callback, j.CallbackScope, j.Prefix = false, "", "", "", ""
 				c.resume(j, agent)
 			}
@@ -302,6 +302,7 @@ func (c *hire) finish(j job, res turnResult) error {
 		c.recordPaidHistory(*input)
 	}
 	if res.failed == "" {
+		c.carryWebReplies(*input, res.steered)
 		for _, scope := range res.imported {
 			if c.Imported == nil {
 				c.Imported = map[string]bool{}
@@ -485,8 +486,12 @@ func (r *runner) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 			return errQueueFull
 		}
 		if o := in.Origin; o != nil && !o.Human && o.Machine != "" && o.StarterRecorded && j.OrgKey == "" && j.Grant == nil {
+			j.ReportRoute = o.ReportRoute
 			j.ReplyAgent = in.ReplyTo
 			c.resume(&j, in.ReplyTo)
+		}
+		if o := in.Origin; o != nil && o.ReportRoute != "" && j.Callback == "" {
+			return pool.Errorf("forbidden", "invalid or expired report address")
 		}
 		c.Pending = append(c.Pending, j)
 		return nil
@@ -541,7 +546,7 @@ func (r *runner) bindSender(j *job, o *pool.Origin) error {
 // writes each message to as it arrives and takes it off when it is finished.
 func (r *runner) Idle() bool {
 	c, err := r.get()
-	return err == nil && len(c.runnable()) == 0
+	return err == nil && len(c.Pending) == 0
 }
 
 // Seen implements pool.Local: a hire has taken a message in once it has started on it, or is done with
@@ -595,4 +600,39 @@ func heading(in pool.LocalSend, now time.Time) string {
 		return fmt.Sprintf("[%s] Not from a person in the org: %s.", at, from)
 	}
 	return fmt.Sprintf("[%s] Not from a person in the org.", at)
+}
+
+const uncertainFailure = "We could not confirm whether this message or its offered follow-ups ran. Check for completed actions before resending. The next message starts a fresh conversation."
+
+func (r *runner) failUncertain(j job) error {
+	return r.updateHosted(context.Background(), r.curToken(), false, func(c *hire, held corehost.Held) error {
+		head := c.turnJob()
+		if head == nil || head.ID != j.ID || head.Tries != j.Tries || head.Scope != j.Scope {
+			return errNoAgent
+		}
+		c.failUncertain(j, time.Now().UTC())
+		return c.closeApp(held, r.org, j, uncertainFailure)
+	})
+}
+
+// Offers may already have run. Retire them with their turn and fence its
+// journal, leaving untouched inputs to be claimed under current policy.
+func (c *hire) failUncertain(j job, at time.Time) {
+	if j.Scope != "" && c.ScopeGeneration[j.Scope] == "" {
+		if c.ScopeGeneration == nil {
+			c.ScopeGeneration = map[string]string{}
+		}
+		c.ScopeGeneration[j.Scope] = j.ID
+	}
+	if c.Turn == j.ID {
+		c.Turn = ""
+	}
+	if c.Unsettled == j.ID && (c.UnsettledScope == j.Scope || c.UnsettledScope == "") {
+		c.Unsettled, c.UnsettledScope = "", ""
+	}
+	before := len(c.Pending)
+	c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID || j.ID != "" && p.Steer == j.ID })
+	c.Failed = uncertainFailure
+	summary := activitySummary{At: at, Messages: before - len(c.Pending), Failed: true}
+	c.Recent = append([]activitySummary{summary}, c.Recent[:min(len(c.Recent), 4)]...)
 }

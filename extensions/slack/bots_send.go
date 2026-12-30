@@ -56,20 +56,27 @@ func memberOf(ctx context.Context, cl Client, channel string) bool {
 }
 
 // sendAsBot posts as the agent's own bot: its own name and picture, its own DMs and threads.
-func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, text, agent string) (pool.SendResult, *pool.Error) {
+func (e *Ext) sendAsBot(ctx context.Context, org, recipient string, b Bot, tok, target, text, agent string) (pool.SendResult, *pool.Error) {
 	cl := Client{Token: tok, Base: e.API}
 	conv, err := e.resolveFor(ctx, cl, org, target, b.AppID)
 	if err != nil {
 		return pool.SendResult{}, asPoolError(err)
 	}
-	peer := conv.user
-	conv.user = "" // a hire's bot opens a DM only where the person wrote to it first, whoever they are
 	// A hire posts only where it was given or its bot was invited, through its bot as through
 	// the app, and in a thread under a message it overheard where its bot was invited.
 	if machine, _, ok := pool.SplitID(agent); ok {
 		reach := reachOf(conv, false)
+		reach.User = "" // check existing grants first, including conversations where the person wrote
 		reach.Overheard = e.overheardThread(org, b.AppID, conv.channel, conv.thread, agent)
 		err := e.host.MayReach(org, machine, reach)
+		// Only a named teammate can qualify for first contact. Check the bot's actual
+		// DM peer and current org link, even for a cached conversation.
+		if err != nil && recipient != "" && conv.dm && userID.MatchString(conv.user) &&
+			target == "@"+conv.user && channelID.MatchString(conv.channel) && strings.HasPrefix(conv.channel, "D") &&
+			dmPeer(ctx, cl, conv.channel) == conv.user && e.host.LinkedPerson(org, target) == recipient {
+			reach.User = conv.user
+			err = e.host.MayReach(org, machine, reach)
+		}
 		if err != nil && !conv.dm && memberOf(ctx, cl, conv.channel) {
 			reach.Member = true
 			err = e.host.MayReach(org, machine, reach)
@@ -91,7 +98,6 @@ func (e *Ext) sendAsBot(ctx context.Context, org string, b Bot, tok, target, tex
 	if err := e.botRoute(org, b.AppID, at.Channel, root, agent); err != nil {
 		e.host.Log().Warn("slack bot route", "err", err)
 	}
-	conv.user = peer
 	e.rememberParent(ctx, cl, org, b.TeamID, b.AppID, agent, conv, at, text)
 	e.echo(ctx, org, at.Channel, conv.thread, at.TS, agent, text, "")
 	return pool.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil

@@ -39,6 +39,9 @@ func (s *machineScope) validate() error {
 	if s.Start && !s.HireStartScope.Validate() {
 		return errors.New("choose absolute, clean start folders or explicitly choose all folders")
 	}
+	if s.Args && !s.AllFolders {
+		return errors.New("custom launch arguments require access to all folders")
+	}
 	if !s.Start && (s.StopOwn || s.Args || s.AllFolders || len(s.Folders) != 0) {
 		return errors.New("stopping own agents, folders and arguments require start access")
 	}
@@ -285,7 +288,7 @@ type machineAccessInput struct {
 }
 
 var (
-	errAccessForbidden = pool.Errorf("forbidden", "only the signed-in machine owner can confirm; only an owner of the org can request access")
+	errAccessForbidden = pool.Errorf("forbidden", "only the machine owner or an org owner can request access. Only the signed-in machine owner can confirm")
 	errAccessGone      = pool.Errorf("not_found", "that hire, joined machine, or request is no longer available")
 	errAccessDecided   = pool.Errorf("gone", "the request already ended; nothing changed")
 	errAccessTarget    = pool.Errorf("bad_request", "choose one exact joined machine with a signed-in owner; a cloud hire cannot infer which computer you mean")
@@ -314,6 +317,7 @@ func (e *Ext) accessBase(r *http.Request) string {
 
 func (e *Ext) registerMachineAccess(mux *http.ServeMux, h sdk.Host) {
 	mux.HandleFunc("GET /api/agents/{name}/machine-access", h.Web(e.webMachineAccess))
+	mux.HandleFunc("PUT /api/agents/{name}/machine-access", h.Web(e.webSaveMachineAccess))
 	mux.HandleFunc("POST /api/agents/{name}/machine-access", h.Web(e.webRequestMachineAccess))
 	mux.HandleFunc("DELETE /api/agents/{name}/machine-access/{machine}", h.Web(e.webRevokeMachineAccess))
 	mux.HandleFunc("GET /api/agent-machine-access/{id}", h.Web(e.webMachineAccessRequest))
@@ -342,7 +346,7 @@ func (e *Ext) webMachineAccess(w http.ResponseWriter, r *http.Request, viewer sd
 		p := c.MachineAccess[t.Name]
 		g := p.active(t)
 		given := slices.Contains(c.Machines, hireapi.All) || slices.Contains(c.Machines, t.Name)
-		row := machineAccessRow{ID: t.ID, Name: t.Name, OwnerName: t.OwnerName, CanRequest: edits && t.Owner != "", CanManage: owns,
+		row := machineAccessRow{ID: t.ID, Name: t.Name, OwnerName: t.OwnerName, CanRequest: canRequestAccess(viewer.UserID, edits, t), CanManage: owns,
 			CanRevoke: owns || edits, LegacyGiven: given && p.Generation == "", Revoked: p.Generation != "" && g == nil, Grant: g, Pending: []machineAccessView{}}
 		if req := p.Request; visibleRequest(t, p, viewer.UserID, edits) && req.Status == "pending" && time.Now().Before(req.Expires) {
 			row.Pending = append(row.Pending, accessView(e.accessBase(r), viewer.Org, c, t, *req, viewer.UserID))
@@ -424,6 +428,11 @@ func (e *Ext) updateAccess(ctx context.Context, org string, cur hire, t corehost
 	})
 }
 
+// An org owner may ask on someone else's behalf. Any current member may ask on their own machine.
+func canRequestAccess(actor string, orgOwner bool, target corehost.MachineAccessTarget) bool {
+	return actor != "" && target.Owner != "" && (orgOwner || actor == target.Owner)
+}
+
 func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t corehost.MachineAccessTarget, actor, since, turn string, scope machineScope) (req machineAccessRequest, err error) {
 	if t.Owner == "" {
 		return req, errAccessTarget
@@ -432,7 +441,7 @@ func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t co
 		return req, pool.Errorf("bad_request", "%v", err)
 	}
 	err = e.updateAccess(ctx, org, cur, t, actor, nil, func(c *hire, m corehost.AccessMember, _ map[string]corehost.AccessMember) error {
-		if !m.Owner || (since != "" && since != m.Since) {
+		if !canRequestAccess(actor, m.Owner, t) || (since != "" && since != m.Since) {
 			return errAccessForbidden
 		}
 		if turn != "" {
@@ -471,9 +480,11 @@ func (e *Ext) guardedAccessHire(w http.ResponseWriter, r *http.Request, viewer s
 	return c, ok
 }
 
-func (e *Ext) webRequestMachineAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
+// Only the signed-in console can replace a grant directly. Requests from keys
+// and chat still need the owner to review and confirm a pending request.
+func (e *Ext) webSaveMachineAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
 	c, ok := e.guardedAccessHire(w, r, viewer)
-	if !ok || !webOwner(w, viewer) {
+	if !ok {
 		return
 	}
 	var in machineAccessInput
@@ -483,6 +494,49 @@ func (e *Ext) webRequestMachineAccess(w http.ResponseWriter, r *http.Request, vi
 	t, err := e.accessTarget(viewer.Org, in.Machine, false)
 	if err != nil {
 		accessError(w, err)
+		return
+	}
+	if viewer.UserID == "" || viewer.UserID != t.Owner {
+		accessError(w, errAccessForbidden)
+		return
+	}
+	if r.URL.Query().Get("agent") == "" {
+		bad(w, "choose the exact hire")
+		return
+	}
+	if err := in.Scope.validate(); err != nil {
+		bad(w, "%v", err)
+		return
+	}
+	err = e.updateAccess(r.Context(), viewer.Org, c, t, viewer.UserID, nil, func(cur *hire, _ corehost.AccessMember, _ map[string]corehost.AccessMember) error {
+		cur.MachineAccess[t.Name] = machineAccessPolicy{Target: t.ID, Generation: newID(), Grant: &in.Scope, Owner: t.Owner, OwnerSince: t.OwnerSince}
+		cur.Machines = withoutMachine(cur.Machines, t.Name)
+		return nil
+	})
+	if err != nil {
+		accessError(w, err)
+		return
+	}
+	e.host.Changed(r, viewer.Org, viewer.Name, "machine access for "+c.preferred()+" on "+t.Name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (e *Ext) webRequestMachineAccess(w http.ResponseWriter, r *http.Request, viewer sdk.WebCaller) {
+	c, ok := e.guardedAccessHire(w, r, viewer)
+	if !ok {
+		return
+	}
+	var in machineAccessInput
+	if !sdk.Decode(w, r, &in) {
+		return
+	}
+	t, err := e.accessTarget(viewer.Org, in.Machine, false)
+	if err != nil {
+		accessError(w, err)
+		return
+	}
+	if !canRequestAccess(viewer.UserID, mayEdit(viewer), t) {
+		accessError(w, errAccessForbidden)
 		return
 	}
 	req, err := e.stageMachineAccess(r.Context(), viewer.Org, c, t, viewer.UserID, "", "", in.Scope)
@@ -556,12 +610,16 @@ func (e *Ext) webDecideMachineAccess(w http.ResponseWriter, r *http.Request, vie
 			return errAccessDecided
 		}
 		if *in.Approve {
+			// A pending request may predate the restriction on custom arguments.
+			if err := req.Scope.validate(); err != nil {
+				return pool.Errorf("bad_request", "%v", err)
+			}
 			// Older consoles cannot show this permission. Never let one approve it silently.
 			if in.StopOwn != req.Scope.StopOwn {
 				return pool.Errorf("bad_request", "reload to review the stop permission before approving")
 			}
 			maker := people[req.Requester]
-			if maker.Since != req.RequesterSince || !maker.Owner {
+			if maker.Since == "" || maker.Since != req.RequesterSince || !canRequestAccess(req.Requester, maker.Owner, t) {
 				return errAccessDecided
 			}
 			req.Status = "approved"

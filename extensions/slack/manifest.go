@@ -146,7 +146,7 @@ func ExtensionManifest() sdk.Manifest {
 		Commands: declarativeCommands(),
 		Summary: &sdk.SummaryDescriptor{
 			Title: "Slack",
-			Icon:  "slack",
+			Icon:  logoURL,
 			Setup: "cdrop slack setup",
 		},
 		Connect: &sdk.ConnectDescriptor{

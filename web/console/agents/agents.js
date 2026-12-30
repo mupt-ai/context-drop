@@ -66,7 +66,7 @@ export function loadingAgents() {
 }
 
 const drawEmpty = (filtered) => (filtered
-  ? fillOnce($("agents-empty"), "filtered", () => [el("h3", {}, "No matching agents"), el("p", {}, "Try a different search or clear the filters.")])
+  ? fillOnce($("agents-empty"), "filtered", () => [el("h3", {}, "No Matching Agents"), el("p", {}, "Try a different search or clear the filters.")])
   : !state.machines.length ? noMachines("agents-empty")
     : !state.machines.some((m) => m.online) ? fillOnce($("agents-empty"), "offline", () => [
       el("h3", {}, "No Machines Online"),

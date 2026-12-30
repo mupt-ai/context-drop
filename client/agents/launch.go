@@ -53,6 +53,9 @@ type LaunchOptions struct {
 	// StartedBy is the agent the start is for, when an agent asked for it. Its pane is then the agent's
 	// to end: it may stop itself, and one whose starter here has ended is stopped once idle (Reaper).
 	StartedBy Starter
+	// PinCodexThread gives a plain Codex start an explicit thread ID so discovery
+	// can identify its terminal even with multiple clients in the same folder.
+	PinCodexThread bool
 	// Timeout bounds the wait for the new session to appear. Zero skips the wait.
 	Timeout  time.Duration
 	Interval time.Duration
@@ -223,6 +226,24 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 		}
 		opts.Dir = w.dir
 	}
+	var thread string
+	if opts.PinCodexThread {
+		thread, err = codexNewThread(ctx, env, argv[0], opts.Dir, pool.Title(opts.Kind, opts.Dir, opts.Name))
+		switch {
+		case err == nil:
+			// Keep the unattended flags before the subcommand and the prompt after --.
+			argv = slices.Insert(argv, 1+len(opts.Args), "resume", thread)
+		case errors.Is(err, exec.ErrNotFound):
+			// Only the pane shell can find Codex. Have its process hold
+			// the writer lock directly so no directory inference is needed.
+			argv = slices.Insert(argv, 1, "--no-daemon")
+		default:
+			if w.Worktree != "" {
+				err = errors.Join(err, w.rollback(env))
+			}
+			return LaunchResult{}, err
+		}
+	}
 	launchedAt := time.Now()
 
 	res := LaunchResult{WorktreeResult: w.WorktreeResult, Mux: opts.Mux, Command: ShellJoin(argv), Status: pool.LaunchStarted}
@@ -279,7 +300,23 @@ func Launch(ctx context.Context, newEnv func() (*Env, error), providers []Provid
 		}
 		if !res.Registered {
 			var fresh []Session
-			for _, s := range Discover(ctx, env, []Provider{provider}).Sessions {
+			idx := Discover(ctx, env, []Provider{provider})
+			for _, s := range idx.Sessions {
+				if opts.PinCodexThread {
+					// Never bind the shared daemon or another concurrent start by time.
+					if thread != "" && s.NativeID != thread {
+						continue
+					}
+					if thread == "" {
+						if _, ok := Holder(ctx, env, idx, s); !ok || s.daemonPID != 0 {
+							continue
+						}
+					}
+					loc, ok := mux.locate(ctx, env, s.PID, s.TTY)
+					if !ok || loc.Pane != res.Pane {
+						continue
+					}
+				}
 				if !before[s.ID] && !s.Subagent && canonicalDir(s.Cwd) == dir {
 					fresh = append(fresh, s)
 				}

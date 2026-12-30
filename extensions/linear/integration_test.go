@@ -346,7 +346,7 @@ func TestAnOwnerConnectsLinearFromTheConsoleInOneClick(t *testing.T) {
 	}
 	end := orgtest.ProviderReturns(t, a, callback, approved)
 	if end.String() != console+"/?org=lab#connections/linear=connected" {
-		t.Fatalf("Ada back from Linear at %s, want lab's Connections page on the console", end)
+		t.Fatalf("Ada back from Linear at %s, want lab's Extensions page on the console", end)
 	}
 	i := orgtest.Integration(t, a, "lab", "linear")
 	if !i.Connected || i.Detail != "Acme · as Ops Bot" || i.Connect {

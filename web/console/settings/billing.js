@@ -105,7 +105,7 @@ function press(on) {
   for (const b of $("billing-body").querySelectorAll("[data-stripe]")) b.disabled = on;
 }
 
-const offer = () => el("section", { class: "settings-card plan-card", "aria-label": "Team plan" },
+const offer = () => el("section", { class: "settings-card plan-card", "aria-label": "Team Plan" },
   el("div", { class: "plan-top" },
     el("h2", {}, "Team"),
     el("p", { class: "plan-price" }, el("span", { class: "plan-amount" }, "$20"), el("span", { class: "plan-per" }, "/ month"))),
@@ -119,7 +119,7 @@ function plan() {
   const words = status.state === "past_due" ? "Payment Failed"
     : status.state !== "active" ? capital(status.state.replaceAll("_", " "))
       : ends ? "Ends " + utcDay(status.until) : "Active";
-  return el("section", { class: "settings-card plan-card", "aria-label": "Team plan" },
+  return el("section", { class: "settings-card plan-card", "aria-label": "Team Plan" },
     el("div", { class: "plan-top" },
       el("div", { class: "plan-name" }, el("h2", {}, "Team"), el("span", { class: "bill-chip " + (words === "Active" ? "ok" : "warn") }, words)),
       stripeButton("outline sm", ["Manage in Stripe", icon("out")], "portal")));
@@ -152,7 +152,7 @@ function month() {
         el("span", {}, el("strong", {}, past ? hoursUp(used) : hoursDown(used)), " of " + hoursDown(free) + " included hours"),
         past > 0 && el("span", { class: "faint" }, hoursUp(past) + " hours more")),
       el("div", { class: "usage-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": Math.round(percent) }, fill)),
-    el("dl", { class: "bill" }, line("Team", fee), line("Hours past included", cost), line("So far", fee + cost, "bill-total")));
+    el("dl", { class: "bill" }, line("Team", fee), line("Hours Past Included", cost), line("So Far", fee + cost, "bill-total")));
 }
 
 function limit() {
@@ -176,7 +176,7 @@ function limit() {
       el("h2", { id: "billing-limit-title" }, "Monthly Spending Limit"),
       help("the spending limit", "The most the org's bill can come to in a month, the " + wholeDollars(status.fee_cents) + " plan included. Agents' computers stop starting once it is reached. Up to " + wholeDollars(status.max_limit_cents) + ".")),
     el("form", { class: "limit-form", onsubmit: (e) => { e.preventDefault(); working(save, submit); } },
-      el("label", { class: "sr-only", for: "billing-limit" }, "Monthly spending limit in dollars"),
+      el("label", { class: "sr-only", for: "billing-limit" }, "Monthly Spending Limit in Dollars"),
       el("div", { class: "money" }, el("span", { "aria-hidden": "true" }, "$"), input),
       save),
     error);

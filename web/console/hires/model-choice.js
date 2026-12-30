@@ -9,7 +9,7 @@ import { planSignIn } from "./plan-sign-in.js";
 const SUBSCRIPTION = "~subscription"; // the choice of a subscription in the provider drop-down
 
 export const option = (value, words) => el("option", { value }, words);
-const planOptions = () => [option("", "Choose your plan"), ...plans().map((p) => option(p.id, p.name))];
+const planOptions = () => [option("", "Choose Your Plan"), ...plans().map((p) => option(p.id, p.name))];
 // plansNow changes when the plans to choose from do, or when one is signed in to again.
 const plansNow = () => JSON.stringify(plans().map((p) => [p.id, p.name, savedPlan(p.id)?.at]));
 
