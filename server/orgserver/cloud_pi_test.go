@@ -87,7 +87,10 @@ func TestCloudPiLifecycle(t *testing.T) {
 	g := &guestLab{root: t.Context()}
 	s := New(l.server.store, "", nil)
 	s.cloud = g
-	s.grantCloud = func(context.Context, string, string, string) (map[string]any, error) {
+	s.grantCloud = func(_ context.Context, org, user, repo string) (map[string]any, error) {
+		if org != "lab" || user == "" || repo != "org/project" {
+			return nil, errors.New("denied")
+		}
 		return map[string]any{"pi": "synthetic"}, nil
 	}
 	mux := http.NewServeMux()
@@ -108,6 +111,11 @@ func TestCloudPiLifecycle(t *testing.T) {
 	if status, _, _ := l.do(read, "POST", "/v1/members", start); status != 403 {
 		t.Fatal(status)
 	}
+	start["repo"] = "other/private"
+	if status, _, _ := l.do(key, "POST", "/v1/members", start); status != 403 {
+		t.Fatal(status)
+	}
+	start["repo"] = "org/project"
 	status, out, _ := l.do(key, "POST", "/v1/members", start)
 	if status != 201 {
 		t.Fatalf("start %d %v", status, out)

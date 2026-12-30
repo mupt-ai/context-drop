@@ -46,6 +46,9 @@ const (
 
 // PendingApproval is the prompt s waits at, or nil when it asks nothing that can be answered from here.
 func PendingApproval(ctx context.Context, env *Env, s Session) (*Approval, error) {
+	if s.Agent == pool.Pi && !s.Subagent {
+		return s.piDecision, nil
+	}
 	a, term, err := promptOf(ctx, env, s)
 	if term != nil {
 		term.close()
@@ -62,6 +65,12 @@ var afterDenial = 1500 * time.Millisecond
 // Decide allows or denies the prompt named id, if s still waits at it. A reason for a denial is typed to
 // the agent as what to do instead: a message queued for Codex would wait until someone typed to it.
 func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, reason string) error {
+	if s.Agent == pool.Pi {
+		if s.Subagent || s.piDecision == nil || id == "" || id != s.piDecision.ID {
+			return ErrNotAsking
+		}
+		return piFrame(ctx, s, map[string]any{"type": "decision", "id": id, "session": s.NativeID, "allow": allow, "reason": reason})
+	}
 	a, term, err := promptOf(ctx, env, s)
 	if term != nil {
 		defer term.close()

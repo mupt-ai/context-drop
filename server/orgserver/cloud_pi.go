@@ -59,8 +59,13 @@ func (s *Server) launchCloud(ctx context.Context, org, user, asker, reply string
 	if in.Kind != pool.Pi || strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > maxAPIText || repo != "" && !cloudRepo.MatchString(repo) || len(repo) > 200 || len(model) > 160 || strings.HasPrefix(model, "-") || in.Worktree != nil || in.Command != "" || in.Launcher != "" || len(in.Args) > 0 {
 		return nil, pool.Errorf("bad_request", "cloud takes a Pi prompt and optional owner/repository and model")
 	}
+	// Check the grant before allocating any VM resources.
+	creds, err := s.grantCloud(ctx, org, user, repo)
+	if err != nil {
+		return nil, pool.Errorf("forbidden", "no cloud grant is available for this member and repository")
+	}
 	p := cloudSession{"cloud-" + newID()[:20], org, user, uuid.NewString(), repo, model}
-	err := s.store.db.InTx(ctx, func(tx *db.Tx) error {
+	err = s.store.db.InTx(ctx, func(tx *db.Tx) error {
 		for _, q := range []struct {
 			sql  string
 			args []any
@@ -80,7 +85,7 @@ func (s *Server) launchCloud(ctx context.Context, org, user, asker, reply string
 	}
 	var raw json.RawMessage
 	err = s.cloud.Run(ctx, p.machine, func(ctx context.Context, vm cloudvm.VM) error {
-		if err := s.bootPi(ctx, p, vm, false); err != nil {
+		if err := s.bootPi(ctx, p, vm, false, creds); err != nil {
 			return err
 		}
 		in.Machine = p.machine
@@ -88,7 +93,7 @@ func (s *Server) launchCloud(ctx context.Context, org, user, asker, reply string
 		in.Trust = true
 		in.StartOptions = pool.StartOptions{In: "tmux", Args: []string{"--session-id", p.session, "--no-approve"}}
 
-		in.Prompt += "\n\nKeep a live plan in /workspace/plan.md and save browser screenshots to /workspace/browser.png. For code changes open a pull request and follow CI until green. Never merge or deploy."
+		in.Prompt += "\n\nKeep a live plan in /workspace/plan.md and save browser screenshots to /workspace/browser.png. For code changes open a pull request and follow CI until green. Use ask_owner if a decision is required. Never merge or deploy."
 		var perr *pool.Error
 		raw, perr = s.startDaemon(ctx, org, asker, reply, user, &pool.Origin{Owner: user, SameOwner: true}, in, nil)
 		if perr != nil {
@@ -111,21 +116,28 @@ func (s *Server) launchCloud(ctx context.Context, org, user, asker, reply string
 	return raw, nil
 }
 
-func (s *Server) bootPi(ctx context.Context, p cloudSession, vm cloudvm.VM, resume bool) error {
+func (s *Server) bootPi(ctx context.Context, p cloudSession, vm cloudvm.VM, resume bool, creds map[string]any) error {
 	if s.store.Role(p.org, p.user) == "" || !s.store.Owns(p.org, p.user, p.machine) {
 		return errors.New("cloud access revoked")
 	}
-	creds, err := s.grantCloud(ctx, p.org, p.user, p.repo)
-	if err != nil {
-		return err
-	}
+
 	token := "cdm_" + secret()
 	input, err := json.Marshal(map[string]any{"machine": p.machine, "org": p.org, "server": s.PublicURL, "token": token, "repo": p.repo, "model": p.model, "session_id": p.session, "resume": resume, "credentials": creds})
 	if err != nil {
 		return err
 	}
-	if _, err = s.store.db.Exec("UPDATE machines SET cred_hash=? WHERE org=? AND name=?", hash(token), p.org, p.machine); err != nil {
+	res, err := s.store.db.Exec("UPDATE machines SET cred_hash=? WHERE org=? AND name=?", hash(token), p.org, p.machine)
+	if err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.New("cloud machine removed")
+	}
+	if resume {
+		s.disconnect(p.org, p.machine, "refreshing guest membership")
+		if _, err = s.store.db.Exec("UPDATE presence SET server='',conn='' WHERE org=? AND machine=?", p.org, p.machine); err != nil {
+			return err
+		}
 	}
 	if _, err = vm.Exec(ctx, []string{"/usr/local/bin/cdrop-guest"}, input); err != nil {
 		return err
@@ -155,8 +167,12 @@ func (s *Server) killPi(ctx context.Context, org, machine string) error {
 	if s.cloud == nil {
 		return errors.New("cloud unavailable")
 	}
-	if _, err := s.store.db.Exec("UPDATE cloud_pi SET deleting=1 WHERE org=? AND machine=?", org, machine); err != nil {
+	res, err := s.store.db.Exec("UPDATE cloud_pi SET deleting=1 WHERE org=? AND machine=?", org, machine)
+	if err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return ErrNotFound
 	}
 	if err := s.cloud.Kill(ctx, machine); err != nil {
 		return err
@@ -165,7 +181,7 @@ func (s *Server) killPi(ctx context.Context, org, machine string) error {
 		return err
 	}
 	s.disconnect(org, machine, "cloud agent deleted")
-	_, err := s.store.db.Exec("DELETE FROM cloud_pi WHERE org=? AND machine=?", org, machine)
+	_, err = s.store.db.Exec("DELETE FROM cloud_pi WHERE org=? AND machine=?", org, machine)
 	return err
 }
 
@@ -234,9 +250,16 @@ func (s *Server) cloudCall(ctx context.Context, timeout time.Duration, org, name
 		raw, _ := json.Marshal(pool.StopResult{Stopped: true})
 		return raw, nil
 	case "send", "ask":
+		if s.store.Role(org, p.user) == "" || !s.store.Owns(org, p.user, name) {
+			return nil, pool.Errorf("forbidden", "cloud owner access revoked")
+		}
 		err = s.cloud.Run(ctx, name, func(ctx context.Context, vm cloudvm.VM) error {
 			if _, ok, _ := s.store.Where(org, name); !ok || vm.Fresh() {
-				return s.bootPi(ctx, p, vm, true)
+				creds, err := s.grantCloud(ctx, p.org, p.user, p.repo)
+				if err != nil {
+					return err
+				}
+				return s.bootPi(ctx, p, vm, true, creds)
 			}
 			return nil
 		})

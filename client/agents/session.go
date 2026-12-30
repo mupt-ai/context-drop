@@ -40,7 +40,8 @@ type Session struct {
 	HostThread string `json:"host_thread,omitempty"`
 
 	// internal routing details, not part of the public JSON.
-	socket string
+	socket     string
+	piDecision *Approval
 	// job is the ID a background Claude Code session is attached to by.
 	job string
 	// daemonPID is the shared background server hosting this session (such as

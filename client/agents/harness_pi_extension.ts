@@ -5,6 +5,7 @@
 // `cdrop send` can deliver a message into the live session. Each
 // connection sends one JSON line {"type":"user","text":"..."} and receives one
 // JSON line {"ok":true} or {"ok":false,"error":"..."}.
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -19,6 +20,7 @@ export default function (pi: ExtensionAPI) {
 	let server: net.Server | undefined;
 	let ctx: any;
 	let status = "idle";
+	let pending: { id: string; prompt: string; finish: (answer: string) => void } | undefined;
 
 	const publish = () => {
 		if (!ctx) return;
@@ -30,7 +32,8 @@ export default function (pi: ExtensionAPI) {
 			cwd: sm.getCwd?.() ?? ctx.cwd,
 			name: sm.getSessionName?.() ?? "",
 			socket: socketPath,
-			status,
+			status: pending ? "blocked" : status,
+			decision: pending && { id: pending.id, prompt: pending.prompt },
 			updatedAt: Date.now(),
 		};
 		const tmp = `${registryPath}.${process.pid}.tmp`;
@@ -53,6 +56,33 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	// An explicit question for the owner. Ordinary tool calls never prompt.
+	if (process.env.CDROP_PI_DECISIONS === "1") {
+		pi.registerTool({
+			name: "ask_owner",
+			label: "Ask the session owner",
+			description: "Ask the owner to approve or deny one proposed action. Wait for the answer before proceeding.",
+			parameters: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"], additionalProperties: false } as any,
+			async execute(_id, input: { prompt: string }, signal) {
+				const prompt = input.prompt.trim();
+				if (!prompt || prompt.length > 4096 || pending || signal?.aborted) throw new Error("Cannot open an owner decision");
+				const text = await new Promise<string>((resolve) => {
+					const abort = () => finish("Cancelled");
+					const finish = (answer: string) => {
+						signal?.removeEventListener("abort", abort);
+						pending = undefined;
+						publish();
+						resolve(answer);
+					};
+					pending = { id: randomUUID(), prompt, finish };
+					signal?.addEventListener("abort", abort, { once: true });
+					publish();
+				});
+				return { content: [{ type: "text", text }], details: {} };
+			},
+		});
+	}
+
 	const listen = () => {
 		if (server) return;
 		fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -70,6 +100,15 @@ export default function (pi: ExtensionAPI) {
 				buffer = "";
 				try {
 					const frame = JSON.parse(line);
+					if (frame?.type === "decision") {
+						if (!pending || pending.id !== frame.id || frame.session !== ctx.sessionManager.getSessionId() || typeof frame.allow !== "boolean") {
+							conn.end(JSON.stringify({ ok: false, stale: true }) + "\n");
+							return;
+						}
+						pending.finish(frame.allow ? "Approved" : "Denied" + (frame.reason ? " — " + frame.reason : ""));
+						conn.end(JSON.stringify({ ok: true }) + "\n");
+						return;
+					}
 					if (frame?.type !== "user" || typeof frame.text !== "string" || !frame.text.trim()) {
 						throw new Error("expected {\"type\":\"user\",\"text\":\"...\"}");
 					}
@@ -105,6 +144,7 @@ export default function (pi: ExtensionAPI) {
 		publish();
 	});
 	pi.on("session_shutdown", async () => {
+		pending?.finish("Cancelled");
 		server?.close();
 		server = undefined;
 		for (const file of [socketPath, registryPath]) {

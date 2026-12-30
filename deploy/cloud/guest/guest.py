@@ -18,7 +18,7 @@ import uuid
 RUN = Path("/run/cdrop")
 HOME = RUN / "home"
 WORK = Path("/workspace")
-ENV = dict(HOME=str(HOME), PATH="/usr/local/bin:/usr/bin:/bin", LANG="C.UTF-8",
+ENV = dict(CDROP_PI_DECISIONS="1", HOME=str(HOME), PATH="/usr/local/bin:/usr/bin:/bin", LANG="C.UTF-8",
            PI_CODING_AGENT_SESSION_DIR=str(WORK / ".sessions"), GIT_TERMINAL_PROMPT="0")
 
 
