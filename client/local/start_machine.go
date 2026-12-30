@@ -101,6 +101,10 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 		Prompt: in.Prompt, ReplyTo: in.ReplyTo, Trust: in.Trust, Timeout: timeout,
 		// An agent that asked for it, from another machine or the org's server, has it as its helper.
 		StartedBy: agents.Starter{ID: in.ReplyTo},
+		// Only a plain start is ours to turn into a resume. A wrapper or caller's
+		// arguments may already choose a thread, provider or subcommand.
+		PinCodexThread: kind == pool.Codex && in.Unattended && in.HireScope != nil && in.HireScope.StopOwn &&
+			command == "" && in.Launcher == "" && len(in.Args) == 0 && timeout > 0,
 	})
 	out := pool.StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Screen: res.Screen, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session}
 	if err != nil {

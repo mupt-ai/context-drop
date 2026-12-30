@@ -475,3 +475,51 @@ func TestLaunchTitlesTheTabItOpens(t *testing.T) {
 		})
 	}
 }
+
+func TestScopedCodexLaunchInSharedRexDirectory(t *testing.T) {
+	h, _, newEnv := codexDesktopHost(t)
+	h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+	dir := t.TempDir()
+	const owner = "agent-scout/pi-12345678"
+	closed := 0
+	h.respond = func(args []string) ([]byte, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(cmd, "rex run "):
+			_, command, _ := strings.Cut(cmd, " -- ")
+			now := time.Now()
+			h.procs[40] = Process{PID: 40, Command: "codex app-server --managed-daemon", Start: now.Add(-time.Hour)}
+			for pid, line := range map[int]string{41: command, 42: "codex"} {
+				h.procs[pid] = Process{PID: pid, Command: line, Start: now, TTY: fmt.Sprintf("/dev/ttys%d", pid)}
+				h.cwds[pid] = dir
+			}
+			h.open[h.write(".codex/thread-writer-locks/new-thread.lock", "")] = []int{40}
+			return []byte(`{"window_id":"window:w","block_ids":["block:a"]}`), nil
+		case strings.Contains(cmd, " do -e "):
+			return []byte(`{"blocks":[{"session_id":"session:s","block_id":"block:a","child":41}]}`), nil
+		case cmd == "rex block close -s session:s block:a":
+			closed++
+		}
+		return nil, nil
+	}
+	res, err := Launch(t.Context(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
+		Kind: pool.Codex, Dir: dir, Mux: pool.MuxRex, At: Placement{Session: "session:s"},
+		Args: []string{"--yolo"}, Prompt: "review", PinCodexThread: true, StartedBy: Starter{ID: owner},
+		Timeout: time.Second, Interval: time.Millisecond,
+	})
+	if err != nil || !res.Registered || res.Session.PID != 41 || !strings.Contains(res.Command, "--yolo resume new-thread -- review") {
+		t.Fatalf("launch: %+v %v", res, err)
+	}
+	env := h.env()
+	sessions, err := (codexProvider{}).Discover(t.Context(), env)
+	if err != nil || len(sessions) != 1 || sessions[0].PID != 41 {
+		t.Fatalf("rediscovery: %+v %v", sessions, err)
+	}
+	s := sessions[0]
+	if _, err := Stop(t.Context(), env, s, StopOptions{StartedBy: "agent-other/pi-87654321"}); err == nil || closed != 0 {
+		t.Fatalf("cross-hire stop: %v, closed %d", err, closed)
+	}
+	if _, err := Stop(t.Context(), env, s, StopOptions{StartedBy: owner}); err != nil || closed != 1 {
+		t.Fatalf("owner stop: %v, closed %d", err, closed)
+	}
+}
