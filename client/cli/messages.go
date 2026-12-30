@@ -156,7 +156,7 @@ func newLinkCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "link",
 		Short: "Choose how you are notified of messages",
-		Long: "Print the page of the console where you choose how you are notified of messages to you: in a browser, on Slack, or\n" +
+		Long: "Print the page of the console where you choose how you are notified of messages to you: in a browser, through an extension, or\n" +
 			"by an app of your own. Only you do, signed in there: an agent here cannot have your messages sent to itself.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

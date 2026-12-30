@@ -13,7 +13,7 @@ import (
 
 // A hire's picture: the one face it shows people wherever it is, the console's list and page
 // first. Whoever changes the agent puts it up or takes it down. An owner of the org gives it to the
-// agent's own app at a source, such as its Slack bot, as they change any of the org's apps' icons there;
+// agent's own app at a source, as they change any of the org's apps' icons there;
 // nothing gives it to an app by itself. The host keeps the picture, for the agent's instance (see
 // instance), so a change sent to an agent that was removed and made again under its name meanwhile is
 // refused, and never reaches the new one.
@@ -112,7 +112,7 @@ func (e *Ext) handleWebRemovePhoto(w http.ResponseWriter, r *http.Request, c sdk
 	e.webAnswer(w, r, c, http.StatusOK, cur.Name)
 }
 
-// handleWebPhotoTo gives the agent's picture to one of its own apps at a source, such as its Slack bot,
+// handleWebPhotoTo gives the agent's picture to one of its own apps at a source,
 // for an owner of the org: the source changes the app with the org's own credentials there.
 func (e *Ext) handleWebPhotoTo(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.photoAgent(w, r, c)

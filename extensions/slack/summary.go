@@ -2,6 +2,8 @@ package slack
 
 import (
 	"context"
+	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,9 +11,14 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
+//go:embed logo.svg
+var logo []byte
+
+var logoURL = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(logo)
+
 // Summary says how the org is connected to Slack, and what is left to do, for the dashboard.
 func (e *Ext) Summary(ctx context.Context, org string) sdk.Summary {
-	out := sdk.Summary{Title: "Slack", Icon: "slack", Docs: "slack", Order: 1}
+	out := sdk.Summary{Title: "Slack", Icon: logoURL, Docs: "slack", Order: 1}
 	st, err := e.get(org)
 	if err != nil {
 		out.Detail = "Could not read the org's Slack state."

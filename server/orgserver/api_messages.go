@@ -8,7 +8,7 @@ import (
 )
 
 // A person's own program reads the messages to them, and sends as them, with their API key. It is how someone
-// is reached by an app of their own rather than a browser or Slack. An app with a key to one hire reads the hire's
+// is reached by an app of their own rather than a browser or messaging service. An app with a key to one hire reads the hire's
 // answers, and messages it, the same way.
 
 // handleAPIMessages lists messages, oldest first, and says whether there are more.

@@ -16,7 +16,7 @@ import (
 )
 
 // A link is one way a person is notified of what is sent to them: a browser (push.go), an account they have
-// where one of the org's extensions reaches people, such as on Slack, or an app of theirs that reads their
+// where one of the org's extensions reaches people, or an app of theirs that reads their
 // messages with their API key. It counts once they have opened the link in a test message sent there, signed
 // in, which proves both that it works and that it is theirs: what they then say from that account is a person's.
 //

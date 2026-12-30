@@ -18,7 +18,7 @@ import (
 	"contextdrop.dev/context-drop/server/tailnet"
 )
 
-// An owner connects Slack or Linear from the dashboard in one click, the way any app connects
+// An owner connects an extension from the dashboard in one click, the way any app connects
 // another: the Connect button sends them to the provider's consent screen, and the provider sends them
 // back to the extension's OAuth callback. That callback is at the server's public URL, which the
 // provider has on file, so it hands the browser on to the dashboard's host (HandOff), and the
@@ -72,7 +72,7 @@ func (s *Server) itemConnecter(name string) (sdk.Extension, sdk.ItemConnecter) {
 }
 
 // handleWebSetup sets a connection up with what an owner filled in on the dashboard (FeatureForm):
-// for Slack, the org's own app, from a name and a configuration token. Connecting it is the next click.
+// the extension defines the fields and handles their values.
 func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "sets it up")
 	if !ok {
@@ -103,7 +103,7 @@ func (s *Server) handleWebSetup(w http.ResponseWriter, r *http.Request, c webCal
 const appIconMax = 4 << 20
 
 // handleWebAppIcon gives one of the org's apps at a connection a new icon, from an owner on the dashboard
-// (FeatureIcons): on Slack, the org's own app or an agent's bot. Nobody else gets as far as the
+// (FeatureIcons): the extension checks which app the org owns. Nobody else gets as far as the
 // provider, and the picture is sent on to it, not kept.
 func (s *Server) handleWebAppIcon(w http.ResponseWriter, r *http.Request, c webCaller) {
 	org, ok := s.owner(w, r, c, "changes an app's icon")

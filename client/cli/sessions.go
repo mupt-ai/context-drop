@@ -365,7 +365,7 @@ func newSendCommand() *cobra.Command {
 			"--file hands the recipient a file on this machine: its absolute path is listed under the message, so the\n" +
 			"agent reads it in place and nothing is uploaded. Use `cdrop upload` for a link to share elsewhere.\n\n" +
 			"TARGET can also be a person, a group or a hire in the org, by the name `cdrop list` shows, which wins over a\n" +
-			"session of that name here, or a place one of the org's extensions knows (#channel, @person, scheme:target).\n\n" +
+			"session of that name here, or a destination shown by `cdrop extension list`.\n\n" +
 			"For what the agent knows or has done, `cdrop ask` gets the answer from a copy of it, without interrupting it.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

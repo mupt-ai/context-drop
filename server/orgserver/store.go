@@ -307,10 +307,10 @@ func (s *Store) SaveExtension(name, org string, v any) error {
 	return s.exec(`INSERT INTO extension_state VALUES (?, ?, ?) ON CONFLICT (name, org) DO UPDATE SET data = excluded.data`, name, org, string(raw))
 }
 
-// ErrTaken means another org holds an extension key, such as a Slack workspace.
+// ErrTaken means another org holds an extension key, such as a workspace.
 var ErrTaken = errors.New("held by another org")
 
-// ClaimKey gives an extension key, such as a Slack workspace ID, to an org; it fails with ErrTaken when
+// ClaimKey gives an extension key, such as a workspace ID, to an org; it fails with ErrTaken when
 // another org holds it. Claiming a key the org already holds is fine.
 func (s *Store) ClaimKey(name, key, org string) error {
 	if err := s.exec(`INSERT INTO extension_keys VALUES (?, ?, ?) ON CONFLICT (name, key) DO NOTHING`, name, key, org); err != nil {

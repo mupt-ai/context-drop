@@ -16,16 +16,9 @@ const capabilities = () => [
   { icon: "eye", title: "Read Any Agent", command: "cdrop read TARGET" },
   { icon: "file", title: "Send Files", command: "cdrop send TARGET \"…\" --file PATH" },
   { icon: "play", title: "Start Agents", command: "cdrop start claude --in tmux" },
-  { icon: "hash", title: "Reach Your Team", command: teamCommand() },
+  { icon: "hash", title: "Reach Your Team", command: "cdrop extension list" },
   ...(state.mods_on ? [{ icon: "terminal", title: "Add Commands", command: "cdrop deploy FILE" }] : []),
 ];
-
-// teamCommand is how the org reaches its team through a connected extension.
-function teamCommand() {
-  const integrations = state.integrations || [];
-  const team = integrations.find((i) => i.front_picker) || integrations[0];
-  return team?.connected ? "cdrop send '#channel' \"…\"" : team?.setup || "cdrop extension list";
-}
 
 // startedOrg is whether the person looking started the org: its owner, and the first person in it.
 function startedOrg() {

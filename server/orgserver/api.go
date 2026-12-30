@@ -71,7 +71,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 // consoleRoutes are the calls of the API that are ones of the console's: the same handler answers, for the person
 // whose key it is, who counts as an owner of the org only with a key that manages it.
 //
-// Nothing here makes keys, changes how someone is notified, or changes who reaches agents from Slack: a person signed
+// Nothing here makes keys, changes how someone is notified, or changes who reaches agents through extensions: a person signed
 // in does those themselves (see TestEveryActionHasAnAPICall for these and the other exceptions).
 var consoleRoutes = []struct{ need, api, console string }{
 	{canRead, "GET /v1/messages/{id}", "GET /api/messages/{id}"},

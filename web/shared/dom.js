@@ -27,8 +27,9 @@ export function svgEl(tag, attrs = {}) {
   return node;
 }
 
-// icon draws one of the symbols at the top of the page.
+// Extension logos are images, never markup inserted into the page.
 export function icon(name, cls = "icon") {
+  if (cls === "conn-logo" && /^data:image\/(png|svg\+xml);base64,/.test(name)) return el("img", { class: cls, alt: "", src: name });
   const svg = svgEl("svg", { class: cls, "aria-hidden": "true" });
   svg.append(svgEl("use", { href: "#i-" + name }));
   return svg;

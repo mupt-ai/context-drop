@@ -25,7 +25,7 @@ type Settings struct {
 	Model
 	// Machines are the machines whose agents it reads and messages: ["*"] for every one, or their names.
 	Machines []string `json:"machines"`
-	// Channels are the Slack channels it posts in and reads, by ID, or ["*"] for every one; "none"
+	// Channels are the channels it posts in and reads, by ID, or ["*"] for every one; "none"
 	// alone takes them all away. ChannelNames are how they were given, to show.
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
@@ -137,7 +137,7 @@ func Machine(name string) string { return pool.AgentPrefix + name }
 
 // Tools are the core tools a hire can be given. Its model has them by these names, but for the ones that start with
 // SendsTo: it has one tool, send, for all the destinations it was given. Extension tools are added dynamically from
-// the org server's extension registry, and so are the destinations an extension reaches (send_to_slack).
+// the org server's extension registry, and so are the destinations an extension reaches.
 var Tools = []string{"members", "list_machines", "read_agent", SendsTo + SendAgents, SendsTo + SendPeople, "reply", "ask_agent",
 	"start_agent", "stop_agent", "request_machine_access", "peek_pane", "send_keys", "list_sessions", "agent_messages", "list_mods", "call_mod", "bash", "read", "write", "edit"}
 
