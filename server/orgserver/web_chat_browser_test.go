@@ -15,6 +15,10 @@ func TestWebChatBrowser(t *testing.T) {
 	}
 	l, _, _, _, _ := staffedLab(t)
 	ops := hireOf(t, l.ada, "ops").Agent
+	describe := l.server.members("lab")
+	if _, err := l.server.keepMessage("lab", Message{From: describe(ops), To: describe(hireOf(t, l.ada, "robbie").Agent), Kind: kindSend, Text: "agent message"}); err != nil {
+		t.Fatal(err)
+	}
 	var sent pool.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "first message"}, &sent, 200)
 	u, _ := url.Parse(l.ada.base)
