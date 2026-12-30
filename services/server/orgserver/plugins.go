@@ -1,6 +1,10 @@
 package orgserver
 
-import "contextdrop.dev/context-drop/core/plugin"
+import (
+	"contextdrop.dev/context-drop/core/plugin"
+	"contextdrop.dev/context-drop/mods"
+	"net/http"
+)
 
 var builtins = plugin.Register(plugin.New("console", "Console", "navigation"), extensionsPlugin, modsPlugin)
 
@@ -8,4 +12,41 @@ func (s *Server) pluginHost(org, actor string) plugin.Host {
 	return plugin.Host{Registry: builtins, Call: plugin.Call{Org: org, Actor: actor}, Publish: s.PluginEvent, Audit: func(e plugin.Event, err error) {
 		s.log.Info("plugin action", "org", e.Org, "actor", e.Actor, "plugin", e.Plugin, "action", e.Action, "success", err == nil)
 	}}
+}
+
+// Installation data is descriptive only. Never dispatch from a catalog entry.
+func (s *Server) handlePlugins(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok {
+		return
+	}
+	catalog := builtins.Catalog()
+	if s.Mods != nil {
+		list, err := s.Mods.List(r.Context(), org)
+		if err != nil {
+			modError(w, err)
+			return
+		}
+		for _, m := range list {
+			catalog = append(catalog, modPlugin(m))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": catalog})
+}
+
+func modPlugin(m mods.Summary) plugin.Manifest {
+	p := plugin.Manifest{ID: "mod." + m.Name, Title: m.Name, Actions: []plugin.Action{{ID: "run", Input: m.Input, Event: "called"}}}
+	if m.Panel != nil {
+		p.Title = m.Panel.Title
+		p.Fills = []plugin.Fill{{Slot: "console.navigation", Target: "mods/" + m.Name}}
+	}
+	return p
+}
+
+func (s *Server) handlePanelCall(w http.ResponseWriter, r *http.Request, c webCaller) {
+	org, _, ok := s.webOrg(w, r, c)
+	if !ok || !s.modsOn(w) {
+		return
+	}
+	s.handleAPICallMod(w, r, apiCaller{org: org, user: c.user.ID})
 }

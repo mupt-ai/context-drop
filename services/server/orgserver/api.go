@@ -101,6 +101,7 @@ var consoleRoutes = []struct{ need, api, console string }{
 	{canStart, "POST /v1/machines/{name}/photo", "POST /api/machines/{name}/photo"},
 	{canStart, "DELETE /v1/machines/{name}/photo", "DELETE /api/machines/{name}/photo"},
 
+	{canRead, "GET /v1/plugins", "GET /api/plugins"},
 	{canRead, "GET /v1/mods", "GET /api/mods"},
 	{canRead, "GET /v1/mods/{name}", "GET /api/mods/{name}"},
 	{canManage, "PUT /v1/mods/{name}", "PUT /api/mods/{name}"},

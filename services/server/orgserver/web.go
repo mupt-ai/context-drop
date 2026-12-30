@@ -135,6 +135,8 @@ func (s *Server) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/invites/{id}", s.webAPI(person, s.handleWebRevokeInvite))
 	mux.HandleFunc("DELETE /api/machines/{name}", s.webAPI(signedIn, s.handleWebRemoveMachine))
 	mux.HandleFunc("GET /api/activity", s.webAPI(signedIn, s.handleWebActivity))
+	mux.HandleFunc("GET /api/plugins", s.webAPI(person, s.handlePlugins))
+	mux.HandleFunc("POST /api/mods/{name}/call", s.webAPI(person, s.handlePanelCall))
 	mux.HandleFunc("GET /api/mods", s.webAPI(person, s.handleWebMods))
 	mux.HandleFunc("GET /api/mods/{name}", s.webAPI(person, s.handleWebMod))
 	mux.HandleFunc("PUT /api/mods/{name}", s.webAPI(person, s.handleWebEditMod))

@@ -149,6 +149,7 @@ var apiCallFor = map[string]string{
 	"POST /v1/{org}/conversations":                     "GET /v1/messages/graph",
 	"POST /v1/{org}/invite":                            "POST /v1/invites",
 	"POST /v1/{org}/style":                             "GET /v1/org",
+	"POST /api/mods/{name}/call":                       "POST /v1/mods/{name}/call",
 	"POST /v1/{org}/mods":                              "GET /v1/mods",
 	"POST /v1/{org}/mods/deploy":                       "PUT /v1/mods/{name}",
 	"POST /v1/{org}/mods/{name}/call":                  "POST /v1/mods/{name}/call",

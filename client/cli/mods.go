@@ -55,6 +55,9 @@ func newDeployCommand() *cobra.Command {
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s (can: %s). Call it: cdrop %s\n", res.Name,
 				cmp.Or(strings.Join(res.Can, ", "), "nothing"), res.Name)
+			if res.Panel != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "Console panel: %q\n", res.Panel.Title)
+			}
 			return nil
 		},
 	}

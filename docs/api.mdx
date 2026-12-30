@@ -52,6 +52,7 @@ These are the calls the console itself makes, with your key. Their bodies are wh
 | `/v1/credentials/mine/{kind}/usage` | `POST` | Start | How much of yours is used |
 | `/v1/machines/{name}` | `DELETE` | Start | Take a machine out of the org |
 | `/v1/machines/{name}/photo` | `PUT` `POST` `DELETE` | Start | Its picture |
+| `/v1/plugins` | `GET` | Read | Visible plugins, action schemas and console slots. Discovery grants no access. |
 | `/v1/mods` | `GET` | Read | The mods, with their source |
 | `/v1/mods/{name}` | `GET` `PUT` `DELETE` | Read, Manage | One mod: read, deploy or remove it |
 | `/v1/connections` | `POST` | Manage | Add an MCP server |
