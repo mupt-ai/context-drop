@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"io"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
-// errListTooLong refuses a list past pool.ListCap.
+// errListTooLong refuses a list past agentapi.ListCap.
 func errListTooLong(n int) error {
 	return fmt.Errorf("%d agents match, more than list prints (%d). Search for the ones you want by name, machine, "+
-		"directory, or ID (`cdrop list WORDS...`), or narrow it with --machine, --cwd, or --agent", n, pool.ListCap)
+		"directory, or ID (`cdrop list WORDS...`), or narrow it with --machine, --cwd, or --agent", n, agentapi.ListCap)
 }
 
 // sayHidden tells how many agents a list without --all left out.

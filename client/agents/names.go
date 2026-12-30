@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Context Drop names each agent for what it is doing, so a list of them reads like a team: "Message read
@@ -47,7 +47,7 @@ const (
 )
 
 // nameReaders are the programs that name an agent, cheapest first; the first one installed does.
-var nameReaders = []string{pool.Claude, pool.Codex, pool.Pi}
+var nameReaders = []string{agentapi.Claude, agentapi.Codex, agentapi.Pi}
 
 // autoName is the name Context Drop gave an agent.
 type autoName struct {
@@ -272,23 +272,23 @@ func (n Namer) nameSession(ctx context.Context, env *Env, providers []Provider, 
 // nameRuns run each program for a name. Each is given the prompt alone, with no tools, no MCP
 // servers, and nothing saved, in a directory of its own.
 var nameRuns = map[string]askFunc{
-	pool.Claude: func(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
-		return a.run(ctx, env, s, askRun{kind: pool.Claude, stdin: prompt, args: []string{"-p",
+	agentapi.Claude: func(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
+		return a.run(ctx, env, s, askRun{kind: agentapi.Claude, stdin: prompt, args: []string{"-p",
 			"--model", askModel,
 			"--no-session-persistence",
 			"--tools", "",
 			"--disable-slash-commands",
 			"--settings", `{"disableAllHooks":true}`,
 			"--strict-mcp-config", "--mcp-config", a.write("mcp.json", `{"mcpServers":{}}`),
-			"--system-prompt", pool.NameSystem,
+			"--system-prompt", agentapi.NameSystem,
 			"--output-format", "text"}})
 	},
-	pool.Codex: func(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
-		return codexAskRun(ctx, env, s, a, pool.NameSystem+"\n\n"+prompt)
+	agentapi.Codex: func(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
+		return codexAskRun(ctx, env, s, a, agentapi.NameSystem+"\n\n"+prompt)
 	},
-	pool.Pi: func(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
-		return a.run(ctx, env, s, askRun{kind: pool.Pi, stdin: prompt, args: []string{"-p", "--session-dir", a.tmp, "--no-mcp", "--no-tools",
-			"--thinking", "off", "--system-prompt", pool.NameSystem}})
+	agentapi.Pi: func(ctx context.Context, env *Env, s Session, a asking, prompt string) (string, error) {
+		return a.run(ctx, env, s, askRun{kind: agentapi.Pi, stdin: prompt, args: []string{"-p", "--session-dir", a.tmp, "--no-mcp", "--no-tools",
+			"--thinking", "off", "--system-prompt", agentapi.NameSystem}})
 	},
 }
 

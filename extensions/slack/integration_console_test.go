@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -118,18 +118,18 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	var got pool.StyleResult
-	if err := c.Post(ctx, "style", pool.StyleRequest{}, &got); err != nil || got.Text != "" {
+	var got agentapi.StyleResult
+	if err := c.Post(ctx, "style", agentapi.StyleRequest{}, &got); err != nil || got.Text != "" {
 		t.Fatalf("an org that hasn't said: %q, %v", got.Text, err)
 	}
-	long := strings.Repeat("x", pool.StyleMax+1)
-	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &long}, nil); err == nil {
+	long := strings.Repeat("x", agentapi.StyleMax+1)
+	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &long}, nil); err == nil {
 		t.Fatal("a machine set a style that is too long")
 	}
-	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	out, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
-	reply := func(id, text, at string) pool.LocalSend {
+	reply := func(id, text, at string) agentapi.LocalSend {
 		t.Helper()
 		before := laptop.SentCount()
 		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": at, "thread_ts": ts})
@@ -143,10 +143,10 @@ func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
 	}
 
 	style := "Two sentences. No headers."
-	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &style}, &got); err != nil || got.Text != style {
+	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &style}, &got); err != nil || got.Text != style {
 		t.Fatalf("a machine setting the style: %q, %v", got.Text, err)
 	}
-	if got := reply("E2", "wait", "1700000012.000000"); !strings.Contains(got.Text, "wait") || !strings.HasSuffix(got.Text, pool.StyleNote(style)) {
+	if got := reply("E2", "wait", "1700000012.000000"); !strings.Contains(got.Text, "wait") || !strings.HasSuffix(got.Text, agentapi.StyleNote(style)) {
 		t.Fatalf("a message in an org with a style: %q", got.Text)
 	}
 }
@@ -156,7 +156,7 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 	ops := o.ops(t)
 	ctx := context.Background()
 	style := "Two sentences. No headers."
-	requiretest.NoError(t, o.c.Post(ctx, "style", pool.StyleRequest{Text: &style}, nil))
+	requiretest.NoError(t, o.c.Post(ctx, "style", agentapi.StyleRequest{Text: &style}, nil))
 	own := o.ownBot(t, "ops")
 	deployer := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
 	o.installOAuth(t, deployer.InstallURL)
@@ -172,17 +172,17 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 	answered("through the app")
 	o.botEvent(t, own, "own-signing", "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "through its bot", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000081.000000"})
 	answered("through its bot")
-	res, err := o.c.Read(ctx, ops, pool.ReadOptions{})
+	res, err := o.c.Read(ctx, ops, agentapi.ReadOptions{})
 	requiretest.NoError(t, err)
 	for _, e := range res.Entries {
-		requiretest.That(t, !strings.Contains(e.Text, pool.StyleNote(style)), "the hire was told the org's style: %q", e.Text)
+		requiretest.That(t, !strings.Contains(e.Text, agentapi.StyleNote(style)), "the hire was told the org's style: %q", e.Text)
 	}
 
 	o.botEvent(t, deployer.AppID, "own-signing", "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "to the deployer", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000082.000000"})
 	waitFor(t, "the DM to the agent's bot", func() bool { return o.laptop.SentCount() == 1 })
 	o.laptop.Mu.Lock()
 	defer o.laptop.Mu.Unlock()
-	if got := o.laptop.Sent[0].Text; !strings.Contains(got, "to the deployer") || !strings.HasSuffix(got, pool.StyleNote(style)) {
+	if got := o.laptop.Sent[0].Text; !strings.Contains(got, "to the deployer") || !strings.HasSuffix(got, agentapi.StyleNote(style)) {
 		t.Fatalf("the agent on the laptop got %q, want the org's style under it", got)
 	}
 }
@@ -262,11 +262,11 @@ func TestMakingAHiresBotAtATerminalWaitsForAnOwner(t *testing.T) {
 	l, _, _, laptop, _ := staffedLab(t)
 	ctx := context.Background()
 	setupLabSlack(t, l)
-	app := func(c pool.Client, name string) ([]hireapi.HireApp, error) {
+	app := func(c agentapi.Client, name string) ([]hireapi.HireApp, error) {
 		var out struct{ Apps []hireapi.HireApp }
 		return out.Apps, c.Post(ctx, "agents/app", map[string]string{"name": name}, &out)
 	}
-	ask, done := asking(t, laptop.Client, func(c pool.Client) error { _, err := app(c, "ops"); return err })
+	ask, done := asking(t, laptop.Client, func(c agentapi.Client) error { _, err := app(c, "ops"); return err })
 	requiretest.Equal(t, decide(l.Ada, ask, true), http.StatusNoContent)
 	requiretest.NoError(t, finished(t, "making ops a bot", done))
 	if s := consoleAgents(t, l.Ada)["ops"].Sources; len(s) != 1 || len(s[0].Apps) != 1 || s[0].Apps[0].Name != "ops" {

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -48,8 +48,8 @@ func TestHirePermissionsUsesOnlyThisJoinedMachine(t *testing.T) {
 	t.Cleanup(func() { openBrowser = old })
 	var opened string
 	openBrowser = func(link string) error { opened = link; return nil }
-	env := hireEnv{org: func() (pool.Membership, error) {
-		return pool.Membership{Server: "https://example.invalid/?token=discard#login=discard", Org: "org&two", Machine: "my desk", Credential: "secret"}, nil
+	env := hireEnv{org: func() (agentapi.Membership, error) {
+		return agentapi.Membership{Server: "https://example.invalid/?token=discard#login=discard", Org: "org&two", Machine: "my desk", Credential: "secret"}, nil
 	}}
 	run := func(args ...string) (string, error) {
 		cmd := hireCommand(env)
@@ -70,8 +70,8 @@ func TestHirePermissionsUsesOnlyThisJoinedMachine(t *testing.T) {
 	if _, err := run("ops", "another-machine"); err == nil || opened != "" {
 		t.Fatal("accepted another machine")
 	}
-	env.org = func() (pool.Membership, error) { return pool.Membership{}, pool.ErrNotJoined }
-	if _, err := run(); err != pool.ErrNotJoined || opened != "" {
+	env.org = func() (agentapi.Membership, error) { return agentapi.Membership{}, agentapi.ErrNotJoined }
+	if _, err := run(); err != agentapi.ErrNotJoined || opened != "" {
 		t.Fatalf("unjoined: %v, opened %q", err, opened)
 	}
 }

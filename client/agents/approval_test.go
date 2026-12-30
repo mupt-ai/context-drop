@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 const claudePrompt = `⏺ Running the tests
@@ -142,7 +142,7 @@ func TestAReasonReachesAClaudeWhoseBoxHasText(t *testing.T) {
 	}
 	defer func(was time.Duration) { afterDenial = was }(afterDenial)
 	afterDenial = time.Millisecond
-	s := Session{Agent: pool.Claude, ID: "cc-1", PID: 7, job: "j", socket: socket}
+	s := Session{Agent: agentapi.Claude, ID: "cc-1", PID: 7, job: "j", socket: socket}
 	a, err := PendingApproval(t.Context(), env, s)
 	if err != nil || a == nil {
 		t.Fatal(a, err)
@@ -177,7 +177,7 @@ func TestLongApproval(t *testing.T) {
 
 func TestApprovalToken(t *testing.T) {
 	env := newFakeHost(t).env()
-	s := Session{Agent: pool.Claude, ID: t.Name(), PID: 42, job: "synthetic"}
+	s := Session{Agent: agentapi.Claude, ID: t.Name(), PID: 42, job: "synthetic"}
 	escaped := false
 	screen := claudePrompt
 	env.Attach = func(string, ...string) (io.ReadWriteCloser, error) {

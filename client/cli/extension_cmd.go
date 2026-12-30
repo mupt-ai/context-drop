@@ -16,7 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -58,7 +58,7 @@ func newExtensionAddCommand() *cobra.Command {
 			}
 			c := orgClient(cmd, m)
 			var res struct {
-				pool.MCPServer
+				agentapi.MCPServer
 				Version       string     `json:"version,omitempty"`
 				Needs         []sdk.Need `json:"needs,omitempty"`
 				HostToken     string     `json:"host_token,omitempty"`
@@ -67,7 +67,7 @@ func newExtensionAddCommand() *cobra.Command {
 			req := map[string]any{"url": args[0], "secret": secret, "name": name, "header": header,
 				"client_id": clientID, "client_secret": clientSecret, "machines": machines}
 			if err := c.Post(cmd.Context(), "extensions/add", req, &res); err != nil {
-				var perr *pool.Error
+				var perr *agentapi.Error
 				if errors.As(err, &perr) && perr.Code == "needs_key" {
 					return fmt.Errorf("%w; give it with --header 'Authorization: Bearer KEY'", err)
 				} else if errors.As(err, &perr) && perr.Code == "needs_name" {
@@ -117,7 +117,7 @@ const signInWait = 5 * time.Minute
 
 // addedServer finishes adding an MCP server: where people sign in to it, it opens the console for an
 // owner to, and waits.
-func addedServer(cmd *cobra.Command, c pool.Client, at pool.MCPServer, asJSON bool) error {
+func addedServer(cmd *cobra.Command, c agentapi.Client, at agentapi.MCPServer, asJSON bool) error {
 	if at.ConnectURL != "" && !at.Connected {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Added %s. An owner of the org connects it here:\n", at.Name)
 		showLink(cmd, at.ConnectURL, true)
@@ -135,7 +135,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at pool.MCPServer, asJSON bo
 			if err != nil {
 				return err
 			}
-			i := slices.IndexFunc(list, func(e pool.ExtensionInfo) bool { return e.Kind == "mcp" && e.Name == at.Name })
+			i := slices.IndexFunc(list, func(e agentapi.ExtensionInfo) bool { return e.Kind == "mcp" && e.Name == at.Name })
 			if i < 0 {
 				return fmt.Errorf("%s was removed before anyone connected it", at.Name)
 			}
@@ -143,7 +143,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at pool.MCPServer, asJSON bo
 			if e := list[i]; e.Connected && len(e.Tools) > 0 {
 				at.Connected, at.ConnectURL = true, ""
 				for _, t := range e.Tools {
-					at.Tools = append(at.Tools, pool.MCPTool{Name: t.Name, ReadOnly: t.Safe})
+					at.Tools = append(at.Tools, agentapi.MCPTool{Name: t.Name, ReadOnly: t.Safe})
 				}
 			}
 		}
@@ -151,7 +151,7 @@ func addedServer(cmd *cobra.Command, c pool.Client, at pool.MCPServer, asJSON bo
 	return printServer(cmd, "Added", at, asJSON)
 }
 
-func printServer(cmd *cobra.Command, did string, at pool.MCPServer, asJSON bool) error {
+func printServer(cmd *cobra.Command, did string, at agentapi.MCPServer, asJSON bool) error {
 	w := cmd.OutOrStdout()
 	if asJSON {
 		return writeJSON(w, at)
@@ -182,7 +182,7 @@ func newExtensionRefreshCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res pool.MCPServer
+			var res agentapi.MCPServer
 			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/refresh", map[string]string{"name": args[0]}, &res); err != nil {
 				return err
 			}
@@ -207,7 +207,7 @@ func newExtensionEditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res pool.MCPServer
+			var res agentapi.MCPServer
 			if err := orgClient(cmd, m).Post(cmd.Context(), "extensions/edit", map[string]any{"name": args[0], "machines": machines}, &res); err != nil {
 				return err
 			}
@@ -239,7 +239,7 @@ func newExtensionListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			list, err := listExtensions(cmd.Context(), pool.Client{Membership: m})
+			list, err := listExtensions(cmd.Context(), agentapi.Client{Membership: m})
 			if err != nil {
 				return err
 			}
@@ -355,29 +355,29 @@ func newExtensionRunCommand() *cobra.Command {
 	}
 }
 
-func listExtensions(ctx context.Context, c pool.Client) ([]pool.ExtensionInfo, error) {
-	var list []pool.ExtensionInfo
+func listExtensions(ctx context.Context, c agentapi.Client) ([]agentapi.ExtensionInfo, error) {
+	var list []agentapi.ExtensionInfo
 	err := c.Post(ctx, "extensions", struct{}{}, &list)
 	return list, err
 }
 
-func findExtension(ctx context.Context, c pool.Client, name string) (pool.ExtensionInfo, bool, error) {
+func findExtension(ctx context.Context, c agentapi.Client, name string) (agentapi.ExtensionInfo, bool, error) {
 	list, err := listExtensions(ctx, c)
 	if err != nil {
-		return pool.ExtensionInfo{}, false, err
+		return agentapi.ExtensionInfo{}, false, err
 	}
 	for _, e := range list {
 		if e.Name == name {
 			return e, true, nil
 		}
 	}
-	return pool.ExtensionInfo{}, false, nil
+	return agentapi.ExtensionInfo{}, false, nil
 }
 
 // runDeclarativeExtensionCommand parses CLI args/flags against an extension manifest's Commands,
 // runs the command on the server, and executes the returned steps (text, table, json, link,
 // open_and_wait, and interactive form steps).
-func runDeclarativeExtensionCommand(cmd *cobra.Command, c pool.Client, ext pool.ExtensionInfo, rawArgs []string) error {
+func runDeclarativeExtensionCommand(cmd *cobra.Command, c agentapi.Client, ext agentapi.ExtensionInfo, rawArgs []string) error {
 	if len(ext.Commands) == 0 {
 		return fmt.Errorf("extension %q declares no CLI commands", ext.Name)
 	}
@@ -436,7 +436,7 @@ func runDeclarativeExtensionCommand(cmd *cobra.Command, c pool.Client, ext pool.
 	return executeDeclarativeSteps(cmd, c, ext.Name, cmdPath, payload, inReader)
 }
 
-func executeDeclarativeSteps(cmd *cobra.Command, c pool.Client, extName string, cmdPath []string, payload map[string]any, in *bufio.Reader) error {
+func executeDeclarativeSteps(cmd *cobra.Command, c agentapi.Client, extName string, cmdPath []string, payload map[string]any, in *bufio.Reader) error {
 	endpoint := "extensions/" + url.PathEscape(extName) + "/command"
 	origArgs := payload["args"]
 	origFlags := payload["flags"]
@@ -715,7 +715,7 @@ func coerceFlagValue(typ, val string) (any, error) {
 	}
 }
 
-func printExtensionCommandsHelp(w io.Writer, ext pool.ExtensionInfo) {
+func printExtensionCommandsHelp(w io.Writer, ext agentapi.ExtensionInfo) {
 	p := paintFor(w)
 	about := cmp.Or(ext.Description, ext.Title)
 	if p {

@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -24,8 +24,8 @@ import (
 // Daemon keeps this machine connected to its org: it reports the machine's
 // agents and answers the calls the server relays to it.
 type Daemon struct {
-	pool.Membership
-	Local pool.Local
+	agentapi.Membership
+	Local agentapi.Local
 	// Accept is whose messages Local accepts (see AcceptOrg), told to the server for the console.
 	Accept string
 	// AllowStart is who may start agents on this machine (Shared.AllowStart), told to the server so it
@@ -61,7 +61,7 @@ func (d Daemon) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		var removed *pool.RemovedError
+		var removed *agentapi.RemovedError
 		if errors.As(err, &removed) && removed.Reason != "" {
 			return err
 		}
@@ -100,15 +100,15 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 	url := "ws" + strings.TrimPrefix(d.Server, "http") + "/v1/" + d.Org + "/connect"
 	header := http.Header{"Authorization": {"Bearer " + d.Credential}}
 	if d.Accept != "" {
-		header.Set(pool.AcceptHeader, d.Accept)
+		header.Set(agentapi.AcceptHeader, d.Accept)
 	}
-	header.Set(pool.AllowStartHeader, cmp.Or(strings.Join(d.AllowStart, ","), pool.StartNobody))
+	header.Set(agentapi.AllowStartHeader, cmp.Or(strings.Join(d.AllowStart, ","), agentapi.StartNobody))
 	dialing, dialed := context.WithTimeout(ctx, dialTimeout)
 	conn, resp, err := websocket.Dial(dialing, url, &websocket.DialOptions{HTTPHeader: header})
 	dialed()
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			return false, &pool.RemovedError{Org: d.Org}
+			return false, &agentapi.RemovedError{Org: d.Org}
 		}
 		return false, err
 	}
@@ -129,11 +129,11 @@ func (d Daemon) session(ctx context.Context) (connected bool, err error) {
 		d.report(ctx, conn)
 	}()
 	for {
-		var f pool.Frame
+		var f agentapi.Frame
 		if err := wsjson.Read(ctx, conn, &f); err != nil {
 			var closed websocket.CloseError
-			if errors.As(err, &closed) && closed.Code == pool.CloseRemoved {
-				return true, &pool.RemovedError{Org: d.Org, Reason: closed.Reason}
+			if errors.As(err, &closed) && closed.Code == agentapi.CloseRemoved {
+				return true, &agentapi.RemovedError{Org: d.Org, Reason: closed.Reason}
 			}
 			if gone := context.Cause(ctx); gone != nil {
 				return true, gone
@@ -201,11 +201,11 @@ func (d Daemon) report(ctx context.Context, conn *websocket.Conn) {
 			d.log().Warn("listing local agents failed", "err", err)
 		} else {
 			if list == nil {
-				list = []pool.Agent{}
+				list = []agentapi.Agent{}
 			}
 			cur, _ := json.Marshal(list)
 			if !bytes.Equal(cur, last) || time.Since(sent) >= beat {
-				if err := wsjson.Write(ctx, conn, pool.Frame{Type: "agents", Agents: list}); err != nil {
+				if err := wsjson.Write(ctx, conn, agentapi.Frame{Type: "agents", Agents: list}); err != nil {
 					return
 				}
 				last, sent = cur, time.Now()
@@ -219,11 +219,11 @@ func (d Daemon) report(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call pool.Frame) {
-	reply := pool.Frame{Type: "result", ID: call.ID}
+func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call agentapi.Frame) {
+	reply := agentapi.Frame{Type: "result", ID: call.ID}
 	out, err := d.dispatch(ctx, call)
 	if err != nil {
-		reply.Error = pool.AsError(err)
+		reply.Error = agentapi.AsError(err)
 	} else {
 		reply.Output, _ = json.Marshal(out)
 	}
@@ -232,19 +232,19 @@ func (d Daemon) answer(ctx context.Context, conn *websocket.Conn, call pool.Fram
 	}
 }
 
-func (d Daemon) dispatch(ctx context.Context, call pool.Frame) (any, error) {
+func (d Daemon) dispatch(ctx context.Context, call agentapi.Frame) (any, error) {
 	switch call.Name {
-	case pool.CallHireStop, pool.CallHireStart, pool.CallHireStartsIn, pool.CallHireSessions:
+	case agentapi.CallHireStop, agentapi.CallHireStart, agentapi.CallHireStartsIn, agentapi.CallHireSessions:
 		var arg struct {
-			HireScope *pool.AuthorizedHireStart `json:"hire_scope"`
+			HireScope *agentapi.AuthorizedHireStart `json:"hire_scope"`
 		}
 		if err := json.Unmarshal(call.Input, &arg); err != nil {
 			return nil, err
 		}
 		fingerprint := sha256.Sum256([]byte(d.Credential))
 		if d.Credential == "" || arg.HireScope == nil || arg.HireScope.TargetCredentialHash != hex.EncodeToString(fingerprint[:]) {
-			return nil, pool.Errorf("forbidden", "this hire scope was not approved for this machine registration")
+			return nil, agentapi.Errorf("forbidden", "this hire scope was not approved for this machine registration")
 		}
 	}
-	return pool.Dispatch(ctx, d.Local, call.Name, call.Input)
+	return agentapi.Dispatch(ctx, d.Local, call.Name, call.Input)
 }

@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Settings is what a hire is made with, or changed by. On a change, a field left out keeps
@@ -121,7 +121,7 @@ type List struct {
 
 // Machine is the machine a hire runs on, which the server hosts, and the name people and agents
 // address it by: agent-<name>. Its full ID, the machine and its session, is that one agent's alone.
-func Machine(name string) string { return pool.AgentPrefix + name }
+func Machine(name string) string { return agentapi.AgentPrefix + name }
 
 // Tools are the core tools a hire can be given. Its model has them by these names, but for the ones that start with
 // SendsTo: it has one tool, send, for all the destinations it was given. Extension tools are added dynamically from

@@ -1,4 +1,4 @@
-# The billing service (billing/) on Cloud Run: Stripe Checkout and the customer portal for orgs' owners,
+# The billing service (services/billing/) on Cloud Run: Stripe Checkout and the customer portal for orgs' owners,
 # Stripe's webhook, and entitlements and usage for the org server. It keeps its records in a Cloud SQL
 # instance of its own and runs as an identity of its own, which reads only billing's secrets.
 #

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func inColor(t *testing.T) {
@@ -85,9 +85,11 @@ func TestHelpInColorSaysWhatPlainHelpDoes(t *testing.T) {
 func TestWhatOthersWroteDoesNothingToTheTerminal(t *testing.T) {
 	const wrote, words = "\x1b]52;c;aGk=\x07\x1b[2Jhi\u009b1A\r there", "hi there"
 	for name, print := range map[string]func(io.Writer){
-		"an entry":  func(w io.Writer) { printEntries(w, []pool.Entry{{Type: "user", Text: wrote}}) },
-		"a tool":    func(w io.Writer) { printEntries(w, []pool.Entry{{Type: "tool", Name: "Bash", Input: wrote}}) },
-		"an event":  func(w io.Writer) { writeEvent(w, pool.Event{Type: pool.EventMessage, From: "user", Text: wrote}) },
+		"an entry": func(w io.Writer) { printEntries(w, []agentapi.Entry{{Type: "user", Text: wrote}}) },
+		"a tool":   func(w io.Writer) { printEntries(w, []agentapi.Entry{{Type: "tool", Name: "Bash", Input: wrote}}) },
+		"an event": func(w io.Writer) {
+			writeEvent(w, agentapi.Event{Type: agentapi.EventMessage, From: "user", Text: wrote})
+		},
 		"a header":  func(w io.Writer) { printReadHeader(w, wrote, "claude", "idle", "/app") },
 		"a message": func(w io.Writer) { printMessage(w, message{From: party{Name: wrote}}) },
 		"a warning": func(w io.Writer) { sayWarning(w, "%s", wrote) },
@@ -108,12 +110,12 @@ func TestWhatOthersWroteDoesNothingToTheTerminal(t *testing.T) {
 }
 
 func TestATranscriptInColorHasTheSameWords(t *testing.T) {
-	entries := []pool.Entry{{Type: "user", Text: "go", Time: "2026-12-01T10:00:00Z"},
+	entries := []agentapi.Entry{{Type: "user", Text: "go", Time: "2026-12-01T10:00:00Z"},
 		{Type: "tool", Name: "Bash", Input: "make", Result: "no rule", Failed: true}, {Type: "compacted", Trigger: "auto"}}
 	var plain, color bytes.Buffer
-	pool.WriteEntries(&plain, entries, time.UTC)
+	agentapi.WriteEntries(&plain, entries, time.UTC)
 	inColor(t)
-	pool.WriteStyledEntries(&color, entries, time.UTC, entryStyle(&color))
+	agentapi.WriteStyledEntries(&color, entries, time.UTC, entryStyle(&color))
 	if got := stripANSI(color.String()); got != plain.String() || !strings.Contains(color.String(), ansiRed+"✗ no rule") {
 		t.Fatalf("in color:\n%s\nplain:\n%s", got, plain.String())
 	}

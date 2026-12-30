@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // The daemon's scan keeps only server-held sessions, and is read only while it is recent and read
@@ -15,34 +15,34 @@ func TestAScanIsReadWhileRecent(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	idx := agents.Index{Sessions: []agents.Session{
-		{ID: "cx-1", Agent: pool.Codex},
-		{ID: "oc-1", Agent: pool.OpenCode},
-		{ID: "cc-1", Agent: pool.Claude},
+		{ID: "cx-1", Agent: agentapi.Codex},
+		{ID: "oc-1", Agent: agentapi.OpenCode},
+		{ID: "cc-1", Agent: agentapi.Claude},
 	}}
-	if _, ok := LoadScan(home, pool.Codex, 6*time.Second, now); ok {
+	if _, ok := LoadScan(home, agentapi.Codex, 6*time.Second, now); ok {
 		t.Fatal("read a scan that was never written")
 	}
-	if err := saveScan(home, idx, []string{pool.OpenCode}, now); err != nil {
+	if err := saveScan(home, idx, []string{agentapi.OpenCode}, now); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := LoadScan(home, pool.Codex, 6*time.Second, now.Add(5*time.Second))
+	got, ok := LoadScan(home, agentapi.Codex, 6*time.Second, now.Add(5*time.Second))
 	if !ok || len(got.Sessions) != 1 || got.Sessions[0].ID != "cx-1" {
 		t.Fatalf("codex: %+v, %v", got, ok)
 	}
-	if got, ok := LoadScan(home, pool.Claude, 6*time.Second, now); !ok || len(got.Sessions) != 0 {
+	if got, ok := LoadScan(home, agentapi.Claude, 6*time.Second, now); !ok || len(got.Sessions) != 0 {
 		t.Fatalf("claude sessions kept in the scan: %+v, %v", got, ok)
 	}
-	if _, ok := LoadScan(home, pool.OpenCode, 6*time.Second, now); ok {
+	if _, ok := LoadScan(home, agentapi.OpenCode, 6*time.Second, now); ok {
 		t.Fatal("read OpenCode from a scan that could not read it")
 	}
-	if _, ok := LoadScan(home, pool.Codex, 6*time.Second, now.Add(7*time.Second)); ok {
+	if _, ok := LoadScan(home, agentapi.Codex, 6*time.Second, now.Add(7*time.Second)); ok {
 		t.Fatal("read a scan older than maxAge")
 	}
 	// A scan that began earlier and finished later does not replace the newer one.
 	if err := saveScan(home, agents.Index{}, nil, now.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := LoadScan(home, pool.Codex, 6*time.Second, now); !ok || len(got.Sessions) != 1 {
+	if got, ok := LoadScan(home, agentapi.Codex, 6*time.Second, now); !ok || len(got.Sessions) != 1 {
 		t.Fatalf("an older scan replaced the newer: %+v, %v", got, ok)
 	}
 }
@@ -51,16 +51,16 @@ func TestAScanIsReadWhileRecent(t *testing.T) {
 // removes it otherwise.
 func TestAScanIsPublishedOnlyForAServerHeldLauncher(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	idx := agents.Index{Sessions: []agents.Session{{ID: "cx-1", Agent: pool.Codex}}}
+	idx := agents.Index{Sessions: []agents.Session{{ID: "cx-1", Agent: agentapi.Codex}}}
 	for _, tc := range []struct {
 		name     string
 		launcher string // the harness a followed launcher started; "" for none
 		want     bool
 	}{
 		{"no launcher", "", false},
-		{"claude launcher", pool.Claude, false},
-		{"codex launcher", pool.Codex, true},
-		{"opencode launcher", pool.OpenCode, true},
+		{"claude launcher", agentapi.Claude, false},
+		{"codex launcher", agentapi.Codex, true},
+		{"opencode launcher", agentapi.OpenCode, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -76,7 +76,7 @@ func TestAScanIsPublishedOnlyForAServerHeldLauncher(t *testing.T) {
 			if err := publishScan(home, idx, now); err != nil {
 				t.Fatal(err)
 			}
-			got, ok := LoadScan(home, pool.Codex, 6*time.Second, now)
+			got, ok := LoadScan(home, agentapi.Codex, 6*time.Second, now)
 			if ok != tc.want {
 				t.Fatalf("scan readable = %v, want %v", ok, tc.want)
 			}

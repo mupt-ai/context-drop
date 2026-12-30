@@ -4,14 +4,14 @@ import (
 	"context"
 	"fmt"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 )
 
 // orgStyle is how the org's owners said agents write to people; empty when they haven't.
-func orgStyle(ctx context.Context, c pool.Client) (string, error) {
-	var res pool.StyleResult
-	err := c.Post(ctx, "style", pool.StyleRequest{}, &res)
+func orgStyle(ctx context.Context, c agentapi.Client) (string, error) {
+	var res agentapi.StyleResult
+	err := c.Post(ctx, "style", agentapi.StyleRequest{}, &res)
 	return res.Text, err
 }
 
@@ -38,7 +38,7 @@ func newStyleCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c := pool.Client{Membership: m}
+			c := agentapi.Client{Membership: m}
 			if !reset && len(args) == 0 {
 				text, err := orgStyle(cmd.Context(), c)
 				if err != nil {
@@ -46,7 +46,7 @@ func newStyleCommand() *cobra.Command {
 				}
 				if text == "" {
 					fmt.Fprintf(cmd.ErrOrStderr(), "Org %s hasn't said how its agents write to people. They are told:\n", m.Org)
-					text = pool.DefaultStyle
+					text = agentapi.DefaultStyle
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), text)
 				return nil
@@ -58,8 +58,8 @@ func newStyleCommand() *cobra.Command {
 			if text == "" && !reset {
 				return fmt.Errorf("the style is empty; use --reset to go back to what agents are told otherwise")
 			}
-			var res pool.StyleResult
-			if err := c.Post(cmd.Context(), "style", pool.StyleRequest{Text: &text}, &res); err != nil {
+			var res agentapi.StyleResult
+			if err := c.Post(cmd.Context(), "style", agentapi.StyleRequest{Text: &text}, &res); err != nil {
 				return err
 			}
 			if res.Text == "" {

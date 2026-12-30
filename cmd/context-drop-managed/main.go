@@ -7,7 +7,7 @@ import (
 	_ "contextdrop.dev/context-drop/extensions/linear"
 	_ "contextdrop.dev/context-drop/extensions/slack"
 
-	"contextdrop.dev/context-drop/server"
+	"contextdrop.dev/context-drop/services/server"
 )
 
 func main() {

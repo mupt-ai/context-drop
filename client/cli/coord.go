@@ -9,7 +9,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 )
 
@@ -68,7 +68,7 @@ func newStopCommand() *cobra.Command {
 	cmd.Flags().StringVar(&o.machine, "machine", "", "with --all, stop the agents this machine in the org shares, if it lets this one start agents (setup --allow-start)")
 	cmd.Flags().BoolVar(&o.removeWorktree, "remove-worktree", false, "after stopping, remove its managed worktree (with --force, discard dirty edits)")
 	cmd.Flags().BoolVar(&o.force, "force", false, "also stop sessions that are working or blocked, or your own")
-	cmd.Flags().DurationVar(&o.timeout, "timeout", pool.StopWait, "how long to wait for each session to end")
+	cmd.Flags().DurationVar(&o.timeout, "timeout", agentapi.StopWait, "how long to wait for each session to end")
 	o.filter.register(cmd, "with --all, only stop")
 	return cmd
 }
@@ -88,7 +88,7 @@ type stopOptions struct {
 
 // stopAgents stops sessions on this machine and agents on the org's other machines, waits for them to
 // end, and returns each one's outcome in the order asked. The error is for a request that stopped nothing.
-func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
+func stopAgents(ctx context.Context, o stopOptions) ([]agentapi.StopResult, error) {
 	if o.all == (len(o.targets) > 0) {
 		return nil, fmt.Errorf("name sessions to stop, or pass --all (with filters to narrow it)")
 	}
@@ -105,7 +105,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 		remote string
 	}
 	var targets []target
-	var m pool.Membership
+	var m agentapi.Membership
 	switch {
 	case o.machine != "":
 		if m, err = orgMembership(); err != nil {
@@ -115,8 +115,8 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			if o.filter.byPlace() {
 				return nil, fmt.Errorf("--in, --session, --window, and --pane pick sessions on this machine; on %s, narrow --all with --agent", o.machine)
 			}
-			sel := pool.Selector{Machine: o.machine, Kind: strings.ToLower(o.filter.agent)}
-			return stopRemote(ctx, m, pool.StopRequest{Target: sel, Force: o.force, RemoveWorktree: o.removeWorktree, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
+			sel := agentapi.Selector{Machine: o.machine, Kind: strings.ToLower(o.filter.agent)}
+			return stopRemote(ctx, m, agentapi.StopRequest{Target: sel, Force: o.force, RemoveWorktree: o.removeWorktree, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
 		}
 		fallthrough
 	case o.all:
@@ -147,7 +147,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			targets = append(targets, target{local: s})
 		}
 	}
-	results := make([]pool.StopResult, len(targets))
+	results := make([]agentapi.StopResult, len(targets))
 	// The other machines stop theirs, and wait for them, while this one does.
 	var remote sync.WaitGroup
 	me := selves(ctx, env, idx)
@@ -157,12 +157,12 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			remote.Add(1)
 			go func() {
 				defer remote.Done()
-				got, err := stopRemote(ctx, m, pool.StopRequest{Target: pool.Selector{ID: t.remote}, Force: o.force, RemoveWorktree: o.removeWorktree, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
+				got, err := stopRemote(ctx, m, agentapi.StopRequest{Target: agentapi.Selector{ID: t.remote}, Force: o.force, RemoveWorktree: o.removeWorktree, Timeout: &o.timeout, Agent: selfID(ctx, env, idx)})
 				switch {
 				case err != nil:
-					results[i] = pool.StopResult{ID: t.remote, Error: pool.AsError(err)}
+					results[i] = agentapi.StopResult{ID: t.remote, Error: agentapi.AsError(err)}
 				case len(got) != 1:
-					results[i] = pool.StopResult{ID: t.remote, Error: pool.Errorf("failed", "the org's server did not say what became of it")}
+					results[i] = agentapi.StopResult{ID: t.remote, Error: agentapi.Errorf("failed", "the org's server did not say what became of it")}
 				default:
 					results[i] = got[0]
 				}
@@ -172,7 +172,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 		results[i].ID = t.local.ID
 		action, err := stopOne(ctx, env, t.local, me[t.local.ID], o)
 		if err != nil {
-			results[i].Error = pool.AsError(err)
+			results[i].Error = agentapi.AsError(err)
 			continue
 		}
 		results[i].How = action.How
@@ -193,7 +193,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 			for i, action := range waiting {
 				ended, err := action.Ended(ctx, scan, idx, targets[i].local.ID)
 				if err != nil {
-					results[i].Error = pool.Errorf("failed", "%s, but could not see whether it ended: %v", results[i].How, err)
+					results[i].Error = agentapi.Errorf("failed", "%s, but could not see whether it ended: %v", results[i].How, err)
 					delete(waiting, i)
 				} else if ended {
 					results[i].Stopped = true
@@ -213,7 +213,7 @@ func stopAgents(ctx context.Context, o stopOptions) ([]pool.StopResult, error) {
 		}
 		// The wait is cut short: what was done to each session is still told.
 		for i := range waiting {
-			results[i].Error = pool.Errorf("failed", "%s, but could not see whether it ended: %v", results[i].How, err)
+			results[i].Error = agentapi.Errorf("failed", "%s, but could not see whether it ended: %v", results[i].How, err)
 		}
 		break
 	}
@@ -238,7 +238,7 @@ func stopOne(ctx context.Context, env *agents.Env, s agents.Session, isSelf bool
 		switch {
 		case isSelf:
 			return agents.StopAction{}, fmt.Errorf("this may be your own session; pass --force to stop it")
-		case s.Status == pool.StatusWorking || s.Status == pool.StatusBlocked:
+		case s.Status == agentapi.StatusWorking || s.Status == agentapi.StatusBlocked:
 			return agents.StopAction{}, fmt.Errorf("is %s; pass --force to stop it anyway", s.Status)
 		}
 	}
@@ -257,10 +257,10 @@ func selfID(ctx context.Context, env *agents.Env, idx agents.Index) string {
 // stopRemote stops agents on other machines through the org: one by its org ID, or the top-level agents
 // of one machine. Each machine applies the guards of a stop there (a working or blocked agent needs
 // Force, a subagent is refused) and takes the stop only from whoever it lets start agents on it.
-func stopRemote(ctx context.Context, m pool.Membership, req pool.StopRequest) ([]pool.StopResult, error) {
-	if req.Timeout != nil && (*req.Timeout < 0 || *req.Timeout > pool.MaxStopTimeout) {
-		return nil, fmt.Errorf("--timeout for an agent on another machine is from 0 to at most %s", pool.MaxStopTimeout)
+func stopRemote(ctx context.Context, m agentapi.Membership, req agentapi.StopRequest) ([]agentapi.StopResult, error) {
+	if req.Timeout != nil && (*req.Timeout < 0 || *req.Timeout > agentapi.MaxStopTimeout) {
+		return nil, fmt.Errorf("--timeout for an agent on another machine is from 0 to at most %s", agentapi.MaxStopTimeout)
 	}
-	out, err := (pool.Client{Membership: m}).Stop(ctx, req)
+	out, err := (agentapi.Client{Membership: m}).Stop(ctx, req)
 	return out.Results, err
 }

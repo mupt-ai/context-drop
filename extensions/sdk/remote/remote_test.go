@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/sdk/remote"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
@@ -38,7 +38,7 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := pool.Client{Membership: pool.Membership{Server: coreHTTP.URL, Org: "acme", Machine: "laptop", Credential: cred}}
+	client := agentapi.Client{Membership: agentapi.Membership{Server: coreHTTP.URL, Org: "acme", Machine: "laptop", Credential: cred}}
 
 	const secret = "sdk-shared-secret"
 	manifest := sdk.Manifest{
@@ -68,15 +68,15 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 	}
 	extSrv.OnSummary(func(ctx *remote.Context, org string) (sdk.Summary, error) {
 		return sdk.Summary{Title: "Notify", Connected: true, Detail: "ready"}, nil
-	}).OnSend(func(ctx *remote.Context, req sdk.RemoteSendRequest) (pool.SendResult, *pool.Error) {
+	}).OnSend(func(ctx *remote.Context, req sdk.RemoteSendRequest) (agentapi.SendResult, *agentapi.Error) {
 		// Exercise Host API state & entries directly from inside the SDK handler!
 		if err := ctx.Host.PutState(ctx, req.Org, map[string]string{"last": req.Text}); err != nil {
-			return pool.SendResult{}, pool.Errorf("failed", "%v", err)
+			return agentapi.SendResult{}, agentapi.Errorf("failed", "%v", err)
 		}
 		if err := ctx.Host.AppendEntry(ctx, req.Org, "sent", sdk.Entry{Seq: 1, ID: "m1", Data: req.Target}); err != nil {
-			return pool.SendResult{}, pool.Errorf("failed", "%v", err)
+			return agentapi.SendResult{}, agentapi.Errorf("failed", "%v", err)
 		}
-		return pool.SendResult{ID: req.Target, Via: "notify"}, nil
+		return agentapi.SendResult{ID: req.Target, Via: "notify"}, nil
 	}).OnCall("ping", func(ctx *remote.Context, c sdk.Caller, _ json.RawMessage) (any, error) {
 		var st map[string]string
 		found, err := ctx.Host.GetState(ctx, c.Org, &st)
@@ -109,7 +109,7 @@ func TestGoSDKExtensionEndToEndWithOrgServer(t *testing.T) {
 	}
 
 	// Send triggers SDK OnSend -> writes state & entry via HostClient!
-	res, err := client.Send(context.Background(), pool.SendRequest{To: "notify:ops", Text: "deploy done"})
+	res, err := client.Send(context.Background(), agentapi.SendRequest{To: "notify:ops", Text: "deploy done"})
 	if err != nil || len(res.Results) != 1 || res.Results[0].Via != "notify" {
 		t.Fatalf("Send = %+v, %v", res, err)
 	}

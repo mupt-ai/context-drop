@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 )
 
@@ -69,5 +69,5 @@ func machineName() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return pool.MachineName(host), nil
+	return agentapi.MachineName(host), nil
 }

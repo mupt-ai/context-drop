@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/linear"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/hires"
-	"contextdrop.dev/context-drop/server/orgserver"
-	"contextdrop.dev/context-drop/server/orgserver/logintest"
-	"contextdrop.dev/context-drop/server/orgserver/orgtest"
+	"contextdrop.dev/context-drop/services/server/hires"
+	"contextdrop.dev/context-drop/services/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/services/server/orgserver/orgtest"
 )
 
 // fakeLinear is the slice of Linear's GraphQL API the extension uses.
@@ -88,7 +88,7 @@ func linearApp(t *testing.T) (*linear.Ext, *fakeLinear) {
 }
 
 // run is `cdrop linear command`, which must succeed; it returns the command's one step.
-func run(t *testing.T, c pool.Client, command string, flags map[string]any) sdk.CommandStep {
+func run(t *testing.T, c agentapi.Client, command string, flags map[string]any) sdk.CommandStep {
 	t.Helper()
 	var out sdk.CommandResponse
 	if err := c.Post(context.Background(), "extensions/linear/command", map[string]any{"command": []string{command}, "flags": flags}, &out); err != nil {
@@ -97,13 +97,13 @@ func run(t *testing.T, c pool.Client, command string, flags map[string]any) sdk.
 	return out.Steps[0]
 }
 
-func linearOrg(t *testing.T, more ...sdk.Extension) (*orgtest.Org, *fakeLinear, *orgtest.FakeMachine, pool.Client) {
+func linearOrg(t *testing.T, more ...sdk.Extension) (*orgtest.Org, *fakeLinear, *orgtest.FakeMachine, agentapi.Client) {
 	t.Helper()
 	fl := &fakeLinear{}
 	api := httptest.NewServer(fl)
 	t.Cleanup(api.Close)
 	o := orgtest.NewOrg(t, append([]sdk.Extension{&linear.Ext{API: api.URL}}, more...)...)
-	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []pool.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []agentapi.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	run(t, c, "install", map[string]any{"key": "lin_api_x"})
@@ -128,7 +128,7 @@ func commentWebhook(t *testing.T, baseURL, secret, id, body string) int {
 
 func TestAgentCommentsOnAnIssueAndAPersonsReplyComesBack(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t)
-	out, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"})
+	out, err := c.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,13 +157,13 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {
-		return slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == st.Agent && a.Status != pool.StatusOffline })
+		return slices.ContainsFunc(o.Server.Agents("acme"), func(a agentapi.Agent) bool { return a.ID == st.Agent && a.Status != agentapi.StatusOffline })
 	})
 	ops := st.Agent
-	if _, err := c.Send(ctx, pool.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{Target: pool.Selector{ID: ops}, Text: `call send {"to":"linear:ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: `call send {"to":"linear:ENG-1","text":"Which zone?"}`, Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "the hire's comment", func() bool {
@@ -172,7 +172,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 		return len(fl.comments) == 2
 	})
 	style := "Two sentences. No headers."
-	if err := c.Post(ctx, "style", pool.StyleRequest{Text: &style}, nil); err != nil {
+	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &style}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code := commentWebhook(t, o.Srv.URL, fl.secret, "c-9", "us-east-1, please"); code != http.StatusOK {
@@ -180,8 +180,8 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	}
 	// Observe the fake worker's journal without treating Linear as part of
 	// the machine author's private conversation.
-	machine, session, _ := pool.SplitID(ops)
-	prefix := hires.Name + "-log/" + strings.TrimPrefix(machine, pool.AgentPrefix) + "/" + session + "/scope/"
+	machine, session, _ := agentapi.SplitID(ops)
+	prefix := hires.Name + "-log/" + strings.TrimPrefix(machine, agentapi.AgentPrefix) + "/" + session + "/scope/"
 	orgtest.WaitFor(t, "the hire's Linear comment", func() bool {
 		var data string
 		err := o.Server.Store().DB().QueryRowContext(ctx, `SELECT data FROM extension_log
@@ -191,7 +191,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 			return false
 		}
 		var e struct{ Text string }
-		if err := json.Unmarshal([]byte(data), &e); err != nil || !strings.Contains(e.Text, "us-east-1, please") || strings.Contains(e.Text, pool.StyleNote(style)) {
+		if err := json.Unmarshal([]byte(data), &e); err != nil || !strings.Contains(e.Text, "us-east-1, please") || strings.Contains(e.Text, agentapi.StyleNote(style)) {
 			t.Fatalf("the hire got %q, want the comment without the org's style: %v", e.Text, err)
 		}
 		if !strings.HasPrefix(e.Text, `<message source="linear" thread="issue-uuid" channel="ENG-1" sender="Sam" id="c-9" reply_to="linear:ENG-1" reply="true"`) {
@@ -199,7 +199,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 		}
 		return true
 	})
-	transcript, err := c.Read(ctx, ops, pool.ReadOptions{})
+	transcript, err := c.Read(ctx, ops, agentapi.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,12 +211,12 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 	orgtest.WaitFor(t, "the comment to reach the laptop's agent", func() bool {
 		laptop.Mu.Lock()
 		defer laptop.Mu.Unlock()
-		return slices.ContainsFunc(laptop.Sent, func(s pool.LocalSend) bool { return strings.Contains(s.Text, "us-east-1, please") })
+		return slices.ContainsFunc(laptop.Sent, func(s agentapi.LocalSend) bool { return strings.Contains(s.Text, "us-east-1, please") })
 	})
 	laptop.Mu.Lock()
 	defer laptop.Mu.Unlock()
 	for _, s := range laptop.Sent {
-		if strings.Contains(s.Text, "us-east-1, please") && !strings.HasSuffix(s.Text, pool.StyleNote(style)) {
+		if strings.Contains(s.Text, "us-east-1, please") && !strings.HasSuffix(s.Text, agentapi.StyleNote(style)) {
 			t.Fatalf("the laptop's agent got %q, want the org's style under it", s.Text)
 		}
 	}
@@ -224,7 +224,7 @@ func TestALinearCommentCarriesTheOrgsStyleToAllButAHire(t *testing.T) {
 
 func TestLinearWebhooksNeedTheirSignature(t *testing.T) {
 	o, _, laptop, c := linearOrg(t)
-	if _, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "hi", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-1", Text: "hi", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	if code := commentWebhook(t, o.Srv.URL, "wrong-secret", "c-9", "do something"); code != http.StatusUnauthorized {
@@ -254,7 +254,7 @@ func TestAnAdminConnectsLinearByApprovingTheApp(t *testing.T) {
 	t.Cleanup(api.Close)
 	ext := &linear.Ext{ClientID: "lin-cid", ClientSecret: "lin-cs", WebhookSecret: "app-hook", API: api.URL, TokenURL: api.URL + "/oauth/token"}
 	o := orgtest.NewOrg(t, ext)
-	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []pool.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop := &orgtest.FakeMachine{Name: "laptop", AgentList: []agentapi.Agent{orgtest.Agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	orgtest.WaitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 
@@ -270,7 +270,7 @@ func TestAnAdminConnectsLinearByApprovingTheApp(t *testing.T) {
 		t.Fatalf("callback %d: %s", code, page)
 	}
 
-	if _, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	fl.mu.Lock()
@@ -283,7 +283,7 @@ func TestAnAdminConnectsLinearByApprovingTheApp(t *testing.T) {
 	orgtest.WaitFor(t, "the reply to reach the agent", func() bool { return laptop.SentCount() == 1 })
 
 	ext.ExpireTokenForTest("acme")
-	if _, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "Thanks", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-1", Text: "Thanks", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	fl.mu.Lock()
@@ -406,7 +406,7 @@ func TestOnATailnetTheApprovalComesBackOnlyToTheDeviceThatStartedIt(t *testing.T
 
 func TestLinearPublicWebhookRouteOnlyOnPublicHandler(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t)
-	if _, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-1", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	public := httptest.NewServer(o.Server.PublicHandler())
@@ -475,15 +475,15 @@ func TestPreMoveBundledLinearStateUnchanged(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	m, err := pool.Join(context.Background(), nil, srv.URL, token, "laptop")
+	m, err := agentapi.Join(context.Background(), nil, srv.URL, token, "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := pool.Client{Membership: m}
+	c := agentapi.Client{Membership: m}
 	if st := run(t, c, "status", nil); !strings.Contains(st.Text, "Acme PreMove") {
 		t.Fatalf("status from pre-move state = %q, want the workspace Acme PreMove", st.Text)
 	}
-	if _, err := c.Send(context.Background(), pool.SendRequest{To: "linear:ENG-1", Text: "hello from moved ext"}); err != nil {
+	if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-1", Text: "hello from moved ext"}); err != nil {
 		t.Fatal(err)
 	}
 	fl.mu.Lock()

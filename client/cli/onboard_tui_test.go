@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // Setup at a terminal, driven by what a person presses on each page. The tests look at what the machine
@@ -781,7 +781,7 @@ func TestAPastedInviteGoesToTheServerItIsFor(t *testing.T) {
 		want                 string
 	}{
 		{"a whole command names its server", "cdrop setup --invite cdi_x --server https://ctx.example.com/", tailnet, true, "https://ctx.example.com"},
-		{"a tailnet server makes no invites", "cdi_x", tailnet, true, pool.DefaultServer},
+		{"a tailnet server makes no invites", "cdi_x", tailnet, true, agentapi.DefaultServer},
 		{"an org's join token may be the tailnet server's", "cdj_x", tailnet, true, tailnet},
 		{"a server named on the command line stays", "cdi_x", "https://ctx.example.com", false, "https://ctx.example.com"},
 	} {

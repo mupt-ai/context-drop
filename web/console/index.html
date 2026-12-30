@@ -609,19 +609,19 @@
             <div><dt>Photo</dt><dd class="org-photo-acts"><button type="button" class="link-btn" id="org-photo-change">Upload</button><button type="button" class="link-btn" id="org-photo-remove" hidden>Remove</button></dd></div>
           </dl>
         </section>
-        <section class="settings-card" aria-labelledby="drop-title" id="drop-settings" hidden>
+        <section class="settings-card" aria-labelledby="file-title" id="file-settings" hidden>
           <div>
-            <h2 id="drop-title">File Link Access</h2>
+            <h2 id="file-title">File Link Access</h2>
             <p class="org-card-sub">Choose who can open new uploads. Existing links keep their access until they expire.</p>
           </div>
-          <form class="style-form" id="drop-form">
-            <div class="drop-options" role="radiogroup" aria-labelledby="drop-title">
+          <form class="style-form" id="file-form">
+            <div class="policy-options" role="radiogroup" aria-labelledby="file-title">
               <label><input type="radio" name="policy" value="private"><span>Always Private<small>Only signed-in members of this org.</small></span></label>
               <label><input type="radio" name="policy" value="public"><span>Always Public<small>Anyone with the link, without signing in.</small></span></label>
               <label><input type="radio" name="policy" value="decide"><span>Agent Can Decide<small>Choose per upload. Links are private unless marked public.</small></span></label>
             </div>
-            <div class="notice error" role="alert" id="drop-error" hidden></div>
-            <div class="org-card-actions"><button type="submit" class="btn primary sm" id="drop-save" disabled>Save Changes</button></div>
+            <div class="notice error" role="alert" id="file-error" hidden></div>
+            <div class="org-card-actions"><button type="submit" class="btn primary sm" id="file-save" disabled>Save Changes</button></div>
           </form>
         </section>
         <section class="settings-card" aria-labelledby="style-title">

@@ -14,23 +14,23 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // startDir is the folder a hire's agent starts in: the one it named, which has to be one of
 // the folders it was given here or below one, or with none named the first of them. A folder that leads
 // out of them through a symlink is refused as the folder it leads to. A refusal's code is "folder": the
 // agent is let in, so it is not the machine's list that has to change.
-func (s Shared) startDir(o *pool.Origin, dir string) (string, error) {
-	name := strings.TrimPrefix(o.Machine, pool.AgentPrefix)
+func (s Shared) startDir(o *agentapi.Origin, dir string) (string, error) {
+	name := strings.TrimPrefix(o.Machine, agentapi.AgentPrefix)
 	given := s.startFolders(o).Folders
 	if len(given) == 0 {
-		return "", pool.Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop hire start-here %s DIR` there", s.Machine, name, name)
+		return "", agentapi.Errorf("folder", "%s lets %s start agents, but has not said in which folders: its owner names them with `cdrop hire start-here %s DIR` there", s.Machine, name, name)
 	}
 	if dir == "" {
 		return given[0], nil
 	}
-	only := pool.Errorf("folder", "%s lets %s start agents only in %s, and below them", s.Machine, name, strings.Join(given, ", "))
+	only := agentapi.Errorf("folder", "%s lets %s start agents only in %s, and below them", s.Machine, name, strings.Join(given, ", "))
 	if !filepath.IsAbs(dir) {
 		return "", only
 	}
@@ -56,18 +56,18 @@ func (s Shared) startDir(o *pool.Origin, dir string) (string, error) {
 // startFolders are the folders a hire starts agents in here: the ones its owner named for it, by
 // its full ID or, for the one its name made (Origin.ByName), by its machine, or with none named the ones this
 // machine shares.
-func (s Shared) startFolders(o *pool.Origin) pool.StartPlace {
+func (s Shared) startFolders(o *agentapi.Origin) agentapi.StartPlace {
 	if s.StartIn != nil {
 		for _, who := range []string{o.Agent, o.Machine} {
 			if who == "" || who == o.Machine && !o.ByName {
 				continue
 			}
 			if named := s.StartIn(who); len(named) > 0 {
-				return pool.StartPlace{Folders: named, Named: true}
+				return agentapi.StartPlace{Folders: named, Named: true}
 			}
 		}
 	}
-	out := pool.StartPlace{Folders: []string{}}
+	out := agentapi.StartPlace{Folders: []string{}}
 	if s.Folders != nil {
 		out.Folders = append(out.Folders, s.Folders()...)
 	}
@@ -76,12 +76,12 @@ func (s Shared) startFolders(o *pool.Origin) pool.StartPlace {
 
 // StartsIn says where the hire that asks starts agents here, if this machine lets it start
 // any: who may not is told no more than that.
-func (s Shared) StartsIn(ctx context.Context, in pool.LocalStartsIn) (pool.StartPlace, error) {
+func (s Shared) StartsIn(ctx context.Context, in agentapi.LocalStartsIn) (agentapi.StartPlace, error) {
 	if err := s.authorizeStart(in.Origin, "start"); err != nil {
-		return pool.StartPlace{}, err
+		return agentapi.StartPlace{}, err
 	}
-	if !pool.IsAgentMachine(in.Origin.Machine) {
-		return pool.StartPlace{}, pool.Errorf("bad_request", "only a hire starts agents in the folders it was given")
+	if !agentapi.IsAgentMachine(in.Origin.Machine) {
+		return agentapi.StartPlace{}, agentapi.Errorf("bad_request", "only a hire starts agents in the folders it was given")
 	}
 	place := s.startFolders(in.Origin)
 	place.FolderDetails = folderDetails(ctx, in, place.Folders, statStartFolder)
@@ -92,7 +92,7 @@ func (s Shared) StartsIn(ctx context.Context, in pool.LocalStartsIn) (pool.Start
 // across requests and return the grant list without details when they are all busy.
 var folderProbeSlots = make(chan struct{}, 4)
 
-func folderDetails(ctx context.Context, in pool.LocalStartsIn, paths []string, stat func(string) (pool.FolderInfo, bool)) []pool.FolderInfo {
+func folderDetails(ctx context.Context, in agentapi.LocalStartsIn, paths []string, stat func(string) (agentapi.FolderInfo, bool)) []agentapi.FolderInfo {
 	if !in.Details || len(paths) == 0 || ctx.Err() != nil {
 		return nil
 	}
@@ -107,7 +107,7 @@ func folderDetails(ctx context.Context, in pool.LocalStartsIn, paths []string, s
 	// Publish each completed check so a timeout can return a snapshot even when
 	// the worker is blocked inside the filesystem.
 	var mu sync.Mutex
-	var details []pool.FolderInfo
+	var details []agentapi.FolderInfo
 	done := make(chan struct{})
 	go func(paths []string) {
 		defer func() { <-folderProbeSlots }()
@@ -145,8 +145,8 @@ func folderDetails(ctx context.Context, in pool.LocalStartsIn, paths []string, s
 	}
 }
 
-func statStartFolder(path string) (pool.FolderInfo, bool) {
-	folder := pool.FolderInfo{Path: path}
+func statStartFolder(path string) (agentapi.FolderInfo, bool) {
+	folder := agentapi.FolderInfo{Path: path}
 	info, err := os.Stat(path)
 	if err != nil {
 		return folder, errors.Is(err, fs.ErrNotExist)

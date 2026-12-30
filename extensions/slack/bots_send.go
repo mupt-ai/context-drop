@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // botFor is the installed, active bot an agent speaks through, with its token.
@@ -20,7 +20,7 @@ func (e *Ext) botFor(org, agent string) (Bot, string, bool) {
 // botOfMachine is the installed bot of the hire that machine is, with its token.
 func (e *Ext) botOfMachine(org, machine string) (Bot, string, bool) {
 	return e.speakingBot(org, func(a string) bool {
-		m, _, ok := pool.SplitID(a)
+		m, _, ok := agentapi.SplitID(a)
 		return ok && m == machine
 	})
 }
@@ -56,15 +56,15 @@ func memberOf(ctx context.Context, cl Client, channel string) bool {
 }
 
 // sendAsBot posts as the agent's own bot: its own name and picture, its own DMs and threads.
-func (e *Ext) sendAsBot(ctx context.Context, org, recipient string, b Bot, tok, target, text, agent string) (pool.SendResult, *pool.Error) {
+func (e *Ext) sendAsBot(ctx context.Context, org, recipient string, b Bot, tok, target, text, agent string) (agentapi.SendResult, *agentapi.Error) {
 	cl := Client{Token: tok, Base: e.API}
 	conv, err := e.resolveFor(ctx, cl, org, target, b.AppID)
 	if err != nil {
-		return pool.SendResult{}, asPoolError(err)
+		return agentapi.SendResult{}, asPoolError(err)
 	}
 	// A hire posts only where it was given or its bot was invited, through its bot as through
 	// the app, and in a thread under a message it overheard where its bot was invited.
-	if machine, _, ok := pool.SplitID(agent); ok {
+	if machine, _, ok := agentapi.SplitID(agent); ok {
 		reach := reachOf(conv, false)
 		reach.User = "" // check existing grants first, including conversations where the person wrote
 		reach.Overheard = e.overheardThread(org, b.AppID, conv.channel, conv.thread, agent)
@@ -82,7 +82,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org, recipient string, b Bot, tok, 
 			err = e.host.MayReach(org, machine, reach)
 		}
 		if err != nil {
-			return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
+			return agentapi.SendResult{}, agentapi.Errorf("forbidden", "%v", err)
 		}
 	}
 	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
@@ -91,7 +91,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org, recipient string, b Bot, tok, 
 	}
 	at, err := post(ctx, cl, args)
 	if err != nil {
-		return pool.SendResult{}, asPoolError(err)
+		return agentapi.SendResult{}, asPoolError(err)
 	}
 	e.clearTypingSend(ctx, org, b.AppID, cl, conv.channel, conv.thread, conv.dm, agent)
 	root := cmp.Or(conv.thread, at.TS)
@@ -100,7 +100,7 @@ func (e *Ext) sendAsBot(ctx context.Context, org, recipient string, b Bot, tok, 
 	}
 	e.rememberParent(ctx, cl, org, b.TeamID, b.AppID, agent, conv, at, text)
 	e.echo(ctx, org, at.Channel, conv.thread, at.TS, agent, text, "")
-	return pool.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil
+	return agentapi.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil
 }
 
 // botRoute remembers a thread a bot is in, so replies there reach its agent.

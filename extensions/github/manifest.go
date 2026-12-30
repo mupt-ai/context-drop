@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -277,7 +277,7 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 	}
 	var in Input
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", pool.Errorf("bad_request", "invalid JSON: %v", err)
+		return "", agentapi.Errorf("bad_request", "invalid JSON: %v", err)
 	}
 	result, err := e.call(ctx, c, method, in)
 	if err != nil {
@@ -307,7 +307,7 @@ func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.Co
 		}
 		return e.commandInstallApp(ctx, req)
 	default:
-		return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown github command %q", sub)
+		return sdk.CommandResponse{}, agentapi.Errorf("not_found", "unknown github command %q", sub)
 	}
 }
 
@@ -366,7 +366,7 @@ func (e *Ext) commandInstallToken(ctx context.Context, req sdk.CommandRequest) (
 func (e *Ext) commandInstallApp(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
 	c := req.Caller
 	if e.App.Slug == "" {
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
+		return sdk.CommandResponse{}, agentapi.Errorf("bad_request", "this server has no GitHub App; ask the server administrator to configure it or explicitly use --token")
 	}
 	sum := e.Summary(ctx, c.Org)
 	since := sum.Since.Format(time.RFC3339Nano)

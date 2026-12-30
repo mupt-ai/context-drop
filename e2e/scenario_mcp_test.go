@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/mcpremote/mcptest"
-	"contextdrop.dev/context-drop/server/orgserver/logintest"
-	"contextdrop.dev/context-drop/server/orgserver/workertest"
+	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/services/server/mcpremote/mcptest"
+	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/services/server/orgserver/workertest"
 )
 
 // trackerServer is a remote MCP server behind OAuth, with a tool that reads and one that writes.
@@ -80,7 +80,7 @@ func runScenarioMCP(t *testing.T, s *e2eStack) {
 		_, body := owner.api(http.MethodGet, "state?org=mcp-org", nil, nil)
 		return bytes.Contains(body, []byte(`"mcp:linear"`))
 	})
-	if _, err := laptop.poolClient.List(context.Background(), pool.Selector{}); err != nil {
+	if _, err := laptop.poolClient.List(context.Background(), agentapi.Selector{}); err != nil {
 		t.Fatal(err)
 	}
 	signIn := connect("mcp:linear")
@@ -229,7 +229,7 @@ export default mod({ name: "` + name + `", description: "Issues", input: z.objec
 	}
 
 	// 8. The Linear extension under the same name still comments.
-	if _, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{To: "linear:ENG-42", Text: "Both at once", Agent: "cc-44444444"}); err != nil {
+	if _, err := laptop.poolClient.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-42", Text: "Both at once", Agent: "cc-44444444"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.linear.commentBodies(); !strings.Contains(got[len(got)-1], "Both at once") {
@@ -253,7 +253,7 @@ export default mod({ name: "` + name + `", description: "Issues", input: z.objec
 	if n := len(tracker.Calls()); n != before {
 		t.Fatal("a call reached the server after it was removed")
 	}
-	if _, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{To: "linear:ENG-42", Text: "Still here", Agent: "cc-44444444"}); err != nil {
+	if _, err := laptop.poolClient.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-42", Text: "Still here", Agent: "cc-44444444"}); err != nil {
 		t.Fatal(err)
 	}
 }

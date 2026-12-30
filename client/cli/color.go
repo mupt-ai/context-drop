@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -56,11 +56,11 @@ func (p painter) status(s string) string {
 		return s
 	}
 	switch s {
-	case pool.StatusBlocked:
+	case agentapi.StatusBlocked:
 		return p.in(ansiYellow, "●") + " " + p.bold(s)
-	case pool.StatusWorking:
+	case agentapi.StatusWorking:
 		return p.cyan("●") + " " + s
-	case pool.StatusIdle, "online":
+	case agentapi.StatusIdle, "online":
 		return p.in(ansiGreen, "●") + " " + s
 	}
 	return p.dim("○ " + s)
@@ -118,12 +118,12 @@ func sayStep(w io.Writer, line string) {
 func PrintError(w io.Writer, err error) { sayFailed(w, "%s", err) }
 
 // entryStyle colors a transcript for w.
-func entryStyle(w io.Writer) pool.EntryStyle {
+func entryStyle(w io.Writer) agentapi.EntryStyle {
 	p := paintFor(w)
 	if !p {
-		return pool.EntryStyle{}
+		return agentapi.EntryStyle{}
 	}
-	return pool.EntryStyle{Head: p.entryHead, Dim: p.dim, Failed: p.red}
+	return agentapi.EntryStyle{Head: p.entryHead, Dim: p.dim, Failed: p.red}
 }
 
 // entryHead is the line over a transcript's entry: who or what it is stands out, and when it was does not.

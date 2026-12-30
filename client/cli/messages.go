@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 )
 
@@ -114,7 +114,7 @@ func newReplyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var sent pool.SendResponse
+			var sent agentapi.SendResponse
 			if err := call("POST", "/v1/messages/"+url.PathEscape(args[0])+"/reply", map[string]string{"text": text}, &sent); err != nil {
 				return err
 			}
@@ -124,11 +124,11 @@ func newReplyCommand() *cobra.Command {
 }
 
 // saySent says how a message to typed went, to each member it was for. Where it was posted, for a place, is printed.
-func saySent(cmd *cobra.Command, typed string, sent pool.SendResponse) error {
+func saySent(cmd *cobra.Command, typed string, sent agentapi.SendResponse) error {
 	failed := 0
 	for _, r := range sent.Results {
 		plain(&r.ID)
-		if pool.IsPersonID(r.ID) && len(sent.Results) == 1 {
+		if agentapi.IsPersonID(r.ID) && len(sent.Results) == 1 {
 			r.ID = typed
 		}
 		switch {
@@ -141,7 +141,7 @@ func saySent(cmd *cobra.Command, typed string, sent pool.SendResponse) error {
 			sayDone(cmd.ErrOrStderr(), "saved for %s: %s", r.ID, r.Reason)
 		default:
 			sayDone(cmd.ErrOrStderr(), "sent to %s via %s", r.ID, r.Via)
-			if pool.IsPeopleTarget(r.ID) {
+			if agentapi.IsPeopleTarget(r.ID) {
 				fmt.Fprintln(cmd.OutOrStdout(), r.ID)
 			}
 		}
@@ -167,7 +167,7 @@ func newLinkCommand() *cobra.Command {
 			var out struct {
 				Open string `json:"open"`
 			}
-			if err := (pool.Client{Membership: m}).Post(cmd.Context(), "links", struct{}{}, &out); err != nil {
+			if err := (agentapi.Client{Membership: m}).Post(cmd.Context(), "links", struct{}{}, &out); err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), out.Open)
@@ -193,7 +193,7 @@ func newGroupCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return orgList(cmd, m, pool.ListQuery{Selector: pool.Selector{Kind: pool.KindGroup}}, asJSON)
+			return orgList(cmd, m, agentapi.ListQuery{Selector: agentapi.Selector{Kind: agentapi.KindGroup}}, asJSON)
 		},
 	}
 	list.Flags().BoolVar(&asJSON, "json", false, "print JSON")

@@ -28,7 +28,7 @@ const SEND = "Send Me a Test";
 export function reachForm(done, back, stuck = () => {}) {
   const proven = () => links.filter((link) => link.verified).map((link) => link.id + link.verified);
   const before = new Set(proven());
-  const options = el("div", { class: "drop-options", role: "radiogroup", "aria-label": "Where", onchange: () => {
+  const options = el("div", { class: "policy-options", role: "radiogroup", "aria-label": "Where", onchange: () => {
     next.replaceChildren();
     error.hidden = true;
     send.textContent = SEND;

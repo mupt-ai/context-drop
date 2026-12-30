@@ -22,14 +22,14 @@ const module = "contextdrop.dev/context-drop"
 // to it: a test may import anything, since a server test that drives a real client is how the two are
 // tested together. A new folder needs a row here, or a place in exempt.
 var mayUse = map[string][]string{
-	"core":           {"extensions/sdk"},
-	"client":         {"core", "mods", "extensions/sdk"},
-	"server":         {"core", "mods", "mods/service", "extensions/sdk", "web", "."},
-	"mods":           {},                 // types and client
-	"mods/service":   {"mods", "server"}, // runs mods, on the server's database
-	"web":            {},
-	"extensions/sdk": {},
-	"extensions/*":   {"core", "extensions/sdk"}, // each first-party extension
+	"core":            {"extensions/sdk"},
+	"client":          {"core", "mods", "extensions/sdk"},
+	"services/server": {"core", "mods", "services/mods", "extensions/sdk", "web", "."},
+	"mods":            {},                          // types and client
+	"services/mods":   {"mods", "services/server"}, // runs mods, on the server's database
+	"web":             {},
+	"extensions/sdk":  {},
+	"extensions/*":    {"core", "extensions/sdk"}, // each first-party extension
 }
 
 // exempt are the folders with no rule: cmd puts the others together into programs, e2e is only tests,
@@ -131,7 +131,7 @@ func under(pkg, dir string) bool { return pkg == dir || strings.HasPrefix(pkg, d
 // cdrop is the client alone. It holds none of the server's code or what only a server needs, and
 // SQLite only where client/agents reads the files Antigravity CLI keeps its conversations in.
 func TestCdropHoldsNoServerCode(t *testing.T) {
-	banned := []string{module + "/server", module + "/mods/service", module + "/web", "github.com/jackc/pgx", "cloud.google.com/go/storage"}
+	banned := []string{module + "/services/server", module + "/services/mods", module + "/web", "github.com/jackc/pgx", "cloud.google.com/go/storage"}
 	for _, p := range goList(t, "-deps", "./cmd/cdrop") {
 		if slices.ContainsFunc(banned, func(dir string) bool { return under(p.ImportPath, dir) }) {
 			t.Errorf("cdrop is built with %s", p.ImportPath)
@@ -146,7 +146,7 @@ func TestCdropHoldsNoServerCode(t *testing.T) {
 // The core knows no extension by name: neither its code nor its tests are built with a first-party
 // extension, only with the contract in extensions/sdk.
 func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
-	core := []string{"-test", "./client/...", "./core/...", "./mods/...", "./server/...", "./cmd/cdrop", "./cmd/context-drop-server", "./cmd/context-drop-mods"}
+	core := []string{"-test", "./client/...", "./core/...", "./mods/...", "./services/server/...", "./services/mods/...", "./cmd/cdrop", "./cmd/context-drop-server", "./cmd/context-drop-mods"}
 	for _, p := range goList(t, core...) {
 		for _, dep := range p.Deps {
 			if name, ours := inModule(dep); ours && under(name, "extensions") && !under(name, "extensions/sdk") {
@@ -160,7 +160,7 @@ func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
 // The managed entrypoint assembles extensions. Tests can exercise real providers.
 func TestCoreHasNoSlackDependenciesInSource(t *testing.T) {
 	provider := regexp.MustCompile(`(?i)(^|[^a-z0-9])slack([^a-z0-9]|$)`)
-	for _, root := range []string{"client", "core", "server", "extensions/sdk", "web/console", "web/shared", "hires/src", "cmd/cdrop", "cmd/context-drop-server", "cmd/context-drop-mods"} {
+	for _, root := range []string{"client", "core", "services/server", "services/mods", "extensions/sdk", "web/console", "web/shared", "services/hires/src", "cmd/cdrop", "cmd/context-drop-server", "cmd/context-drop-mods"} {
 		err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

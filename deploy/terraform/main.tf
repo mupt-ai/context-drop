@@ -1,5 +1,5 @@
 # Context Drop on Google Cloud: the Cloud Run servers, their Cloud SQL database, the bucket
-# drops are kept in, and the image repository. State lives in Cloud SQL (Postgres), so servers come and
+# files are kept in, and the image repository. State lives in Cloud SQL (Postgres), so servers come and
 # go freely: a deploy starts new ones, and daemons reconnect within seconds.
 #
 # Secrets are made by hand (`gcloud secrets create`), since their values must not be in Terraform's
@@ -123,7 +123,7 @@ resource "google_project_iam_member" "server" {
 }
 
 resource "google_storage_bucket_iam_member" "server" {
-  bucket = google_storage_bucket.drops.name
+  bucket = google_storage_bucket.files.name
   role   = "roles/storage.objectAdmin"
   member = google_service_account.server.member
 }
@@ -160,21 +160,26 @@ resource "google_sql_database_instance" "main" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_storage_bucket" "drops" {
+moved {
+  from = google_storage_bucket.drops
+  to   = google_storage_bucket.files
+}
+
+resource "google_storage_bucket" "files" {
   name                        = var.bucket
   location                    = var.bucket_location
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
-  # Drops are deleted a day after the longest they may live (CONTEXT_DROP_MAX_TTL, 7 days): the server does
-  # not delete them itself. Only drops: the console's photos are in the same bucket and are kept.
+  # Uploaded files are deleted a day after the longest they may live (CONTEXT_DROP_MAX_TTL, 7 days): the server does
+  # not delete them itself. Include legacy uploads, but keep the console's photos in the same bucket.
   lifecycle_rule {
     action {
       type = "Delete"
     }
     condition {
       age            = 8
-      matches_prefix = ["drops/"]
+      matches_prefix = ["files/", "drops/"]
     }
   }
 

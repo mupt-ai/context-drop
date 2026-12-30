@@ -6,15 +6,15 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestPaneKeyArguments(t *testing.T) {
 	h := newFakeHost(t)
 	h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
 	keys := []string{"enter", "escape", "up", "down", "tab", "ctrl+c", "shift+left", "shift+right", "ctrl+]"}
-	if !slices.Equal(pool.PaneKeys(), keys) {
-		t.Fatal(pool.PaneKeys())
+	if !slices.Equal(agentapi.PaneKeys(), keys) {
+		t.Fatal(agentapi.PaneKeys())
 	}
 	tmux := []string{"Enter", "Escape", "Up", "Down", "Tab", "C-c", "S-Left", "S-Right", "C-]", "M-m"}
 	for i, key := range append(keys, "alt+m") {
@@ -22,9 +22,9 @@ func TestPaneKeyArguments(t *testing.T) {
 			mux  string
 			want []string
 		}{
-			{pool.MuxTmux, []string{"tmux", "send-keys", "-t", "pane", tmux[i]}},
-			{pool.MuxHerdr, []string{"herdr", "pane", "send-keys", "pane", key}},
-			{pool.MuxRex, []string{"rex", "send-key", "-s", "scope", "-b", "pane", key}},
+			{agentapi.MuxTmux, []string{"tmux", "send-keys", "-t", "pane", tmux[i]}},
+			{agentapi.MuxHerdr, []string{"herdr", "pane", "send-keys", "pane", key}},
+			{agentapi.MuxRex, []string{"rex", "send-key", "-s", "scope", "-b", "pane", key}},
 		} {
 			err := muxes[tc.mux].press(t.Context(), h.env(), Location{Pane: "pane", scope: "scope"}, key)
 			if err != nil || !slices.Equal(h.commands[len(h.commands)-1], tc.want) {
@@ -65,7 +65,7 @@ func TestPaneRequiresItsOwnLiveProcess(t *testing.T) {
 	h := newFakeHost(t)
 	h.procs[44] = Process{PID: 44, Command: "claude"}
 	h.procs[45] = Process{PID: 45, Command: "opencode serve"}
-	for _, s := range []Session{{PID: 9, Location: &Location{Mux: pool.MuxTmux, Pane: "%9"}}, {PID: 44, Subagent: true}, {PID: 44, App: AppCodexDesktop}, {PID: 45}} {
+	for _, s := range []Session{{PID: 9, Location: &Location{Mux: agentapi.MuxTmux, Pane: "%9"}}, {PID: 44, Subagent: true}, {PID: 44, App: AppCodexDesktop}, {PID: 45}} {
 		if _, err := Peek(t.Context(), h.env(), s, 50); err == nil {
 			t.Error("read", s)
 		}

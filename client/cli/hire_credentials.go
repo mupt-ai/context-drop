@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // savedWord is what --key and --e2b-key take in place of a key, on `hire edit`, to put an agent on the saved
@@ -216,7 +216,7 @@ func subKindAsked(cmd *cobra.Command, kinds []hireapi.SubKind, args []string) (s
 var subTick = time.Second
 
 // startSignIn starts a sign-in to a kind of subscription: where the person goes, and the code they type there.
-func startSignIn(ctx context.Context, c pool.Client, kind string) (hireapi.SubConnect, error) {
+func startSignIn(ctx context.Context, c agentapi.Client, kind string) (hireapi.SubConnect, error) {
 	var start hireapi.SubConnect
 	err := c.Post(ctx, "agents/credentials/connect", hireapi.SubAsk{Kind: kind}, &start)
 	return start, err
@@ -224,7 +224,7 @@ func startSignIn(ctx context.Context, c pool.Client, kind string) (hireapi.SubCo
 
 // awaitSignIn waits until the person has approved a sign-in, or it runs out. still is told, once, that the
 // provider could not be asked, which says nothing of the sign-in.
-func awaitSignIn(ctx context.Context, c pool.Client, kind string, start hireapi.SubConnect, still func(why string)) (hireapi.SubFinished, error) {
+func awaitSignIn(ctx context.Context, c agentapi.Client, kind string, start hireapi.SubConnect, still func(why string)) (hireapi.SubFinished, error) {
 	wait, told := start.Interval, false
 	for {
 		select {
@@ -234,7 +234,7 @@ func awaitSignIn(ctx context.Context, c pool.Client, kind string, start hireapi.
 		}
 		var out hireapi.SubFinished
 		err := c.Post(ctx, "agents/credentials/connect/finish", hireapi.SubAsk{Kind: kind, Attempt: start.Attempt}, &out)
-		var perr *pool.Error
+		var perr *agentapi.Error
 		switch {
 		case errors.As(err, &perr) && perr.Code == "provider" && time.Now().Before(start.Expires):
 			// The provider could not be asked just now: it is asked again.
@@ -254,7 +254,7 @@ func awaitSignIn(ctx context.Context, c pool.Client, kind string, start hireapi.
 
 // signIn signs the person in to a kind of subscription: it shows where to go and the code to type there, and
 // waits until they have, or the sign-in runs out.
-func signIn(cmd *cobra.Command, c pool.Client, kind string, printOnly bool) error {
+func signIn(cmd *cobra.Command, c agentapi.Client, kind string, printOnly bool) error {
 	start, err := startSignIn(cmd.Context(), c, kind)
 	if err != nil {
 		return err
@@ -369,7 +369,7 @@ func savedFor(c hireapi.Credentials) (model, computer string) {
 }
 
 // savedCredentials asks the server what is saved, for the wizard: nothing where it could not say.
-func savedCredentials(cmd *cobra.Command, c pool.Client) hireapi.Credentials {
+func savedCredentials(cmd *cobra.Command, c agentapi.Client) hireapi.Credentials {
 	var out hireapi.Credentials
 	_ = c.Post(cmd.Context(), "agents/credentials/list", struct{}{}, &out)
 	return out

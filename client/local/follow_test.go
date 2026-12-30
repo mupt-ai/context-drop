@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func followEnv(procs ...agents.Process) *agents.Env {
@@ -45,7 +45,7 @@ func followed(t *testing.T, home string, procs ...SharedProcess) {
 }
 
 func session(id string, pid int) agents.Session {
-	return agents.Session{ID: id, Agent: pool.Claude, PID: pid}
+	return agents.Session{ID: id, Agent: agentapi.Claude, PID: pid}
 }
 
 func TestFollowKeepsAnAgentSharedWhenItTakesANewSession(t *testing.T) {
@@ -89,7 +89,7 @@ func TestFollowAddsTheSessionsOfWhatAFollowedProcessStarted(t *testing.T) {
 	env := followEnv(agents.Process{PID: 10, PPID: 1, Start: started}, agents.Process{PID: 11, PPID: 10}, agents.Process{PID: 12, PPID: 11},
 		agents.Process{PID: 20, PPID: 1})
 	idx := agents.Index{Sessions: []agents.Session{session("cc-0000000a", 12), session("cc-0000000b", 20),
-		{ID: "cc-0000000a/sub", Agent: pool.Claude, PID: 12, Subagent: true}}}
+		{ID: "cc-0000000a/sub", Agent: agentapi.Claude, PID: 12, Subagent: true}}}
 	if err := Follow(ctx, env, nil, idx, home, started); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ type lineage struct {
 	from map[string][]string
 }
 
-func (lineage) Kind() string { return pool.Claude }
+func (lineage) Kind() string { return agentapi.Claude }
 
 func (l lineage) Ancestors(_ *agents.Env, s agents.Session) []agents.Ancestor {
 	var out []agents.Ancestor
@@ -220,9 +220,9 @@ func (l lineage) Ancestors(_ *agents.Env, s agents.Session) []agents.Ancestor {
 func TestFollowAddsWhatContinuesAnAddedSessionUnlessItWasTakenOff(t *testing.T) {
 	home, ctx := t.TempDir(), context.Background()
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	id := func(native string) string { return pool.MakeID(pool.Claude, native) }
+	id := func(native string) string { return agentapi.MakeID(agentapi.Claude, native) }
 	live := func(native string, pid int) agents.Session {
-		return agents.Session{ID: id(native), NativeID: native, Agent: pool.Claude, PID: pid}
+		return agents.Session{ID: id(native), NativeID: native, Agent: agentapi.Claude, PID: pid}
 	}
 	// "shared" was added. "took-off" was forked from it and taken off the network by hand.
 	change := SharedChange{Add: []AddedAgent{{ID: id("shared"), Added: now}}, Remove: []string{id("took-off")}}
@@ -240,7 +240,7 @@ func TestFollowAddsWhatContinuesAnAddedSessionUnlessItWasTakenOff(t *testing.T) 
 	}}}
 	idx := agents.Index{Sessions: []agents.Session{
 		live("fork", 1), live("fork-of-fork", 2), live("took-off", 3), live("fork-of-private", 4), live("cleared", 5), live("fresh", 6),
-		{ID: id("fresh") + "/sub", NativeID: "sub", Agent: pool.Claude, PID: 6, Subagent: true},
+		{ID: id("fresh") + "/sub", NativeID: "sub", Agent: agentapi.Claude, PID: 6, Subagent: true},
 	}}
 	env := followEnv(agents.Process{PID: 1}, agents.Process{PID: 2}, agents.Process{PID: 3}, agents.Process{PID: 4}, agents.Process{PID: 5}, agents.Process{PID: 6})
 	if err := Follow(ctx, env, providers, idx, home, now); err != nil {
@@ -288,9 +288,9 @@ func TestSaveSharedForgetsASessionTakenOffAMonthAfterItEnds(t *testing.T) {
 func TestFollowAddsEachSessionAnAddedOneMovesOnTo(t *testing.T) {
 	home, ctx := t.TempDir(), context.Background()
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	id := func(native string) string { return pool.MakeID(pool.Claude, native) }
+	id := func(native string) string { return agentapi.MakeID(agentapi.Claude, native) }
 	live := func(native string, pid int) agents.Session {
-		return agents.Session{ID: id(native), NativeID: native, Agent: pool.Claude, PID: pid}
+		return agents.Session{ID: id(native), NativeID: native, Agent: agentapi.Claude, PID: pid}
 	}
 	if err := SaveShared(home, func(string) bool { return true }, started, SharedChange{Add: []AddedAgent{{ID: id("first"), Added: started}}}); err != nil {
 		t.Fatal(err)
@@ -436,9 +436,9 @@ func TestTakingASessionOffLeavesTheOthers(t *testing.T) {
 func TestFollowAddsASessionThroughOnesTheDaemonNeverSaw(t *testing.T) {
 	home, ctx := t.TempDir(), context.Background()
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	id := func(native string) string { return pool.MakeID(pool.Claude, native) }
+	id := func(native string) string { return agentapi.MakeID(agentapi.Claude, native) }
 	live := func(native string, pid int) agents.Session {
-		return agents.Session{ID: id(native), NativeID: native, Agent: pool.Claude, PID: pid}
+		return agents.Session{ID: id(native), NativeID: native, Agent: agentapi.Claude, PID: pid}
 	}
 	if err := SaveShared(home, func(string) bool { return true }, now, SharedChange{Add: []AddedAgent{{ID: id("shared"), Added: now}}}); err != nil {
 		t.Fatal(err)
@@ -511,7 +511,7 @@ func TestFollowReadsFreshProcessTableSoANewLauncherIsNotPruned(t *testing.T) {
 	}
 	// Follow with the stale discovery result must keep launcher 77 alive AND must not attribute
 	// the old private session discovered on PID 55 to launcher 77.
-	staleIdx := agents.Index{Sessions: []agents.Session{{ID: "ag-private1", Agent: pool.Antigravity, PID: 55}}}
+	staleIdx := agents.Index{Sessions: []agents.Session{{ID: "ag-private1", Agent: agentapi.Antigravity, PID: 55}}}
 	if err := Follow(ctx, env, nil, staleIdx, home, started.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestFollowReadsFreshProcessTableSoANewLauncherIsNotPruned(t *testing.T) {
 	}
 
 	// On the next scan (fresh discovery snapshot seeing launcher 77 -> child 55), the new session is added.
-	nextIdx := agents.Index{Sessions: []agents.Session{{ID: "ag-00000001", Agent: pool.Antigravity, PID: 55}}}
+	nextIdx := agents.Index{Sessions: []agents.Session{{ID: "ag-00000001", Agent: agentapi.Antigravity, PID: 55}}}
 	if err := Follow(ctx, newEnv(), nil, nextIdx, home, started.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // orphanHost has an agent (pid 10, session cc-helper) in tmux pane %3, which `start` opened for it at
@@ -30,14 +30,14 @@ func orphanHost(t *testing.T) *fakeHost {
 }
 
 func helperRecord(h *fakeHost) launchRecord {
-	return launchRecord{Session: "cc-helper", Agent: pool.Claude, PID: 10, Started: h.procs[10].Start, Mux: pool.MuxTmux, Pane: "%3", At: time.Now(),
+	return launchRecord{Session: "cc-helper", Agent: agentapi.Claude, PID: 10, Started: h.procs[10].Start, Mux: agentapi.MuxTmux, Pane: "%3", At: time.Now(),
 		StartedBy: "cc-boss", StarterPID: 50, StarterStarted: h.procs[50].Start}
 }
 
 func TestReaperStopsOnlyIdleHelpersWhoseStarterEnded(t *testing.T) {
 	t0 := time.Now()
 	later := t0.Add(OrphanIdle + time.Second)
-	idleLong := Session{ID: "cc-helper", Agent: pool.Claude, PID: 10, TTY: "/dev/ttys010", Status: pool.StatusIdle, UpdatedAt: t0.Add(-time.Hour)}
+	idleLong := Session{ID: "cc-helper", Agent: agentapi.Claude, PID: 10, TTY: "/dev/ttys010", Status: agentapi.StatusIdle, UpdatedAt: t0.Add(-time.Hour)}
 	cases := []struct {
 		name     string
 		edit     func(h *fakeHost, r *launchRecord)
@@ -61,23 +61,23 @@ func TestReaperStopsOnlyIdleHelpersWhoseStarterEnded(t *testing.T) {
 				h.procs[51] = Process{PID: 51, Command: "claude"}
 			},
 			helper: idleLong,
-			others: []Session{{ID: "cc-boss", Agent: pool.Claude, PID: 51}},
+			others: []Session{{ID: "cc-boss", Agent: agentapi.Claude, PID: 51}},
 		},
 		{
 			name:   "it is still at work",
 			edit:   func(h *fakeHost, _ *launchRecord) { delete(h.procs, 50) },
-			helper: Session{ID: "cc-helper", Agent: pool.Claude, PID: 10, TTY: "/dev/ttys010", Status: pool.StatusWorking, UpdatedAt: time.Now().Add(-time.Hour)},
+			helper: Session{ID: "cc-helper", Agent: agentapi.Claude, PID: 10, TTY: "/dev/ttys010", Status: agentapi.StatusWorking, UpdatedAt: time.Now().Add(-time.Hour)},
 		},
 		{
 			name:   "it waits at a prompt",
 			edit:   func(h *fakeHost, _ *launchRecord) { delete(h.procs, 50) },
-			helper: Session{ID: "cc-helper", Agent: pool.Claude, PID: 10, TTY: "/dev/ttys010", Status: pool.StatusBlocked, UpdatedAt: time.Now().Add(-time.Hour)},
+			helper: Session{ID: "cc-helper", Agent: agentapi.Claude, PID: 10, TTY: "/dev/ttys010", Status: agentapi.StatusBlocked, UpdatedAt: time.Now().Add(-time.Hour)},
 		},
 		{
 			// Time to send what it found before its tab goes.
 			name:   "it only just finished",
 			edit:   func(h *fakeHost, _ *launchRecord) { delete(h.procs, 50) },
-			helper: Session{ID: "cc-helper", Agent: pool.Claude, PID: 10, TTY: "/dev/ttys010", Status: pool.StatusIdle, UpdatedAt: later},
+			helper: Session{ID: "cc-helper", Agent: agentapi.Claude, PID: 10, TTY: "/dev/ttys010", Status: agentapi.StatusIdle, UpdatedAt: later},
 		},
 		{
 			name: "an agent on another machine started it",
@@ -155,7 +155,7 @@ func TestReaperStopsEachHelperOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	idx := Index{Sessions: []Session{{ID: "cc-helper", Agent: pool.Claude, PID: 10, TTY: "/dev/ttys010", Status: pool.StatusIdle}}}
+	idx := Index{Sessions: []Session{{ID: "cc-helper", Agent: agentapi.Claude, PID: 10, TTY: "/dev/ttys010", Status: agentapi.StatusIdle}}}
 	stopped, err := (&Reaper{}).End(context.Background(), env, idx)
 	if err != nil || len(stopped) != 1 {
 		t.Fatalf("stopped %+v, %v", stopped, err)
@@ -170,7 +170,7 @@ func TestReaperGivesAnOrphanThatSaysNothingOfItsActivityItsGrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Most agents leave UpdatedAt unset: the grace runs from the first sweep that saw it idle.
-	helper := Session{ID: "cc-helper", Agent: pool.Claude, PID: 10, TTY: "/dev/ttys010", Status: pool.StatusIdle}
+	helper := Session{ID: "cc-helper", Agent: agentapi.Claude, PID: 10, TTY: "/dev/ttys010", Status: agentapi.StatusIdle}
 	now := time.Now()
 	reaper := &Reaper{Idle: OrphanIdle, Now: func() time.Time { return now }}
 	sweep := func(status string) int {
@@ -187,12 +187,12 @@ func TestReaperGivesAnOrphanThatSaysNothingOfItsActivityItsGrace(t *testing.T) {
 		status string
 		want   int
 	}{
-		{0, pool.StatusIdle, 0},
-		{OrphanIdle - time.Second, pool.StatusIdle, 0},
-		{time.Second, pool.StatusWorking, 0}, // back at work: its wait starts again
-		{time.Second, pool.StatusIdle, 0},
-		{OrphanIdle - time.Second, pool.StatusIdle, 0},
-		{time.Second, pool.StatusIdle, 1},
+		{0, agentapi.StatusIdle, 0},
+		{OrphanIdle - time.Second, agentapi.StatusIdle, 0},
+		{time.Second, agentapi.StatusWorking, 0}, // back at work: its wait starts again
+		{time.Second, agentapi.StatusIdle, 0},
+		{OrphanIdle - time.Second, agentapi.StatusIdle, 0},
+		{time.Second, agentapi.StatusIdle, 1},
 	}
 	for i, step := range steps {
 		now = now.Add(step.after)
@@ -207,12 +207,12 @@ func TestReaperFollowsARenamedPiHelper(t *testing.T) {
 	env := h.env()
 	delete(h.procs, 50)
 	r := helperRecord(h)
-	r.Session, r.Agent = "pi-pid-10", pool.Pi
+	r.Session, r.Agent = "pi-pid-10", agentapi.Pi
 	if err := env.saveLaunch(r); err != nil {
 		t.Fatal(err)
 	}
 	// Pi took its session file's ID; the process is the one started.
-	idx := Index{Sessions: []Session{{ID: "pi-file-id", Agent: pool.Pi, PID: 10, TTY: "/dev/ttys010", Status: pool.StatusIdle}}}
+	idx := Index{Sessions: []Session{{ID: "pi-file-id", Agent: agentapi.Pi, PID: 10, TTY: "/dev/ttys010", Status: agentapi.StatusIdle}}}
 	stopped, err := (&Reaper{}).End(context.Background(), env, idx)
 	if err != nil || len(stopped) != 1 || stopped[0].Session.ID != "pi-file-id" || stopped[0].How != "closed tmux pane %3" {
 		t.Fatalf("stopped %+v, %v", stopped, err)
@@ -223,7 +223,7 @@ func TestStartedForNamesTheAgentAPaneWasOpenedFor(t *testing.T) {
 	h := orphanHost(t)
 	env := h.env()
 	ctx := context.Background()
-	helper := Session{ID: "cc-helper", Agent: pool.Claude, PID: 10}
+	helper := Session{ID: "cc-helper", Agent: agentapi.Claude, PID: 10}
 	if by, err := env.StartedFor(ctx, helper); err != nil || by != "" {
 		t.Fatalf("with no record: %q, %v", by, err)
 	}
@@ -234,7 +234,7 @@ func TestStartedForNamesTheAgentAPaneWasOpenedFor(t *testing.T) {
 		t.Fatalf("started for %q, %v; want cc-boss", by, err)
 	}
 	// Another session, or the same one in another process, is not the one the pane was opened for.
-	if by, _ := env.StartedFor(ctx, Session{ID: "cc-other", Agent: pool.Claude, PID: 10}); by != "" {
+	if by, _ := env.StartedFor(ctx, Session{ID: "cc-other", Agent: agentapi.Claude, PID: 10}); by != "" {
 		t.Fatalf("another session in the pane: %q", by)
 	}
 	h.procs[10] = Process{PID: 10, TTY: "/dev/ttys010", Command: "claude", Start: time.Now()}
@@ -244,11 +244,11 @@ func TestStartedForNamesTheAgentAPaneWasOpenedFor(t *testing.T) {
 }
 
 func TestLaunchRecordsTheAgentItStartedFor(t *testing.T) {
-	h, dir := launchHost(t, pool.MuxTmux, func(a []string) []byte { return when(a[0] == "tmux" && a[1] == "new-session", "%7\n") })
+	h, dir := launchHost(t, agentapi.MuxTmux, func(a []string) []byte { return when(a[0] == "tmux" && a[1] == "new-session", "%7\n") })
 	began := time.Now().Add(-time.Hour)
 	h.procs[60] = Process{PID: 60, Command: "claude", Start: began}
 	if _, err := Launch(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: pool.Claude, Dir: dir, Name: "helper", Mux: pool.MuxTmux, StartedBy: Starter{ID: "cc-boss", PID: 60},
+		Kind: agentapi.Claude, Dir: dir, Name: "helper", Mux: agentapi.MuxTmux, StartedBy: Starter{ID: "cc-boss", PID: 60},
 		Timeout: 5 * time.Second, Interval: time.Millisecond,
 	}); err != nil {
 		t.Fatal(err)
@@ -271,13 +271,13 @@ func TestLaunchRecordsTheAgentItStartedFor(t *testing.T) {
 func TestBindLaunchKeepsTheStarter(t *testing.T) {
 	h := orphanHost(t)
 	env := h.env()
-	at := Location{Mux: pool.MuxTmux, Pane: "%3"}
-	pending := env.launchIdentity(Session{Agent: pool.Claude}, at).startedBy(context.Background(), env, Starter{ID: "cc-boss", PID: 50})
+	at := Location{Mux: agentapi.MuxTmux, Pane: "%3"}
+	pending := env.launchIdentity(Session{Agent: agentapi.Claude}, at).startedBy(context.Background(), env, Starter{ID: "cc-boss", PID: 50})
 	pending.RepoRoot, pending.Worktree = "/repo", "/wt"
 	if err := env.saveLaunch(pending); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.bindLaunch(Session{ID: "cc-helper", Agent: pool.Claude, PID: 10}, at, checkout{root: "/repo", WorktreeResult: pool.WorktreeResult{Worktree: "/wt"}}); err != nil {
+	if err := env.bindLaunch(Session{ID: "cc-helper", Agent: agentapi.Claude, PID: 10}, at, checkout{root: "/repo", WorktreeResult: agentapi.WorktreeResult{Worktree: "/wt"}}); err != nil {
 		t.Fatal(err)
 	}
 	records, _ := env.launches()

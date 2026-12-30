@@ -1,0 +1,78 @@
+package orgserver
+
+import (
+	"context"
+	"testing"
+
+	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/core/requiretest"
+)
+
+func TestRenamePreservesAgentAndRoutes(t *testing.T) {
+	o := staffedOrg(t)
+	id := o.ops(t)
+	ctx := context.Background()
+	key, _ := o.console(o.c).hireKey("keys?", "ops", "billing")
+	app := app{t, o.srv.URL, key.Key}
+	rename := func(from, to string) error {
+		return o.c.Post(ctx, "agents/rename", map[string]string{"name": from, "new_name": to}, nil)
+	}
+	requiretest.NoError(t, rename("ops", "triage"))
+	requiretest.NoError(t, rename("triage", "dispatch"))
+	for _, name := range []string{"ops", "triage", "dispatch"} {
+		// Every name reaches the same agent at once; the address it goes by follows as its session hears of
+		// the rename.
+		waitFor(t, name+" to read the agent at its new address", func() bool {
+			res, err := o.c.Read(ctx, "agent-"+name, agentapi.ReadOptions{})
+			requiretest.That(t, err == nil && res.Agent.ID == id, "%s: %+v %v", name, res.Agent, err)
+			return res.Agent.Address() == "agent-dispatch"
+		})
+		said1(t, app.answers(app.send(appMessage{To: name, Text: "ready?"})), "you said: ready?")
+		requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{Name: name}, nil)), "exists")
+	}
+	waitFor(t, "preferred address in the fleet", func() bool {
+		rows, err := o.c.List(ctx, agentapi.Selector{})
+		if err != nil {
+			return false
+		}
+		for _, row := range rows {
+			if row.ID == id {
+				return row.Address() == "agent-dispatch"
+			}
+		}
+		return false
+	})
+	if _, err := o.c.Send(ctx, agentapi.SendRequest{Target: agentapi.Selector{ID: "agent-dispatch"}, Text: "still here"}); err != nil {
+		t.Fatal(err)
+	}
+	said(t, o.c, id, "still here")
+	tell(t, o.c, id, "tell agent-triage: loop")
+	requiretest.Contains(t, said(t, o.c, id, "tool send:"), "that is you")
+	requiretest.NoError(t, rename("dispatch", "ops"))
+	requiretest.NoError(t, o.c.Post(ctx, "agents/edit", hireapi.Settings{Name: "dispatch", Machines: []string{"laptop"}}, nil))
+	requiretest.NoError(t, o.c.Post(ctx, "agents/remove", map[string]string{"name": "ops"}, nil))
+	var list hireapi.List
+	if err := o.c.Post(ctx, "agents/list", map[string]string{"revoke": "triage"}, &list); err != nil || list.RetiredID != id {
+		t.Fatalf("revocation target: %q %v", list.RetiredID, err)
+	}
+	if _, err := o.c.Read(ctx, "agent-triage", agentapi.ReadOptions{}); code(err) != "not_found" {
+		t.Fatal(err)
+	}
+}
+
+func TestRenamePermissionsAndCollisions(t *testing.T) {
+	l, _, _, laptop, _ := staffedLab(t)
+	in := map[string]string{"name": "ops", "new_name": "dispatch"}
+	l.approved(t, laptop.Client, "agents/rename", in)
+	for _, tc := range []struct {
+		b        *browser
+		from, to string
+		want     int
+	}{
+		{l.bob, "dispatch", "other", 403}, {l.ada, "robbie", "ops", 409}, {l.ada, "robbie", "dispatch", 409}, {l.ada, "robbie", "BAD", 400}, {l.ada, "robbie", "helper", 200}, {l.ada, "ops", "stale", 409},
+	} {
+		requiretest.Equal(t, tc.b.call("POST", "agents/"+tc.from+"/rename?org=lab", true, map[string]string{"new_name": tc.to}, nil), tc.want)
+	}
+	requiretest.Equal(t, hireOf(t, l.bob, "helper").Name, "helper")
+}

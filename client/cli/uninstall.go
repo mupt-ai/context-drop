@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -190,7 +190,7 @@ func machineRemovals(cmd *cobra.Command) (todo []removal, notes []string, err er
 	}
 	if isJoined {
 		add("its place in org "+m.Org+", as "+m.Machine, func() error {
-			if err := (pool.Client{Membership: m}).Leave(cmd.Context()); err != nil {
+			if err := (agentapi.Client{Membership: m}).Leave(cmd.Context()); err != nil {
 				return fmt.Errorf("the server did not confirm, so the org still lists it (%v); remove it in the console, or with `cdrop machines rm %s` on another machine", err, m.Machine)
 			}
 			return nil

@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -122,7 +122,7 @@ func (e *Ext) events(w http.ResponseWriter, r *http.Request, org string, secrets
 	bg := context.WithoutCancel(r.Context())
 	go func() {
 		// An ask can take as long as a copy of the agent takes to answer.
-		ctx, cancel := context.WithTimeout(bg, pool.AskWait+time.Minute)
+		ctx, cancel := context.WithTimeout(bg, agentapi.AskWait+time.Minute)
 		defer cancel()
 		e.deliver(ctx, org, env.TeamID, env.ExtShared, env.Event)
 	}()
@@ -191,7 +191,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	text := fmt.Sprintf("Slack message from %s, in %s:\n\n%s\n\n%s",
 		who.known(), where, said, replyLine(replyRef, dm && !threaded, ev))
 	style := e.host.Style(org)
-	text = pool.WithStyle(text, style)
+	text = agentapi.WithStyle(text, style)
 	// 📨 says it was handed over at once; 👀 joins it when an agent takes it in (see Receipts), which
 	// may be after the agent's current tool call or turn. A message a copy answers gets neither: the
 	// answer says it. Nor does one for a hire, which reacts only by choice (see reactSlack).
@@ -211,11 +211,11 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 	ask := note == "" && slices.ContainsFunc(agents, func(id string) bool { return !hireAgent(id) }) && e.asks(ctx, org, inst, ev.Text)
 	question := fmt.Sprintf("A question from %s, in %s:\n\n%s\n\nYour answer is posted to them on Slack as written.",
 		who.known(), where, content(ev))
-	question = pool.WithStyle(question, style) // a copy answers in the org's style too
+	question = agentapi.WithStyle(question, style) // a copy answers in the org's style too
 	// Each agent is reached on its own, at once: one copy's slow answer must not use up another's time.
 	type reached struct {
 		queued bool
-		err    *pool.Error
+		err    *agentapi.Error
 	}
 	typingThread := cmp.Or(ev.ThreadTS, ev.TS)
 	typingID := e.beginTyping(org, "", ev.Channel, typingThread, ev.TS, dm && !threaded, agents)
@@ -228,7 +228,7 @@ func (e *Ext) deliver(ctx context.Context, org, team string, shared bool, ev eve
 			// A hire answers with its own tools and gets images addressed to it.
 			hire := hireAgent(id)
 			prompt, asked := text, ask && !hire
-			var files []pool.Attachment
+			var files []agentapi.Attachment
 			if e.host.AsApp(org, id) {
 				given := ev
 				if dm || mentioned {
@@ -303,8 +303,8 @@ const hireWatch = "hire/"
 
 // hireAgent reports whether an agent, by its full ID, is a hire.
 func hireAgent(id string) bool {
-	machine, _, ok := pool.SplitID(id)
-	return ok && pool.IsAgentMachine(machine)
+	machine, _, ok := agentapi.SplitID(id)
+	return ok && agentapi.IsAgentMachine(machine)
 }
 
 // watched names a Slack message, or the conversation it is in, for a Watch: its channel and timestamp
@@ -389,7 +389,7 @@ func (e *Ext) Receipts(ctx context.Context, org string, rs []sdk.Receipt) {
 				react("add", reactRead)
 			}
 		case sdk.ReceiptSlow:
-			if r.Status == pool.StatusOffline {
+			if r.Status == agentapi.StatusOffline {
 				_, thread, _ := unwatched(r.Conversation)
 				e.clearTypingReceipt(ctx, org, app, s.cl, channel, thread, ts, agentID)
 			}
@@ -466,7 +466,7 @@ func slowNotice(agent, status string) string {
 		return fmt.Sprintf("`%s` is busy with a long task and will see your message when it finishes.", agent)
 	case "blocked":
 		return fmt.Sprintf("`%s` is waiting on someone at its terminal (a permission prompt or a question) and will see your message after that.", agent)
-	case pool.StatusOffline:
+	case agentapi.StatusOffline:
 		return fmt.Sprintf("`%s` hasn't seen your message yet, and its machine is offline, so it can't say when it will.", agent)
 	}
 	return fmt.Sprintf("`%s` hasn't seen your message yet, though it doesn't look busy.", agent)
@@ -500,9 +500,9 @@ func (e *Ext) asks(ctx context.Context, org string, inst Workspace, text string)
 // reach asks one agent's copy, when ask is set, and posts its answer; otherwise, or when the copy
 // can't answer or the answer can't be posted, it queues the message for the agent itself, after
 // handOff, when set, marks the message as handed over. It reports whether it queued it.
-func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch sdk.Watch, handOff func(context.Context), files []pool.Attachment) (bool, *pool.Error) {
+func (e *Ext) reach(ctx context.Context, cl Client, ev event, threaded bool, org, id string, ask bool, question, text, who string, watch sdk.Watch, handOff func(context.Context), files []agentapi.Attachment) (bool, *agentapi.Error) {
 	if ask {
-		actx, cancel := context.WithTimeout(ctx, pool.AskWait)
+		actx, cancel := context.WithTimeout(ctx, agentapi.AskWait)
 		answer, perr := e.host.Ask(actx, org, id, question, who)
 		cancel()
 		if perr == nil {

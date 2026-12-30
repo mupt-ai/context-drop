@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // The pages `cdrop hire create` and `cdrop hire edit` ask with when a person runs them at a terminal and
@@ -258,7 +258,7 @@ func askPlan(w wizardPages, plans []planChoice, connect func(hireapi.SubKind) ([
 
 // signInPage signs the person in to a kind of subscription from the wizard: the link and the code are under
 // its spinner until they have approved. It returns what their subscription then serves.
-func signInPage(cmd *cobra.Command, w wizardPages, c pool.Client) func(hireapi.SubKind) ([]hireapi.SubModel, error) {
+func signInPage(cmd *cobra.Command, w wizardPages, c agentapi.Client) func(hireapi.SubKind) ([]hireapi.SubModel, error) {
 	return func(k hireapi.SubKind) ([]hireapi.SubModel, error) {
 		err := w.Work("Signing In to "+k.Name, func(ctx context.Context, say func(...string)) error {
 			start, err := startSignIn(ctx, c, k.ID)
@@ -331,7 +331,7 @@ func reaches(machines []string) string {
 }
 
 // askMachines asks which machines' agents it reads and messages.
-func askMachines(ctx context.Context, w wizardPages, c pool.Client) ([]string, error) {
+func askMachines(ctx context.Context, w wizardPages, c agentapi.Client) ([]string, error) {
 	options, answers, def := []string{"Every machine in the org", "No machines"}, [][]string{{hireapi.All}, {hireapi.None}}, 1
 	i, err := w.Choose("Which Agents Can It Reach?", "It reads and messages the coding agents on these machines.", append(options, "Let me choose"), def)
 	switch {
@@ -381,12 +381,12 @@ func askE2B(w wizardPages, desc string) (string, error) {
 
 // needsComputer reports whether making or changing the agent failed for want of an E2B key.
 func needsComputer(err error) bool {
-	var perr *pool.Error
+	var perr *agentapi.Error
 	return errors.As(err, &perr) && perr.Code == "e2b_required"
 }
 
-func approvalOnPage(say func(...string)) func(string, pool.Approval) {
-	return func(_ string, a pool.Approval) {
+func approvalOnPage(say func(...string)) func(string, agentapi.Approval) {
+	return func(_ string, a agentapi.Approval) {
 		say("An owner has to approve this. The page is open in your browser, or open it yourself:", "  "+a.URL, "It shows the code "+a.Code+".")
 		_ = openBrowser(a.URL)
 	}
@@ -394,7 +394,7 @@ func approvalOnPage(say func(...string)) func(string, pool.Approval) {
 
 // sendHire makes or changes the agent under a spinner. A change that waits for an owner says where they
 // approve it, on the page, in place of printing over it.
-func sendHire(w wizardPages, c pool.Client, title, path string, in hireapi.Settings) (hireapi.Status, error) {
+func sendHire(w wizardPages, c agentapi.Client, title, path string, in hireapi.Settings) (hireapi.Status, error) {
 	var st hireapi.Status
 	err := w.Work(title, func(ctx context.Context, say func(...string)) error {
 		c.AskOwner = approvalOnPage(say)
@@ -474,7 +474,7 @@ var providerMessage = regexp.MustCompile(`"message"\s*:\s*"((?:[^"\\]|\\.)*)"`)
 
 // modelFailed reports whether making or changing the agent failed on its model or key: another may do.
 func modelFailed(err error) bool {
-	var perr *pool.Error
+	var perr *agentapi.Error
 	return errors.As(err, &perr) && (perr.Code == "model" || perr.Code == "key_required")
 }
 
@@ -485,7 +485,7 @@ func sendAsking(w wizardPages, in hireapi.Settings, model *modelPages, send func
 	const failed = "That Model Did Not Work"
 	for {
 		st, err := send(in)
-		var perr *pool.Error
+		var perr *agentapi.Error
 		errors.As(err, &perr)
 		switch {
 		case needsComputer(err):
@@ -518,7 +518,7 @@ func sendAsking(w wizardPages, in hireapi.Settings, model *modelPages, send func
 
 // createWizard asks for everything a new hire needs that was not said and makes it.
 // in holds the settings the command's flags gave.
-func createWizard(cmd *cobra.Command, env hireEnv, w wizardPages, c pool.Client, in hireapi.Settings, startHere, noOpen bool) (hireapi.Status, error) {
+func createWizard(cmd *cobra.Command, env hireEnv, w wizardPages, c agentapi.Client, in hireapi.Settings, startHere, noOpen bool) (hireapi.Status, error) {
 	// starts are the folders it may start agents in on this machine, where the person, on its pages or
 	// by --start-here, lets it.
 	h, starts := startHereOf(env, c), []string(nil)
@@ -565,7 +565,7 @@ func createWizard(cmd *cobra.Command, env hireEnv, w wizardPages, c pool.Client,
 
 // makeWithWizard asks for what in lacks and makes the agent. more, where not nil, asks whatever else
 // the command wants to know once the agent's name and machines are settled, before it is made.
-func makeWithWizard(cmd *cobra.Command, w wizardPages, c pool.Client, in hireapi.Settings, more func(hireapi.Settings) error) (hireapi.Status, error) {
+func makeWithWizard(cmd *cobra.Command, w wizardPages, c agentapi.Client, in hireapi.Settings, more func(hireapi.Settings) error) (hireapi.Status, error) {
 	ctx := cmd.Context()
 	var l hireapi.List
 	if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {
@@ -685,7 +685,7 @@ func makeWithWizard(cmd *cobra.Command, w wizardPages, c pool.Client, in hireapi
 }
 
 // editWizard asks what to change about a hire, and changes it.
-func editWizard(cmd *cobra.Command, w wizardPages, c pool.Client, name string) (hireapi.Status, error) {
+func editWizard(cmd *cobra.Command, w wizardPages, c agentapi.Client, name string) (hireapi.Status, error) {
 	ctx := cmd.Context()
 	var l hireapi.List
 	if err := c.Post(ctx, "agents/list", struct{}{}, &l); err != nil {

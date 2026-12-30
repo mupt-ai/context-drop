@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -30,7 +30,7 @@ type BroughtApp struct {
 	SigningSecret string `json:"signing_secret,omitempty"`
 }
 
-var errMissingCredentials = pool.Errorf("bad_request", "bringing an app needs its client ID, client secret, and signing secret (its Basic Information page)")
+var errMissingCredentials = agentapi.Errorf("bad_request", "bringing an app needs its client ID, client secret, and signing secret (its Basic Information page)")
 
 func (b BroughtApp) trimmed() BroughtApp {
 	return BroughtApp{App: strings.TrimSpace(b.App), ClientID: strings.TrimSpace(b.ClientID),
@@ -230,14 +230,14 @@ type setupPlan struct {
 }
 
 // planSetup checks a setup request against what the org has, before anything is asked of Slack.
-func (e *Ext) planSetup(org string, in SetupRequest) (setupPlan, *pool.Error) {
+func (e *Ext) planSetup(org string, in SetupRequest) (setupPlan, *agentapi.Error) {
 	p := setupPlan{refresh: strings.TrimSpace(in.Refresh), name: cmp.Or(strings.TrimSpace(in.Name), DefaultAppName), brought: in.BroughtApp.trimmed(), subject: "setup token"}
 	if !strings.HasPrefix(p.refresh, "xoxe-") {
-		return p, pool.Errorf("bad_request", "that is not a refresh token; copy the refresh token (xoxe-…) of a configuration token from %s", configTokensPage)
+		return p, agentapi.Errorf("bad_request", "that is not a refresh token; copy the refresh token (xoxe-…) of a configuration token from %s", configTokensPage)
 	}
 	st, err := e.get(org)
 	if err != nil {
-		return p, pool.Errorf("failed", "%v", err)
+		return p, agentapi.Errorf("failed", "%v", err)
 	}
 	p.making = st.App == nil || in.New || p.brought.App != ""
 	switch {
@@ -248,7 +248,7 @@ func (e *Ext) planSetup(org string, in SetupRequest) (setupPlan, *pool.Error) {
 		p.subject = "setup app " + p.brought.App
 	case p.making:
 		if n := len([]rune(p.name)); n > MaxAppName {
-			return p, pool.Errorf("bad_request", "Slack app names are at most %d characters; %q has %d", MaxAppName, p.name, n)
+			return p, agentapi.Errorf("bad_request", "Slack app names are at most %d characters; %q has %d", MaxAppName, p.name, n)
 		}
 		p.subject = "setup " + p.name
 	}
@@ -257,7 +257,7 @@ func (e *Ext) planSetup(org string, in SetupRequest) (setupPlan, *pool.Error) {
 
 // setUp does a planned setup for an org, as by: it keeps the configuration token, and makes or brings the
 // org's app unless the org keeps the one it has.
-func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResult, *pool.Error) {
+func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResult, *agentapi.Error) {
 	base := e.publicURL()
 	// The app the org keeps is read before the token is spent, which Slack lets happen once: one removed
 	// since the plan was made stops the setup with the token still good.
@@ -265,16 +265,16 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 	if !p.making {
 		before, err := e.get(org)
 		if err != nil {
-			return SetupResult{}, pool.Errorf("failed", "%v", err)
+			return SetupResult{}, agentapi.Errorf("failed", "%v", err)
 		}
 		if before.App == nil {
-			return SetupResult{}, pool.Errorf("failed", "the org's Slack app was removed while this was set up; run setup again to make one")
+			return SetupResult{}, agentapi.Errorf("failed", "the org's Slack app was removed while this was set up; run setup again to make one")
 		}
 		kept = *before.App
 	}
 	token, err := e.keepConfig(ctx, org, by, p.refresh)
 	if err != nil {
-		return SetupResult{}, pool.Errorf("slack", "%s", setupHint(err, base))
+		return SetupResult{}, agentapi.Errorf("slack", "%s", setupHint(err, base))
 	}
 	// A state that will not read again now costs the answer its workspace, never the setup.
 	team := ""
@@ -292,7 +292,7 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 	if bring != "" {
 		theirs, err := ExportApp(ctx, e.API, token, bring)
 		if err != nil {
-			return SetupResult{}, pool.Errorf("slack", "could not read the app %s (%s); the configuration token must be from someone who can manage it", bring, setupHint(err, base))
+			return SetupResult{}, agentapi.Errorf("slack", "could not read the app %s (%s); the configuration token must be from someone who can manage it", bring, setupHint(err, base))
 		}
 		if d, ok := theirs["display_information"].(map[string]any); ok {
 			if n, ok := d["name"].(string); ok && n != "" {
@@ -303,13 +303,13 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 		manifest = Adopt(theirs, Manifest(name, base, events))
 	} else {
 		if app, err = CreateApp(ctx, e.API, token, Manifest(name, base, "")); err != nil {
-			return SetupResult{}, pool.Errorf("slack", "%s", setupHint(err, base))
+			return SetupResult{}, agentapi.Errorf("slack", "%s", setupHint(err, base))
 		}
 		manifest = Manifest(name, base, events)
 	}
 	prev, err := e.saveApp(org, by, name, app)
 	if err != nil {
-		return SetupResult{}, pool.Errorf("failed", "%v", err)
+		return SetupResult{}, agentapi.Errorf("failed", "%v", err)
 	}
 	if err := UpdateApp(ctx, e.API, token, app.ID, manifest); err != nil {
 		// An app whose events never arrive is no use; keep the org on the app it had.
@@ -317,10 +317,10 @@ func (e *Ext) setUp(ctx context.Context, org, by string, p setupPlan) (SetupResu
 			e.host.Log().Warn("slack app not restored", "org", org, "err", rerr)
 		}
 		if bring == "" {
-			return SetupResult{}, pool.Errorf("slack", "made the Slack app %s, but could not send its events to this server (%s); delete it at %s and run setup again",
+			return SetupResult{}, agentapi.Errorf("slack", "made the Slack app %s, but could not send its events to this server (%s); delete it at %s and run setup again",
 				app.ID, setupHint(err, base), configTokensPage)
 		}
-		return SetupResult{}, pool.Errorf("slack", "could not send the app %s's events to this server (%s)", app.ID, setupHint(err, base))
+		return SetupResult{}, agentapi.Errorf("slack", "could not send the app %s's events to this server (%s)", app.ID, setupHint(err, base))
 	}
 	link, perr := e.installURL(org, by)
 	if perr != nil {

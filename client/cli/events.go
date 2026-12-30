@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // eventsOf reads one agent's events, wherever it runs.
-type eventsOf func(context.Context, pool.LocalEvents) (pool.EventsResult, error)
+type eventsOf func(context.Context, agentapi.LocalEvents) (agentapi.EventsResult, error)
 
 // agentEvents finds how to read the events of the agent target names: a session here, by ID, prefix, or
 // name, or any agent of the org by its org ID.
@@ -25,9 +25,9 @@ func agentEvents(ctx context.Context, target string) (string, eventsOf, error) {
 		return "", nil, err
 	}
 	if isOrg && machine != m.Machine {
-		client := pool.Client{Membership: m}
-		return target, func(ctx context.Context, in pool.LocalEvents) (pool.EventsResult, error) {
-			var out pool.EventsResult
+		client := agentapi.Client{Membership: m}
+		return target, func(ctx context.Context, in agentapi.LocalEvents) (agentapi.EventsResult, error) {
+			var out agentapi.EventsResult
 			return out, client.Post(ctx, "events", in, &out)
 		}, nil
 	}
@@ -51,11 +51,11 @@ const eventsWait = 25 * time.Second
 // printEvents prints an agent's last count events (0: all of them), with each tool call's input and output,
 // and with follow goes on printing what comes until ctx ends.
 func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, count int, full, follow, asJSON bool) error {
-	var events []pool.Event
+	var events []agentapi.Event
 	var next int64
 	if count == 0 {
 		for {
-			page, err := read(ctx, pool.LocalEvents{ID: id, After: next, FromStart: next == 0, Limit: pool.MaxEvents, Full: full})
+			page, err := read(ctx, agentapi.LocalEvents{ID: id, After: next, FromStart: next == 0, Limit: agentapi.MaxEvents, Full: full})
 			if err != nil {
 				return err
 			}
@@ -66,7 +66,7 @@ func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, cou
 			next = page.Next
 		}
 	} else {
-		in := pool.LocalEvents{ID: id, Limit: min(count, pool.MaxEvents), Full: full}
+		in := agentapi.LocalEvents{ID: id, Limit: min(count, agentapi.MaxEvents), Full: full}
 		for {
 			page, err := read(ctx, in)
 			if err != nil {
@@ -79,7 +79,7 @@ func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, cou
 			if len(events) >= count || !page.More || len(page.Events) == 0 {
 				break
 			}
-			in.Before, in.Limit = page.Events[0].Seq, min(count-len(events), pool.MaxEvents)
+			in.Before, in.Limit = page.Events[0].Seq, min(count-len(events), agentapi.MaxEvents)
 		}
 	}
 	if asJSON && !follow {
@@ -87,7 +87,7 @@ func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, cou
 	}
 	// A tool's end does not always name it; its start, joined by Call, does.
 	names := map[string]string{}
-	write := func(events []pool.Event) error {
+	write := func(events []agentapi.Event) error {
 		for _, e := range events {
 			// A stream is one JSON object a line.
 			if asJSON {
@@ -96,7 +96,7 @@ func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, cou
 				}
 				continue
 			}
-			if e.Type == pool.EventTool {
+			if e.Type == agentapi.EventTool {
 				if e.Name == "" {
 					e.Name = names[e.Call]
 				}
@@ -117,7 +117,7 @@ func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, cou
 	}
 	for ctx.Err() == nil {
 		asked := time.Now()
-		page, err := read(ctx, pool.LocalEvents{ID: id, After: next, FromStart: next == 0, Limit: pool.MaxEvents, Full: full, WaitMS: int(eventsWait.Milliseconds())})
+		page, err := read(ctx, agentapi.LocalEvents{ID: id, After: next, FromStart: next == 0, Limit: agentapi.MaxEvents, Full: full, WaitMS: int(eventsWait.Milliseconds())})
 		if ctx.Err() != nil {
 			break
 		}
@@ -144,17 +144,17 @@ func printEvents(ctx context.Context, w io.Writer, id string, read eventsOf, cou
 // followPause is a seam for tests.
 var followPause = 2 * time.Second
 
-func writeEvent(w io.Writer, e pool.Event) {
+func writeEvent(w io.Writer, e agentapi.Event) {
 	head, body := e.Type, e.Text
 	switch e.Type {
-	case pool.EventMessage:
+	case agentapi.EventMessage:
 		head = map[string]string{"self": "assistant", "agent": "agent " + e.Agent}[e.From]
 		if head == "" {
 			head = cmp.Or(e.From, e.Type)
 		}
-	case pool.EventTool:
+	case agentapi.EventTool:
 		head, body = strings.Join(strings.Fields("tool "+e.Name+" "+e.State), " "), e.Input+e.Output
-	case pool.EventCompaction:
+	case agentapi.EventCompaction:
 		head = "compacted"
 	}
 	when := ""

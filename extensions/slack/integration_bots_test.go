@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/slack"
 )
@@ -52,7 +52,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	}
 
 	// Agent posts via own bot token with no borrowed username.
-	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "@alex", Text: "Ship?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	if posts, auths := fs.called("chat.postMessage"), fs.auths("chat.postMessage"); auths[len(auths)-1] != "Bearer xoxb-own" || posts[len(posts)-1]["username"] != nil {
@@ -131,7 +131,7 @@ func TestAnAgentGetsItsOwnSlackBotFromCreateToDelete(t *testing.T) {
 	if code := ev("E8", dm); code != http.StatusNotFound || laptop.SentCount() != 7 {
 		t.Fatalf("after delete: code=%d delivered=%d", code, laptop.SentCount())
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "@alex", Text: "back", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	if a := fs.auths("chat.postMessage"); a[len(a)-1] != "Bearer xoxb-secret" {
@@ -225,7 +225,7 @@ func TestAConfigurationTokenSlackRevokedIsRenewedOrAskedForAgain(t *testing.T) {
 
 	revoke("xoxe.xoxp-renewed", true)
 	err := c.Post(ctx, "slack/bots", slack.BotsRequest{Op: "create", Name: "Reviewer", Agent: "cc-00000001"}, nil)
-	if pe, ok := errors.AsType[*pool.Error](err); !ok || pe.Code != slack.TokenLost || !strings.Contains(pe.Message, "cdrop slack setup") {
+	if pe, ok := errors.AsType[*agentapi.Error](err); !ok || pe.Code != slack.TokenLost || !strings.Contains(pe.Message, "cdrop slack setup") {
 		t.Fatalf("spent refresh token: %v", err)
 	}
 	var st slack.Status

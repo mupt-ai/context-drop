@@ -16,9 +16,9 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -73,7 +73,7 @@ var runForeground = func(ctx context.Context, argv []string) (int, error) {
 // mod cannot take one of their names.
 func newHereCommands() []*cobra.Command {
 	var out []*cobra.Command
-	for _, kind := range pool.Kinds {
+	for _, kind := range agentapi.Kinds {
 		name := harnessNames[kind]
 		out = append(out, &cobra.Command{
 			Use:   kind + " [ARGS...]",
@@ -105,8 +105,8 @@ func newHereCommands() []*cobra.Command {
 		DisableFlagParsing: true,
 		Args:               cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !slices.Contains(pool.Kinds, args[1]) {
-				return fmt.Errorf("unsupported agent %q (want %s)", args[1], strings.Join(pool.Kinds, ", "))
+			if !slices.Contains(agentapi.Kinds, args[1]) {
+				return fmt.Errorf("unsupported agent %q (want %s)", args[1], strings.Join(agentapi.Kinds, ", "))
 			}
 			return runHere(cmd, args[1], args[0], args[2:])
 		},
@@ -124,7 +124,7 @@ const launchThrough = "_through"
 // an agent's name; anything else is returned as it is. A program on PATH comes before a mod of the
 // same name, which `cdrop call NAME` still reaches.
 func LaunchThroughArgs(root *cobra.Command, args []string) []string {
-	if len(args) < 2 || strings.HasPrefix(args[0], "-") || args[0] == "help" || !slices.Contains(pool.Kinds, args[1]) {
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") || args[0] == "help" || !slices.Contains(agentapi.Kinds, args[1]) {
 		return args
 	}
 	for _, c := range root.Commands() {
@@ -149,11 +149,11 @@ func CommandArgs(root *cobra.Command, args []string) []string {
 
 func hereExample(kind string) string {
 	switch kind {
-	case pool.Claude:
+	case agentapi.Claude:
 		return "--continue --fork-session"
-	case pool.Codex:
+	case agentapi.Codex:
 		return "resume --last"
-	case pool.Antigravity:
+	case agentapi.Antigravity:
 		return "--continue"
 	}
 	return "'Fix the failing tests'"
@@ -839,7 +839,7 @@ func WithAliasHint(root *cobra.Command, args []string, err error) error {
 		}
 	}
 	for i, word := range args[1:] {
-		if !slices.Contains(pool.Kinds, word) {
+		if !slices.Contains(agentapi.Kinds, word) {
 			continue
 		}
 		typed := strings.Join(args[:i+2], " ")

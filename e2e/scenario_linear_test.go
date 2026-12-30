@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
 )
 
 func runScenarioLinear(t *testing.T, s *e2eStack) {
@@ -61,7 +61,7 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 	}
 
 	// 3. Agent comments on linear:ENG-42 -> routed through in-process Linear -> fakeLinearAPI GraphQL commentCreate.
-	sendRes, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{
+	sendRes, err := laptop.poolClient.Send(context.Background(), agentapi.SendRequest{
 		To: "linear:ENG-42", Text: "Which cluster should we deploy to?", Agent: "cc-33333333",
 	})
 	if err != nil || len(sendRes.Results) != 1 || sendRes.Results[0].ID != "linear:ENG-42" {
@@ -116,7 +116,7 @@ func runScenarioLinear(t *testing.T, s *e2eStack) {
 	if out, stderr, code, err := laptop.runWithOwnerApproval(owner, "linear", "uninstall"); err != nil || code == "" {
 		t.Fatalf("cdrop linear uninstall: err=%v code=%q out=%s stderr=%s", err, code, out, stderr)
 	}
-	if _, err := laptop.poolClient.Send(context.Background(), pool.SendRequest{To: "linear:ENG-42", Text: "Anyone?", Agent: "cc-33333333"}); err == nil {
+	if _, err := laptop.poolClient.Send(context.Background(), agentapi.SendRequest{To: "linear:ENG-42", Text: "Anyone?", Agent: "cc-33333333"}); err == nil {
 		t.Fatal("a comment was sent after Linear was disconnected")
 	}
 }

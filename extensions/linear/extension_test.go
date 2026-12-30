@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -201,7 +201,7 @@ func (m *memHost) HandOff(http.ResponseWriter, *http.Request) bool {
 }
 func (m *memHost) Connection(*http.Request, string, string, string, string, bool) {}
 func (m *memHost) Log() *slog.Logger                                              { return slog.Default() }
-func (m *memHost) Deliver(_ context.Context, org, agent, text, from string) *pool.Error {
+func (m *memHost) Deliver(_ context.Context, org, agent, text, from string) *agentapi.Error {
 	m.mu.Lock()
 	m.sent = append(m.sent, org+":"+agent+":"+text)
 	m.mu.Unlock()

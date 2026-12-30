@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 )
 
@@ -86,7 +86,7 @@ func userDo(ctx context.Context, method, url, key string, in, out any) error {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var failed struct {
-			Error *pool.Error `json:"error"`
+			Error *agentapi.Error `json:"error"`
 		}
 		if json.Unmarshal(raw, &failed) == nil && failed.Error != nil && failed.Error.Message != "" {
 			return failed.Error

@@ -15,7 +15,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 )
 
@@ -89,7 +89,7 @@ func newListCommand() *cobra.Command {
 				return err
 			}
 			// Asking for a status or a person's agents asks for all of them, however long idle.
-			view := pool.View{All: all || len(statuses) > 0 || owner != "", Search: searchWords(args), TopLevel: topLevelOnly}
+			view := agentapi.View{All: all || len(statuses) > 0 || owner != "", Search: searchWords(args), TopLevel: topLevelOnly}
 			if !org.local {
 				m, isJoined, err := joined()
 				if err != nil {
@@ -100,7 +100,7 @@ func newListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return orgList(cmd, m, pool.ListQuery{Selector: sel, View: view, StartedBy: startedBy, Statuses: statuses, Owner: owner}, asJSON)
+					return orgList(cmd, m, agentapi.ListQuery{Selector: sel, View: view, StartedBy: startedBy, Statuses: statuses, Owner: owner}, asJSON)
 				}
 			}
 			if startedBy != "" {
@@ -129,20 +129,20 @@ func newListCommand() *cobra.Command {
 				}
 				kept := sessions[:0]
 				for _, s := range sessions {
-					if (pool.Selector{Cwd: dir}).Matches(pool.Agent{Cwd: s.Cwd}) {
+					if (agentapi.Selector{Cwd: dir}).Matches(agentapi.Agent{Cwd: s.Cwd}) {
 						kept = append(kept, s)
 					}
 				}
 				sessions = kept
 			}
-			sessions, hidden := pool.Arrange(view, sessions, func(s agents.Session) pool.Row {
-				r := pool.Row{ID: s.ID, Status: s.Status, Active: s.UpdatedAt, Text: []string{s.ID, s.Agent, s.Name, s.Title, s.Cwd, where(s)}}
+			sessions, hidden := agentapi.Arrange(view, sessions, func(s agents.Session) agentapi.Row {
+				r := agentapi.Row{ID: s.ID, Status: s.Status, Active: s.UpdatedAt, Text: []string{s.ID, s.Agent, s.Name, s.Title, s.Cwd, where(s)}}
 				if s.Subagent {
 					r.Root = s.ParentID
 				}
 				return r
 			})
-			if len(sessions) > pool.ListCap {
+			if len(sessions) > agentapi.ListCap {
 				return errListTooLong(len(sessions))
 			}
 			// On a machine in an org, NETWORK says which of its agents the org can reach, and why.
@@ -241,9 +241,9 @@ func newReadCommand() *cobra.Command {
 			switch {
 			case err != nil:
 				return err
-			case who != nil && who.Kind == pool.KindPerson && (screen || full || follow || allRuns || after != ""):
+			case who != nil && who.Kind == agentapi.KindPerson && (screen || full || follow || allRuns || after != ""):
 				return fmt.Errorf("%s is a person: read shows your latest messages with them, and takes only -n and --json", args[0])
-			case who != nil && who.Kind == pool.KindPerson:
+			case who != nil && who.Kind == agentapi.KindPerson:
 				return yourMessagesWith(cmd, args[0], count, asJSON)
 			case who != nil:
 				return fmt.Errorf("%s is a group, which has nothing to read; read one of its members", args[0])
@@ -269,11 +269,11 @@ func newReadCommand() *cobra.Command {
 				if !cmd.Flags().Changed("messages") {
 					count = 40
 				}
-				if count < 1 || count > pool.MaxPeekLines {
-					return fmt.Errorf("--screen of an agent on another machine takes -n from 1 to %d", pool.MaxPeekLines)
+				if count < 1 || count > agentapi.MaxPeekLines {
+					return fmt.Errorf("--screen of an agent on another machine takes -n from 1 to %d", agentapi.MaxPeekLines)
 				}
-				client := pool.Client{Membership: m}
-				res, err := client.Peek(cmd.Context(), pool.PeekRequest{ID: args[0], Lines: pool.PeekLines(count)})
+				client := agentapi.Client{Membership: m}
+				res, err := client.Peek(cmd.Context(), agentapi.PeekRequest{ID: args[0], Lines: agentapi.PeekLines(count)})
 				if err != nil {
 					return err
 				}
@@ -281,7 +281,7 @@ func newReadCommand() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), res.Screen)
 				return nil
 			case isOrg:
-				res, err := orgRead(cmd.Context(), m, machine, session, pool.ReadOptions{Last: count, All: allRuns, After: after})
+				res, err := orgRead(cmd.Context(), m, machine, session, agentapi.ReadOptions{Last: count, All: allRuns, After: after})
 				if err != nil {
 					return err
 				}
@@ -321,7 +321,7 @@ func newReadCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			msgs = pool.KeepLast(msgs, count, agents.IsMessage)
+			msgs = agentapi.KeepLast(msgs, count, agents.IsMessage)
 			if asJSON {
 				return writeJSONList(cmd.OutOrStdout(), msgs)
 			}
@@ -393,7 +393,7 @@ func newSendCommand() *cobra.Command {
 					return err
 				}
 				args[0] = id
-				notAgent := who != nil || pool.IsPeopleTarget(id) || pool.IsPersonID(id)
+				notAgent := who != nil || agentapi.IsPeopleTarget(id) || agentapi.IsPersonID(id)
 				switch {
 				case notAgent && (wait || len(files) > 0):
 					return fmt.Errorf("a person, a group or a place takes a message only, not --wait or --file (answers come back to the sending agent; use `cdrop upload` for a link)")
@@ -404,15 +404,15 @@ func newSendCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return orgSend(cmd, m, pool.SendRequest{To: id, Text: text, From: from, IdempotencyKey: key})
+					return orgSend(cmd, m, agentapi.SendRequest{To: id, Text: text, From: from, IdempotencyKey: key})
 				}
 			} else if key != "" {
 				return fmt.Errorf("--idempotency-key takes one member of the org, not --all or --local")
 			}
 			if !all || !org.local {
 				// An org target, or --all across a joined org, goes through the server.
-				var target pool.Selector
-				var m pool.Membership
+				var target agentapi.Selector
+				var m agentapi.Membership
 				if all {
 					var isJoined bool
 					var err error
@@ -433,7 +433,7 @@ func newSendCommand() *cobra.Command {
 					if isOrg && machine == mm.Machine {
 						args[0] = session // this machine's own agent: deliver locally
 					} else if isOrg {
-						m, target = mm, pool.Selector{ID: args[0]}
+						m, target = mm, agentapi.Selector{ID: args[0]}
 					}
 				}
 				if !target.IsZero() {
@@ -446,7 +446,7 @@ func newSendCommand() *cobra.Command {
 					if wait {
 						return orgSendWait(cmd, m, target.ID, text, from, timeout)
 					}
-					return orgSend(cmd, m, pool.SendRequest{Target: target, Text: text, From: from})
+					return orgSend(cmd, m, agentapi.SendRequest{Target: target, Text: text, From: from})
 				}
 			}
 			if org.set() {
@@ -724,16 +724,16 @@ func runAsk(cmd *cobra.Command, target, question, from string, asJSON bool) erro
 	if err != nil {
 		return err
 	}
-	if who != nil || pool.IsPeopleTarget(target) {
+	if who != nil || agentapi.IsPeopleTarget(target) {
 		return errNotAsked(target)
 	}
 	m, machine, session, isOrg, err := orgID(target)
 	if err != nil {
 		return err
 	}
-	res := pool.AskResult{ID: target}
+	res := agentapi.AskResult{ID: target}
 	if isOrg && machine != m.Machine {
-		res, err = (pool.Client{Membership: m}).Ask(cmd.Context(), pool.AskRequest{ID: target, Question: question, From: from, Agent: callerAgent(cmd.Context())})
+		res, err = (agentapi.Client{Membership: m}).Ask(cmd.Context(), agentapi.AskRequest{ID: target, Question: question, From: from, Agent: callerAgent(cmd.Context())})
 	} else {
 		if !isOrg {
 			session = target // an org ID for this machine's own agent is asked here too

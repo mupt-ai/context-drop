@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/mods"
 )
 
@@ -30,7 +30,7 @@ func toolArgs(t *testing.T, v any) json.RawMessage {
 
 func TestStopToolStopsWhatCdropStopWould(t *testing.T) {
 	h := newCoordHost(t)
-	srv := &mcpServer{client: pool.Client{Membership: pool.Membership{Machine: "laptop"}}}
+	srv := &mcpServer{client: agentapi.Client{Membership: agentapi.Membership{Machine: "laptop"}}}
 	ctx := context.Background()
 	// The session the server runs under is its own agent's: refused, as the command refuses it.
 	if out, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": h.a})); err == nil || !strings.Contains(err.Error(), "own session") {
@@ -50,7 +50,7 @@ func TestStopToolStopsWhatCdropStopWould(t *testing.T) {
 func TestStopToolStopsTheCallerItselfAsMe(t *testing.T) {
 	h := newCoordHost(t)
 	ctx := context.Background()
-	srv := &mcpServer{client: pool.Client{Membership: pool.Membership{Machine: "laptop"}}}
+	srv := &mcpServer{client: agentapi.Client{Membership: agentapi.Membership{Machine: "laptop"}}}
 	pid := selfPID
 	selfPID = func() int { return 1 }
 	_, err := srv.call(ctx, "stop", toolArgs(t, map[string]any{"id": "me"}))
@@ -84,7 +84,7 @@ func TestUploadToolReturnsTheLinkAndLeavesTheClipboardAlone(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ttl = r.Header.Get("X-TTL")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop-1","url":"http://example.test/d/drop-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
+		_, _ = fmt.Fprint(w, `{"id":"file-1","url":"http://example.test/f/file-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
 	}))
 	defer server.Close()
 	// The person's config copies links to the clipboard; an agent's upload must not.
@@ -97,7 +97,7 @@ func TestUploadToolReturnsTheLinkAndLeavesTheClipboardAlone(t *testing.T) {
 	}
 	srv := &mcpServer{}
 	out, err := srv.call(context.Background(), "upload", toolArgs(t, map[string]any{"path": file, "ttl": "2h"}))
-	if err != nil || !strings.Contains(out, "http://example.test/d/drop-1") || !strings.Contains(out, "expires_at") || strings.Contains(out, "clipboard") {
+	if err != nil || !strings.Contains(out, "http://example.test/f/file-1") || !strings.Contains(out, "expires_at") || strings.Contains(out, "clipboard") {
 		t.Fatalf("upload = %q, %v", out, err)
 	}
 	if ttl != "2h0m0s" {
@@ -185,8 +185,8 @@ func TestAToolResultSaysWhichModsCameAndWentOnce(t *testing.T) {
 }
 
 func TestMachinesToolSaysWhichMachinesAcceptStartsFromHere(t *testing.T) {
-	rows := machineRows("laptop", []pool.MachineInfo{
-		{Name: "devbox", Online: true, Agents: 2, Accept: pool.AcceptMine, Startable: true},
+	rows := machineRows("laptop", []agentapi.MachineInfo{
+		{Name: "devbox", Online: true, Agents: 2, Accept: agentapi.AcceptMine, Startable: true},
 		{Name: "laptop", Startable: true},
 		{Name: "mini"},
 	})
@@ -211,7 +211,7 @@ func TestBriefingsStayAtThreeSentences(t *testing.T) {
 func TestJoinedUploadCommandAndTool(t *testing.T) {
 	useTempCLIConfig(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/demo/drops" || r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Visibility") != "private" {
+		if r.URL.Path != "/v1/demo/files" || r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Visibility") != "private" {
 			t.Error("unscoped upload")
 			w.WriteHeader(403)
 			return
@@ -220,7 +220,7 @@ func TestJoinedUploadCommandAndTool(t *testing.T) {
 		fmt.Fprint(w, `{"visibility":"private","url":"https://example.invalid/file"}`)
 	}))
 	defer server.Close()
-	if err := pool.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), pool.Membership{Org: "demo", Machine: "desk", Credential: "test", Server: server.URL}); err != nil {
+	if err := agentapi.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), agentapi.Membership{Org: "demo", Machine: "desk", Credential: "test", Server: server.URL}); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "demo.txt")

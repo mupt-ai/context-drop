@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/mods"
-	modsserver "contextdrop.dev/context-drop/mods/service"
-	"contextdrop.dev/context-drop/server/db"
+	modsserver "contextdrop.dev/context-drop/services/mods"
+	"contextdrop.dev/context-drop/services/server/db"
 )
 
 func main() {

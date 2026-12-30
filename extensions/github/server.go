@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -41,8 +41,8 @@ type install struct {
 func (e *Ext) Name() string           { return Name }
 func (e *Ext) Capabilities() []string { return []string{"github:read", "github:write"} }
 func (e *Ext) Owns(string) bool       { return false }
-func (e *Ext) Send(context.Context, sdk.Caller, string, string, string, string) (pool.SendResult, *pool.Error) {
-	return pool.SendResult{}, pool.Errorf("unsupported", "use a named GitHub tool")
+func (e *Ext) Send(context.Context, sdk.Caller, string, string, string, string) (agentapi.SendResult, *agentapi.Error) {
+	return agentapi.SendResult{}, agentapi.Errorf("unsupported", "use a named GitHub tool")
 }
 func (e *Ext) Public(m *http.ServeMux) {
 	if e.host != nil {
@@ -106,28 +106,28 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller, t
 func (e *Ext) call(ctx context.Context, c sdk.Caller, tool string, in Input) (any, error) {
 	write := slices.Contains(Writes, tool)
 	if write && !c.May("github:write") {
-		return nil, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, "github:write")
+		return nil, agentapi.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, "github:write")
 	}
 	// "github" is what mods deployed before writes were added have for "github:read".
 	if !write && !c.May("github:read") && !c.May("github") {
-		return nil, pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, "github:read")
+		return nil, agentapi.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, "github:read")
 	}
 	machine, directTool := c.Machine, "github_"+tool
 	if c.Mod != "" {
 		machine, directTool = c.OriginMachine, ""
 	}
 	scope := []string{"*"}
-	if pool.IsAgentMachine(machine) {
+	if agentapi.IsAgentMachine(machine) {
 		agentScope := e.host.AgentRepoScope
 		if e.AgentScope != nil {
 			agentScope = e.AgentScope
 		}
 		var err error
 		if scope, err = agentScope(c.Org, machine, c.OriginHost, directTool); err != nil {
-			return nil, pool.Errorf("forbidden", "agent GitHub tool or repository grant unavailable")
+			return nil, agentapi.Errorf("forbidden", "agent GitHub tool or repository grant unavailable")
 		}
 	} else if write && c.Mod == "" {
-		return nil, pool.Errorf("forbidden", "GitHub writes require a hire or a write-capable Mod")
+		return nil, agentapi.Errorf("forbidden", "GitHub writes require a hire or a write-capable Mod")
 	}
 	return e.execute(ctx, c.Org, scope, tool, in)
 }
@@ -142,7 +142,7 @@ func (a App) Validate() error {
 	return err
 }
 func fail(w http.ResponseWriter, err error) {
-	var p *pool.Error
+	var p *agentapi.Error
 	if errors.As(err, &p) {
 		sdk.Fail(w, p)
 		return
@@ -285,7 +285,7 @@ func (e *Ext) execute(ctx context.Context, org string, scope []string, tool stri
 		return nil, err
 	}
 	if !slices.Contains(scope, "*") && !slices.Contains(scope, n) {
-		return nil, pool.Errorf("forbidden", "%s is outside the attached repositories", n)
+		return nil, agentapi.Errorf("forbidden", "%s is outside the attached repositories", n)
 	}
 	i, err := e.load(org)
 	if err != nil {
@@ -300,7 +300,7 @@ func (e *Ext) execute(ctx context.Context, org string, scope []string, tool stri
 		return nil, err
 	}
 	if !slices.Contains(catalog, n) {
-		return nil, pool.Errorf("forbidden", "%s is outside the GitHub connection", n)
+		return nil, agentapi.Errorf("forbidden", "%s is outside the GitHub connection", n)
 	}
 	in.Repo = n
 	if slices.Contains(Writes, tool) {

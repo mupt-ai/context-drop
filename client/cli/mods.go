@@ -13,20 +13,20 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
 )
 
 // orgMembership is the membership commands that only work in an org need.
-func orgMembership() (pool.Membership, error) {
+func orgMembership() (agentapi.Membership, error) {
 	m, isJoined, err := joined()
 	if err != nil {
 		return m, err
 	}
 	if !isJoined {
-		return m, pool.ErrNotJoined
+		return m, agentapi.ErrNotJoined
 	}
 	return m, nil
 }
@@ -72,7 +72,7 @@ func newModsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			list, err := listMods(cmd.Context(), pool.Client{Membership: m})
+			list, err := listMods(cmd.Context(), agentapi.Client{Membership: m})
 			if err != nil {
 				return err
 			}
@@ -162,14 +162,14 @@ type inputField struct {
 	Items       json.RawMessage `json:"items"`
 }
 
-func listMods(ctx context.Context, c pool.Client) ([]mods.Summary, error) {
+func listMods(ctx context.Context, c agentapi.Client) ([]mods.Summary, error) {
 	var list []mods.Summary
 	err := c.Post(ctx, "mods", struct{}{}, &list)
 	return list, err
 }
 
 // findMod is the org's mod of this name, and its input's schema.
-func findMod(ctx context.Context, c pool.Client, name string) (mods.Summary, inputSchema, bool, error) {
+func findMod(ctx context.Context, c agentapi.Client, name string) (mods.Summary, inputSchema, bool, error) {
 	list, err := listMods(ctx, c)
 	if err != nil {
 		return mods.Summary{}, inputSchema{}, false, err
@@ -184,7 +184,7 @@ func findMod(ctx context.Context, c pool.Client, name string) (mods.Summary, inp
 	return mods.Summary{}, inputSchema{}, false, nil
 }
 
-func modHelp(cmd *cobra.Command, c pool.Client, name string) error {
+func modHelp(cmd *cobra.Command, c agentapi.Client, name string) error {
 	s, schema, found, err := findMod(cmd.Context(), c, name)
 	if err != nil {
 		return err

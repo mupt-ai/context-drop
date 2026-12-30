@@ -131,14 +131,14 @@ func TestRootShowsHelpAndUploadIsExplicit(t *testing.T) {
 func TestUploadAndVersionCommands(t *testing.T) {
 	useTempCLIConfig(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/drops" || r.Method != http.MethodPost {
+		if r.URL.Path != "/v1/files" || r.Method != http.MethodPost {
 			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer secret" {
 			t.Fatalf("authorization = %q", got)
 		}
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop-1","url":"http://example.test/d/drop-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
+		_, _ = fmt.Fprint(w, `{"id":"file-1","url":"http://example.test/f/file-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
 	}))
 	defer server.Close()
 	if err := config.SaveCLIConfig(config.CLIConfig{Endpoint: server.URL, UploadToken: "secret", DefaultTTL: time.Hour}); err != nil {
@@ -149,7 +149,7 @@ func TestUploadAndVersionCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, _, err := executeRoot(t, "upload", file)
-	if err != nil || !strings.Contains(stdout, "http://example.test/d/drop-1") {
+	if err != nil || !strings.Contains(stdout, "http://example.test/f/file-1") {
 		t.Fatalf("upload = %q, %v", stdout, err)
 	}
 	stdout, _, err = executeRoot(t, "version")

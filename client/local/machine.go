@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Machine is the Local for the sessions on this computer.
@@ -60,13 +60,13 @@ func (m Machine) discover(ctx context.Context) (*agents.Env, []agents.Provider, 
 }
 
 // Agents lists this machine's live sessions as org agents.
-func (m Machine) Agents(ctx context.Context) ([]pool.Agent, error) {
+func (m Machine) Agents(ctx context.Context) ([]agentapi.Agent, error) {
 	s, err := m.scan(ctx, true)
 	if err != nil {
 		return nil, err
 	}
 	// A copy: the scan is shared, and callers filter what they get in place.
-	return append([]pool.Agent(nil), s.list...), nil
+	return append([]agentapi.Agent(nil), s.list...), nil
 }
 
 // scan looks at the machine: through m.Scans when it is set, else by itself. full also does what
@@ -95,7 +95,7 @@ func (m Machine) look(ctx context.Context, full bool) *scan {
 		_ = publishScan(m.Home, idx, began)
 	}
 	agents.Locate(ctx, env, idx.Sessions)
-	s.list = make([]pool.Agent, 0, len(idx.Sessions))
+	s.list = make([]agentapi.Agent, 0, len(idx.Sessions))
 	for _, sess := range idx.Sessions {
 		s.list = append(s.list, FromSession(m.Name, sess))
 	}
@@ -106,7 +106,7 @@ func (m Machine) look(ctx context.Context, full bool) *scan {
 // nameProcesses fills in the process that holds each main session of list, which is sessions as org agents.
 // Only an agent in a terminal of its own is one for as long as its process runs: a server (a Codex app-server,
 // OpenCode's service) and an app go from one conversation to another that is not the same work.
-func nameProcesses(ctx context.Context, env *agents.Env, sessions []agents.Session, list []pool.Agent) {
+func nameProcesses(ctx context.Context, env *agents.Env, sessions []agents.Session, list []agentapi.Agent) {
 	procs, err := env.Procs(ctx)
 	if err != nil {
 		return
@@ -118,7 +118,7 @@ func nameProcesses(ctx context.Context, env *agents.Env, sessions []agents.Sessi
 		}
 	}
 	for i, s := range sessions {
-		if p, ok := procs[s.PID]; ok && s.TTY != "" && s.App == "" && s.Agent != pool.OpenCode && !s.Subagent && held[s.PID] == 1 && !p.Start.IsZero() && !agents.SharedServer(p.Command) {
+		if p, ok := procs[s.PID]; ok && s.TTY != "" && s.App == "" && s.Agent != agentapi.OpenCode && !s.Subagent && held[s.PID] == 1 && !p.Start.IsZero() && !agents.SharedServer(p.Command) {
 			list[i].Process = fmt.Sprintf("%d-%d", p.PID, p.Start.Unix())
 		}
 	}
@@ -142,30 +142,30 @@ func (m Machine) find(ctx context.Context, id string) (*scan, agents.Session, er
 }
 
 // Read returns a local session's transcript.
-func (m Machine) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (m Machine) Read(ctx context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
-		return pool.ReadResult{}, err
+		return agentapi.ReadResult{}, err
 	}
 	env, providers := sc.env, sc.providers
 	located := []agents.Session{s}
 	agents.Locate(ctx, env, located)
 	p, err := agents.ProviderFor(providers, s.Agent)
 	if err != nil {
-		return pool.ReadResult{}, err
+		return agentapi.ReadResult{}, err
 	}
 	msgs, err := p.Transcript(ctx, env, s)
 	if err != nil {
-		return pool.ReadResult{}, err
+		return agentapi.ReadResult{}, err
 	}
-	return pool.Narrow(FromSession(m.Name, located[0]), FromMessages(msgs), in.ReadOptions), nil
+	return agentapi.Narrow(FromSession(m.Name, located[0]), FromMessages(msgs), in.ReadOptions), nil
 }
 
 // Send delivers a message to a local session.
-func (m Machine) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, error) {
+func (m Machine) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.SendResult, error) {
 	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
 	env, providers, idx := sc.env, sc.providers, sc.idx
 	// Only the owner's signed-in website DM requires native input. Keep the
@@ -176,9 +176,9 @@ func (m Machine) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 	got, sent, err := agents.Send(ctx, env, providers, idx, s, in.Text, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo,
 		AsPerson: in.AsPerson || ownerDM, RequireDirect: ownerDM, Human: o != nil && o.Human})
 	if err != nil {
-		return pool.SendResult{}, err
+		return agentapi.SendResult{}, err
 	}
-	out := pool.SendResult{ID: m.Name + "/" + s.ID, Delivered: true, Via: got.Delivery, At: at.UnixMilli()}
+	out := agentapi.SendResult{ID: m.Name + "/" + s.ID, Delivered: true, Via: got.Delivery, At: at.UnixMilli()}
 	if in.ReportDelivery {
 		out.DeliveryMethod = sent.Method
 		if in.Origin != nil && in.Origin.SameOwner {
@@ -189,16 +189,16 @@ func (m Machine) Send(ctx context.Context, in pool.LocalSend) (pool.SendResult, 
 }
 
 // Seen says when a local session took in messages delivered to it, by finding them in its transcript.
-func (m Machine) Seen(ctx context.Context, in pool.LocalSeen) (pool.SeenResult, error) {
+func (m Machine) Seen(ctx context.Context, in agentapi.LocalSeen) (agentapi.SeenResult, error) {
 	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
-		return pool.SeenResult{}, err
+		return agentapi.SeenResult{}, err
 	}
 	env, providers, idx := sc.env, sc.providers, sc.idx
 	s = agents.Receiver(idx, s)
 	p, err := agents.ProviderFor(providers, s.Agent)
 	if err != nil {
-		return pool.SeenResult{}, err
+		return agentapi.SeenResult{}, err
 	}
 	var since time.Time // the first delivery asked about
 	for _, q := range in.Messages {
@@ -208,9 +208,9 @@ func (m Machine) Seen(ctx context.Context, in pool.LocalSeen) (pool.SeenResult, 
 	}
 	msgs, err := agents.TranscriptSince(ctx, env, p, s, since)
 	if err != nil {
-		return pool.SeenResult{}, err
+		return agentapi.SeenResult{}, err
 	}
-	out := pool.SeenResult{At: make([]int64, len(in.Messages))}
+	out := agentapi.SeenResult{At: make([]int64, len(in.Messages))}
 	for i, q := range in.Messages {
 		if t := agents.TakenIn(msgs, q.Text, time.UnixMilli(q.At)); !t.IsZero() {
 			out.At[i] = t.UnixMilli()
@@ -220,10 +220,10 @@ func (m Machine) Seen(ctx context.Context, in pool.LocalSeen) (pool.SeenResult, 
 }
 
 // Ask answers a question about a local session without interrupting it: a copy of it answers.
-func (m Machine) Ask(ctx context.Context, in pool.LocalAsk) (pool.AskResult, error) {
+func (m Machine) Ask(ctx context.Context, in agentapi.LocalAsk) (agentapi.AskResult, error) {
 	sc, s, err := m.find(ctx, in.ID)
 	if err != nil {
-		return pool.AskResult{}, err
+		return agentapi.AskResult{}, err
 	}
 	env, providers := sc.env, sc.providers
 	if in.WaitMS > 0 {
@@ -235,12 +235,12 @@ func (m Machine) Ask(ctx context.Context, in pool.LocalAsk) (pool.AskResult, err
 	answer, err := agents.Ask(ctx, env, providers, s, in.Question, agents.SendOptions{From: in.From, ReplyTo: in.ReplyTo})
 	if err != nil && in.WaitMS > 0 && ctx.Err() == context.DeadlineExceeded {
 		// Out of the asker's time, which is not the ask going wrong.
-		return pool.AskResult{}, pool.Errorf("timeout", "%v", err)
+		return agentapi.AskResult{}, agentapi.Errorf("timeout", "%v", err)
 	}
 	if err != nil {
-		return pool.AskResult{}, pool.Errorf("ask_failed", "%v", err)
+		return agentapi.AskResult{}, agentapi.Errorf("ask_failed", "%v", err)
 	}
-	return pool.AskResult{ID: m.Name + "/" + s.ID, Answer: answer}, nil
+	return agentapi.AskResult{ID: m.Name + "/" + s.ID, Answer: answer}, nil
 }
 
 // resolve finds a session by its exact local ID; org IDs are never prefixes.
@@ -250,16 +250,16 @@ func resolve(idx agents.Index, id string) (agents.Session, error) {
 			return s, nil
 		}
 	}
-	return agents.Session{}, pool.Errorf("not_found", "no live agent %s on this machine", id)
+	return agents.Session{}, agentapi.Errorf("not_found", "no live agent %s on this machine", id)
 }
 
 // FromSession describes a local session as an org agent on machine.
-func FromSession(machine string, s agents.Session) pool.Agent {
-	a := pool.Agent{
+func FromSession(machine string, s agents.Session) agentapi.Agent {
+	a := agentapi.Agent{
 		ID:         machine + "/" + s.ID,
 		Machine:    machine,
 		Kind:       s.Agent,
-		Role:       pool.RoleMain,
+		Role:       agentapi.RoleMain,
 		Status:     s.Status,
 		Cwd:        s.Cwd,
 		Name:       cmp.Or(s.Name, s.Title),
@@ -267,7 +267,7 @@ func FromSession(machine string, s agents.Session) pool.Agent {
 		LastActive: stamp(s.UpdatedAt),
 	}
 	if s.Subagent {
-		a.Role = pool.RoleSubagent
+		a.Role = agentapi.RoleSubagent
 		a.Root = machine + "/" + s.ParentID
 		a.Parent = a.Root
 		a.AgentType = s.Title
@@ -276,22 +276,22 @@ func FromSession(machine string, s agents.Session) pool.Agent {
 	switch {
 	case s.Location != nil && s.Location.Mux != "":
 		l := s.Location
-		a.Location = &pool.Location{Mux: l.Mux, Session: named(l.Session, ""), Window: named(l.Window, ""), Pane: named(l.Pane, l.Label)}
+		a.Location = &agentapi.Location{Mux: l.Mux, Session: named(l.Session, ""), Window: named(l.Window, ""), Pane: named(l.Pane, l.Label)}
 		a.LocationLabel = l.String()
 	case s.App != "":
-		a.Location = &pool.Location{App: strings.TrimSuffix(s.App, "-desktop")}
+		a.Location = &agentapi.Location{App: strings.TrimSuffix(s.App, "-desktop")}
 		a.LocationLabel = agents.AppLabel(s.App)
 	case s.TTY != "":
-		a.Location = &pool.Location{Terminal: true}
+		a.Location = &agentapi.Location{Terminal: true}
 	}
 	return a
 }
 
 // FromMessages turns a transcript into entries.
-func FromMessages(msgs []agents.Message) []pool.Entry {
-	entries := make([]pool.Entry, 0, len(msgs))
+func FromMessages(msgs []agents.Message) []agentapi.Entry {
+	entries := make([]agentapi.Entry, 0, len(msgs))
 	for _, m := range msgs {
-		e := pool.Entry{Text: m.Text, Time: stamp(m.Time)}
+		e := agentapi.Entry{Text: m.Text, Time: stamp(m.Time)}
 		switch m.Role {
 		case "user", "assistant", "recap", "error":
 			e.Type = m.Role
@@ -299,9 +299,9 @@ func FromMessages(msgs []agents.Message) []pool.Entry {
 			if m.Tool == nil {
 				continue
 			}
-			e = pool.Entry{Type: "tool", Time: e.Time, Name: m.Tool.Name, Input: m.Tool.Input, Result: m.Tool.Result, Failed: m.Tool.Failed}
+			e = agentapi.Entry{Type: "tool", Time: e.Time, Name: m.Tool.Name, Input: m.Tool.Input, Result: m.Tool.Result, Failed: m.Tool.Failed}
 		case "compacted":
-			e = pool.Entry{Type: "compacted", Trigger: m.Trigger, Summary: m.Text, Time: e.Time}
+			e = agentapi.Entry{Type: "compacted", Trigger: m.Trigger, Summary: m.Text, Time: e.Time}
 		case "system":
 			continue
 		default:
@@ -312,11 +312,11 @@ func FromMessages(msgs []agents.Message) []pool.Entry {
 	return entries
 }
 
-func named(id, label string) *pool.Named {
+func named(id, label string) *agentapi.Named {
 	if id == "" {
 		return nil
 	}
-	return &pool.Named{ID: id, Label: label}
+	return &agentapi.Named{ID: id, Label: label}
 }
 
 func stamp(t time.Time) string {

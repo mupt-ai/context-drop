@@ -296,7 +296,7 @@ type ServerConfig struct {
 	HostSecret string
 	// MCPPrivate lets the MCP servers owners add be at private and loopback addresses.
 	MCPPrivate bool
-	// OpenAIAPIKey gives the server a small model (server/llm); LLMModel picks it.
+	// OpenAIAPIKey gives the server a small model (services/server/llm); LLMModel picks it.
 	OpenAIAPIKey string
 	LLMModel     string
 	// GitHub and Google OAuth apps people sign in to the dashboard with; with neither, the server has
@@ -335,7 +335,7 @@ type ServerConfig struct {
 	// template they are made from; empty is E2B's base image.
 	E2BKey      string
 	E2BTemplate string
-	// BillingURL is the billing service (the billing/ module), for a server that bills orgs for the computers
+	// BillingURL is the billing service (the services/billing/ module), for a server that bills orgs for the computers
 	// it pays for, and BillingToken the secret the two share. With them, a hire's computer on the
 	// server's E2B account runs only for an org that pays for it, and the org is billed for its time.
 	BillingURL   string

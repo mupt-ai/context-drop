@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // The org's console shows what its agents say to each other. A message between two agents on one
@@ -36,14 +36,14 @@ func reportSent(ctx context.Context, from agents.Session, kind, text, answer str
 	if err != nil || n.by(from) == "" {
 		return
 	}
-	report := pool.SentReport{Agent: from.ID, Kind: kind, Text: text, Answer: answer}
+	report := agentapi.SentReport{Agent: from.ID, Kind: kind, Text: text, Answer: answer}
 	for _, t := range to {
 		if n.by(t.session) == "" || t.session.ID == from.ID {
 			continue
 		}
-		res := pool.SendResult{ID: t.session.ID, Delivered: t.err == nil, Via: t.via}
+		res := agentapi.SendResult{ID: t.session.ID, Delivered: t.err == nil, Via: t.via}
 		if t.err != nil {
-			res.Error = pool.AsError(t.err)
+			res.Error = agentapi.AsError(t.err)
 		} else if !t.at.IsZero() {
 			res.At = t.at.UnixMilli()
 		}
@@ -54,5 +54,5 @@ func reportSent(ctx context.Context, from agents.Session, kind, text, answer str
 	}
 	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
-	_ = pool.Client{Membership: n.member, HTTP: &http.Client{Timeout: reportTimeout}}.ReportSent(ctx, report)
+	_ = agentapi.Client{Membership: n.member, HTTP: &http.Client{Timeout: reportTimeout}}.ReportSent(ctx, report)
 }

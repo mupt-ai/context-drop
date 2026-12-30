@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // A daemon scans every few seconds, and a machine running many Codex threads would otherwise search
@@ -81,7 +81,7 @@ func codexReadRollout(path string) (meta map[string]any, status string, updated,
 	stamp, ok := stampOf(path)
 	if !ok {
 		codexRolloutReads.Delete(path)
-		return nil, pool.StatusUnknown, time.Time{}, time.Time{}
+		return nil, agentapi.StatusUnknown, time.Time{}, time.Time{}
 	}
 	if v, ok := codexRolloutReads.Load(path); ok {
 		if r := v.(codexRolloutRead); r.stamp == stamp {
@@ -95,7 +95,7 @@ func codexReadRollout(path string) (meta map[string]any, status string, updated,
 	r.status, _ = codexStatus(path)
 	r.asked = codexFirstAsked(path)
 	// Kept only when the file did not change while it was read: otherwise the next scan reads it again.
-	if after, ok := stampOf(path); ok && after == stamp && r.status != pool.StatusUnknown {
+	if after, ok := stampOf(path); ok && after == stamp && r.status != agentapi.StatusUnknown {
 		codexRolloutReads.Store(path, r)
 	}
 	return r.meta, r.status, stamp.mod, r.asked

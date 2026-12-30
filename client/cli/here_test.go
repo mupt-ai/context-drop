@@ -15,7 +15,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
 	"github.com/spf13/cobra"
 )
@@ -78,7 +78,7 @@ func TestAHarnessNameStartsItHereOnTheNetwork(t *testing.T) {
 	}
 
 	// Taking the session off stops following what started it, so it is not put back.
-	second := pool.MakeID(pool.Claude, "22222222-bbbb")
+	second := agentapi.MakeID(agentapi.Claude, "22222222-bbbb")
 	if out, _, err := executeRoot(t, "unshare", second); err != nil || !strings.HasPrefix(out, "Took "+second+" ") {
 		t.Fatalf("unshare: %q, %v", out, err)
 	}
@@ -166,14 +166,14 @@ func serverHeld(t *testing.T, dir string, clients ...agents.Process) (*launch, *
 		Processes: func(context.Context) (map[int]agents.Process, error) { return procs, nil },
 		Cwds:      func(context.Context, []int) (map[int]string, error) { return cwds, nil },
 	}
-	l := &launch{kind: pool.Codex, home: t.TempDir(), dir: dir, at: time.Now(), before: map[string]bool{"cx-old": true}}
+	l := &launch{kind: agentapi.Codex, home: t.TempDir(), dir: dir, at: time.Now(), before: map[string]bool{"cx-old": true}}
 	return l, env
 }
 
 func threads(dir string, ids ...string) agents.Index {
 	var idx agents.Index
 	for _, id := range ids {
-		idx.Sessions = append(idx.Sessions, agents.Session{ID: id, Agent: pool.Codex, PID: 50, Cwd: dir, StartedAt: time.Now()})
+		idx.Sessions = append(idx.Sessions, agents.Session{ID: id, Agent: agentapi.Codex, PID: 50, Cwd: dir, StartedAt: time.Now()})
 	}
 	return idx
 }
@@ -192,7 +192,7 @@ func TestAServerHeldAgentsSessionsAreSharedAsTheyAppear(t *testing.T) {
 	}
 	// Its first message creates a session, and a session elsewhere is someone else's.
 	idx := threads("/work/app", "cx-old", "cx-first")
-	idx.Sessions = append(idx.Sessions, agents.Session{ID: "cx-elsewhere", Agent: pool.Codex, PID: 50, Cwd: "/work/api", StartedAt: time.Now()})
+	idx.Sessions = append(idx.Sessions, agents.Session{ID: "cx-elsewhere", Agent: agentapi.Codex, PID: 50, Cwd: "/work/api", StartedAt: time.Now()})
 	if id := l.claim(ctx, env, idx, table); id != "cx-first" {
 		t.Fatalf("claimed %q, want cx-first", id)
 	}
@@ -475,7 +475,7 @@ func TestTheLastLineSaysWhenNothingWasShared(t *testing.T) {
 	}
 
 	// An agent that was gone at once (it printed its help) had no session to miss.
-	l := &launch{kind: pool.Claude, at: time.Now()}
+	l := &launch{kind: agentapi.Claude, at: time.Now()}
 	if why := l.whyNot(); why != "" {
 		t.Fatalf("whyNot right after launch = %q", why)
 	}
@@ -679,7 +679,7 @@ func TestTheAgentsPackageKnowsEveryCommand(t *testing.T) {
 	root := NewRootCommand(BuildInfo{})
 	for _, c := range root.Commands() {
 		for _, name := range append([]string{c.Name()}, c.Aliases...) {
-			if slices.Contains(pool.Kinds, name) || name == launchThrough {
+			if slices.Contains(agentapi.Kinds, name) || name == launchThrough {
 				continue
 			}
 			if !slices.Contains(agents.CLICommands, name) {
@@ -690,7 +690,7 @@ func TestTheAgentsPackageKnowsEveryCommand(t *testing.T) {
 }
 
 func TestNoModCanTakeAHarnesssName(t *testing.T) {
-	reserved, kinds := slices.Clone(mods.Reserved), slices.Clone(pool.Kinds)
+	reserved, kinds := slices.Clone(mods.Reserved), slices.Clone(agentapi.Kinds)
 	slices.Sort(reserved)
 	slices.Sort(kinds)
 	if !slices.Equal(reserved, kinds) {
@@ -852,7 +852,7 @@ func TestAHarnessStartedHereSharesNothingMoreWhenItsSessionIsTakenOffBetweenLook
 // agent's next conversation is shared as with any other launch.
 func TestAHarnessStartedHereSharesAgainAfterAnEarlierUnshare(t *testing.T) {
 	f, home, run := launchedClaude(t, 5*time.Millisecond)
-	earlier := pool.MakeID(pool.Claude, "11111111-aaaa")
+	earlier := agentapi.MakeID(agentapi.Claude, "11111111-aaaa")
 	live := func(string) bool { return true }
 	if err := local.SaveShared(home, live, time.Now().Add(-time.Hour), local.SharedChange{Add: []local.AddedAgent{{ID: earlier}}}); err != nil {
 		t.Fatal(err)
@@ -1015,7 +1015,7 @@ func TestCodexResumedHereOnTheManagedDaemonIsShared(t *testing.T) {
 	org := joinTeammate(t, server, token)
 
 	threadID := "01a23863-7edc-77c1-b234-c025e464361e"
-	sessionID := pool.MakeID(pool.Codex, threadID)
+	sessionID := agentapi.MakeID(agentapi.Codex, threadID)
 	old := time.Now().Add(-time.Hour)
 	rollout := f.path(filepath.Join(".codex", "sessions", "2026", "12", "02", "rollout-2026-12-02T11-00-00-"+threadID+".jsonl"))
 	if err := os.MkdirAll(filepath.Dir(rollout), 0o700); err != nil {
@@ -1163,7 +1163,7 @@ func TestAHarnessStartedHereDoesNotNameASessionWhoseIDWillChange(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		stable = pool.MakeID(pool.Pi, "pi-real-1")
+		stable = agentapi.MakeID(agentapi.Pi, "pi-real-1")
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if slices.Contains(local.AddedIDs(home)(), stable) {
 				return
@@ -1412,7 +1412,7 @@ func TestAQuietLookReadsTheSessionTheDaemonRecorded(t *testing.T) {
 			if err := os.WriteFile(local.AddedPath(home), data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			l := &launch{kind: pool.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
+			l := &launch{kind: agentapi.Claude, home: home, at: time.Now(), before: map[string]bool{}, agentPID: 51,
 				self: local.SharedProcess{PID: 900, Started: started}}
 			l.saw(c.cur)
 			if got := l.quietLook(); got != c.want {
@@ -1432,7 +1432,7 @@ type countingProvider struct {
 	scans int
 }
 
-func (p *countingProvider) Kind() string { return pool.Codex }
+func (p *countingProvider) Kind() string { return agentapi.Codex }
 func (p *countingProvider) Discover(context.Context, *agents.Env) ([]agents.Session, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1478,7 +1478,7 @@ func TestAServerHeldAgentClaimsFromTheDaemonsScan(t *testing.T) {
 		t.Fatalf("from an old scan: claimed %q with %d scans of its own, want cx-second and one", id, codex.scans)
 	}
 	codex.list = threads("/work/app", "cx-old", "cx-first", "cx-second", "cx-third").Sessions
-	writeScan(time.Now(), []string{pool.Codex}, threads("/work/app", "cx-old", "cx-first", "cx-second"))
+	writeScan(time.Now(), []string{agentapi.Codex}, threads("/work/app", "cx-old", "cx-first", "cx-second"))
 	if id := followHereOnce(ctx, l); id != "cx-third" || codex.scans != 2 {
 		t.Fatalf("from a scan that could not read Codex: claimed %q with %d scans of its own, want cx-third and two", id, codex.scans)
 	}

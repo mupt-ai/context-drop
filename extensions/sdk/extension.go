@@ -423,7 +423,7 @@ type ToolCaller struct {
 	// ByName is set for a hire made before each had a session of its own.
 	ByName bool
 	// Requester is the person whose message the hire is working on, as the server bound them to
-	// the turn (pool.Origin.Requester); empty when it knows of nobody in particular, and then it acts for nobody.
+	// the turn (agentapi.Origin.Requester); empty when it knows of nobody in particular, and then it acts for nobody.
 	Requester string
 	// Keyed is set when that message came with an API key: Requester is then who may start agents with it, and
 	// nobody when the key may not.

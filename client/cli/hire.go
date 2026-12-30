@@ -13,14 +13,14 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // hireEnv is what the hire commands ask of the machine they run on, which a test answers for.
 type hireEnv struct {
 	// org is this machine's org membership, or an error saying how to join one.
-	org func() (pool.Membership, error)
+	org func() (agentapi.Membership, error)
 	// wizard opens the pages a command asks a person several things with. It returns nil where there is
 	// no terminal to draw them on: the command then takes flags.
 	wizard func(cmd *cobra.Command) wizardPages
@@ -38,7 +38,7 @@ var machineHireEnv = hireEnv{org: orgMembership, wizard: openHireWizard, letStar
 	startFolders: startFolders, setStartFolders: setStartFolders, startArgs: startArgs, setStartArgs: setStartArgs}
 
 // client is the org client for a command: a change that needs an owner's approval asks for it.
-func (e hireEnv) client(cmd *cobra.Command) (pool.Client, pool.Membership, error) {
+func (e hireEnv) client(cmd *cobra.Command) (agentapi.Client, agentapi.Membership, error) {
 	m, err := e.org()
 	return orgClient(cmd, m), m, err
 }
@@ -186,7 +186,7 @@ func (f *hireFlags) settings(cmd *cobra.Command, name string) (hireapi.Settings,
 // postHire sends a create or edit. What the server lacks and only the org can give, a model's key and an E2B
 // key for its computer, a person at a terminal is asked for: on the wizard's pages where there is a
 // terminal to draw them on, and at a prompt otherwise.
-func postHire(cmd *cobra.Command, env hireEnv, c pool.Client, path string, in hireapi.Settings) (hireapi.Status, error) {
+func postHire(cmd *cobra.Command, env hireEnv, c agentapi.Client, path string, in hireapi.Settings) (hireapi.Status, error) {
 	var st hireapi.Status
 	err := c.Post(cmd.Context(), path, in, &st)
 	if !modelFailed(err) && !needsComputer(err) {
@@ -203,7 +203,7 @@ func postHire(cmd *cobra.Command, env hireEnv, c pool.Client, path string, in hi
 	}
 	stdin := bufio.NewReader(cmd.InOrStdin())
 	for range 3 { // a key of each kind, and one more for a slip
-		var perr *pool.Error
+		var perr *agentapi.Error
 		errors.As(err, &perr)
 		switch {
 		case needsComputer(err):

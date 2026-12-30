@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestPiExtensionRegistryAndSend(t *testing.T) {
@@ -39,7 +39,7 @@ func TestPiExtensionRegistryAndSend(t *testing.T) {
 		t.Fatalf("sessions = %+v", idx.Sessions)
 	}
 	s := idx.Sessions[0]
-	if s.ID != pool.MakeID(pool.Pi, "pi-sess") || s.Status != pool.StatusWorking || s.Title != "rename it" {
+	if s.ID != agentapi.MakeID(agentapi.Pi, "pi-sess") || s.Status != agentapi.StatusWorking || s.Title != "rename it" {
 		t.Fatalf("session = %+v", s)
 	}
 	msgs, _ := piProvider{}.Transcript(context.Background(), env, s)

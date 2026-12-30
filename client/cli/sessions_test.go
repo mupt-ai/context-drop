@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // fakePiHost stages one Pi session without the Context Drop extension, running
@@ -76,7 +76,7 @@ func fakePiHost(t *testing.T, messages ...string) *[]string {
 
 func TestListReadAndSend(t *testing.T) {
 	commands := fakePiHost(t)
-	id := pool.MakeID(pool.Pi, "pi-m-1")
+	id := agentapi.MakeID(agentapi.Pi, "pi-m-1")
 
 	stdout, _, err := executeRoot(t, "list", "--json")
 	if err != nil {
@@ -130,7 +130,7 @@ func TestReadShowsWhatABusyAgentIsDoing(t *testing.T) {
 		}
 	}
 	fakePiHost(t, rows...)
-	id := pool.MakeID(pool.Pi, "pi-m-1")
+	id := agentapi.MakeID(agentapi.Pi, "pi-m-1")
 
 	stdout, _, err := executeRoot(t, "read", id, "-n", "2")
 	if err != nil {

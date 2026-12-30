@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/spf13/cobra"
 )
 
@@ -84,7 +84,7 @@ func newBriefingCommand() *cobra.Command {
 // be told.
 func briefingFor(ctx context.Context, as string, hook bool, stdin io.Reader) string {
 	if as == "antigravity" {
-		return briefingText(pool.Antigravity)
+		return briefingText(agentapi.Antigravity)
 	}
 	// Harnesses name the session their own ways: session_id in Claude Code and Codex, conversationId in
 	// Antigravity.

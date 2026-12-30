@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -65,7 +65,7 @@ func (e *Ext) continued(req sdk.CommandRequest) (*continuation, error) {
 	var c continuation
 	raw, err := e.host.Unseal(req.Continuation)
 	if err != nil || json.Unmarshal([]byte(raw), &c) != nil || c.Org != req.Org || time.Now().Unix() > c.Exp {
-		return nil, pool.Errorf("bad_request", "continuation expired or invalid; run the command again")
+		return nil, agentapi.Errorf("bad_request", "continuation expired or invalid; run the command again")
 	}
 	return &c, nil
 }
@@ -115,7 +115,7 @@ func (e *Ext) HandleCommand(ctx context.Context, req sdk.CommandRequest) (sdk.Co
 	case "bots delete":
 		return e.cmdBot(ctx, req, BotsRequest{Op: "delete", DeleteApp: flagBool(req, "delete-app")}, "Deleted")
 	default:
-		return sdk.CommandResponse{}, pool.Errorf("not_found", "unknown slack command %q", cmd)
+		return sdk.CommandResponse{}, agentapi.Errorf("not_found", "unknown slack command %q", cmd)
 	}
 }
 
@@ -315,7 +315,7 @@ func (e *Ext) cmdRestrict(ctx context.Context, caller sdk.Caller, on bool) (sdk.
 		return sdk.CommandResponse{}, err
 	}
 	if err := e.setRestricted(caller.Org, on); err != nil {
-		return sdk.CommandResponse{}, pool.Errorf("not_found", "%v", err)
+		return sdk.CommandResponse{}, agentapi.Errorf("not_found", "%v", err)
 	}
 	return sdk.TextResponse(accessLine(on)), nil
 }
@@ -324,11 +324,11 @@ func (e *Ext) cmdRestrict(ctx context.Context, caller sdk.Caller, on bool) (sdk.
 
 func (e *Ext) cmdMode(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
 	if len(req.Args) != 1 {
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack mode send|auto")
+		return sdk.CommandResponse{}, agentapi.Errorf("bad_request", "usage: cdrop slack mode send|auto")
 	}
 	mode := strings.TrimSpace(req.Args[0])
 	if !ValidMode(mode) {
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "mode %q is not send or auto", mode)
+		return sdk.CommandResponse{}, agentapi.Errorf("bad_request", "mode %q is not send or auto", mode)
 	}
 	what := "messages to agents are queued for them"
 	if mode == ModeAuto {
@@ -338,14 +338,14 @@ func (e *Ext) cmdMode(ctx context.Context, req sdk.CommandRequest) (sdk.CommandR
 		return sdk.CommandResponse{}, err
 	}
 	if err := e.setMode(req.Org, mode); err != nil {
-		return sdk.CommandResponse{}, pool.Errorf("not_found", "%v", err)
+		return sdk.CommandResponse{}, agentapi.Errorf("not_found", "%v", err)
 	}
 	return sdk.TextResponse(fmt.Sprintf("Org %s: %s", req.Org, modeLine(mode, e.Classify != nil))), nil
 }
 
 func (e *Ext) cmdRead(ctx context.Context, req sdk.CommandRequest) (sdk.CommandResponse, error) {
 	if len(req.Args) != 1 {
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack read TARGET")
+		return sdk.CommandResponse{}, agentapi.Errorf("bad_request", "usage: cdrop slack read TARGET")
 	}
 	limit, _ := strconv.Atoi(req.Flag("limit"))
 	in := ReadRequest{Target: req.Args[0], Limit: cmp.Or(limit, 20), Oldest: req.Flag("oldest")}
@@ -435,7 +435,7 @@ func (e *Ext) cmdBotsCreate(ctx context.Context, req sdk.CommandRequest) (sdk.Co
 		in, noOpen = *cont.BotCreate, cont.NoOpen
 		in.BroughtApp = in.BroughtApp.filled(req.FormValues)
 	case len(req.Args) == 0:
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "name the bot: `cdrop slack bots create NAME`")
+		return sdk.CommandResponse{}, agentapi.Errorf("bad_request", "name the bot: `cdrop slack bots create NAME`")
 	default:
 		in.Name = req.Args[0]
 	}
@@ -490,9 +490,9 @@ func (e *Ext) cmdBot(ctx context.Context, req sdk.CommandRequest, in BotsRequest
 	case in.Op == "rename" && len(req.Args) == 2:
 		in.NewName = req.Args[1]
 	case in.Op == "rename":
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots rename NAME NEW")
+		return sdk.CommandResponse{}, agentapi.Errorf("bad_request", "usage: cdrop slack bots rename NAME NEW")
 	case len(req.Args) != 1:
-		return sdk.CommandResponse{}, pool.Errorf("bad_request", "usage: cdrop slack bots %s NAME", in.Op)
+		return sdk.CommandResponse{}, agentapi.Errorf("bad_request", "usage: cdrop slack bots %s NAME", in.Op)
 	}
 	in.Name = req.Args[0]
 	v, err := e.runApproved(ctx, req.Caller, in)

@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 type fakeExt struct {
@@ -78,7 +78,7 @@ func joinOrgWith(t *testing.T, exts ...sdk.Extension) (*mcpServer, *httptest.Ser
 		t.Fatal(err)
 	}
 	m, _ := membership()
-	return &mcpServer{client: pool.Client{Membership: m}}, hs
+	return &mcpServer{client: agentapi.Client{Membership: m}}, hs
 }
 
 // listed is the names of the tools the MCP server lists now, and everything it says of them.
@@ -237,7 +237,7 @@ func TestDisconnectedExtensionToolDoesNotCaptureModCall(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/acme/extensions/catalog":
-			var cat pool.ExtensionCatalog
+			var cat agentapi.ExtensionCatalog
 			if connected {
 				cat.Tools = []sdk.RegisteredTool{{
 					Extension: "chat",
@@ -267,8 +267,8 @@ func TestDisconnectedExtensionToolDoesNotCaptureModCall(t *testing.T) {
 	defer srv.Close()
 
 	s := &mcpServer{
-		client: pool.Client{
-			Membership: pool.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "tok"},
+		client: agentapi.Client{
+			Membership: agentapi.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "tok"},
 		},
 	}
 

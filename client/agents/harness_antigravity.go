@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	_ "modernc.org/sqlite" // reads Antigravity CLI's conversation files
 )
 
@@ -21,7 +21,7 @@ import (
 // pane. Antigravity CLI has no way to take a message from outside.
 type antigravityProvider struct{ fileTranscript }
 
-func (antigravityProvider) Kind() string { return pool.Antigravity }
+func (antigravityProvider) Kind() string { return agentapi.Antigravity }
 
 func (e *Env) antigravityHome() string {
 	return e.path(".gemini", "antigravity-cli")
@@ -53,7 +53,7 @@ func (antigravityProvider) Discover(ctx context.Context, env *Env) ([]Session, e
 		pid := 0
 		sort.Ints(holders)
 		for _, h := range holders {
-			if p, ok := procs[h]; ok && commandBase(p.Command) == pool.Antigravity {
+			if p, ok := procs[h]; ok && commandBase(p.Command) == agentapi.Antigravity {
 				pid = h
 				break
 			}
@@ -64,8 +64,8 @@ func (antigravityProvider) Discover(ctx context.Context, env *Env) ([]Session, e
 		id := strings.TrimSuffix(filepath.Base(lock), ".lock")
 		proc := procs[pid]
 		s := Session{
-			Agent: pool.Antigravity, NativeID: id, PID: pid, TTY: proc.TTY, StartedAt: proc.Start,
-			Status: pool.StatusUnknown, Delivery: "unavailable (not in a tmux, herdr, or rex pane)",
+			Agent: agentapi.Antigravity, NativeID: id, PID: pid, TTY: proc.TTY, StartedAt: proc.Start,
+			Status: agentapi.StatusUnknown, Delivery: "unavailable (not in a tmux, herdr, or rex pane)",
 		}
 		if db := filepath.Join(home, "conversations", id+".db"); fileExists(db) {
 			s.Transcript = db
@@ -77,7 +77,7 @@ func (antigravityProvider) Discover(ctx context.Context, env *Env) ([]Session, e
 			s.Location = &loc
 			s.Delivery = loc.describe()
 		}
-		s.ID = pool.MakeID(pool.Antigravity, id)
+		s.ID = agentapi.MakeID(agentapi.Antigravity, id)
 		sessions = append(sessions, s)
 		pids = append(pids, pid)
 	}
@@ -120,24 +120,24 @@ func antigravityWaiting(ctx context.Context, path string) (waiting bool) {
 func antigravityStatus(ctx context.Context, home, id string, waiting bool) string {
 	db, err := antigravityDB(filepath.Join(home, "conversation_summaries.db"))
 	if err != nil {
-		return pool.StatusUnknown
+		return agentapi.StatusUnknown
 	}
 	defer db.Close()
 	var run string
 	// A conversation has no summary until a moment after its first prompt.
 	if err := db.QueryRowContext(ctx, "select status from conversation_summaries where conversation_id = ?", id).Scan(&run); err != nil {
-		return pool.StatusUnknown
+		return agentapi.StatusUnknown
 	}
 	switch run {
 	case "CASCADE_RUN_STATUS_IDLE":
-		return pool.StatusIdle
+		return agentapi.StatusIdle
 	case "CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_BUSY", "CASCADE_RUN_STATUS_CANCELING":
 		if waiting {
-			return pool.StatusBlocked
+			return agentapi.StatusBlocked
 		}
-		return pool.StatusWorking
+		return agentapi.StatusWorking
 	}
-	return pool.StatusUnknown
+	return agentapi.StatusUnknown
 }
 
 // Send types the message into Antigravity's pane. By default Antigravity
@@ -148,5 +148,5 @@ func (antigravityProvider) Send(ctx context.Context, env *Env, s Session, text s
 	if s.Location == nil {
 		return Delivery{}, fmt.Errorf("antigravity session %s is not in a tmux, herdr, or rex pane; Antigravity CLI takes messages only from its own terminal", s.ID)
 	}
-	return delivery(pool.DeliveryAntigravityTerminal, "", typeMessage(ctx, env, s, text, "alt+m"))
+	return delivery(agentapi.DeliveryAntigravityTerminal, "", typeMessage(ctx, env, s, text, "alt+m"))
 }

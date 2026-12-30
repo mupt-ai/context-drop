@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 // Everything the API does, the CLI does too: each call of docs/openapi.json names the command that does it, and
@@ -94,11 +94,11 @@ func TestEveryAPICallHasACommand(t *testing.T) {
 // talkingRemote also tells what its agent said, as events.
 type talkingRemote struct{ remoteMachine }
 
-func (r *talkingRemote) Events(ctx context.Context, in pool.LocalEvents) (pool.EventsResult, error) {
-	said := []pool.Event{{Seq: 1, Type: pool.EventMessage, From: "self", Text: "planning"},
-		{Seq: 2, Type: pool.EventTool, Call: "c1", Name: "Bash", State: "started", Input: "terraform plan"},
-		{Seq: 3, Type: pool.EventTool, Call: "c1", State: "done", Output: "3 to add", Cut: !in.Full}}
-	out := pool.EventsResult{Events: []pool.Event{}, Next: in.After}
+func (r *talkingRemote) Events(ctx context.Context, in agentapi.LocalEvents) (agentapi.EventsResult, error) {
+	said := []agentapi.Event{{Seq: 1, Type: agentapi.EventMessage, From: "self", Text: "planning"},
+		{Seq: 2, Type: agentapi.EventTool, Call: "c1", Name: "Bash", State: "started", Input: "terraform plan"},
+		{Seq: 3, Type: agentapi.EventTool, Call: "c1", State: "done", Output: "3 to add", Cut: !in.Full}}
+	out := agentapi.EventsResult{Events: []agentapi.Event{}, Next: in.After}
 	from := int(in.After)
 	if in.After == 0 && !in.FromStart {
 		from = max(0, len(said)-in.Limit)
@@ -131,7 +131,7 @@ func TestTheCLIDoesWhatTheAPIDoesAcrossTheOrg(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	devbox, err := pool.Join(ctx, nil, srv.URL, token, "devbox")
+	devbox, err := agentapi.Join(ctx, nil, srv.URL, token, "devbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestApprovalsTakeThePersonsKey(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	if err := pool.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), pool.Membership{Server: srv.URL, Machine: "self", Org: "acme", Credential: "machine-credential"}); err != nil {
+	if err := agentapi.SaveMembership(os.Getenv("CONTEXT_DROP_HOME"), agentapi.Membership{Server: srv.URL, Machine: "self", Org: "acme", Credential: "machine-credential"}); err != nil {
 		t.Fatal(err)
 	}
 	for args, env := range map[string]string{"approvals": apiKeyEnv, "approvals allow x": apiKeyEnv} {
@@ -246,7 +246,7 @@ func TestApprovalsTakeThePersonsKey(t *testing.T) {
 	// A machine in no org has no server the key is known to be for, so it goes nowhere.
 	home := os.Getenv("CONTEXT_DROP_HOME")
 	t.Setenv("CONTEXT_DROP_HOME", t.TempDir())
-	if _, _, err := executeRoot(t, "approvals"); !errors.Is(err, pool.ErrNotJoined) {
+	if _, _, err := executeRoot(t, "approvals"); !errors.Is(err, agentapi.ErrNotJoined) {
 		t.Fatalf("approvals in no org: %v", err)
 	}
 	t.Setenv("CONTEXT_DROP_HOME", home)

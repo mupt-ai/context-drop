@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -93,11 +93,11 @@ func attachments(ev event) string {
 // server carries them to the agent's server: which file, in which message, through which install (app, the
 // agent's own bot, or empty for the org's app). Only a workspace's own conversation gives any: not one
 // shared with another organization, nor a message from a person of another workspace.
-func give(ev *event, team, app string, shared bool) []pool.Attachment {
+func give(ev *event, team, app string, shared bool) []agentapi.Attachment {
 	if shared || (ev.UserTeam != "" && ev.UserTeam != team) {
 		return nil
 	}
-	var out []pool.Attachment
+	var out []agentapi.Attachment
 	for _, f := range ev.Files {
 		if len(out) == maxGiven {
 			break
@@ -106,7 +106,7 @@ func give(ev *event, team, app string, shared bool) []pool.Attachment {
 			continue
 		}
 		ref, _ := json.Marshal(fileRef{Team: team, App: app, Channel: ev.Channel, TS: ev.TS, User: ev.User, File: f.ID})
-		out = append(out, pool.Attachment{Ref: string(ref), Name: oneLineName(f.Name), Type: f.Mimetype, Size: f.Size})
+		out = append(out, agentapi.Attachment{Ref: string(ref), Name: oneLineName(f.Name), Type: f.Mimetype, Size: f.Size})
 		ev.given = append(ev.given, f.ID)
 	}
 	return out
@@ -140,7 +140,7 @@ var (
 // still be there and still the agent's (its own bot, or the org's app it speaks as), the person may still
 // reach the agent there, and Slack must say the file is theirs, in that conversation, and an image small
 // enough. The file is fetched from Slack's own file host only, and nowhere it redirects to.
-func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachment) (sdk.File, error) {
+func (e *Ext) Attachment(ctx context.Context, org, agent string, a agentapi.Attachment) (sdk.File, error) {
 	var ref fileRef
 	if json.Unmarshal([]byte(a.Ref), &ref) != nil || ref.Team == "" || ref.Channel == "" || ref.User == "" || ref.File == "" {
 		return sdk.File{}, errNotThisFile
@@ -202,8 +202,8 @@ func (e *Ext) Attachment(ctx context.Context, org, agent string, a pool.Attachme
 
 // hireName is a hire's name, from its agent ID.
 func hireName(agent string) string {
-	machine, _, _ := pool.SplitID(agent)
-	return strings.TrimPrefix(machine, pool.AgentPrefix)
+	machine, _, _ := agentapi.SplitID(agent)
+	return strings.TrimPrefix(machine, agentapi.AgentPrefix)
 }
 
 // attachmentToken is the token of the install that took the message a file came with, while it is still the
