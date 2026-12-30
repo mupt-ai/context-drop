@@ -79,3 +79,17 @@ func TestTriggerRuleAlternatives(t *testing.T) {
 		t.Fatal("accepted delivery selected under stale rules")
 	}
 }
+
+func TestTriggerAccountRemovalChecksOtherSubscriptions(t *testing.T) {
+	c := &hire{TriggerAccounts: map[string]string{"code": "atlas"}, TriggerRules: map[string][]hireapi.TriggerRule{"code/merged": {{"author": "@self"}}}}
+	st := orgState{Agents: map[string]*hire{"atlas": c}}
+	spec := map[string][]sdk.TriggerSpec{"code": {{Name: "merged", Fields: []sdk.TriggerField{{Name: "author", Kind: "account"}}}, {Name: "opened", Fields: []sdk.TriggerField{{Name: "author", Kind: "account"}}}}}
+	in := hireapi.Settings{TriggerAccounts: map[string]string{"code": ""}, TriggerRules: map[string][]hireapi.TriggerRule{"code/opened": {}}}
+	if c.changeTriggers(in, spec, &st) == nil || c.TriggerAccounts["code"] != "atlas" {
+		t.Fatal("cleared login still used by merged")
+	}
+	in.TriggerRules["code/merged"] = []hireapi.TriggerRule{}
+	if err := c.changeTriggers(in, spec, &st); err != nil || c.TriggerAccounts["code"] != "" {
+		t.Fatal("removal should succeed", err)
+	}
+}

@@ -56,10 +56,15 @@ type observation struct {
 	Reviewers, Assignees, Labels []string
 }
 
-func (p item) observe() observation {
+func (p item) observe(previous observation) observation {
 	o := observation{State: p.State, Head: p.HeadRefOid}
 	if p.HeadRefOid != "" && len(p.Commits.Nodes) == 1 && p.Commits.Nodes[0].Commit.Oid == p.HeadRefOid {
 		o.Check = p.Commits.Nodes[0].Commit.StatusCheckRollup.State
+	}
+	// A missing rollup is not a transition. Carry forward the last readable
+	// state only for the same head. A new head needs its own first reading.
+	if o.Check == "" && o.State == "OPEN" && previous.State == "OPEN" && (o.Head == "" || o.Head == previous.Head) {
+		o.Head, o.Check = previous.Head, previous.Check
 	}
 	for _, r := range p.ReviewRequests.Nodes {
 		if r.RequestedReviewer.Login != "" {
@@ -123,10 +128,10 @@ func (p item) changes(issue bool, old, now observation, seen bool, since time.Ti
 		if old.Head != "" && now.Head != "" && old.Head != now.Head {
 			events = append(events, "pr-pushed")
 		}
-		if !red(old.Check) && red(now.Check) {
+		if old.Check != "" && !red(old.Check) && red(now.Check) {
 			events = append(events, redTrigger)
 		}
-		if old.Check != "SUCCESS" && now.Check == "SUCCESS" {
+		if old.Check != "" && old.Check != "SUCCESS" && now.Check == "SUCCESS" {
 			events = append(events, "pr-green")
 		}
 	}

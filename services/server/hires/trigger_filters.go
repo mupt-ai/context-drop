@@ -12,6 +12,10 @@ import (
 
 var triggerLogin = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}(\[bot\])?$`)
 
+func accountField(field string) bool {
+	return field == "author" || field == "assignee" || field == "reviewer" || field == "merged_by"
+}
+
 func (c *hire) changeFilters(in hireapi.Settings, available map[string][]sdk.TriggerSpec, st *orgState) error {
 	if len(in.TriggerRules)+len(in.TriggerAccounts) == 0 {
 		return nil
@@ -25,6 +29,24 @@ func (c *hire) changeFilters(in hireapi.Settings, available map[string][]sdk.Tri
 		})
 		if !supported || st == nil || (login != "" && !triggerLogin.MatchString(login)) {
 			return refuse("invalid trigger account")
+		}
+		if login == "" {
+			// Validate the final set, including simultaneous removals on this save.
+			for key, rules := range c.TriggerRules {
+				if !strings.HasPrefix(key, ext+"/") {
+					continue
+				}
+				if replacement, ok := in.TriggerRules[key]; ok {
+					rules = replacement
+				}
+				for _, rule := range rules {
+					for field, value := range rule {
+						if value == "@self" && accountField(field) {
+							return refuse("remove This Hire account conditions from %s before clearing the login", key)
+						}
+					}
+				}
+			}
 		}
 		for _, other := range st.Agents {
 			if other != c && login != "" && strings.EqualFold(other.TriggerAccounts[ext], login) {
@@ -123,8 +145,8 @@ func (c hire) matches(org, key string, facts *sdk.TriggerFacts, st orgState) boo
 		has := func(login string) bool {
 			return login != "" && slices.ContainsFunc(values, func(v string) bool { return strings.EqualFold(v, login) })
 		}
-		switch field {
-		case "author", "assignee", "reviewer", "merged_by":
+		switch {
+		case accountField(field):
 			if want == "@self" {
 				return has(c.TriggerAccounts[ext])
 			}
@@ -137,7 +159,7 @@ func (c hire) matches(org, key string, facts *sdk.TriggerFacts, st orgState) boo
 				return false
 			}
 			return has(want)
-		case "repository", "label":
+		case field == "repository" || field == "label":
 			return has(want)
 		}
 		return slices.Contains(values, want)

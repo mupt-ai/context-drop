@@ -182,3 +182,27 @@ func TestEventTransitions(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreadableChecksAreNotTransitions(t *testing.T) {
+	p := item{State: "OPEN", HeadRefOid: "abc"}
+	for _, state := range []string{"FAILURE", "ERROR", "SUCCESS"} {
+		known := observation{State: "OPEN", Head: "abc", Check: state}
+		initial := p.observe(observation{})
+		gap := p.observe(known)
+		if initial.Check != "" || gap.Check != state {
+			t.Fatal(initial, gap)
+		}
+		for _, old := range []observation{initial, gap} {
+			if got := p.changes(false, old, known, true, time.Now()); len(got) != 0 {
+				t.Fatalf("false transition %v", got)
+			}
+		}
+		pending := p.observe(observation{State: "OPEN", Head: "abc", Check: "PENDING"})
+		if got := p.changes(false, pending, known, true, time.Now()); len(got) != 1 {
+			t.Fatalf("dropped transition %v", got)
+		}
+		if changed := (item{State: "OPEN", HeadRefOid: "def"}).observe(known); changed.Check != "" {
+			t.Fatal("inherited previous head status")
+		}
+	}
+}

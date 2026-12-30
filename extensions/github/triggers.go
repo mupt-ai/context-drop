@@ -139,8 +139,8 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 				if p.Number <= 0 || p.State == "" {
 					continue
 				}
-				now := p.observe()
 				was, seen := old.Items[p.Number]
+				now := p.observe(was)
 				cur.Items[p.Number] = now
 				for _, name := range p.changes(issue, was, now, seen, old.At) {
 					if slices.Contains(listening, name) && slices.Contains(old.Listening, name) {
