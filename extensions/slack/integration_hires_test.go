@@ -261,7 +261,9 @@ func TestHireThreadParentWithoutSlackHistory(t *testing.T) {
 				} else {
 					o.slackEvent(t, id, ev)
 				}
-				return turnOf(t, w, "ts: "+ts).Text
+				got := turnOf(t, w, "ts: "+ts).Text
+				requiretest.That(t, !strings.Contains(got, "channel_reply_to="), "DM offered channel reply: %s", got)
+				return got
 			}
 			post := func(id, text string) string {
 				t.Helper()

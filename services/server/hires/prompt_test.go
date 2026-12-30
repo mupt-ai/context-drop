@@ -21,3 +21,11 @@ func TestAHiresPromptIsAddedToItsSystemPrompt(t *testing.T) {
 		requiretest.That(t, !strings.Contains(plain, rule), "base prompt prescribes tone or update timing with %q", rule)
 	}
 }
+
+func TestChannelReplyChoice(t *testing.T) {
+	got := systemPrompt("acme", hire{Name: "ops"}, false)
+	requiretest.Contains(t, got, "exact reply_to address from the current message's opening tag")
+	requiretest.Contains(t, got, "channel_reply_to, reply_to is the suggested thread default")
+	requiretest.Contains(t, got, "based on context and audience")
+	requiretest.Contains(t, got, "Honor the sender's stated preference where authorized")
+}
