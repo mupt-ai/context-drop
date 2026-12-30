@@ -175,8 +175,6 @@ func (e *Ext) deliverToBot(ctx context.Context, org, appID string, env envelope)
 		}
 		msg = fmt.Sprintf("Slack message from %s, in %s:\n\n%s\n\n%s",
 			who.known(), where, text, replyLine(replyRef, dm && !threaded, ev))
-		// A hire has its own instructions for how to write; any other agent is told the org's.
-		msg = agentapi.WithStyle(msg, e.host.Style(org))
 	}
 	if !dm {
 		if err := e.botRoute(org, appID, ev.Channel, root, b.Agent); err != nil {

@@ -2,7 +2,6 @@ package sdk
 
 import (
 	"fmt"
-	"strings"
 )
 
 // HeaderApproval is the HTTP header carrying an owner-approval handshake or poll secret.
@@ -64,23 +63,4 @@ type Attachment struct {
 	Name   string `json:"name,omitempty"`
 	Type   string `json:"type,omitempty"`
 	Size   int64  `json:"size,omitempty"`
-}
-
-// DefaultStyle is how agents are told to write to people in an org that hasn't said.
-const DefaultStyle = "Make each message stand on its own: what you are doing, what you need, and the options."
-
-// StyleNote is what an agent about to write to people is told about how: the org's words, else DefaultStyle.
-func StyleNote(style string) string {
-	if style = strings.TrimSpace(style); style != "" {
-		return "This org says how to write to its people:\n" + style
-	}
-	return DefaultStyle
-}
-
-// WithStyle appends the org's style note to a person's message when the org has set one.
-func WithStyle(text, style string) string {
-	if strings.TrimSpace(style) == "" {
-		return text
-	}
-	return text + "\n\n" + StyleNote(style)
 }

@@ -194,7 +194,6 @@ func (m *memHost) Unseal(sealed string) (string, error) {
 	return strings.TrimPrefix(sealed, "sealed:"), nil
 }
 func (m *memHost) PublicURL() string         { return "https://core.example" }
-func (m *memHost) Style(string) string       { return "" }
 func (m *memHost) AsApp(string, string) bool { return false }
 func (m *memHost) HandOff(http.ResponseWriter, *http.Request) bool {
 	return false

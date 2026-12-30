@@ -1,5 +1,4 @@
-// The org's Settings page, which only owners have: its photo and name, who opens its file links, how its
-// agents write to people, and deleting it.
+// Owners can change the org name, photo and file link access here, or delete the org.
 
 import { $, el, show } from "../../shared/dom.js";
 import { api } from "../api.js";
@@ -20,7 +19,6 @@ export function drawOrgSettings() {
   show("org-photo-remove", !!state.org_photo);
   show("delete-org", true); // not while the page is loading
   drawFilePolicy();
-  drawStyle();
 }
 
 export function loadingOrgSettings() {
@@ -90,32 +88,6 @@ fileForm.addEventListener("submit", async (e) => {
   await changeSetting({ button: $("file-save"), errorID: "file-error" }, () => api("PUT", inOrg("org/file-policy"), { policy: fileForm.elements.policy.value }), refresh);
   fileChanged();
 });
-
-// ———— How its agents write to people ————
-
-// An empty style is the default, which the box shows as its placeholder. The page redraws as the org
-// changes, so only a box that still holds the style it last showed, one nobody typed in, follows it.
-let styleShown = "";
-
-function drawStyle() {
-  const box = $("style-input"), style = state.style || "";
-  box.placeholder = state.style_default || "";
-  if (box.value === styleShown && box.value !== style) box.value = style;
-  styleShown = style;
-  show("style-reset", !!style);
-}
-
-const saveStyle = (button, text) => changeSetting({ button, errorID: "style-error", nextID: "style-input" }, () => api("PUT", inOrg("org/style"), { text }), () => {
-  $("style-input").value = styleShown; // untouched again, so the redraw shows what was saved
-  return refresh();
-});
-
-$("style-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  saveStyle($("style-save"), $("style-input").value.trim());
-});
-
-$("style-reset").addEventListener("click", (e) => saveStyle(e.currentTarget, ""));
 
 // ———— Deleting it ————
 

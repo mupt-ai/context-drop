@@ -447,8 +447,7 @@ func (h host) CallExtensionTool(ctx context.Context, org string, c sdk.Caller, t
 	return h.s.callExtensionTool(ctx, org, c, tool, args)
 }
 
-func (h host) HasOrg(org string) bool  { return h.s.store.HasOrg(org) }
-func (h host) Style(org string) string { return h.s.store.Style(org) }
+func (h host) HasOrg(org string) bool { return h.s.store.HasOrg(org) }
 func (h host) Each(name string, fn func(string, json.RawMessage) error) error {
 	return h.s.store.EachExtension(name, fn)
 }
