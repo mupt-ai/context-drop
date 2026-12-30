@@ -221,9 +221,7 @@ func (s *Service) Call(ctx context.Context, org, name string, input json.RawMess
 	callID := newRandomID()
 	expires := time.Now().Add(s.Timeout + time.Minute)
 	grant := mods.Grant{CallID: callID, InstanceID: s.InstanceID, Expires: expires, OriginHost: caller.OriginHost, OriginMachine: caller.OriginMachine, Org: org, Mod: name, Can: can, Depth: depth}
-	if m.Plugin || m.Panel != nil {
-		grant.Version = m.Deployed.Format(time.RFC3339Nano)
-	}
+	grant.Version = m.GrantVersion()
 	tok, err := mods.SignGrant(s.Secret, grant, expires)
 	if err != nil {
 		return nil, err

@@ -146,6 +146,10 @@ func (h *handler) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.svc.Timeout + time.Minute))
+	if strings.HasSuffix(r.Pattern, "/panel") && in.PanelVersion == "" {
+		writeError(w, http.StatusConflict, "conflict", "missing panel version")
+		return
+	}
 	caller := in.Caller
 	caller.PanelVersion = in.PanelVersion
 	caller.OriginHost = in.OriginHost
@@ -204,7 +208,7 @@ func (h *handler) handleKV(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "could not check mod permissions")
 		return
 	}
-	if m.Revoked || (g.Version != "" && g.Version != m.Deployed.Format(time.RFC3339Nano)) || !g.Can["kv"] || !slices.Contains(m.Can, "kv") {
+	if m.Revoked || g.Version != m.GrantVersion() || !g.Can["kv"] || !slices.Contains(m.Can, "kv") {
 		writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("mod %s needs %q in its can list", g.Mod, "kv"))
 		return
 	}

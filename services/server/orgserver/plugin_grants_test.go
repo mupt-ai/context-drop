@@ -115,10 +115,19 @@ func TestPluginConditionalWritesAreOrgScoped(t *testing.T) {
 		return m.Deployed
 	}
 	a := put("acme", time.Time{}, false)
+	if _, err := client.Put(ctx, "acme", "author", "unreviewed", mods.Meta{Name: "demo"}); err == nil {
+		t.Fatal("unversioned write replaced plugin")
+	}
+	if _, exists, err := o.server.currentModCan(ctx, "acme", "demo", ""); err != nil || exists {
+		t.Fatalf("unversioned grant accepted: %v %v", exists, err)
+	}
 	put("acme", time.Time{}, true)
 	put("other", a, true)
 	put("other", time.Time{}, false)
 	b := put("acme", a, false)
+	if _, exists, err := o.server.currentModCan(ctx, "acme", "demo", a.Format(time.RFC3339Nano)); err != nil || exists {
+		t.Fatalf("superseded grant accepted: %v %v", exists, err)
+	}
 	put("acme", a, true)
 	h, err := client.History(ctx, "acme", "demo")
 	if err != nil || len(h.Versions) != 2 || !h.Deployed.Equal(b) {

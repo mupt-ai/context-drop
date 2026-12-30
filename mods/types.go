@@ -65,6 +65,15 @@ type Mod struct {
 	Deployed time.Time `json:"deployed"`
 }
 
+// GrantVersion scopes plugin callbacks to this deployment. Legacy mods keep
+// their existing capability intersection across legacy-to-legacy updates.
+func (m Mod) GrantVersion() string {
+	if m.Plugin || m.Panel != nil {
+		return m.Deployed.Format(time.RFC3339Nano)
+	}
+	return ""
+}
+
 // Summary is one row of `cdrop mods`.
 type Summary struct {
 	Name        string            `json:"name"`

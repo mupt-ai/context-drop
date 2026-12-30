@@ -98,7 +98,7 @@ func (s *Server) currentModCan(ctx context.Context, org, name, version string) (
 		}
 		return nil, false, err
 	}
-	if m == nil || m.Revoked || (version != "" && m.Deployed.Format(time.RFC3339Nano) != version) {
+	if m == nil || m.Revoked || version != m.GrantVersion() {
 		return nil, false, nil
 	}
 	return normalizeModCan(m.Can), true, nil

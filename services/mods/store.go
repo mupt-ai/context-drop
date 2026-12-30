@@ -143,13 +143,31 @@ func (s *Store) put(org string, meta mods.Meta, source, author string, version *
 		if err := s.lockOrg(tx, org); err != nil {
 			return err
 		}
-		var current string
-		err := tx.QueryRow("SELECT deployed FROM mods WHERE org = ? AND name = ?", org, meta.Name).Scan(&current)
+		var current, prior string
+		err := tx.QueryRow("SELECT deployed, meta FROM mods WHERE org = ? AND name = ?", org, meta.Name).Scan(&current, &prior)
 		if err != nil && !db.NoRows(err) {
 			return err
 		}
-		if version != nil && ((!version.IsZero() && current != version.UTC().Format(stamp)) || (version.IsZero() && current != "")) {
-			return mods.Errorf("conflict", "deployment changed; review again")
+		if version == nil {
+			// During a rolling update an old org server may still send a legacy
+			// write. It must never install or replace a reviewed plugin.
+			var old mods.Meta
+			if current != "" {
+				if err := json.Unmarshal([]byte(prior), &old); err != nil {
+					return err
+				}
+			}
+			if old.Plugin || old.Panel != nil || meta.Plugin || meta.Panel != nil {
+				return mods.Errorf("conflict", "plugin deployment requires version review")
+			}
+		} else {
+			expected := ""
+			if !version.IsZero() {
+				expected = version.UTC().Format(stamp)
+			}
+			if current != expected {
+				return mods.Errorf("conflict", "deployment changed; review again")
+			}
 		}
 		m.Deployed = time.Now().UTC()
 		if current != "" {

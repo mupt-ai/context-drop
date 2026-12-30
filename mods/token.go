@@ -98,7 +98,8 @@ func VerifyGrant(secret, tok string, now time.Time) (Grant, bool) {
 		can[c] = true
 	}
 	return Grant{
-		Version: claims.Version, CallID: claims.CallID,
+		Version:       claims.Version,
+		CallID:        claims.CallID,
 		InstanceID:    claims.InstanceID,
 		Expires:       time.UnixMilli(claims.Exp),
 		OriginHost:    claims.OriginHost,
