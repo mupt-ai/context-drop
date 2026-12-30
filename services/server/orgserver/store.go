@@ -137,8 +137,16 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 	stopped BOOLEAN NOT NULL DEFAULT FALSE
 )`
 
+// Older servers still delete from org_styles during a rolling upgrade.
+// Keep the table and its orgTables cleanup until those servers have retired.
+const legacyStyleSchema = `
+CREATE TABLE IF NOT EXISTS org_styles (
+	org TEXT PRIMARY KEY,
+	text TEXT NOT NULL
+)`
+
 // schemas are the statements that make the tables.
-var schemas = []string{schema, `DROP TABLE IF EXISTS org_styles`, goneSchema, webMessageSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, migrateAgentChat, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, filePolicySchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, onceSchema}
+var schemas = []string{schema, goneSchema, webMessageSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, migrateAgentChat, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, filePolicySchema, legacyStyleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, onceSchema}
 
 // OpenStore opens the store at addr: a postgres:// URL or DSN, or a SQLite file.
 func OpenStore(addr string) (*Store, error) {

@@ -87,7 +87,6 @@ func listed(t *testing.T, s *mcpServer) (names []string, said string) {
 	tools := s.tools(context.Background())
 	for _, tool := range tools {
 		names = append(names, tool["name"].(string))
-
 	}
 	raw, _ := json.Marshal(tools)
 	return names, string(raw)
