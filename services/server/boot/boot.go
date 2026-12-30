@@ -25,7 +25,7 @@ import (
 	modsserver "contextdrop.dev/context-drop/services/mods"
 	"contextdrop.dev/context-drop/services/server/billing"
 	"contextdrop.dev/context-drop/services/server/db"
-	api "contextdrop.dev/context-drop/services/server/drops"
+	"contextdrop.dev/context-drop/services/server/files"
 	"contextdrop.dev/context-drop/services/server/hires"
 	"contextdrop.dev/context-drop/services/server/llm"
 	"contextdrop.dev/context-drop/services/server/mcpremote"
@@ -57,14 +57,14 @@ Usage:
 
 Configuration is provided with environment variables:
   CONTEXT_DROP_ADDR                  listen address (default :8080)
-  CONTEXT_DROP_BASE_URL              public base URL for generated drop links
+  CONTEXT_DROP_BASE_URL              public base URL for generated file links
   CONTEXT_DROP_STORAGE               storage backend: local or gcs (default local)
   CONTEXT_DROP_DATA_DIR              data directory for local storage (default .data)
   CONTEXT_DROP_GCS_BUCKET            GCS bucket for gcs storage
   CONTEXT_DROP_GCS_PREFIX            optional GCS object prefix
   CONTEXT_DROP_UPLOAD_TOKEN          optional bearer token (unset allows public uploads)
-  CONTEXT_DROP_DEFAULT_TTL           default drop TTL (default 24h)
-  CONTEXT_DROP_MAX_TTL               maximum drop TTL (default 168h)
+  CONTEXT_DROP_DEFAULT_TTL           default file TTL (default 24h)
+  CONTEXT_DROP_MAX_TTL               maximum file TTL (default 168h)
   CONTEXT_DROP_MAX_BYTES             maximum upload size in bytes (default 26214400)
   CONTEXT_DROP_UPLOADS_PER_HOUR      anonymous uploads per client IP per hour (default 60, 0 = off)
   CONTEXT_DROP_UPLOAD_BYTES_PER_HOUR anonymous upload bytes per client IP per hour (default 262144000, 0 = off)
@@ -267,7 +267,7 @@ func listenOnTailnet(node *tsnode.Node, cfg config.ServerConfig, h http.Handler,
 		if err != nil {
 			return nil, fmt.Errorf("open Funnel for webhooks (the tailnet policy must give this device the funnel attribute): %w", err)
 		}
-		out = append(out, listening{"funnel, webhooks only", funnel, api.SecureHeaders(orgs.PublicHandler())})
+		out = append(out, listening{"funnel, webhooks only", funnel, files.SecureHeaders(orgs.PublicHandler())})
 	}
 	return out, nil
 }
@@ -283,9 +283,9 @@ const backupEvery = 5 * time.Minute
 
 // newOrgServer builds the org server with its extensions and mods. stopMods ends the mods service it
 // started, if it started one.
-func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.Store) (s *orgserver.Server, stopMods func(context.Context) error, err error) {
+func newOrgServer(ctx context.Context, cfg config.ServerConfig, fileStore storage.Store) (s *orgserver.Server, stopMods func(context.Context) error, err error) {
 	path := cmp.Or(cfg.Database, cfg.OrgState, filepath.Join(cfg.DataDir, "orgs.db"))
-	backup, _ := drops.(stateBackup)
+	backup, _ := fileStore.(stateBackup)
 	if cfg.Database != "" {
 		backup = nil // Postgres keeps its own backups
 	}
@@ -298,8 +298,8 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	if err != nil {
 		return nil, nil, err
 	}
-	if objects, ok := drops.(storage.Objects); ok {
-		st.SetObjects(objects) // photos go where drops do: the bucket, or the data directory
+	if objects, ok := fileStore.(storage.Objects); ok {
+		st.SetObjects(objects) // photos go where files do: the bucket, or the data directory
 	}
 	if backup != nil {
 		go backUpState(ctx, backup, st)
@@ -311,7 +311,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, drops storage.St
 	s.Model = llm.New(cfg.OpenAIAPIKey, cfg.LLMModel)
 	s.OpenSignup = cfg.OpenSignup
 	s.Tailnet, s.GrantsOnly = cfg.Tailscale, cfg.TailscaleGrantsOnly
-	s.ClientIP = func(r *http.Request) string { return api.ClientIP(r, cfg.ProxyHops) }
+	s.ClientIP = func(r *http.Request) string { return files.ClientIP(r, cfg.ProxyHops) }
 	s.PublicURL, s.ConsoleURL, s.CallbackURL = cfg.BaseURL, cfg.ConsoleURL, cfg.CallbackURL
 	s.MessagesKept = time.Duration(cfg.MessageDays) * 24 * time.Hour
 	s.ExtSecret = cfg.HostSecret
@@ -552,7 +552,7 @@ func loopback(addr string) string {
 }
 
 func newHTTPServer(cfg config.ServerConfig, store storage.Store, orgs *orgserver.Server) *http.Server {
-	apiServer := api.NewServer(api.Options{
+	apiServer := files.NewServer(files.Options{
 		BaseURL:     cfg.BaseURL,
 		Store:       store,
 		UploadToken: cfg.UploadToken,
@@ -629,7 +629,7 @@ func newStore(ctx context.Context, cfg config.ServerConfig) (storage.Store, erro
 	}
 }
 
-// startCleanup deletes expired drops. Local storage is swept hourly; on GCS the
+// startCleanup deletes expired files. Local storage is swept hourly; on GCS the
 // bucket's lifecycle rule deletes objects, so the server only checks one exists.
 func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerConfig) {
 	switch s := store.(type) {
@@ -637,9 +637,9 @@ func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerCon
 		go func() {
 			sweep := func() {
 				if n, err := s.DeleteExpired(ctx, time.Now()); err != nil {
-					slog.Warn("delete expired drops", "err", err)
+					slog.Warn("delete expired files", "err", err)
 				} else if n > 0 {
-					slog.Info("deleted expired drops", "count", n)
+					slog.Info("deleted expired files", "count", n)
 				}
 			}
 			sweep()
@@ -661,9 +661,9 @@ func startCleanup(ctx context.Context, store storage.Store, cfg config.ServerCon
 			ok, err := s.HasDeleteLifecycle(ctx, cfg.MaxTTL)
 			switch {
 			case err != nil:
-				slog.Warn("could not read the bucket lifecycle; make sure a delete rule removes expired drops", "bucket", cfg.GCSBucket, "err", err)
+				slog.Warn("could not read the bucket lifecycle; make sure a delete rule removes expired files", "bucket", cfg.GCSBucket, "err", err)
 			case !ok:
-				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired drops will never be deleted. See https://docs.cdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
+				slog.Warn("bucket has no lifecycle rule deleting objects after the max TTL; expired files will never be deleted. See https://docs.cdrop.dev/server", "bucket", cfg.GCSBucket, "max_ttl", cfg.MaxTTL)
 			}
 		}()
 	}

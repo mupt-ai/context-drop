@@ -1,4 +1,4 @@
-package api
+package files
 
 import (
 	"bytes"
@@ -66,6 +66,20 @@ func newTestServer(t *testing.T, ttl time.Duration) *Server {
 	})
 }
 
+func TestRetiredFileRoutes(t *testing.T) {
+	h := newTestServer(t, time.Hour).Handler()
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/v1/drops", strings.NewReader("file")),
+		httptest.NewRequest(http.MethodGet, "/d/ABCDEFGHIJKLMNOP", nil),
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+			t.Errorf("%s %s returned %d, want 404 without redirect", req.Method, req.URL.Path, rec.Code)
+		}
+	}
+}
+
 func TestPublicServerUploadAndDownload(t *testing.T) {
 	s := NewServer(Options{
 		Store:      storage.NewLocal(t.TempDir()),
@@ -73,11 +87,11 @@ func TestPublicServerUploadAndDownload(t *testing.T) {
 	})
 	h := s.Handler()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/drops", strings.NewReader("public upload")))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/files", strings.NewReader("public upload")))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("upload = %d: %s", rec.Code, rec.Body.String())
 	}
-	var created createDropResponse
+	var created createFileResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +103,7 @@ func TestPublicServerUploadAndDownload(t *testing.T) {
 }
 
 func uploadRequest(body string) *http.Request {
-	req := httptest.NewRequest(http.MethodPost, "/v1/drops", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v1/files", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+testUploadToken)
 	return req
 }
@@ -115,7 +129,7 @@ func TestServer_UploadAndPublicDownloadEndToEnd(t *testing.T) {
 
 	h := newTestServer(t, time.Hour).Handler()
 	body := []byte("hello from context-drop")
-	req := httptest.NewRequest(http.MethodPost, "/v1/drops", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v1/files", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+testUploadToken)
 	req.Header.Set("X-Filename", "../hello.txt")
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
@@ -124,16 +138,16 @@ func TestServer_UploadAndPublicDownloadEndToEnd(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("upload status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	var created createDropResponse
+	var created createFileResponse
 	if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if !files.ValidID(created.ID) || created.URL != "http://example.test/d/"+created.ID || created.ContentType != "text/plain" || created.Size != int64(len(body)) {
+	if !files.ValidID(created.ID) || created.URL != "http://example.test/f/"+created.ID || created.ContentType != "text/plain" || created.Size != int64(len(body)) {
 		t.Fatalf("unexpected upload response: %+v", created)
 	}
 
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/d/"+created.ID, nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/f/"+created.ID, nil))
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), body) {
 		t.Fatalf("download = %d %q", rec.Code, rec.Body.Bytes())
 	}
@@ -147,7 +161,7 @@ func TestServer_UploadRequiresExactBearerToken(t *testing.T) {
 
 	h := newTestServer(t, time.Hour).Handler()
 	for _, authorization := range []string{"", "Bearer wrong", "Basic " + testUploadToken, "bearer " + testUploadToken} {
-		req := httptest.NewRequest(http.MethodPost, "/v1/drops", strings.NewReader("hello"))
+		req := httptest.NewRequest(http.MethodPost, "/v1/files", strings.NewReader("hello"))
 		if authorization != "" {
 			req.Header.Set("Authorization", authorization)
 		}
@@ -222,12 +236,12 @@ func TestServer_DownloadExpiryAndErrors(t *testing.T) {
 		path   string
 		status int
 	}{
-		{name: "invalid id", store: &stubStore{}, path: "/d/bad", status: http.StatusNotFound},
-		{name: "missing", store: &stubStore{getErr: storage.ErrNotFound}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusNotFound},
-		{name: "metadata error", store: &stubStore{getErr: errors.New("boom")}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusInternalServerError},
-		{name: "expired", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(-time.Hour)}}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusGone},
-		{name: "blob missing", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: storage.ErrNotFound}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusNotFound},
-		{name: "blob error", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: errors.New("boom")}, path: "/d/ABCDEFGHIJKLMNOP", status: http.StatusInternalServerError},
+		{name: "invalid id", store: &stubStore{}, path: "/f/bad", status: http.StatusNotFound},
+		{name: "missing", store: &stubStore{getErr: storage.ErrNotFound}, path: "/f/ABCDEFGHIJKLMNOP", status: http.StatusNotFound},
+		{name: "metadata error", store: &stubStore{getErr: errors.New("boom")}, path: "/f/ABCDEFGHIJKLMNOP", status: http.StatusInternalServerError},
+		{name: "expired", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(-time.Hour)}}, path: "/f/ABCDEFGHIJKLMNOP", status: http.StatusGone},
+		{name: "blob missing", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: storage.ErrNotFound}, path: "/f/ABCDEFGHIJKLMNOP", status: http.StatusNotFound},
+		{name: "blob error", store: &stubStore{meta: files.Metadata{ID: "ABCDEFGHIJKLMNOP", ExpiresAt: time.Now().Add(time.Hour)}, blobErr: errors.New("boom")}, path: "/f/ABCDEFGHIJKLMNOP", status: http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -275,7 +289,7 @@ func TestPublicUploadsAreLimitedPerClient(t *testing.T) {
 	})
 	h := s.Handler()
 	upload := func(ip, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/v1/drops", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/v1/files", strings.NewReader(body))
 		// The first entry is client-supplied and must not pick the bucket.
 		req.Header.Set("X-Forwarded-For", "203.0.113.9, "+ip)
 		rec := httptest.NewRecorder()
@@ -331,7 +345,7 @@ func TestUploadCountIsReservedBeforeTheBody(t *testing.T) {
 
 func TestClientIP(t *testing.T) {
 	req := func(remote, xff string) *http.Request {
-		r := httptest.NewRequest(http.MethodPost, "/v1/drops", nil)
+		r := httptest.NewRequest(http.MethodPost, "/v1/files", nil)
 		r.RemoteAddr = remote
 		if xff != "" {
 			r.Header.Set("X-Forwarded-For", xff)
@@ -367,7 +381,7 @@ func TestOversizedUploadsCountAgainstTheByteBudget(t *testing.T) {
 	codes := []int{}
 	for i := 0; i < 3; i++ {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/drops", strings.NewReader("0123456789")))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/files", strings.NewReader("0123456789")))
 		codes = append(codes, rec.Code)
 	}
 	// The first oversized body is read up to the cap and charged; once the

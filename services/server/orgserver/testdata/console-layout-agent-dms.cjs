@@ -52,7 +52,7 @@ async function runSuite(browser, mobile) {
 
   const slackSource = { kind: "slack", title: "Slack", connected: true, ready: true, apps: [{ name: "ops-bot", installed: true }] };
   let opsConsole = true;
-  let dropPolicy = "private";
+  let filePolicy = "private";
   let liveCoders = [coderA, coderB, lockedCoder, subCoder];
   let version = 1;
   let typing = {}, prompt;
@@ -88,7 +88,7 @@ async function runSuite(browser, mobile) {
         for (const a of liveCoders) dms[a.id] = map[a.id];
         return {
           org: "demo", org_name: "Demo", role: "owner", keeps_agents: true, message_days: 30,
-          drop_policy: dropPolicy, style: "", style_default: "Keep it brief.", billing: true, mods_on: true,
+          file_policy: filePolicy, style: "", style_default: "Keep it brief.", billing: true, mods_on: true,
           people: [ada, bob], handles: { [ada.id]: "ada", [bob.id]: "bob" }, groups: [],
           agents: [
             { id: opsMember.id, preferred: "agent-ops", kind: "pi", role: "main", status: "idle" },
@@ -120,8 +120,8 @@ async function runSuite(browser, mobile) {
       if (file === "keys") return { keys: [], url: "https://api.cdrop.dev" };
       if (file === "activity") return { events: [] };
       if (file === "mods") return { enabled: true, can_edit: true, mods: [] };
-      if (file === "org/drop-policy" && method === "PUT") {
-        dropPolicy = body.policy;
+      if (file === "org/file-policy" && method === "PUT") {
+        filePolicy = body.policy;
         return {};
       }
       if (file === "billing/assertion") return { url: "https://console.invalid/api/billing", assertion: "tok" };
@@ -209,28 +209,28 @@ async function runSuite(browser, mobile) {
 
   // 2. Verify Save Changes bottom-right alignment in File Link Access & How Agents Write to People & Billing.
   await page.evaluate(() => { location.hash = "#org-settings"; });
-  await page.locator("#drop-settings").waitFor();
-  const dropGeom = await page.evaluate(() => {
-    const opts = document.querySelector(".drop-options").getBoundingClientRect();
-    const save = document.getElementById("drop-save").getBoundingClientRect();
+  await page.locator("#file-settings").waitFor();
+  const fileGeom = await page.evaluate(() => {
+    const opts = document.querySelector(".policy-options").getBoundingClientRect();
+    const save = document.getElementById("file-save").getBoundingClientRect();
     const styleInput = document.getElementById("style-input").getBoundingClientRect();
     const styleSave = document.getElementById("style-save").getBoundingClientRect();
     return {
-      dropRightDelta: Math.abs(opts.right - save.right),
-      dropBelow: save.top >= opts.bottom,
+      fileRightDelta: Math.abs(opts.right - save.right),
+      fileBelow: save.top >= opts.bottom,
       styleRightDelta: Math.abs(styleInput.right - styleSave.right),
       styleBelow: styleSave.top >= styleInput.bottom,
       overflow: document.documentElement.scrollWidth > window.innerWidth,
     };
   });
-  assert.equal(dropGeom.overflow, false, "Settings must not overflow horizontally");
-  assert.ok(dropGeom.dropRightDelta <= 2 && dropGeom.dropBelow, `File Link Access Save Changes alignment: ${JSON.stringify(dropGeom)}`);
-  assert.ok(dropGeom.styleRightDelta <= 2 && dropGeom.styleBelow, `Style Save Changes alignment: ${JSON.stringify(dropGeom)}`);
-  assert.equal(await page.locator("#drop-save").isDisabled(), true);
-  await page.locator('#drop-form input[value="public"]').check();
-  assert.equal(await page.locator("#drop-save").isDisabled(), false);
-  await page.locator("#drop-save").click();
-  await page.waitForFunction(() => document.getElementById("drop-save").disabled === true);
+  assert.equal(fileGeom.overflow, false, "Settings must not overflow horizontally");
+  assert.ok(fileGeom.fileRightDelta <= 2 && fileGeom.fileBelow, `File Link Access Save Changes alignment: ${JSON.stringify(fileGeom)}`);
+  assert.ok(fileGeom.styleRightDelta <= 2 && fileGeom.styleBelow, `Style Save Changes alignment: ${JSON.stringify(fileGeom)}`);
+  assert.equal(await page.locator("#file-save").isDisabled(), true);
+  await page.locator('#file-form input[value="public"]').check();
+  assert.equal(await page.locator("#file-save").isDisabled(), false);
+  await page.locator("#file-save").click();
+  await page.waitForFunction(() => document.getElementById("file-save").disabled === true);
   if (shotDir && !mobile) await page.screenshot({ path: path.join(shotDir, "settings-save-align.png") });
 
   // 3. Verify per-hire Console toggle & "Reached on" display (console-only vs multichannel, off/on).

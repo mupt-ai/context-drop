@@ -1,4 +1,4 @@
-package api
+package files
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Stream a single byte range from the bounded drop without exposing the store.
+// Stream a single byte range from the bounded file without exposing the store.
 func servePrivate(w http.ResponseWriter, r *http.Request, body io.Reader, size int64) {
 	w.Header().Set("Accept-Ranges", "bytes")
 	if r.Method == http.MethodHead {

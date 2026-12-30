@@ -96,7 +96,7 @@ func TestPeopleSignInWithGitHubOrGoogle(t *testing.T) {
 	if at := newBrowser(t, o.srv.URL).signIn("github", "/approve?code=ABCD-EFGH"); at.String() != o.srv.URL+"/approve?code=ABCD-EFGH" {
 		t.Errorf("came back to %s", at)
 	}
-	for _, next := range []string{"//evil.example/new", "https://evil.example/new", "/d/some-drop"} {
+	for _, next := range []string{"//evil.example/new", "https://evil.example/new", "/f/some-file"} {
 		if at := newBrowser(t, o.srv.URL).signIn("github", next); at.String() != o.srv.URL+"/" {
 			t.Errorf("next=%s came back to %s", next, at)
 		}

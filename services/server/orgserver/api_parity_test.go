@@ -191,7 +191,7 @@ var noAPICall = map[string][]string{
 	},
 	"it is a machine's or a hire's own, or for whoever is at the terminal": {
 		"GET /v1/{org}/connect", "POST /v1/{org}/leave", "POST /v1/{org}/name", "POST /v1/{org}/messages", "POST /v1/{org}/approvals/poll",
-		"POST /v1/{org}/web/login", "POST /v1/{org}/keys", "POST /v1/{org}/start/sessions", "POST /v1/{org}/drops",
+		"POST /v1/{org}/web/login", "POST /v1/{org}/keys", "POST /v1/{org}/start/sessions", "POST /v1/{org}/files",
 		"POST /v1/{org}/agents/tool", "POST /v1/{org}/agents/log/open", "POST /v1/{org}/agents/log/commit",
 	},
 }

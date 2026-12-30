@@ -25,7 +25,7 @@ func (s *LocalStore) Put(ctx context.Context, meta files.Metadata, body io.Reade
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dir, err := s.dropDir(meta.ID)
+	dir, err := s.fileDir(meta.ID)
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func (s *LocalStore) GetMeta(ctx context.Context, id string) (files.Metadata, er
 	if err := ctx.Err(); err != nil {
 		return files.Metadata{}, err
 	}
-	dir, err := s.dropDir(id)
+	dir, err := s.fileDir(id)
 	if err != nil {
 		return files.Metadata{}, err
 	}
@@ -90,7 +90,7 @@ func (s *LocalStore) GetBlob(ctx context.Context, meta files.Metadata) (io.ReadC
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dir, err := s.dropDir(meta.ID)
+	dir, err := s.fileDir(meta.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,16 +104,16 @@ func (s *LocalStore) GetBlob(ctx context.Context, meta files.Metadata) (io.ReadC
 	return f, nil
 }
 
-func (s *LocalStore) dropDir(id string) (string, error) {
+func (s *LocalStore) fileDir(id string) (string, error) {
 	if !files.ValidID(id) {
-		return "", fmt.Errorf("invalid drop id")
+		return "", fmt.Errorf("invalid file id")
 	}
-	return filepath.Join(s.root, "drops", id), nil
+	return filepath.Join(s.root, "files", id), nil
 }
 
-// DeleteExpired removes drops whose expiry is before now and returns how many it removed.
+// DeleteExpired removes files whose expiry is before now and returns how many it removed.
 func (s *LocalStore) DeleteExpired(ctx context.Context, now time.Time) (int, error) {
-	entries, err := os.ReadDir(filepath.Join(s.root, "drops"))
+	entries, err := os.ReadDir(filepath.Join(s.root, "files"))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -138,7 +138,7 @@ func (s *LocalStore) DeleteExpired(ctx context.Context, now time.Time) (int, err
 		case err != nil || meta.ExpiresAt.IsZero() || meta.ExpiresAt.After(now):
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(s.root, "drops", e.Name())); err != nil {
+		if err := os.RemoveAll(filepath.Join(s.root, "files", e.Name())); err != nil {
 			return removed, err
 		}
 		removed++

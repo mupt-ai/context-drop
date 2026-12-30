@@ -18,7 +18,7 @@ func TestUploadValidationAndRequest(t *testing.T) {
 		t.Fatalf("empty error = %v", err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/drops" {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/files" {
 			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer token" {
@@ -31,14 +31,14 @@ func TestUploadValidationAndRequest(t *testing.T) {
 			t.Fatalf("ttl = %q", got)
 		}
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop-1","url":"http://example.test/d/drop-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
+		_, _ = fmt.Fprint(w, `{"id":"file-1","url":"http://example.test/f/file-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
 	}))
 	defer server.Close()
 	resp, err := Upload(context.Background(), UploadRequest{Endpoint: server.URL, UploadToken: "token", Filename: "hello.txt", ContentType: "text/plain", TTL: 30 * time.Minute, Data: []byte("hello")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.ID != "drop-1" || resp.Size != 5 {
+	if resp.ID != "file-1" || resp.Size != 5 {
 		t.Fatalf("response = %+v", resp)
 	}
 }
@@ -49,10 +49,10 @@ func TestUploadErrors(t *testing.T) {
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
-		_, _ = fmt.Fprint(w, `{"msg":"bad drops"}`)
+		_, _ = fmt.Fprint(w, `{"msg":"bad files"}`)
 	}))
 	defer server.Close()
-	if _, err := Upload(context.Background(), UploadRequest{Endpoint: server.URL, UploadToken: "token", Data: []byte("x")}); err == nil || !strings.Contains(err.Error(), "bad drops") {
+	if _, err := Upload(context.Background(), UploadRequest{Endpoint: server.URL, UploadToken: "token", Data: []byte("x")}); err == nil || !strings.Contains(err.Error(), "bad files") {
 		t.Fatalf("server error = %v", err)
 	}
 }

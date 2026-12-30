@@ -802,7 +802,7 @@ type webState struct {
 	// Style is how the org's owners said agents write to people, and StyleDefault what agents are told
 	// where they haven't.
 	Style        string `json:"style"`
-	DropPolicy   string `json:"drop_policy,omitempty"`
+	FilePolicy   string `json:"file_policy,omitempty"`
 	StyleDefault string `json:"style_default"`
 	// MessageDays is how many days messages are kept; 0 when the server keeps none that were read.
 	MessageDays int `json:"message_days"`
@@ -850,7 +850,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
 		Style: s.store.Style(org), StyleDefault: agentapi.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}
 	if role == roleOwner {
-		if out.DropPolicy, _, err = s.DropPolicy(org); err != nil {
+		if out.FilePolicy, _, err = s.FilePolicy(org); err != nil {
 			storeError(w, err)
 			return
 		}

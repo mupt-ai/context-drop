@@ -3,7 +3,7 @@
 Everything Context Drop runs on in Google Cloud, except what holds secrets or points a domain:
 
 - the public Cloud Run service (web, Slack, daemons), the hires' worker (pi-durable), the mods service (Deno), and the billing service
-- the Cloud SQL (Postgres) instance (with a separate database and role for mods), billing's own Cloud SQL instance, the drops bucket, the image repository, and each service's service account
+- the Cloud SQL (Postgres) instance (with a separate database and role for mods), billing's own Cloud SQL instance, the file storage bucket, the image repository, and each service's service account
 
 Not here: the secrets' values (`gcloud secrets versions add`), DNS and the domain mappings, and the GitHub deploy identity.
 

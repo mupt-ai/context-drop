@@ -12,7 +12,7 @@ import (
 	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	api "contextdrop.dev/context-drop/services/server/drops"
+	"contextdrop.dev/context-drop/services/server/files"
 	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
 )
 
@@ -123,7 +123,7 @@ func TestTheApprovalPageShowsWhereARequestCameFrom(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	// Behind one proxy: the server takes the address it appended, never one the client wrote.
-	l.server.ClientIP = func(r *http.Request) string { return api.ClientIP(r, 1) }
+	l.server.ClientIP = func(r *http.Request) string { return files.ClientIP(r, 1) }
 	from := func(ip string) *http.Client {
 		return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			r.Header.Set("X-Forwarded-For", "10.9.9.9, "+ip)

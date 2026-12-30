@@ -71,19 +71,19 @@ func TestLocalDeleteExpired(t *testing.T) {
 		t.Fatalf("DeleteExpired = %d, %v; want 1", n, err)
 	}
 	if _, err := store.GetMeta(ctx, oldID); err != ErrNotFound {
-		t.Fatalf("expired drop still readable: %v", err)
+		t.Fatalf("expired file still readable: %v", err)
 	}
 	if _, err := store.GetMeta(ctx, liveID); err != nil {
-		t.Fatalf("live drop removed: %v", err)
+		t.Fatalf("live file removed: %v", err)
 	}
 }
 
-func TestLocalDeleteExpiredRemovesStaleHalfWrittenDrops(t *testing.T) {
+func TestLocalDeleteExpiredRemovesStaleHalfWrittenFiles(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	store := NewLocal(root)
 	id, _ := files.NewID()
-	dir := filepath.Join(root, "drops", id)
+	dir := filepath.Join(root, "files", id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +91,9 @@ func TestLocalDeleteExpiredRemovesStaleHalfWrittenDrops(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n, _ := store.DeleteExpired(ctx, time.Now()); n != 0 {
-		t.Fatal("removed a drop that may still be uploading")
+		t.Fatal("removed a file that may still be uploading")
 	}
 	if n, err := store.DeleteExpired(ctx, time.Now().Add(25*time.Hour)); err != nil || n != 1 {
-		t.Fatalf("DeleteExpired = %d, %v; want the stale half-written drop removed", n, err)
+		t.Fatalf("DeleteExpired = %d, %v; want the stale half-written file removed", n, err)
 	}
 }

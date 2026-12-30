@@ -9,24 +9,24 @@ import (
 	"testing"
 	"time"
 
-	api "contextdrop.dev/context-drop/services/server/drops"
+	"contextdrop.dev/context-drop/services/server/files"
 	"contextdrop.dev/context-drop/services/server/storage"
 )
 
-func TestDropAccess(t *testing.T) {
+func TestFileAccess(t *testing.T) {
 	l := newLab(t)
 	_, token, _, err := l.server.store.Join(l.invite(l.ada), "desk")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := api.NewServer(api.Options{BaseURL: "https://cdrop.dev", Orgs: l.server, Store: storage.NewLocal(t.TempDir()), DefaultTTL: time.Hour, MaxTTL: time.Hour, MaxBytes: 100}).Handler()
+	h := files.NewServer(files.Options{BaseURL: "https://cdrop.dev", Orgs: l.server, Store: storage.NewLocal(t.TempDir()), DefaultTTL: time.Hour, MaxTTL: time.Hour, MaxBytes: 100}).Handler()
 	set := func(b *browser, value string, want int) {
 		t.Helper()
-		if code := b.call("PUT", "org/drop-policy?org=lab", true, map[string]string{"policy": value}, nil); code != want {
+		if code := b.call("PUT", "org/file-policy?org=lab", true, map[string]string{"policy": value}, nil); code != want {
 			t.Fatalf("policy %s: %d", value, code)
 		}
 	}
-	if l.state(l.ada).DropPolicy != "public" || l.state(l.bob).DropPolicy != "" {
+	if l.state(l.ada).FilePolicy != "public" || l.state(l.bob).FilePolicy != "" {
 		t.Fatal("wrong owner default")
 	}
 	set(l.bob, "private", 403)
@@ -49,11 +49,11 @@ func TestDropAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return "/d/" + out.ID
+		return "/f/" + out.ID
 	}
-	const route = "/v1/lab/drops"
-	upload("/v1/drops", "", "", 401)
-	upload("/v1/acme/drops", "", "", 401)
+	const route = "/v1/lab/files"
+	upload("/v1/files", "", "", 401)
+	upload("/v1/acme/files", "", "", 401)
 	upload(route, "private", "", 403)
 	public := upload(route, "", "", 201)
 	set(l.ada, "private", 200)

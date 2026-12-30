@@ -1,4 +1,4 @@
-package api
+package files
 
 import (
 	"bytes"
@@ -38,8 +38,8 @@ type Server struct {
 // connection) to the server's routes.
 type OrgRoutes interface {
 	Register(mux *http.ServeMux)
-	DropUpload(http.HandlerFunc) http.HandlerFunc
-	DropPolicy(string) (string, string, error)
+	FileUpload(http.HandlerFunc) http.HandlerFunc
+	FilePolicy(string) (string, string, error)
 	AllowDownload(http.ResponseWriter, *http.Request, files.Metadata) bool
 }
 
@@ -86,11 +86,11 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /health", s.handleHealth)
-	mux.HandleFunc("POST /v1/drops", s.handleCreateDrop)
+	mux.HandleFunc("POST /v1/files", s.handleCreateFile)
 	if s.orgs != nil {
-		mux.HandleFunc("POST /v1/{org}/drops", s.orgs.DropUpload(s.handleCreateDrop))
+		mux.HandleFunc("POST /v1/{org}/files", s.orgs.FileUpload(s.handleCreateFile))
 	}
-	mux.HandleFunc("GET /d/{id}", s.handleGetDrop)
+	mux.HandleFunc("GET /f/{id}", s.handleGetFile)
 	if s.orgs != nil {
 		s.orgs.Register(mux)
 	}
@@ -101,7 +101,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
-func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) {
 	org := r.PathValue("org")
 	if org == "" && s.baseURL == "https://cdrop.dev" {
 		writeError(w, 401, "Uploads require org membership. Run cdrop setup to join an org, then retry.")
@@ -130,9 +130,6 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filename := files.SafeFilename(r.Header.Get("X-Filename"))
-	if filename == "drop" {
-		filename = "upload"
-	}
 
 	ttl, err := s.parseTTL(r.Header.Get("X-TTL"))
 	if err != nil {
@@ -169,7 +166,7 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	}
 	policy, created := "public", ""
 	if org != "" {
-		policy, created, err = s.orgs.DropPolicy(org)
+		policy, created, err = s.orgs.FilePolicy(org)
 		if err != nil {
 			writeError(w, 503, "cannot verify upload policy")
 			return
@@ -187,8 +184,8 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := files.NewID()
 	if err != nil {
-		s.log.Error("generate drop id", "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to create drop")
+		s.log.Error("generate file id", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to create file")
 		return
 	}
 
@@ -216,7 +213,7 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 		PrivateOrg:  privateOrg,
 		OrgCreated:  created,
 		ID:          id,
-		ObjectKey:   "drops/" + id + "/" + files.BlobName,
+		ObjectKey:   "files/" + id + "/" + files.BlobName,
 		Filename:    filename,
 		ContentType: contentType,
 		Size:        int64(len(data)),
@@ -226,20 +223,20 @@ func (s *Server) handleCreateDrop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.store.Put(r.Context(), meta, bytes.NewReader(data)); err != nil {
-		s.log.Error("store drop", "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to store drop")
+		s.log.Error("store file", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to store file")
 		return
 	}
 
-	resp := createDropResponse{
+	resp := createFileResponse{
 		Visibility:  choice,
 		ID:          id,
-		URL:         s.dropURL(id),
+		URL:         s.fileURL(id),
 		ExpiresAt:   meta.ExpiresAt,
 		ContentType: meta.ContentType,
 		Size:        meta.Size,
 	}
-	s.log.Info("created drop", "id", id, "size", meta.Size, "expires_at", meta.ExpiresAt)
+	s.log.Info("created file", "id", id, "size", meta.Size, "expires_at", meta.ExpiresAt)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -256,7 +253,7 @@ func (s *Server) authorizeUpload(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(provided), []byte(s.uploadToken)) == 1
 }
 
-func (s *Server) handleGetDrop(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	id := r.PathValue("id")
@@ -271,11 +268,11 @@ func (s *Server) handleGetDrop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Error("get metadata", "err", err, "id", id)
-		writeError(w, http.StatusInternalServerError, "failed to load drop")
+		writeError(w, http.StatusInternalServerError, "failed to load file")
 		return
 	}
 	if time.Now().UTC().After(meta.ExpiresAt) {
-		writeError(w, http.StatusGone, "drop expired")
+		writeError(w, http.StatusGone, "file expired")
 		return
 	}
 	if strings.HasPrefix(id, "p.") || meta.PrivateOrg != "" {
@@ -300,7 +297,7 @@ func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, meta files.Me
 			return
 		}
 		s.log.Error("get blob", "err", err, "id", meta.ID)
-		writeError(w, http.StatusInternalServerError, "failed to load drop")
+		writeError(w, http.StatusInternalServerError, "failed to load file")
 		return
 	}
 	defer blob.Close()
@@ -340,8 +337,8 @@ func (s *Server) parseTTL(raw string) (time.Duration, error) {
 	return ttl, nil
 }
 
-func (s *Server) dropURL(id string) string {
-	return s.baseURL + "/d/" + id
+func (s *Server) fileURL(id string) string {
+	return s.baseURL + "/f/" + id
 }
 
 func contentTypeFromName(filename string) string {
@@ -373,7 +370,7 @@ func SecureHeaders(next http.Handler) http.Handler {
 	})
 }
 
-type createDropResponse struct {
+type createFileResponse struct {
 	Visibility  string    `json:"visibility"`
 	ID          string    `json:"id"`
 	URL         string    `json:"url"`

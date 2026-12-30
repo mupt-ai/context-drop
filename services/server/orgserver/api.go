@@ -117,7 +117,7 @@ var consoleRoutes = []struct{ need, api, console string }{
 	{canRead, "GET /v1/org/activity", "GET /api/activity"},
 	{canManage, "PUT /v1/org/name", "PUT /api/org/name"},
 	{canManage, "PUT /v1/org/style", "PUT /api/org/style"},
-	{canManage, "PUT /v1/org/drop-policy", "PUT /api/org/drop-policy"},
+	{canManage, "PUT /v1/org/file-policy", "PUT /api/org/file-policy"},
 	{canManage, "PUT /v1/org/photo", "PUT /api/org/photo"},
 	{canManage, "DELETE /v1/org/photo", "DELETE /api/org/photo"},
 	{canManage, "DELETE /v1/invites/{id}", "DELETE /api/invites/{id}"},

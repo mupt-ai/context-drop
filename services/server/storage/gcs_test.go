@@ -44,8 +44,8 @@ func TestGCSObjectName(t *testing.T) {
 		object string
 		want   string
 	}{
-		{name: "no prefix blob", store: GCSStore{}, id: "ABCDEFGHIJKLMNOP", object: files.BlobName, want: "drops/ABCDEFGHIJKLMNOP/blob"},
-		{name: "with prefix metadata", store: GCSStore{prefix: "prefix"}, id: "ABCDEFGHIJKLMNOP", object: files.MetaName, want: "prefix/drops/ABCDEFGHIJKLMNOP/meta.json"},
+		{name: "no prefix blob", store: GCSStore{}, id: "ABCDEFGHIJKLMNOP", object: files.BlobName, want: "files/ABCDEFGHIJKLMNOP/blob"},
+		{name: "with prefix metadata", store: GCSStore{prefix: "prefix"}, id: "ABCDEFGHIJKLMNOP", object: files.MetaName, want: "prefix/files/ABCDEFGHIJKLMNOP/meta.json"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,7 +103,7 @@ func TestDeletesWithin(t *testing.T) {
 		}}}, false},
 	}
 	for _, c := range cases {
-		if got := deletesWithin(c.lc, "ctx/drops/", week); got != c.want {
+		if got := deletesWithin(c.lc, "ctx/files/", week); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}

@@ -15,7 +15,7 @@ RUN apk add --no-cache ca-certificates \
 	&& adduser -D -H -u 65532 appuser && mkdir /data && chown appuser:appuser /data
 COPY --from=build /out/context-drop-managed /context-drop-server
 USER appuser
-# With nothing else set, orgs live in /data/orgs.db and drops under /data: mount a volume there.
+# With nothing else set, orgs live in /data/orgs.db and files under /data: mount a volume there.
 ENV CONTEXT_DROP_DATA_DIR=/data
 VOLUME /data
 EXPOSE 8080

@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS mod_instances (
 )`
 
 // schemas are the statements that make the tables.
-var schemas = []string{schema, goneSchema, webMessageSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, migrateAgentChat, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, dropSchema, styleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, onceSchema}
+var schemas = []string{schema, goneSchema, webMessageSchema, webSchema, inviteSchema, accountsSchema, auditSchema, approvalSchema, messageSchema, migrateAgentChat, nameSchema, linkSchema, pushSchema, photoSchema, orgPhotoSchema, agentPhotoSchema, orgNameSchema, receiptSchema, filePolicySchema, styleSchema, trendSchema, starterSchema, pendingStartSchema, orgExtensionsSchema, mcpServersSchema, keySchema, apiAgentSchema, onceSchema}
 
 // OpenStore opens the store at addr: a postgres:// URL or DSN, or a SQLite file.
 func OpenStore(addr string) (*Store, error) {

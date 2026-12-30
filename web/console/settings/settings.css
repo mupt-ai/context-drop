@@ -46,10 +46,10 @@
 .btn.danger-outline:hover { background: hsl(var(--destructive) / 0.1); }
 @media (max-width: 640px) { .org-facts > div { grid-template-columns: minmax(0, 1fr); } }
 
-.drop-options { border: 1px solid hsl(var(--border)); border-radius: 8px; }
-.drop-options label { display: flex; align-items: baseline; gap: 10px; padding: 12px; cursor: pointer; font-size: 13px; font-weight: 500; }
-.drop-options label + label { border-top: 1px solid hsl(var(--border)); }
-.drop-options label:hover { background: hsl(var(--muted) / .4); }
-.drop-options small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; color: hsl(var(--muted-foreground)); }
-.drop-options input { accent-color: hsl(var(--brand)); }
-.drop-options label:has(:disabled) { color: hsl(var(--faint)); cursor: default; }
+.policy-options { border: 1px solid hsl(var(--border)); border-radius: 8px; }
+.policy-options label { display: flex; align-items: baseline; gap: 10px; padding: 12px; cursor: pointer; font-size: 13px; font-weight: 500; }
+.policy-options label + label { border-top: 1px solid hsl(var(--border)); }
+.policy-options label:hover { background: hsl(var(--muted) / .4); }
+.policy-options small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.policy-options input { accent-color: hsl(var(--brand)); }
+.policy-options label:has(:disabled) { color: hsl(var(--faint)); cursor: default; }

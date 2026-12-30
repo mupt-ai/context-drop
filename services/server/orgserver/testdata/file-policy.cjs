@@ -18,30 +18,30 @@ const data = {
 async function check(browser,width) {
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(5000);
-  const state = { ...data.state, drop_policy: 'public' };
+  const state = { ...data.state, file_policy: 'public' };
   await page.route('**/*', route => {
     const file = new URL(route.request().url()).pathname.slice(1) || 'console/index.html';
     if (!file.startsWith('api/')) return route.fulfill({ path: path.join(__dirname, '../../../../web', file) });
     const key = file.slice(4);
-    if (key === 'org/drop-policy') state.drop_policy = route.request().postDataJSON().policy;
+    if (key === 'org/file-policy') state.file_policy = route.request().postDataJSON().policy;
     return route.fulfill({ json: key === 'state' ? state : data[key] || {} });
   });
   await page.goto('https://console.invalid/?org=demo#org-settings');
-  const card = page.locator('#drop-settings');
+  const card = page.locator('#file-settings');
   await card.waitFor();
-  const save = card.locator('#drop-save');
+  const save = card.locator('#file-save');
   for (const policy of ['public','private','decide']) {
     const choice = card.locator(`input[value=${policy}]`);
     if (policy !== 'public') {
       await choice.check();
       assert.ok(await save.isEnabled());
       await save.click();
-      await card.locator(`#drop-form[data-saved="${policy}"]`).waitFor();
+      await card.locator(`#file-form[data-saved="${policy}"]`).waitFor();
     }
     assert.ok(await save.isDisabled());
     assert.equal(await card.getByText('Saved', { exact: true }).count(), 0);
     assert.equal(await choice.isChecked(),true);
-    assert.equal(state.drop_policy,policy);
+    assert.equal(state.file_policy,policy);
     await card.evaluate(el => el.scrollIntoView({block:'center'}));
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (process.env.DROP_SHOTS) await page.screenshot({path:path.join(process.env.DROP_SHOTS,`${width}-${policy}.png`)});

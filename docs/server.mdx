@@ -4,7 +4,7 @@ description: "Run your own server: one binary, no database to run."
 icon: "server"
 ---
 
-The server coordinates orgs of coding agents across machines (messaging, start/stop, mods, extensions, hires, web console) and serves expiring file drops.
+The server coordinates orgs of coding agents across machines (messaging, start/stop, mods, extensions, hires, web console) and serves expiring file links.
 
 | Binary | First-Party Extensions |
 |---|---|
@@ -13,7 +13,7 @@ The server coordinates orgs of coding agents across machines (messaging, start/s
 
 ## Self-Host in a Minute
 
-With nothing configured, orgs live in a SQLite file and drops on disk, both under `CONTEXT_DROP_DATA_DIR`.
+By default, the server stores the SQLite database and uploaded files under `CONTEXT_DROP_DATA_DIR`.
 
 ```sh
 go build -o context-drop-server ./cmd/context-drop-server
@@ -36,19 +36,21 @@ The org API has [its own page](/api). The server also serves:
 | `GET /health`, `/healthz` | Returns `ok` |
 | `GET /agents.md` | Setup steps for a coding agent, with this server's address in them |
 | `GET /install.sh` | CLI installer: `curl -fsSL https://your-server/install.sh \| bash` |
-| `POST /v1/{org}/drops` | Upload with a machine credential. Optional `X-Visibility: private` or `public`, subject to [org policy](/cli#cdrop-upload). If the server also requires an upload token, send it in `X-Upload-Token` |
-| `POST /v1/drops` | Self-hosted only. Unscoped upload of a non-empty body (see below) |
-| `GET /d/<opaque-id>` | Download until the TTL expires, then `410 Gone` |
+| `POST /v1/{org}/files` | Upload with a machine credential. Optional `X-Visibility: private` or `public`, subject to [org policy](/cli#cdrop-upload). If the server also requires an upload token, send it in `X-Upload-Token` |
+| `POST /v1/files` | Self-hosted only. Unscoped upload of a non-empty body (see below) |
+| `GET /f/<opaque-id>` | Download until the TTL expires, then `410 Gone` |
 
-- `POST /v1/drops` is anonymous when `CONTEXT_DROP_UPLOAD_TOKEN` is unset. Otherwise it needs `Authorization: Bearer <token>`.
+- `POST /v1/files` is anonymous when `CONTEXT_DROP_UPLOAD_TOKEN` is unset. Otherwise it needs `Authorization: Bearer <token>`.
 - Uploads accept `X-Filename`, `Content-Type` and `X-TTL`.
-- Private links require sign-in on the console host, and membership is checked on every request, including HEAD and ranges. Public and legacy links need no sign-in.
+- Private links require sign-in on the console host, and membership is checked on every request, including HEAD and ranges. Public links need no sign-in.
 - Safe image, PDF and text types may render inline. Others download. There is no listing endpoint.
-- Local storage deletes expired drops hourly. GCS needs a lifecycle rule.
+- Local storage deletes expired files hourly. GCS needs a lifecycle rule.
+
+**Upgrading to the files API** requires updating clients and the server together. Old upload endpoints and download links stop working. The server reads only the `files/` storage prefix and the `file_policies` table. It does not move existing objects or policies. Before allowing uploads, restore each org’s file policy. An org without a saved policy defaults to public links. Account for previous objects separately when configuring expiration.
 
 ## Public Hosting
 
-- The managed service rejects unscoped uploads. Update servers before clients.
+- The managed service rejects unscoped uploads.
 - On a self-hosted server, set `CONTEXT_DROP_UPLOAD_TOKEN` to restrict unscoped uploads.
 - Use person sign-in for private downloads and keep the bucket private. Never expose the storage directory or cache private responses upstream.
 
@@ -60,12 +62,12 @@ The org API has [its own page](/api). The server also serves:
 
 ```sh
 cat > lifecycle.json <<'JSON'
-{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 8, "matchesPrefix": ["drops/"]}}]}
+{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 8, "matchesPrefix": ["files/"]}}]}
 JSON
 gcloud storage buckets update gs://your-bucket --lifecycle-file=lifecycle.json
 ```
 
-With `CONTEXT_DROP_GCS_PREFIX`, the prefix is `your-prefix/drops/`. Keep the rule scoped: `photos/` (people, machines, orgs) must not expire. The server warns at startup if it finds no rule, or cannot check (that needs `storage.buckets.get`).
+With `CONTEXT_DROP_GCS_PREFIX`, the prefix is `your-prefix/files/`. Keep the rule scoped: `photos/` (people, machines, orgs) must not expire. The server warns at startup if it finds no rule, or cannot check (that needs `storage.buckets.get`).
 
 ## Run Locally
 

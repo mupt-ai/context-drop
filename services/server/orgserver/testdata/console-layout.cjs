@@ -14,7 +14,7 @@ const state = {
   keeps_agents: true,
   billing: true,
   role: "owner",
-  drop_policy: "private",
+  file_policy: "private",
   style: "",
   style_default: "Keep replies brief and direct.",
   message_days: 30,

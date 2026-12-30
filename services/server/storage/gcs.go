@@ -35,7 +35,7 @@ func NewGCS(ctx context.Context, bucket, prefix string) (*GCSStore, error) {
 
 func (s *GCSStore) Put(ctx context.Context, meta files.Metadata, body io.Reader) error {
 	if !files.ValidID(meta.ID) {
-		return fmt.Errorf("invalid drop id")
+		return fmt.Errorf("invalid file id")
 	}
 	bucket := s.client.Bucket(s.bucket)
 
@@ -74,7 +74,7 @@ func (s *GCSStore) Put(ctx context.Context, meta files.Metadata, body io.Reader)
 
 func (s *GCSStore) GetMeta(ctx context.Context, id string) (files.Metadata, error) {
 	if !files.ValidID(id) {
-		return files.Metadata{}, fmt.Errorf("invalid drop id")
+		return files.Metadata{}, fmt.Errorf("invalid file id")
 	}
 	r, err := s.client.Bucket(s.bucket).Object(s.objectName(id, files.MetaName)).NewReader(ctx)
 	if err != nil {
@@ -93,7 +93,7 @@ func (s *GCSStore) GetMeta(ctx context.Context, id string) (files.Metadata, erro
 
 func (s *GCSStore) GetBlob(ctx context.Context, meta files.Metadata) (io.ReadCloser, error) {
 	if !files.ValidID(meta.ID) {
-		return nil, fmt.Errorf("invalid drop id")
+		return nil, fmt.Errorf("invalid file id")
 	}
 	r, err := s.client.Bucket(s.bucket).Object(s.objectName(meta.ID, files.BlobName)).NewReader(ctx)
 	if err != nil {
@@ -105,8 +105,8 @@ func (s *GCSStore) GetBlob(ctx context.Context, meta files.Metadata) (io.ReadClo
 	return r, nil
 }
 
-// objectName names a drop's object.
-func (s *GCSStore) objectName(id, name string) string { return s.objectKey("drops/" + id + "/" + name) }
+// objectName names a file's object.
+func (s *GCSStore) objectName(id, name string) string { return s.objectKey("files/" + id + "/" + name) }
 
 func isGCSNotFound(err error) bool {
 	if errors.Is(err, storage.ErrObjectNotExist) {
@@ -117,17 +117,17 @@ func isGCSNotFound(err error) bool {
 }
 
 // HasDeleteLifecycle reports whether the bucket has a lifecycle rule that
-// deletes objects within a day of maxTTL. Expired drops are otherwise kept forever.
+// deletes objects within a day of maxTTL. Expired files are otherwise kept forever.
 func (s *GCSStore) HasDeleteLifecycle(ctx context.Context, maxTTL time.Duration) (bool, error) {
 	attrs, err := s.client.Bucket(s.bucket).Attrs(ctx)
 	if err != nil {
 		return false, err
 	}
-	return deletesWithin(attrs.Lifecycle, s.objectKey("drops/"), maxTTL), nil
+	return deletesWithin(attrs.Lifecycle, s.objectKey("files/"), maxTTL), nil
 }
 
-// deletesWithin checks the rules that cover objects under dropsPrefix.
-func deletesWithin(lc storage.Lifecycle, dropsPrefix string, maxTTL time.Duration) bool {
+// deletesWithin checks the rules that cover objects under filesPrefix.
+func deletesWithin(lc storage.Lifecycle, filesPrefix string, maxTTL time.Duration) bool {
 	limit := int64(maxTTL.Hours()/24) + 2 // GCS ages are whole days
 	for _, rule := range lc.Rules {
 		if rule.Action.Type != storage.DeleteAction {
@@ -141,7 +141,7 @@ func deletesWithin(lc storage.Lifecycle, dropsPrefix string, maxTTL time.Duratio
 			return true
 		}
 		for _, p := range c.MatchesPrefix {
-			if strings.HasPrefix(dropsPrefix, p) {
+			if strings.HasPrefix(filesPrefix, p) {
 				return true
 			}
 		}
@@ -150,7 +150,7 @@ func deletesWithin(lc storage.Lifecycle, dropsPrefix string, maxTTL time.Duratio
 }
 
 // narrowed reports whether a rule condition limits it to some objects beyond
-// prefix and age, so it cannot be relied on to delete every expired drop.
+// prefix and age, so it cannot be relied on to delete every expired file.
 func narrowed(c storage.LifecycleCondition) bool {
 	return c.Liveness == storage.Archived || c.NumNewerVersions > 0 ||
 		c.DaysSinceNoncurrentTime > 0 || !c.NoncurrentTimeBefore.IsZero() ||

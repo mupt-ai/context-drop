@@ -190,11 +190,11 @@ func TestSignInIsOnForTheConfiguredApps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		drops, err := newStore(context.Background(), cfg)
+		fileStore, err := newStore(context.Background(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, stopMods, err := newOrgServer(context.Background(), cfg, drops)
+		s, stopMods, err := newOrgServer(context.Background(), cfg, fileStore)
 		if stopMods != nil {
 			defer func() { _ = stopMods(context.Background()) }()
 		}
@@ -235,11 +235,11 @@ func TestASelfHostedServerKeepsItsTokenKeyWithNoFirstPartyExtensions(t *testing.
 	cfg := config.ServerConfig{Storage: "local", DataDir: dir}
 	keys := make([]string, 2)
 	for i := range keys {
-		drops, err := newStore(context.Background(), cfg)
+		fileStore, err := newStore(context.Background(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, stopMods, err := newOrgServer(context.Background(), cfg, drops)
+		s, stopMods, err := newOrgServer(context.Background(), cfg, fileStore)
 		if stopMods != nil {
 			t.Cleanup(func() { _ = stopMods(context.Background()) })
 		}
