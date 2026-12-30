@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -473,5 +474,95 @@ func TestLaunchTitlesTheTabItOpens(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestScopedCodexLaunchInSharedRexDirectory(t *testing.T) {
+	h, _, newEnv := codexDesktopHost(t)
+	h.vars = map[string]string{"CONTEXT_DROP_REX_BIN": "rex"}
+	dir := t.TempDir()
+	const owner = "agent-scout/pi-12345678"
+	closed := 0
+	h.respond = func(args []string) ([]byte, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(cmd, "rex run "):
+			_, command, _ := strings.Cut(cmd, " -- ")
+			now := time.Now()
+			h.procs[40] = Process{PID: 40, Command: "codex app-server --managed-daemon", Start: now.Add(-time.Hour)}
+			for pid, line := range map[int]string{41: command, 42: "codex"} {
+				h.procs[pid] = Process{PID: pid, Command: line, Start: now, TTY: fmt.Sprintf("/dev/ttys%d", pid)}
+				h.cwds[pid] = dir
+			}
+			h.open[h.write(".codex/thread-writer-locks/new-thread.lock", "")] = []int{40}
+			return []byte(`{"window_id":"window:w","block_ids":["block:a"]}`), nil
+		case strings.Contains(cmd, " do -e "):
+			return []byte(`{"blocks":[{"session_id":"session:s","block_id":"block:a","child":41}]}`), nil
+		case cmd == "rex block close -s session:s block:a":
+			closed++
+		}
+		return nil, nil
+	}
+	res, err := Launch(t.Context(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
+		Kind: pool.Codex, Dir: dir, Mux: pool.MuxRex, At: Placement{Session: "session:s"},
+		Args: []string{"--yolo"}, Prompt: "review", PinCodexThread: true, StartedBy: Starter{ID: owner},
+		Timeout: time.Second, Interval: time.Millisecond,
+	})
+	if err != nil || !res.Registered || res.Session.PID != 41 || !strings.Contains(res.Command, "--yolo resume new-thread -- review") {
+		t.Fatalf("launch: %+v %v", res, err)
+	}
+	env := h.env()
+	sessions, err := (codexProvider{}).Discover(t.Context(), env)
+	if err != nil || len(sessions) != 1 || sessions[0].PID != 41 {
+		t.Fatalf("rediscovery: %+v %v", sessions, err)
+	}
+	s := sessions[0]
+	if _, err := Stop(t.Context(), env, s, StopOptions{StartedBy: "agent-other/pi-87654321"}); err == nil || closed != 0 {
+		t.Fatalf("cross-hire stop: %v, closed %d", err, closed)
+	}
+	if _, err := Stop(t.Context(), env, s, StopOptions{StartedBy: owner}); err != nil || closed != 1 {
+		t.Fatalf("owner stop: %v, closed %d", err, closed)
+	}
+}
+
+func TestScopedCodexOnPanePathOnly(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		h := muxHost(t)
+		dir := t.TempDir()
+		h.respond = func(args []string) ([]byte, error) {
+			if args[1] == "run" {
+				now := time.Now()
+				pid, command := 41, "codex --no-daemon"
+				if shared {
+					// A wrapper ignored the flag. Discovery can attribute an
+					// unrelated daemon thread to the only client in the folder.
+					pid, command = 40, "codex"
+					h.procs[40] = Process{PID: 40, Command: "codex app-server --managed-daemon", Start: now}
+				}
+				h.procs[41] = Process{PID: 41, TTY: "/dev/ttys041", Command: command, Start: now}
+				h.cwds[41] = dir
+				h.write(".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread.jsonl", fmt.Sprintf(`{"type":"session_meta","payload":{"id":"thread","cwd":%q,"timestamp":%q}}`+"\n", dir, now.Format(time.RFC3339)))
+				h.open[h.write(".codex/thread-writer-locks/thread.lock", "")] = []int{pid}
+				return []byte(`{"window_id":"window:w","block_ids":["block:a"]}`), nil
+			}
+			if strings.Contains(strings.Join(args, " "), " do -e ") {
+				return []byte(`{"blocks":[{"session_id":"session:s","block_id":"block:a","child":41}]}`), nil
+			}
+			return nil, nil
+		}
+		newEnv := func() (*Env, error) {
+			e := h.env()
+			e.Converse = func(context.Context, string, ...string) (Dialog, error) {
+				return nil, fmt.Errorf("codex: %w", exec.ErrNotFound)
+			}
+			return e, nil
+		}
+		res, err := Launch(t.Context(), newEnv, []Provider{codexProvider{}}, LaunchOptions{
+			Kind: pool.Codex, Dir: dir, Mux: pool.MuxRex, At: Placement{Session: "session:s"},
+			Args: []string{"--yolo"}, Prompt: "review", PinCodexThread: true, Timeout: time.Millisecond, Interval: time.Millisecond,
+		})
+		if err != nil || res.Pane != "block:a" || res.Registered == shared || res.Command != "codex --no-daemon --yolo -- review" {
+			t.Fatalf("shared=%v launch: %+v %v", shared, res, err)
+		}
 	}
 }
