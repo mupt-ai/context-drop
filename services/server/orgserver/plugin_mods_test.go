@@ -110,7 +110,7 @@ func TestModMorningBriefing(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, err := deploy(t, c, string(src))
-	if err != nil || m.Name != "briefing" || m.Panel == nil || m.Panel.Title != "Morning briefing" || !reflect.DeepEqual(m.Can, []string{"list"}) {
+	if err != nil || m.Name != "morning-briefing" || m.Panel == nil || m.Panel.Title != "Morning briefing" || !reflect.DeepEqual(m.Can, []string{"list"}) {
 		t.Fatalf("deploy = %+v, %v", m, err)
 	}
 	details, err := o.server.Mods.Details(ctx, "acme")

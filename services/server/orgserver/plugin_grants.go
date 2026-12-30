@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"contextdrop.dev/context-drop/core/agentapi"
@@ -40,6 +41,10 @@ func pluginChange(action, author, source string, meta mods.Meta, version time.Ti
 // requirement by using legacy deploy, removing its panel, or reinstalling it.
 func (s *Server) reviewDeployment(w http.ResponseWriter, r *http.Request, org, author string, meta *mods.Meta, source string, machine *caller) (time.Time, bool) {
 	var version time.Time
+	if slices.Contains(agentapi.CLICommands, meta.Name) {
+		writeError(w, http.StatusBadRequest, "bad_request", "choose another name: cdrop "+meta.Name+" is a built-in command")
+		return version, false
+	}
 	old, _, err := s.Mods.Get(r.Context(), org, meta.Name)
 	if err != nil {
 		var me *mods.Error

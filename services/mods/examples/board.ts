@@ -116,7 +116,7 @@ export default mod({
   can: ["kv", "send"],
   async run(input, cd) {
     const c = cd.caller
-    const me = c.kind === "agent" ? c.agent : c.kind === "machine" ? c.machine : `mod ${c.mod}`
+    const me = c.kind === "agent" ? c.agent : c.kind === "machine" ? c.machine : c.kind === "person" ? `person ${c.person}` : `mod ${c.mod}`
 
     if (input.subscribe !== undefined) {
       if (c.kind !== "agent") throw new Error("only an agent can subscribe")

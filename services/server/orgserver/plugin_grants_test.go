@@ -52,6 +52,12 @@ func TestPluginOwnerReviewUpdateAndRevoke(t *testing.T) {
 		}
 	}
 	initial := map[string]any{"source": source}
+	for _, name := range []string{"briefing", "plugin"} {
+		status, e := post(t, c, route, agentapi.ApprovalAsk, map[string]any{"source": strings.Replace(source, `name:"demo"`, `name:"`+name+`"`, 1)})
+		if status != 400 || e.Code != "bad_request" || e.Approval != nil {
+			t.Fatalf("reserved %s: %d %+v", name, status, e)
+		}
+	}
 	a := request(route, initial)
 	var review webApproval
 	labCall(t, l.ada, "GET", "approval?code="+a.Code, nil, &review, 200)

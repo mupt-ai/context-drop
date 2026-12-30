@@ -101,14 +101,6 @@ func isAskRun(procs map[int]Process, pid int) bool {
 	return !launcher
 }
 
-// CLICommands are the CLI's own commands, by name: the words that, after `cdrop`, are never a program
-// to start an agent through. The CLI's tests hold this to the commands it has.
-var CLICommands = []string{
-	"setup", "list", "ls", "read", "keys", "ask", "send", "start", "stop", "inbox", "reply", "link", "group", "style", "upload", "share", "unshare", "invite", "web",
-	"machines", "join", "init", "daemon", "leave", "plugin", "extension", "ext", "extensions", "deploy", "mods", "call", "update",
-	"hire", "uninstall", "version", "whoami", "approvals", "mcp", "briefing", "help", "completion",
-}
-
 // LauncherKind reports whether command is the CLI starting an agent in its own terminal, and which
 // kind: `cdrop claude ...`, or through another program, `cdrop dari claude ...` (the program, then the
 // kind). Such a command follows itself, so the agent it starts is shared.
@@ -120,7 +112,7 @@ func LauncherKind(command string) (kind string, ok bool) {
 	if slices.Contains(agentapi.Kinds, words[1]) {
 		return words[1], true
 	}
-	if len(words) > 2 && slices.Contains(agentapi.Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(CLICommands, words[1]) {
+	if len(words) > 2 && slices.Contains(agentapi.Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(agentapi.CLICommands, words[1]) {
 		return words[2], true
 	}
 	return "", false

@@ -45,8 +45,8 @@ func TestPluginDirectoryLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, p := range list {
-			if p.ID == "mod.briefing" {
-				if p.Title != "Morning briefing" || len(p.Actions) != 1 || p.Actions[0].ID != "run" || len(p.Fills) != 1 || p.Fills[0].Target != "mods/briefing" {
+			if p.ID == "mod.morning-briefing" {
+				if p.Title != "Morning briefing" || len(p.Actions) != 1 || p.Actions[0].ID != "run" || len(p.Fills) != 1 || p.Fills[0].Target != "mods/morning-briefing" {
 					t.Fatalf("catalog: %+v", p)
 				}
 				return true
@@ -58,18 +58,18 @@ func TestPluginDirectoryLifecycle(t *testing.T) {
 	if !listed() {
 		t.Fatal("missing plugin")
 	}
-	if got := run("run", "mod.briefing"); !strings.Contains(got, "agents waiting for input") {
+	if got := run("run", "mod.morning-briefing"); !strings.Contains(got, "agents waiting for input") {
 		t.Fatal(got)
 	}
 	deploy(strings.Replace(string(src), "agents waiting for input", "waiting agents", 1))
-	if got := run("run", "mod.briefing"); !strings.Contains(got, "waiting agents") {
+	if got := run("run", "mod.morning-briefing"); !strings.Contains(got, "waiting agents") {
 		t.Fatal(got)
 	}
-	run("revoke", "mod.briefing")
+	run("revoke", "mod.morning-briefing")
 	if listed() {
 		t.Fatal("revoked plugin remained visible")
 	}
-	if _, _, err := executeRoot(t, "plugin", "run", "mod.briefing"); err == nil {
+	if _, _, err := executeRoot(t, "plugin", "run", "mod.morning-briefing"); err == nil {
 		t.Fatal("revoked plugin ran")
 	}
 }

@@ -31,6 +31,8 @@ Reference mods in [`services/mods/examples/`](https://github.com/mupt-ai/context
 
 ## Deploy a plugin with a console panel
 
+In orgs with owners, an owner reviews machine deployments of plugins, including panels submitted through the existing mod commands. Choose a name that does not conflict with a built-in command.
+
 Create `briefing/index.ts` with the following contents. This is the entire plugin. The server runs the same action for its command, agent tool and panel.
 
 ```ts
@@ -38,13 +40,13 @@ Create `briefing/index.ts` with the following contents. This is the entire plugi
 import { mod } from "@contextdrop/mod"
 
 export default mod({
-  name: "briefing",
+  name: "morning-briefing",
   description: "Show which agents are waiting for an answer or approval",
   panel: { title: "Morning briefing" },
   can: ["list"],
   async run(_, cd) {
     const agents = await cd.list()
-    const blocked = agents.filter((agent) => agent.status === "blocked").map((agent) => String(agent.id)).sort()
+    const blocked = agents.filter((agent) => agent.status === "blocked").map((agent) => agent.id).sort()
     const lines = [`${blocked.length} of ${agents.length} agents waiting for input`, ...blocked.slice(0, 10)]
     if (blocked.length > 10) lines.push(`And ${blocked.length - 10} more`)
     return lines.join("\n")
@@ -55,7 +57,7 @@ export default mod({
 ```bash
 cdrop plugin deploy ./briefing
 cdrop plugin list --json
-cdrop plugin run mod.briefing
+cdrop plugin run mod.morning-briefing
 ```
 
 In an org with owners, follow the approval link and review the source and requested capabilities. Open **Morning briefing** in the console and choose **Run**. Opening the panel never runs the action. Its only grant is `list`. Removing that grant makes the list call fail.
@@ -66,7 +68,7 @@ The optional `panel` needs a single-line title of 1–80 characters and input th
 
 ### Choose a runtime
 
-`cdrop plugin list` shows the installations visible to your machine. Namespaced IDs keep `mod.briefing` separate from `extension.briefing`. Catalog entries describe actions, input schemas where available and contributions to slots such as `console.navigation`. Discovery grants no permissions. Existing commands and tool catalogs still apply their own checks.
+`cdrop plugin list` shows the installations visible to your machine. Namespaced IDs keep `mod.morning-briefing` separate from `extension.morning-briefing`. Catalog entries describe actions, input schemas where available and contributions to slots such as `console.navigation`. Discovery grants no permissions. Existing commands and tool catalogs still apply their own checks.
 
 Use the sandbox above for org logic. For a network integration, use the [extension SDK](/extensions) and `cdrop plugin add URL` to register a remote service. The server also supports trusted Go extensions compiled into the binary. Both use their existing manifests and declarative commands, for example `cdrop plugin run extension.NAME COMMAND`. Remote extensions keep their signed request protocol. An uploaded file cannot register a Go handler or run outside the sandbox.
 
@@ -74,7 +76,7 @@ Use the sandbox above for org logic. For a network integration, use the [extensi
 
 Run `cdrop plugin deploy ./briefing` again to update. On a machine in an org with owners, plugin deployment and revocation require an owner decision. Approval covers that source, grants and installed revision. Adding a panel through `cdrop mods deploy` or replacing a plugin through that command also requires review. Ordinary mods without a panel keep their existing deployment rules. Owners can edit directly in the console or with a Manage key. An org without owners has no review step.
 
-`cdrop plugin revoke mod.briefing` removes the plugin from discovery and prevents new runs. It preserves version history and stored data for a later approved reinstall. For a remote extension, use `cdrop plugin remove NAME`. Bundled integrations are part of the server build.
+`cdrop plugin revoke mod.morning-briefing` removes the plugin from discovery and prevents new runs. It preserves version history and stored data for a later approved reinstall. For a remote extension, use `cdrop plugin remove NAME`. Bundled integrations are part of the server build.
 
 ## A Message Board
 

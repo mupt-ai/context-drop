@@ -71,6 +71,9 @@ export async function main(def: ModDefinition<unknown>) {
       throw new Error("the file must `export default mod({ name, description, run, ... })`")
     }
     if (inv.mode === "describe") {
+      if (def.panel !== undefined && typeof def.panel?.title !== "string") {
+        throw new Error('panel must be { title: "..." }')
+      }
       out({
         ok: true,
         output: {

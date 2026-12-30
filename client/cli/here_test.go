@@ -673,7 +673,7 @@ func TestAnInvalidConfigStopsALaunch(t *testing.T) {
 	}
 }
 
-// Every command of this CLI is in agents.CLICommands, which is how a process's command line is told
+// Every command of this CLI is in agentapi.CLICommands, which is how a process's command line is told
 // from one that starts an agent through a program of that name.
 func TestTheAgentsPackageKnowsEveryCommand(t *testing.T) {
 	root := NewRootCommand(BuildInfo{})
@@ -682,8 +682,8 @@ func TestTheAgentsPackageKnowsEveryCommand(t *testing.T) {
 			if slices.Contains(agentapi.Kinds, name) || name == launchThrough {
 				continue
 			}
-			if !slices.Contains(agents.CLICommands, name) {
-				t.Errorf("agents.CLICommands has no %q", name)
+			if !slices.Contains(agentapi.CLICommands, name) {
+				t.Errorf("agentapi.CLICommands has no %q", name)
 			}
 		}
 	}

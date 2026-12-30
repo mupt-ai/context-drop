@@ -22,9 +22,27 @@ export type Caller =
   | { kind: "person"; person: string } // with their own API key
   | { kind: "mod"; mod: string }
 
+/** A session visible to this org, as returned by cd.list(). */
+export type Agent = {
+  id: string
+  kind: string
+  machine?: string
+  name?: string
+  status?: "working" | "idle" | "blocked" | "unknown" | "offline"
+  role?: string
+  cwd?: string
+  last_active?: string
+  started_at?: string
+  parent?: string
+  root?: string
+  agent_type?: string
+  location_label?: string
+  owner?: { id: string; name: string; handle: string }
+}
+
 export type ContextDrop = {
   caller: Caller
-  list(selector?: Record<string, unknown>): Promise<Record<string, unknown>[]>
+  list(selector?: Record<string, unknown>): Promise<Agent[]>
   read(id: string, options?: { last?: number; all?: boolean; after?: string }): Promise<Record<string, unknown>>
   // Send a message to an agent or an extension target (such as "#channel", "@person", or "<ext>:id").
   send(target: string | Record<string, unknown>, text: string): Promise<Record<string, unknown>>
