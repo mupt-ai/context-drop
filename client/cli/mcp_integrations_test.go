@@ -87,6 +87,9 @@ func listed(t *testing.T, s *mcpServer) (names []string, said string) {
 	tools := s.tools(context.Background())
 	for _, tool := range tools {
 		names = append(names, tool["name"].(string))
+		if tool["name"] == "send" && !strings.HasSuffix(tool["description"].(string), personSend) {
+			t.Fatalf("send should end with delivery instructions: %q", tool["description"])
+		}
 	}
 	raw, _ := json.Marshal(tools)
 	return names, string(raw)

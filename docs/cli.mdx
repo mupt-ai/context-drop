@@ -433,20 +433,6 @@ cdrop group list [--json]
 
 List the org's groups and who is in each. `cdrop send NAME` sends to every member of one. You make and change groups in the console or with [the API](/api).
 
-### `cdrop style`
-
-```text
-cdrop style [TEXT... | --reset]
-```
-
-Say how the org's agents write to people, in up to 2000 characters. With no text it prints the current style. Use `-` to read it from standard input. `--reset` goes back to the default.
-
-```sh
-cdrop style 'Two or three sentences, no headers. Lead with what you need from me.'
-```
-
-Any machine in the org can set it, and so can an owner in the console under **Settings**. [Hires](/hires) follow their own instructions instead.
-
 ### `cdrop ask`
 
 ```text

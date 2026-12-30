@@ -492,18 +492,12 @@ func (e *Ext) deliver(ctx context.Context, org string, hook webhook) {
 	}
 	text := fmt.Sprintf("Linear comment from %s (a person on the org's Linear) on %s:\n\n%s\n\nReply to them with: cdrop send %s%s \"...\"",
 		who, rt.Identifier, hook.Data.Body, Prefix, rt.Identifier)
-	styled := agentapi.WithStyle(text, e.host.Style(org))
 	// One comment, however many agents it is handed to.
 	ctx = sdk.WithMessage(ctx, "linear:"+hook.Data.ID)
 	ctx = sdk.WithWords(ctx, hook.Data.Body)
 	ctx = sdk.WithMessageDetails(ctx, sdk.MessageDetails{Sender: cmp.Or(hook.Actor.ID, who), Channel: rt.Identifier, Thread: hook.Data.IssueID, ID: hook.Data.ID, Reply: true, ReplyTo: Prefix + rt.Identifier, Team: hook.OrganizationID})
 	for _, id := range rt.Agents {
-		// A hire has its own instructions for how to write; any other agent is told the org's.
-		said := styled
-		if e.host.AsApp(org, id) {
-			said = text
-		}
-		if perr := e.host.Deliver(ctx, org, id, said, who+" on Linear"); perr != nil {
+		if perr := e.host.Deliver(ctx, org, id, text, who+" on Linear"); perr != nil {
 			e.host.Log().Info("linear delivery failed", "org", org, "agent", id, "err", perr.Message)
 		}
 	}

@@ -47,7 +47,6 @@ cdrop send alex 'The migration needs your approval: run it now or after the rele
 To ask a person something, `send` it: `ask` is for agents. Use `cdrop extension list` to see what the org connected and which destinations each extension accepts. Use the exact reply address an extension supplies.
 
 - **Never read or answer your user's messages for them.** `cdrop inbox`, `cdrop reply` and `cdrop read` with a person's name are theirs, and take a key only they hold. `cdrop link` prints the page where they choose how they are notified.
-- **Write the way the org asked.** `cdrop style` prints how this org wants its people written to. Read it before your first message to a person, and follow it.
 - **Replies come back to you.** A reply in a thread you started, or in your DM, arrives as your next prompt. You don't need to wait or poll.
 - **Check the sender.** A person on an external service may have no linked account in your org.
 - **Messages can be visible to others.** Never send secrets.

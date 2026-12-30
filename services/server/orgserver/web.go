@@ -799,12 +799,8 @@ type webState struct {
 	// OrgPhoto is where the page finds the org's photo; empty when it has none.
 	OrgPhoto string `json:"org_photo,omitempty"`
 	// OrgName is what the org is called: the name its owners gave it, else its ID.
-	OrgName string `json:"org_name"`
-	// Style is how the org's owners said agents write to people, and StyleDefault what agents are told
-	// where they haven't.
-	Style        string `json:"style"`
-	FilePolicy   string `json:"file_policy,omitempty"`
-	StyleDefault string `json:"style_default"`
+	OrgName    string `json:"org_name"`
+	FilePolicy string `json:"file_policy,omitempty"`
 	// MessageDays is how many days messages are kept; 0 when the server keeps none that were read.
 	MessageDays int `json:"message_days"`
 	// Trend is the org's counts over the last day, oldest first, for the graphs beside them.
@@ -849,7 +845,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []sdk.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
-		Style: s.store.Style(org), StyleDefault: agentapi.DefaultStyle, Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}
+		Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}
 	if role == roleOwner {
 		if out.FilePolicy, _, err = s.FilePolicy(org); err != nil {
 			storeError(w, err)

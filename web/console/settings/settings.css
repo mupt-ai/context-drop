@@ -37,8 +37,8 @@
 .settings-link-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .link-btn { padding: 0; border: 0; background: none; font: inherit; color: hsl(var(--foreground)); cursor: pointer; text-decoration: underline; text-decoration-color: hsl(var(--faint)); text-underline-offset: 3px; }
 .link-btn:hover { text-decoration-color: currentColor; }
-.style-form { display: grid; gap: 12px; }
-.input.style-input { height: auto; min-height: 120px; padding: 8px 12px; line-height: 20px; resize: vertical; }
+.file-form { display: grid; gap: 12px; }
+.input.new-hire-prompt { height: auto; min-height: 120px; padding: 8px 12px; line-height: 20px; resize: vertical; }
 .danger-card { border-color: hsl(var(--destructive) / 0.4); }
 .danger-card h2 { color: hsl(var(--destructive)); }
 .danger-card > .btn { justify-self: start; }

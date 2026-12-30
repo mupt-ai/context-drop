@@ -15,8 +15,6 @@ const state = {
   billing: true,
   role: "owner",
   file_policy: "private",
-  style: "",
-  style_default: "Keep replies brief and direct.",
   message_days: 30,
   people: [user, bob],
   handles: { ada: "ada", bob: "bob" },

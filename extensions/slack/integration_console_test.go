@@ -115,48 +115,24 @@ func TestAnOwnerInstallsTheOrgsOwnSlackAppFromTheConsole(t *testing.T) {
 	}
 }
 
-func TestAPersonsMessageCarriesTheOrgsStyle(t *testing.T) {
+func TestSlackReplyEndsWithReplyInstructions(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
-	var got agentapi.StyleResult
-	if err := c.Post(ctx, "style", agentapi.StyleRequest{}, &got); err != nil || got.Text != "" {
-		t.Fatalf("an org that hasn't said: %q, %v", got.Text, err)
-	}
-	long := strings.Repeat("x", agentapi.StyleMax+1)
-	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &long}, nil); err == nil {
-		t.Fatal("a machine set a style that is too long")
-	}
 	out, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
-	reply := func(id, text, at string) agentapi.LocalSend {
-		t.Helper()
-		before := laptop.SentCount()
-		o.slackEvent(t, id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "C0000DEP", "channel_type": "channel", "ts": at, "thread_ts": ts})
-		waitFor(t, "the reply to reach the agent", func() bool { return laptop.SentCount() == before+1 })
-		laptop.Mu.Lock()
-		defer laptop.Mu.Unlock()
-		return laptop.Sent[before]
-	}
-	if got := reply("E1", "yes", "1700000011.000000"); strings.Contains(got.Text, "how to write") || !strings.HasSuffix(got.Text, `"..."`) {
-		t.Fatalf("a message in an org that hasn't said: %q", got.Text)
-	}
-
-	style := "Two sentences. No headers."
-	if err := c.Post(ctx, "style", agentapi.StyleRequest{Text: &style}, &got); err != nil || got.Text != style {
-		t.Fatalf("a machine setting the style: %q, %v", got.Text, err)
-	}
-	if got := reply("E2", "wait", "1700000012.000000"); !strings.Contains(got.Text, "wait") || !strings.HasSuffix(got.Text, agentapi.StyleNote(style)) {
-		t.Fatalf("a message in an org with a style: %q", got.Text)
+	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "yes", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": ts})
+	waitFor(t, "the reply to reach the agent", func() bool { return laptop.SentCount() == 1 })
+	laptop.Mu.Lock()
+	defer laptop.Mu.Unlock()
+	if got := laptop.Sent[0]; !strings.HasSuffix(got.Text, "yes\n\nReply to them with: cdrop send slack:C0000DEP/"+ts+` "..."`) {
+		t.Fatalf("unexpected Slack reply: %q", got.Text)
 	}
 }
 
-func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
+func TestSlackRoutesToHireAndAgentBots(t *testing.T) {
 	o := staffedOrg(t)
 	ops := o.ops(t)
-	ctx := context.Background()
-	style := "Two sentences. No headers."
-	requiretest.NoError(t, o.c.Post(ctx, "style", agentapi.StyleRequest{Text: &style}, nil))
 	own := o.ownBot(t, "ops")
 	deployer := bots(t, o.c, slack.BotsRequest{Op: "create", Name: "Deployer", Agent: "cc-00000001"}).Bots[0]
 	o.installOAuth(t, deployer.InstallURL)
@@ -172,18 +148,12 @@ func TestAHireIsNotToldTheOrgsStyle(t *testing.T) {
 	answered("through the app")
 	o.botEvent(t, own, "own-signing", "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "through its bot", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000081.000000"})
 	answered("through its bot")
-	res, err := o.c.Read(ctx, ops, agentapi.ReadOptions{})
-	requiretest.NoError(t, err)
-	for _, e := range res.Entries {
-		requiretest.That(t, !strings.Contains(e.Text, agentapi.StyleNote(style)), "the hire was told the org's style: %q", e.Text)
-	}
-
 	o.botEvent(t, deployer.AppID, "own-signing", "E3", map[string]any{"type": "message", "user": "U0000ALX", "text": "to the deployer", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000082.000000"})
 	waitFor(t, "the DM to the agent's bot", func() bool { return o.laptop.SentCount() == 1 })
 	o.laptop.Mu.Lock()
 	defer o.laptop.Mu.Unlock()
-	if got := o.laptop.Sent[0].Text; !strings.Contains(got, "to the deployer") || !strings.HasSuffix(got, agentapi.StyleNote(style)) {
-		t.Fatalf("the agent on the laptop got %q, want the org's style under it", got)
+	if got := o.laptop.Sent[0].Text; !strings.Contains(got, "to the deployer") || !strings.HasSuffix(got, "to answer in a thread under their message)") {
+		t.Fatalf("the agent on the laptop got %q, want reply instructions", got)
 	}
 }
 

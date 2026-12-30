@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"strings"
 	"sync"
@@ -231,7 +230,7 @@ func sendTool(targets []sdk.SendTargetInfo) map[string]any {
 	} else {
 		about += ". To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user. " + personSend
 	}
-	return map[string]any{"name": "send", "description": about + " " + agentapi.DefaultStyle,
+	return map[string]any{"name": "send", "description": about,
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "text"}, "properties": map[string]any{
 			"id":   map[string]any{"type": "string", "description": id},
 			"text": map[string]any{"type": "string", "description": text}}}}
@@ -250,24 +249,6 @@ func builtinNames() []string {
 	return names
 }
 
-// withStyle is the built-in tools as an org with its own style has them: send says how the org wants
-// people written to, where it otherwise says agentapi.DefaultStyle.
-func withStyle(tools []map[string]any, style string) []map[string]any {
-	if strings.TrimSpace(style) == "" {
-		return tools
-	}
-	for i, tool := range tools {
-		about, _ := tool["description"].(string)
-		if tool["name"] != "send" || !strings.HasSuffix(about, agentapi.DefaultStyle) {
-			continue
-		}
-		send := maps.Clone(tool)
-		send["description"] = strings.TrimSuffix(about, agentapi.DefaultStyle) + agentapi.StyleNote(style)
-		tools[i] = send
-	}
-	return tools
-}
-
 // fetchCatalog asks the org server's extension registry for active agent tools and connected send targets.
 // When the server cannot be reached, the last known catalog stands so transient hiccups drop no tools.
 func (s *mcpServer) fetchCatalog(ctx context.Context) (agentapi.ExtensionCatalog, bool) {
@@ -284,7 +265,6 @@ func (s *mcpServer) fetchCatalog(ctx context.Context) (agentapi.ExtensionCatalog
 }
 
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
-	style, _ := orgStyle(ctx, s.client)
 	cat, _ := s.fetchCatalog(ctx)
 
 	tools := make([]map[string]any, 0, len(builtinTools)+len(cat.Tools))
@@ -295,7 +275,6 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 			tools = append(tools, tool)
 		}
 	}
-	tools = withStyle(tools, style)
 
 	extToolNames := make([]string, 0, len(cat.Tools))
 	for _, rt := range cat.Tools {
@@ -553,12 +532,11 @@ func (s *mcpServer) watchMods(ctx context.Context) {
 		if modsErr == nil {
 			s.sawMods(list)
 		}
-		style, styleErr := orgStyle(ctx, s.client)
 		cat, extKnown := s.fetchCatalog(ctx)
-		if modsErr != nil && styleErr != nil && !extKnown {
+		if modsErr != nil && !extKnown {
 			return ""
 		}
-		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "style": style, "style_off": styleErr != nil, "ext": cat})
+		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "ext": cat})
 		return string(b)
 	}
 	last := fingerprint()
