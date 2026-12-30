@@ -27,25 +27,29 @@ export function drawShell() {
 
 const links = () => document.querySelectorAll(".nav-item[data-view]");
 
-let targets;
+let targets, pendingNavigation;
 let discovery = 0;
 
-// Discovery runs alongside startup. Only the list of links waits, and a slow
+// Discovery runs alongside startup. Only the toolbox waits, and a slow
 // catalog never replaces links under someone already using the drawer.
 export async function loadNavigation() {
   if (!me.user) return;
   const serial = ++discovery;
-  const nav = $("toolbox").closest("nav");
-  if (!state) nav.setAttribute("aria-busy", "true");
+  pendingNavigation = null;
+  if (!state) $("toolbox").setAttribute("aria-busy", "true");
   const catalog = await Promise.race([
     api("GET", inOrg("plugins")).catch(() => null),
     new Promise(resolve => setTimeout(resolve, 1500)),
   ]);
   if (serial !== discovery) return;
-  nav.removeAttribute("aria-busy");
+  $("toolbox").removeAttribute("aria-busy");
   const plugins = catalog?.plugins;
   if (!Array.isArray(plugins) || !plugins.some(p => p?.id === "console" && Array.isArray(p.slots) && p.slots.includes("navigation"))) return;
-  if (drawerOpen() && nav.contains(document.activeElement)) return;
+  if (drawerOpen()) pendingNavigation = plugins;
+  else applyNavigation(plugins);
+}
+
+function applyNavigation(plugins) {
   targets = new Set();
   for (const item of $("toolbox").querySelectorAll("[data-shortcut]")) item.remove();
   for (const plugin of plugins) {
@@ -145,7 +149,11 @@ function drawer(on) {
   document.querySelector(".topbar").inert = on;
   // The drawer is hidden until its class applies, so focus moves once it shows.
   if (on) requestAnimationFrame(() => ($("sidebar").querySelector("li:not([hidden]) > .nav-item[aria-current]") || [...links()].find((link) => !link.parentNode.hidden))?.focus());
-  else if ($("sidebar").contains(document.activeElement) || document.activeElement === document.body) $("drawer-open").focus();
+  else {
+    if ($("sidebar").contains(document.activeElement) || document.activeElement === document.body) $("drawer-open").focus();
+    if (pendingNavigation) applyNavigation(pendingNavigation);
+    pendingNavigation = null;
+  }
 }
 
 $("drawer-open").addEventListener("click", () => drawer(true));

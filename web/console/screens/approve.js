@@ -26,14 +26,18 @@ export async function approveScreen(code) {
   const deploy = request.action === "plugin.deploy" && owner;
   const revoke = request.action === "plugin.revoke";
   const plugin = owner && (deploy || revoke) && request.plugin;
-  show("approve-prompt", !!start || deploy);
+  show("approve-prompt", !!start || (deploy && !!plugin?.source));
   if (plugin) {
-    const facts = [["Current version", plugin.version || "First deployment"],
-      ["Permissions", plugin.can?.join(", ") || "None"], ["Console panel", plugin.panel?.title]];
+    const facts = [["Current Version", plugin.version || "First deployment"],
+      ["Permissions", plugin.can?.join(", ") || "None"], ["Console Panel", plugin.panel?.title]];
     $("approve-rows").append(...facts.filter(([, value]) => value).map(([label, value]) => fact(label, value)));
   }
   if (deploy) {
-    $("approve-prompt").textContent = plugin?.source || "Source unavailable. Request a new review.";
+    if (plugin?.source) {
+      $("approve-prompt").textContent = plugin.source;
+      $("approve-prompt").tabIndex = 0;
+      $("approve-prompt").setAttribute("aria-label", "Plugin source");
+    } else problem("approve", new Error("Source unavailable. Request a new review."));
     $("approve-yes").disabled = !plugin?.source;
     $("approve-yes").textContent = "Approve Deployment";
   }

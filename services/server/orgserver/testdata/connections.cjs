@@ -121,9 +121,26 @@ async function check(browser, width) {
     { id: "other", fills: [fill("javascript:alert(1)"), { slot: "other.navigation", target: "connections" }] },
   ] };
   data.mods = { mods: [], enabled: true };
+  // Keep discovery pending until the user can interact with the sidebar.
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/plugins?org=demo", async route => {
+    await gate;
+    await route.fallback();
+  }, { times: 1 });
   await open("slack");
   await page.getByRole("heading", { name: "Extensions Are Off" }).waitFor();
   await showSidebar();
+  assert.ok(await sidebar.locator('[data-view="agents"]').isVisible());
+  assert.equal(await page.locator("#toolbox").getAttribute("aria-busy"), "true");
+  if (width < 600) await page.waitForFunction(() => document.querySelector("#sidebar").contains(document.activeElement));
+  release();
+  await page.locator("#toolbox:not([aria-busy])").waitFor({ state: "attached" });
+  if (width < 600) {
+    assert.ok(await extensions.isVisible());
+    await page.keyboard.press("Escape");
+    await showSidebar();
+  }
   await extensions.waitFor({ state: "hidden" });
   if (width < 600) await page.waitForFunction(() => document.querySelector("#sidebar").contains(document.activeElement));
   assert.equal(await sidebar.locator('a[href^="#mods/"]').count(), 1);
@@ -166,7 +183,7 @@ async function check(browser, width) {
   call.output = { lines: [42] };
   await run.click();
   await card.locator("pre").waitFor();
-  assert.equal(await card.locator("pre").textContent(), JSON.stringify(call.output));
+  assert.equal(await card.locator("pre").textContent(), JSON.stringify(call.output, null, 2));
   call.output = "x".repeat(200001);
   await run.click();
   await card.getByRole("alert").waitFor();

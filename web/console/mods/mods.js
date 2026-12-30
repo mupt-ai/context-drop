@@ -173,7 +173,8 @@ function panelOutput(value) {
         el("tbody", {}, value.map(row => el("tr", {}, keys.map(key => el("td", {}, Object.hasOwn(row, key) ? cell(row[key]) : ""))))));
     }
   }
-  return el("pre", { class: "code" }, text);
+  const pretty = JSON.stringify(value, null, 2);
+  return el("pre", { class: "code" }, pretty.length <= 200000 ? pretty : text);
 }
 
 function loadingMod() {

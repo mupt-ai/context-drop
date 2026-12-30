@@ -11,6 +11,7 @@
 .screen .notice { text-align: left; }
 .screen .notice code { font-size: 12px; }
 .screen .code { padding: 12px 14px; text-align: left; }
+#approve-prompt { max-height: 45vh; overflow: auto; }
 /* The code a machine shows: big and spaced, to check against the terminal at a glance. */
 .otp { padding: 18px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font: 500 24px/32px var(--mono); letter-spacing: 0.16em; text-indent: 0.16em; }
 .otp + .note { margin-top: 10px; }
