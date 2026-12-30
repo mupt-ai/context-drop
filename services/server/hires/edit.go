@@ -85,7 +85,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		if err := ch.applyTools(tools, in, false); err != nil {
 			return err
 		}
-		if err := ch.changeTriggers(in.TriggerChanges, triggers); err != nil {
+		if err := ch.changeTriggers(in, triggers, st); err != nil {
 			return err
 		}
 		ch.take(in, draft)

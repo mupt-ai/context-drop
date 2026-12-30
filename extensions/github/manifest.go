@@ -72,11 +72,37 @@ func schemaNum(desc string) map[string]any {
 	return map[string]any{"type": "number", "description": desc}
 }
 
+func triggerSpecs() []sdk.TriggerSpec {
+	common := []sdk.TriggerField{
+		{Name: "repository", Label: "Repository", Kind: "repository"},
+		{Name: "work", Label: "Involvement", Kind: "work"},
+		{Name: "author", Label: "Author", Kind: "account"},
+		{Name: "assignee", Label: "Assigned To", Kind: "account"},
+		{Name: "label", Label: "Label"},
+		{Name: "number", Label: "Number", Kind: "number"},
+	}
+	pr := append(slices.Clone(common), sdk.TriggerField{Name: "branch", Label: "Target Branch"}, sdk.TriggerField{Name: "reviewer", Label: "Review Requested From", Kind: "account"})
+	merged := append(slices.Clone(pr), sdk.TriggerField{Name: "merged_by", Label: "Merged By", Kind: "account"})
+	return []sdk.TriggerSpec{
+		{Name: "pr-merged", Label: "PR Merged", ReadTool: "github_read_pr", Fields: merged},
+		{Name: redTrigger, Label: "PR Goes Red", ReadTool: "github_read_pr", Fields: pr},
+		{Name: "pr-green", Label: "PR Goes Green", ReadTool: "github_read_pr", Fields: pr},
+		{Name: "pr-opened", Label: "PR Opened", ReadTool: "github_read_pr", Fields: pr},
+		{Name: "pr-closed", Label: "PR Closed", ReadTool: "github_read_pr", Fields: pr},
+		{Name: "pr-pushed", Label: "New Commit Pushed", ReadTool: "github_read_pr", Fields: pr},
+		{Name: "review-requested", Label: "Review Requested", ReadTool: "github_read_pr", Fields: pr},
+		{Name: "issue-opened", Label: "Issue Opened", ReadTool: "github_read_issue", Fields: common},
+		{Name: "issue-closed", Label: "Issue Closed", ReadTool: "github_read_issue", Fields: common},
+		{Name: "issue-assigned", Label: "Issue Assigned", ReadTool: "github_read_issue", Fields: common},
+		{Name: "issue-labeled", Label: "Issue Labeled", ReadTool: "github_read_issue", Fields: common},
+	}
+}
+
 // Manifest implements sdk.Manifested.
 func (e *Ext) Manifest() sdk.Manifest {
 	return sdk.Manifest{
 		Name:        Name,
-		Triggers:    []sdk.TriggerSpec{{Name: redTrigger, Label: "PR goes red", ReadTool: "github_read_pr"}},
+		Triggers:    triggerSpecs(),
 		APIVersion:  sdk.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "GitHub",

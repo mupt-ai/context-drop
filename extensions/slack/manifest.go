@@ -15,7 +15,7 @@ func (e *Ext) Manifest() sdk.Manifest { return ExtensionManifest() }
 func ExtensionManifest() sdk.Manifest {
 	return sdk.Manifest{
 		Name:        Name,
-		Triggers:    []sdk.TriggerSpec{{Name: "message", Label: "Message received", Routed: true, DefaultOn: true}, {Name: "reaction", Label: "Reaction received", Routed: true}},
+		Triggers:    []sdk.TriggerSpec{{Name: "message", Label: "Message Received", Routed: true, DefaultOn: true}, {Name: "reaction", Label: "Reaction Received", Routed: true}},
 		APIVersion:  sdk.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "Slack",

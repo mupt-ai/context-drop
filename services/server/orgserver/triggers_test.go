@@ -13,7 +13,7 @@ type eventExtension struct{ *fakeExt }
 
 func (e eventExtension) Manifest() sdk.Manifest {
 	m := e.fakeExt.Manifest()
-	m.Triggers = []sdk.TriggerSpec{{Name: "error", Label: "Error"}}
+	m.Triggers = []sdk.TriggerSpec{{Name: "error", Label: "Error", Fields: []sdk.TriggerField{{Name: "branch", Label: "Branch"}}}}
 	return m
 }
 
@@ -72,8 +72,27 @@ func TestTriggerUsesExtensionInbox(t *testing.T) {
 	if turn.Scope == "" || turn.Scope != w.Given()[1].Scope {
 		t.Fatal("lost extension conversation")
 	}
+	rules := hireapi.Settings{TriggerRules: map[string][]hireapi.TriggerRule{"alerts/error": {{"branch": "main"}, {"branch": "stable"}}}}
+	labCall(t, l.bob, "PUT", "agents/ops?agent="+ops, rules, nil, 403)
+	labCall(t, l.ada, "PUT", "agents/ops?agent="+ops, rules, nil, 200)
+	if len(hireOf(t, l.ada, "ops").TriggerRules["alerts/error"]) != 2 {
+		t.Fatal("rules did not persist")
+	}
+	for _, branch := range []string{"", "other", "stable"} {
+		delivery := ctx
+		if branch != "" {
+			delivery = sdk.WithTriggerFacts(ctx, sdk.TriggerFacts{Values: map[string][]string{"branch": {branch}}})
+		}
+		if err := h.PublishTrigger(delivery, "lab", "error", "project", "evt3", "branch "+branch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "filtered turn", func() bool { return len(w.Given()) == 3 })
+	if !strings.Contains(w.Given()[2].Text, "branch stable") {
+		t.Fatal("unmatched branch reached inbox")
+	}
 	edit(l.ada, false, 200)
-	if scopes() != 0 || len(w.Given()) != 2 {
+	if scopes() != 0 || len(w.Given()) != 3 {
 		t.Fatal("unsubscribe or dedup failed")
 	}
 }
