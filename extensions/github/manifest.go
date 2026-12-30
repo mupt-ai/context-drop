@@ -76,6 +76,7 @@ func schemaNum(desc string) map[string]any {
 func (e *Ext) Manifest() sdk.Manifest {
 	return sdk.Manifest{
 		Name:        Name,
+		Triggers:    []sdk.TriggerSpec{{Name: redTrigger, Label: "PR goes red", ReadTool: "github_read_pr"}},
 		APIVersion:  sdk.ManifestAPIVersion,
 		Version:     "1.0.0",
 		Title:       "GitHub",

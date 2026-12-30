@@ -394,6 +394,7 @@ type ConnectDescriptor struct {
 // Manifest declares everything an extension is, owns, exposes, and requires from the host.
 // Both bundled in-process extensions and remote HTTP extensions register via a Manifest.
 type Manifest struct {
+	Triggers     []TriggerSpec      `json:"triggers,omitempty"`
 	Name         string             `json:"name"`
 	APIVersion   string             `json:"api_version"`
 	Version      string             `json:"version"`
@@ -508,6 +509,18 @@ func (m Manifest) Validate() error {
 			if _, err := regexp.Compile(t.Regex); err != nil {
 				return fmt.Errorf("targets[%d]: invalid regex %q: %w", i, t.Regex, err)
 			}
+		}
+	}
+	seenTriggers := map[string]bool{}
+	for _, t := range m.Triggers {
+		if !ValidExtensionName(t.Name) || seenTriggers[t.Name] || strings.TrimSpace(t.Label) == "" {
+			return fmt.Errorf("invalid or duplicate trigger %q", t.Name)
+		}
+		seenTriggers[t.Name] = true
+		if t.ReadTool != "" && !slices.ContainsFunc(m.Tools, func(tool ToolSpec) bool {
+			return tool.Name == t.ReadTool && tool.Safe && tool.HasAudience(AudienceHires)
+		}) {
+			return fmt.Errorf("invalid trigger read tool %q", t.ReadTool)
 		}
 	}
 	seenTools := map[string]bool{}

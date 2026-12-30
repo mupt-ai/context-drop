@@ -51,6 +51,8 @@ func (st *orgState) clearFront() {
 
 // hire is one hire and everything it was given.
 type hire struct {
+	Triggers     []string `json:"triggers,omitempty"`
+	RecentEvents []string `json:"recent_events,omitempty"`
 	// scopePolicy is bindPolicy's, from the same state the record was read in. It is never stored.
 	scopePolicy string
 

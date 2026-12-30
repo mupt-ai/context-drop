@@ -144,12 +144,20 @@ func (e *Ext) subscribe(ctx context.Context, c sdk.Caller, args json.RawMessage)
 }
 
 func (e *Ext) Run(ctx context.Context) {
+	// Scanning repositories must not delay an existing one-shot watch.
+	done := make(chan struct{})
+	go func() { defer close(done); pollEvery(ctx, e.scanTriggers) }()
+	pollEvery(ctx, e.scan)
+	<-done
+}
+
+func pollEvery(ctx context.Context, scan func(context.Context)) {
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(2 * time.Minute):
-			e.scan(ctx)
+			scan(ctx)
 		}
 	}
 }

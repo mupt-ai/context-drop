@@ -30,6 +30,8 @@ type Settings struct {
 	Channels     []string `json:"channels,omitempty"`
 	ChannelNames []string `json:"channel_names,omitempty"`
 	Repos        []string `json:"repos,omitempty"`
+	// TriggerChanges maps extension/trigger to the requested subscription state.
+	TriggerChanges map[string]bool `json:"trigger_changes,omitempty"`
 	// Allow gives tools back, and Deny takes them away.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
@@ -93,6 +95,7 @@ type Status struct {
 	Channels []string `json:"channels"`
 	Repos    []string `json:"repos,omitempty"`
 	Tools    []string `json:"tools"`
+	Triggers []string `json:"triggers,omitempty"`
 	Denied   []string `json:"denied"`
 	Prompt   string   `json:"prompt,omitempty"`
 	Front    bool     `json:"front"`

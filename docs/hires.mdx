@@ -134,6 +134,12 @@ Each hire has its own [E2B](https://e2b.dev) Linux sandbox with internet, git, P
 - Deleted when the hire is removed, loses its computer, or changes E2B account. If E2B loses it, the hire gets an empty new one.
 - It uses the server's E2B account unless the hire has `--e2b-key`. With neither, `create` makes no hire.
 
+## Extension Triggers
+
+Once the org connects an extension, an owner can open a hire's **Tools → Extension Triggers** and switch individual events on or off. Each hire starts with every trigger off. An event arrives through the same inbox as a Slack message. It speaks for nobody and grants no tools, repository access or reply permission.
+
+For **GitHub → PR goes red**, give the hire **Read PRs** and access to the repositories it should monitor. The server checks the 100 most recently updated open PRs in each eligible repository about every two minutes. The first observation establishes a baseline. A change from a non-failing head check rollup to failure or error sends the repository and PR number. A continuing failure stays quiet. Polling can miss brief transitions and delivery is best effort.
+
 ## Its Tools
 
 A hire's plain output is seen by nobody; it speaks only through messaging tools.

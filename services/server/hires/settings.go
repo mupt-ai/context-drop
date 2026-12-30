@@ -47,6 +47,11 @@ func (e *Ext) apply(org string, c *hire, in hireapi.Settings, fresh bool) error 
 			return err
 		}
 	}
+	if fresh && len(in.TriggerChanges) > 0 {
+		if err := c.changeTriggers(in.TriggerChanges, e.triggers(context.Background(), org)); err != nil {
+			return err
+		}
+	}
 	if in.Prompt != nil {
 		c.Prompt = strings.TrimSpace(*in.Prompt)
 		if n := utf8.RuneCountInString(c.Prompt); n > hireapi.MaxPrompt {

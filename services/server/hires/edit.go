@@ -57,6 +57,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	if err != nil {
 		return err
 	}
+	triggers := e.triggers(r.Context(), org)
 	tools := e.catalog(r.Context(), org)
 	drop := false
 	err = e.change(org, func(st *orgState) error {
@@ -82,6 +83,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		}
 		drop = ch.Sandbox && moved
 		if err := ch.applyTools(tools, in, false); err != nil {
+			return err
+		}
+		if err := ch.changeTriggers(in.TriggerChanges, triggers); err != nil {
 			return err
 		}
 		ch.take(in, draft)
