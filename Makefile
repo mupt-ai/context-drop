@@ -49,4 +49,4 @@ clean:
 .PHONY: package-native
 package-native: build
 	mkdir -p dist
-	tar -czf dist/cdrop-native-$$(go env GOOS)-$$(go env GOARCH).tar.gz bin/cdrop bin/cdrop-server bin/cdrop-hire-worker bin/cdrop-hire-supervisor cmd/cdrop-hire-supervisor/README.md mods/hires/README.md mods/harnesses/README.md bin/cdrop-migrate bin/context-drop-relay README.md LICENSE server/README.md client/README.md extensions/README.md cmd/cdrop-migrate/README.md cmd/cdrop-migrate/export.sql cmd/cdrop-migrate/inventory.sql cmd/cdrop-migrate/rehearse.sh
+	tar -czf dist/cdrop-native-$$(go env GOOS)-$$(go env GOARCH).tar.gz bin/cdrop bin/cdrop-server bin/cdrop-hire-worker bin/cdrop-hire-supervisor cmd/cdrop-hire-supervisor/README.md mods/hires/README.md mods/harnesses/README.md bin/cdrop-migrate bin/context-drop-relay README.md LICENSE server/README.md client/README.md extensions/README.md cmd/cdrop-migrate/README.md cmd/cdrop-migrate/export.sql cmd/cdrop-migrate/inventory.sql cmd/cdrop-migrate/inventory-all.sql cmd/cdrop-migrate/inventory-all.md cmd/cdrop-migrate/rehearse.sh

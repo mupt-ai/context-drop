@@ -31,6 +31,8 @@ CONTEXT_DROP_TEST_POSTGRES and run go test -race -count=1 ./e2e/server.
 
 ## Operator cutover checklist
 
+Review [hosting](../deploy/native/hosting.md), [parity](../deploy/native/parity.md), [restore isolation](../deploy/native/restore.md) and the [retirement gates](../deploy/native/retirement.md) before scheduling a freeze.
+
 This is a manual procedure for an authorized operator. Building the native
 archive does not switch a running organization. Release and deploy workflows
 still package legacy.

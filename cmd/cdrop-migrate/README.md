@@ -61,7 +61,9 @@ For v2, complete these fields in the private snapshot before preflight.
   The export uses the current preferred name and archives older names.
   A creator or credential holder does not establish ownership. Check
   `model` and fill in a native model label if absent. Review the exported
-  prompt in `instructions` (16 KiB limit). Leave `memory` empty or supply
+  prompt in `instructions` (16 KiB limit). For an intentional reset, leave `memory` empty and set
+  `"approve_empty_memory": true` on that hire after individual owner review.
+  Otherwise omit the approval field and supply
   an approved summary (64 KiB limit) safe for the new owner and worker.
   Legacy working memory spans scoped conversation journals. The exporter
   counts `agents-log/` entries without copying any of them. Hires without

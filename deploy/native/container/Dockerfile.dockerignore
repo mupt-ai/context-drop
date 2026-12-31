@@ -1,0 +1,20 @@
+# Only native server sources, module manifests and embedded assets.
+**
+!go.mod
+!go.sum
+!core/go.mod
+!core/go.sum
+!core/*.go
+!cmd/cdrop-server/*.go
+!server/**/*.go
+!extensions/**/*.go
+!sdk/**/*.go
+!modkit/**/*.go
+!mods/**/*.go
+!mods/*/migrations/*.sql
+!mods/console/index.html
+!mods/console/console.css
+!mods/console/console.js
+!mods/harnesses/inbox.ts
+**/*_test.go
+**/.env*

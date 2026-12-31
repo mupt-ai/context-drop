@@ -42,15 +42,16 @@ type Group struct {
 	Members []string `json:"members"`
 }
 type Hire struct {
-	SourceName   string   `json:"source_name,omitempty"`
-	Aliases      []string `json:"aliases,omitempty"`
-	Org          string   `json:"org"`
-	Session      string   `json:"session"`
-	Name         string   `json:"name"`
-	Owner        string   `json:"owner"`
-	Model        string   `json:"model"`
-	Instructions string   `json:"instructions"`
-	Memory       string   `json:"memory"`
+	SourceName         string   `json:"source_name,omitempty"`
+	Aliases            []string `json:"aliases,omitempty"`
+	Org                string   `json:"org"`
+	Session            string   `json:"session"`
+	Name               string   `json:"name"`
+	Owner              string   `json:"owner"`
+	Model              string   `json:"model"`
+	Instructions       string   `json:"instructions"`
+	Memory             string   `json:"memory"`
+	ApproveEmptyMemory bool     `json:"approve_empty_memory,omitempty"`
 }
 type Message struct {
 	ReplyTo   string `json:"reply_to,omitempty"`
@@ -131,6 +132,9 @@ func (m *Manifest) batches() ([]batch, error) {
 			principals[h.Owner] == "" || !label(h.Name, 256) || !label(h.Model, 256) ||
 			len(h.Instructions) > 16384 || len(h.Memory) > 65536 || strings.ContainsRune(h.Instructions+h.Memory, 0) {
 			return nil, fmt.Errorf("hires row %d: invalid hire, owner, model or memory", i+1)
+		}
+		if (strings.TrimSpace(h.Memory) == "") != h.ApproveEmptyMemory || (h.ApproveEmptyMemory && h.Memory != "") {
+			return nil, fmt.Errorf("hire row %d: provide a reviewed summary or explicitly approve empty memory", i+1)
 		}
 		seen[h.Session] = true
 		h.Owner = principals[h.Owner]
