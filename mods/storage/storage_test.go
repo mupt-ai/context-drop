@@ -19,11 +19,11 @@ func TestRevisionsAndIsolation(t *testing.T) {
 	a := caller{who: modkit.Identity{Namespace: "n", ID: "alpha", Provider: true}}
 	b := caller{who: modkit.Identity{Namespace: "n", ID: "beta", Provider: true}}
 	s := store{values: map[key]record{}}
-	k := lookup{"counter"}
+	k := lookup{Key: "counter"}
 	if _, err := s.get(caller{}, k); err == nil {
 		t.Fatal("direct storage read")
 	}
-	rev, err := s.set(a, write{k.Key, json.RawMessage("null")})
+	rev, err := s.set(a, write{Key: k.Key, Value: json.RawMessage("null")})
 	if err != nil || rev == "" {
 		t.Fatal(rev, err)
 	}
@@ -33,19 +33,19 @@ func TestRevisionsAndIsolation(t *testing.T) {
 	if v, err := s.get(b, k); err != nil || v.Revision != "" {
 		t.Fatal(v, err)
 	}
-	if ok, err := s.cas(a, swap{k.Key, json.RawMessage("1"), ""}); err != nil || ok {
+	if ok, err := s.cas(a, swap{Key: k.Key, Value: json.RawMessage("1"), Expected: ""}); err != nil || ok {
 		t.Fatal("stored null treated as absent")
 	}
-	if ok, err := s.cas(a, swap{k.Key, json.RawMessage("1"), rev}); err != nil || !ok {
+	if ok, err := s.cas(a, swap{Key: k.Key, Value: json.RawMessage("1"), Expected: rev}); err != nil || !ok {
 		t.Fatal(err)
 	}
-	if ok, err := s.cas(a, swap{k.Key, json.RawMessage("2"), rev}); err != nil || ok {
+	if ok, err := s.cas(a, swap{Key: k.Key, Value: json.RawMessage("2"), Expected: rev}); err != nil || ok {
 		t.Fatal("stale revision succeeded")
 	}
-	if _, err := s.set(a, write{"other", json.RawMessage("1")}); err != nil {
+	if _, err := s.set(a, write{Key: "other", Value: json.RawMessage("1")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.list(a, query{"co"}); err != nil || !slices.Equal(got, []string{"counter"}) {
+	if got, err := s.list(a, query{Prefix: "co"}); err != nil || !slices.Equal(got, []string{"counter"}) {
 		t.Fatal(got, err)
 	}
 	if ok, err := s.remove(b, k); err != nil || ok {

@@ -102,13 +102,49 @@ until core has a published version.
 
 ## Compose
 
+Import another mod through `mods/<name>/api`. The implementation package
+owns the handlers and migrations. The public package owns wire types,
+qualified method names and typed functions. Applications and tests that
+assemble a host can import implementations to install them.
+[The dependency test](imports_test.go) checks transitive imports for production
+mods and ensures each API stays independent of its own implementation.
+
+```go
+import (
+    "contextdrop.dev/context-drop/modkit"
+    people "contextdrop.dev/context-drop/mods/people/api"
+)
+
+func lookup(ctx modkit.Context, in people.ByID) (people.Person, error) {
+    return people.Get(ctx, in.ID)
+}
+
+func Mod() modkit.Definition {
+    return modkit.Definition{
+        Name: "directory-reader",
+        Requires: map[string]string{people.Name: "1.0.0"},
+        Permissions: []string{people.GetMethod},
+        Methods: map[string]modkit.Method{
+            "lookup": modkit.Handle("Read a profile", lookup),
+        },
+    }
+}
+```
+
+A typed client takes a `modkit.Invoker`, the single `Invoke` method already
+provided by `modkit.Context`. Pass the handler's context through unchanged.
+The call follows the same relay path as a raw invocation, including the
+directory's own call to storage. The host must allow the full chain.
+
+See the public clients for [people](../mods/people/api/client.go),
+[storage](../mods/storage/api/client.go) and [counter](../mods/counter/api/client.go).
+
 - `Requires` maps a mod to `"*"` or an inclusive minimum semantic version such
   as `"1.0.0"`. Name dependencies explicitly. Versions omit the leading v.
 - `Permissions` lists the exact methods this mod may call. Dependency presence
   alone grants nothing. The host checks direct calls against this declaration.
   Core also checks the configured policy for the original caller and every
-  intermediary. Use `modkit.Invoke[Result](ctx, "other.method", input)` or
-  `ctx.Invoke` with raw JSON.
+  intermediary. For dynamic methods use `modkit.Invoke[Result]` or `ctx.Invoke`.
 - `ctx.Caller()` is the original principal. `ctx.Invoker()` is the immediate
   provider, or the original caller on direct requests. `ctx.Self()` is the
   installed mod. All three come from the relay. Use `ctx.Logger()` for scoped

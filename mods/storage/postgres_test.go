@@ -131,8 +131,10 @@ func TestPostgresRelational(t *testing.T) {
 	mod := consumer("people", "query", "transaction")
 	h := install(t, r, a, mod, consumer("teams", "query"), Postgres(url, a, people, teams))
 	install(t, r, b, mod, Postgres(url, b, people))
-	add := func(name string) statement { return statement{"add", raw(t, map[string]string{"name": name})} }
-	all := statement{"all", raw(t, struct{}{})}
+	add := func(name string) statement {
+		return statement{Name: "add", Args: raw(t, map[string]string{"name": name})}
+	}
+	all := statement{Name: "all", Args: raw(t, struct{}{})}
 	for _, name := range []string{"storage.query", "teams.query"} {
 		if res := call(t, r, a, name, add("invalid")); res.Error == nil || res.Error.Code != "denied" {
 			t.Fatal(name, res)
@@ -142,12 +144,12 @@ func TestPostgresRelational(t *testing.T) {
 	if res := call(t, r, a, "people.query", map[string]any{"name": "all", "args": nil, "sql": "SELECT 1", "owner": "teams"}); res.Error == nil || res.Error.Code != "invalid_input" {
 		t.Fatal(res)
 	}
-	if res := call(t, r, a, "people.query", statement{"big", add("oversized").Args}); res.Error == nil || res.Error.Code != "too_large" {
+	if res := call(t, r, a, "people.query", statement{Name: "big", Args: add("oversized").Args}); res.Error == nil || res.Error.Code != "too_large" {
 		t.Fatal("expected oversized result to roll back", res.Error)
 	}
-	tx := batch{[]statement{add("a'b"), add("two"), all}}
+	tx := batch{Statements: []statement{add("a'b"), add("two"), all}}
 	expect(t, r, a, "people.transaction", tx, `[["a'b"],["two"],["a'b","two"]]`)
-	if res := call(t, r, a, "people.transaction", batch{[]statement{add("lost"), add("two")}}); res.Error == nil {
+	if res := call(t, r, a, "people.transaction", batch{Statements: []statement{add("lost"), add("two")}}); res.Error == nil {
 		t.Fatal("duplicate key committed")
 	}
 	expect(t, r, a, "people.query", all, `["a'b","two"]`)
@@ -208,8 +210,8 @@ func TestPostgresKV(t *testing.T) {
 	mod := consumer("alpha", "get", "set", "list", "delete", "cas")
 	h := install(t, r, a, counter.Mod(), mod, consumer("beta", "get"), Postgres(url, a))
 	install(t, r, b, counter.Mod(), mod, Postgres(url, b))
-	k := lookup{"%_"}
-	rev := call(t, r, a, "alpha.set", write{k.Key, raw(t, nil)})
+	k := lookup{Key: "%_"}
+	rev := call(t, r, a, "alpha.set", write{Key: k.Key, Value: raw(t, nil)})
 	var id string
 	if rev.Error != nil || json.Unmarshal(rev.Result, &id) != nil || id == "" {
 		t.Fatal(rev.Error)
@@ -217,11 +219,11 @@ func TestPostgresKV(t *testing.T) {
 	expect(t, r, a, "alpha.get", k, fmt.Sprintf(`{"value":null,"revision":%q}`, id))
 	expect(t, r, a, "beta.get", k, `{"value":null,"revision":""}`)
 	expect(t, r, b, "alpha.get", k, `{"value":null,"revision":""}`)
-	expect(t, r, a, "alpha.cas", swap{k.Key, raw(t, 1), ""}, "false")
-	expect(t, r, a, "alpha.cas", swap{k.Key, raw(t, 1), id}, "true")
-	expect(t, r, a, "alpha.cas", swap{k.Key, raw(t, 2), id}, "false")
-	expect(t, r, a, "alpha.cas", swap{"other", raw(t, 1), ""}, "true")
-	expect(t, r, a, "alpha.list", query{"%_"}, `["%_"]`)
+	expect(t, r, a, "alpha.cas", swap{Key: k.Key, Value: raw(t, 1), Expected: ""}, "false")
+	expect(t, r, a, "alpha.cas", swap{Key: k.Key, Value: raw(t, 1), Expected: id}, "true")
+	expect(t, r, a, "alpha.cas", swap{Key: k.Key, Value: raw(t, 2), Expected: id}, "false")
+	expect(t, r, a, "alpha.cas", swap{Key: "other", Value: raw(t, 1), Expected: ""}, "true")
+	expect(t, r, a, "alpha.list", query{Prefix: "%_"}, `["%_"]`)
 	expect(t, r, a, "alpha.delete", k, "true")
 	expect(t, r, a, "alpha.delete", k, "false")
 	const n = 8

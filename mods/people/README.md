@@ -58,11 +58,15 @@ namespace and verified invoking mod. The only permission people requests is
 `storage.query`. Memory-only storage lacks this method, so the demo installs
 people only with `-postgres`.
 
-A consumer declares a dependency on `people` and permission for `people.get`.
-Its host policy also needs to allow the resulting nested storage call.
+Import [the client](api/client.go) as `people`. Declare `people.Name` in
+`Requires` and `people.GetMethod` in `Permissions`. The host policy also
+needs to allow the resulting nested storage call.
 
 ```go
-person, err := modkit.Invoke[Person](ctx, "people.get", map[string]string{"id": id})
+import people "contextdrop.dev/context-drop/mods/people/api"
+
+// Inside a handler
+person, err := people.Get(ctx, id)
 ```
 
 ## Verify

@@ -173,16 +173,8 @@ func collect[T any](rows pgx.Rows, budget *int) ([]T, error) {
 	})
 }
 
-type statement struct {
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"`
-}
-type batch struct {
-	Statements []statement `json:"statements"`
-}
-
 func (p *postgres) query(ctx modkit.Context, q statement) ([]json.RawMessage, error) {
-	results, err := p.transaction(ctx, batch{[]statement{q}})
+	results, err := p.transaction(ctx, batch{Statements: []statement{q}})
 	if err != nil {
 		return nil, err
 	}

@@ -65,7 +65,7 @@ func (c *invocation) Publish(name string, input json.RawMessage) error {
 }
 
 // Invoke is a typed convenience for JSON on the same authorized call path.
-func Invoke[O any](ctx Context, name string, in any) (O, error) {
+func Invoke[O any](ctx Invoker, name string, in any) (O, error) {
 	var out O
 	b, err := json.Marshal(in)
 	if err != nil {

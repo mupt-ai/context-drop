@@ -5,42 +5,18 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 	"unicode"
 
 	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/people/api"
 )
 
-type Person struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email,omitempty"`
-	AvatarURL string    `json:"avatar_url,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-type Create struct {
-	Name      string `json:"name"`
-	Email     string `json:"email,omitempty"`
-	AvatarURL string `json:"avatar_url,omitempty"`
-}
-
-type ByID struct {
-	ID string `json:"id"`
-}
-
-type Update struct {
-	ID        string  `json:"id"`
-	Name      *string `json:"name,omitempty"`
-	Email     *string `json:"email,omitempty"`
-	AvatarURL *string `json:"avatar_url,omitempty"`
-}
-
-type List struct {
-	After string `json:"after,omitempty"`
-	Limit *int   `json:"limit,omitempty"`
-}
+// Preserve the original implementation package's exported types.
+type Person = api.Person
+type Create = api.CreateInput
+type Update = api.UpdateInput
+type List = api.ListInput
+type ByID = api.ByID
 
 var uuid = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 

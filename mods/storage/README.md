@@ -42,16 +42,15 @@ Each mod owns its migrations and named statements. The distribution supplies
 these to storage at startup. See the [people migration](../people/migrations/001_people.sql)
 and [registered SQL](../people/queries.go) for a working example.
 
-Require storage version `1.1.0` and declare `storage.query` or
-`storage.transaction` in the calling mod's permissions. Relay policy must
-also authorize the nested call. Inside the people handler, use the normal
-modkit invocation path.
+Import [the typed client](api/client.go) as `storage`. Require version `1.1.0`
+and declare `storage.QueryMethod` or `storage.TransactionMethod` in the calling
+mod's permissions. Relay policy must authorize the nested call.
 
 ```go
-rows, err := modkit.Invoke[[]Person](ctx, "storage.query", map[string]any{
-    "name": "create",
-    "args": map[string]string{"name": "Avyay"},
-})
+import storage "contextdrop.dev/context-drop/mods/storage/api"
+
+// Inside the people handler
+rows, err := storage.Query[Person](ctx, "create", Create{Name: "Avyay"})
 ```
 
 Each statement binds one JSON parameter as `$1::jsonb`. Return a single JSON

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/storage/api"
 )
 
 type key struct {
@@ -13,26 +14,13 @@ type key struct {
 	name  string
 }
 
-type record struct {
-	Value    json.RawMessage `json:"value"`
-	Revision string          `json:"revision"`
-}
-
-type lookup struct {
-	Key string `json:"key"`
-}
-type write struct {
-	Key   string          `json:"key"`
-	Value json.RawMessage `json:"value"`
-}
-type swap struct {
-	Key      string          `json:"key"`
-	Value    json.RawMessage `json:"value"`
-	Expected string          `json:"expected"`
-}
-type query struct {
-	Prefix string `json:"prefix,omitempty"`
-}
+type record = api.Record[json.RawMessage]
+type lookup = api.Lookup
+type write = api.Write[json.RawMessage]
+type swap = api.Swap[json.RawMessage]
+type query = api.ListInput
+type statement = api.Statement
+type batch = api.Batch
 
 // Mod returns a volatile KV store for local development and tests.
 func Mod() modkit.Definition {
@@ -49,7 +37,7 @@ type backend interface {
 
 func definition(s backend) modkit.Definition {
 	return modkit.Definition{
-		Name: "storage", Version: "1.0.0", Description: "Volatile private storage for each calling mod",
+		Name: api.Name, Version: "1.0.0", Description: "Volatile private storage for each calling mod",
 		Methods: map[string]modkit.Method{
 			"get":    modkit.Handle("Read a value and its revision", s.get),
 			"set":    modkit.Handle("Write a value and return its revision", s.set),

@@ -14,6 +14,11 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
+// Invoker is the call surface required by typed mod clients.
+type Invoker interface {
+	Invoke(name string, input json.RawMessage) (json.RawMessage, error)
+}
+
 // Context is supplied by the host. Identity and authority never come from input.
 type Context interface {
 	context.Context
@@ -21,7 +26,7 @@ type Context interface {
 	Self() Identity
 	Invoker() Identity
 	Logger() *slog.Logger
-	Invoke(name string, input json.RawMessage) (json.RawMessage, error)
+	Invoker
 	Publish(name string, input json.RawMessage) error
 }
 

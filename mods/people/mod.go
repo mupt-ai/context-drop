@@ -5,13 +5,15 @@ import (
 	"errors"
 
 	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/people/api"
+	storage "contextdrop.dev/context-drop/mods/storage/api"
 )
 
 func Mod() modkit.Definition {
 	return modkit.Definition{
-		Name: "people", Version: "1.0.0", Description: "Organization directory",
-		Requires:    map[string]string{"storage": "1.1.0"},
-		Permissions: []string{"storage.query"},
+		Name: api.Name, Version: "1.0.0", Description: "Organization directory",
+		Requires:    map[string]string{storage.Name: "1.1.0"},
+		Permissions: []string{storage.QueryMethod},
 		Methods: map[string]modkit.Method{
 			"create": modkit.Handle("Create a person with a name and optional email and avatar URL", create),
 			"get":    modkit.Handle("Find a person by ID", byID("get")),
@@ -22,12 +24,8 @@ func Mod() modkit.Definition {
 	}
 }
 
-func query(ctx modkit.Context, name string, args any) ([]Person, error) {
-	return modkit.Invoke[[]Person](ctx, "storage.query", map[string]any{"name": name, "args": args})
-}
-
 func one(ctx modkit.Context, name string, args any) (Person, error) {
-	rows, err := query(ctx, name, args)
+	rows, err := storage.Query[Person](ctx, name, args)
 	if err != nil {
 		var e *modkit.Error
 		if errors.As(err, &e) && e.Code == "conflict" {
@@ -80,5 +78,5 @@ func list(ctx modkit.Context, in List) ([]Person, error) {
 	if *in.Limit < 1 || *in.Limit > 100 {
 		return nil, invalid("limit must be between 1 and 100")
 	}
-	return query(ctx, "list", in)
+	return storage.Query[Person](ctx, "list", in)
 }

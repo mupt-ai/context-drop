@@ -16,6 +16,9 @@ use `CONTEXT_DROP_TEST_POSTGRES` for persistence and restart tests. The
 shared process helpers live in `e2e/internal/harness/`. Mod tests share the CLI,
 demo host and database setup in `e2e/mods/internal/demo/`.
 
+A mod imports other mods only through their `api/` packages. Keep typed clients
+and public request and response types there. See [composition](modkit/README.md#compose).
+
 The [Go mod guide](modkit/README.md) describes the invocation contract.
 The root module uses a local replacement for [core](core/README.md).
 

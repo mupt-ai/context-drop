@@ -31,7 +31,7 @@ func (s *store) set(ctx modkit.Context, q write) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := record{q.Value, rand.Text()}
+	v := record{Value: q.Value, Revision: rand.Text()}
 	s.values[k] = v
 	return v.Revision, nil
 }
@@ -46,7 +46,7 @@ func (s *store) cas(ctx modkit.Context, q swap) (bool, error) {
 	if s.values[k].Revision != q.Expected {
 		return false, nil
 	}
-	s.values[k] = record{q.Value, rand.Text()}
+	s.values[k] = record{Value: q.Value, Revision: rand.Text()}
 	return true, nil
 }
 
