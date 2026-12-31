@@ -30,3 +30,10 @@ Remote launch polling is opt-in. Only start a daemon with CDROP_ALLOW_START=1
 when you trust the server to run programs on this machine. A managed launch
 can choose the working directory and native arguments. Child processes
 run with your OS permissions. This is not a sandbox.
+
+A socket disconnect terminates managed children. When polling resumes,
+the daemon reconciles abandoned launches and revokes their credentials.
+It does not relaunch interrupted work. A registered interactive child
+continues across a daemon reconnect. A signed-in launch needs the relay
+for registration. See [live message delivery](../mods/harnesses/README.md)
+for opt-in adapters, acknowledgments and queue limitations.

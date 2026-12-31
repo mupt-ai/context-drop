@@ -58,9 +58,11 @@ supported. The interactive CLI preserves native harness arguments.
 See [machine login](client/README.md), [messaging](mods/messages/README.md),
 [hires](mods/hires/README.md), [optional extensions](extensions/README.md)
 and [the Go SDK](sdk/README.md). The [two example apps](examples/README.md)
-exercise real mailboxes with synthetic consumers.
+exercise real mailboxes with synthetic consumers. The [dispatch consumer](extensions/README.md#route-an-event-and-reply)
+routes verified provider events to a chosen mailbox. For opt-in terminal delivery
+and receipt limits see [harnesses](mods/harnesses/README.md).
 
 Build a local archive with `make package-native`. The archive includes the
-CLI, organization server with embedded console, standalone relay and
-[offline people importer](cmd/cdrop-migrate/README.md). Release and deployment
+CLI, organization server with embedded console, standalone relay, [hire worker](mods/hires/README.md) and
+[offline organization importer](cmd/cdrop-migrate/README.md). Release and deployment
 automation continue to use the legacy product.
