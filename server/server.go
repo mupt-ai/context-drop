@@ -87,11 +87,18 @@ func New(c Config) (*Server, error) {
 		}
 	}
 	db := storage.Postgres(c.DatabaseURL, namespace, schemas...)
-	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnCredentialRevoke: s.revoke})
+	agentConfig := s.agentConfig()
+	identity := auth.Mod(auth.Config{
+		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins,
+		OnCredentialRevoke: s.revoke,
+		OnMachineRevoke: func(ctx context.Context, machine string) error {
+			return agentConfig.RevokeMachine(ctx, s.host, machine)
+		},
+	})
 	mail := messages.New(messages.Config{Resolve: groupapi.Resolve})
 	mail.Requires["groups"] = "1.0.0"
 	mail.Permissions = append(mail.Permissions, groupapi.ExpandMethod)
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), agents.Mod(agentConfig), harnesses.Mod(), groups.Mod(), files.Mod(), mail}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.Definition)
 	}
@@ -185,7 +192,9 @@ func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
 func allow(id core.Identity, a core.Access) bool {
 	if id.Provider {
 		switch a.Action {
-		case "http", "service":
+		case "service":
+			return id.ID == "auth" || id.ID == "agents"
+		case "http":
 			return id.ID == "auth"
 		case "publish":
 			return id.ID == "messages" && a.Name == "messages.available"

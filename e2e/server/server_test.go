@@ -252,6 +252,7 @@ func TestOwnerSession(t *testing.T) {
 	t.Run("WorkerReconnect", func(t *testing.T) {
 		workerReconnect(t, store, profile, dir, sockets, request)
 	})
+	t.Run("MachineRevocation", func(t *testing.T) { machineRevocation(t, origin, request) })
 	if _, err := store.Logout(origin); err != nil {
 		t.Fatal(err)
 	}
