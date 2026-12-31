@@ -51,7 +51,12 @@ func New(c Config) (*Server, error) {
 					if a.Action == "http" {
 						return true
 					}
-					if a.Action == "invoke" && len(a.Via) > 0 && a.Via[len(a.Via)-1] == id {
+					// Application methods must be declared by every bundle in
+					// the path. Storage is scoped to its immediate caller.
+					if a.Action == "invoke" && slices.Contains(a.Via, id) {
+						if a.Owner.ID == "storage" && a.Via[len(a.Via)-1] != id {
+							return true
+						}
 						return slices.Contains(b.Definition.Permissions, a.Name)
 					}
 				}

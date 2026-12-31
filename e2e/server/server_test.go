@@ -45,7 +45,7 @@ func TestOwnerSession(t *testing.T) {
 	login.UserURL = provider.URL + "/who"
 	ts := httptest.NewUnstartedServer(nil)
 	origin := "http://" + ts.Listener.Addr().String()
-	app, err := server.New(server.Config{PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
+	app, err := server.New(server.Config{Bundles: []server.Bundle{mailingBundle("mailing", true), mailingBundle("limited", false)}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,6 +308,7 @@ func TestOwnerSession(t *testing.T) {
 	}
 	var key auth.Issued
 	issue("auth.createKey", map[string]string{"label": "reader"}, &key)
+	checkComposition(t, app, issue, key)
 	scopes := []map[string]string{{"action": "invoke", "name": "people.list"}}
 	var ignored any
 	issue("permissions.define", map[string]any{"name": "reader", "scopes": scopes}, &ignored)
