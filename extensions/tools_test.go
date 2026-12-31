@@ -33,6 +33,7 @@ type fixture struct {
 	sealed   []byte
 	event    extensions.Incoming
 	requests []request
+	log      *logTransport
 }
 type request struct{ method, path, auth, contains, response string }
 
@@ -102,6 +103,8 @@ func newFixture(t *testing.T, name string, reactions bool) *fixture {
 	case "linear":
 		f.mod = linear.Mod(cfg)
 	case "github":
+		f.log = &logTransport{f: f}
+		cfg.Transport = f.log
 		f.mod = github.Mod(cfg, func(context.Context) (string, error) { return "app", nil })
 	}
 	if _, err := modkit.Define(f.mod); err != nil {
@@ -206,18 +209,23 @@ func TestLinearRotatingRefresh(t *testing.T) {
 	}
 }
 
-func TestGitHubScopedTools(t *testing.T) {
+func githubFixture(t *testing.T) *fixture {
 	f := newFixture(t, "github", false)
 	f.install(`{"access_token":"user"}`,
 		request{"GET", "/app/installations/42", "Bearer app", "", `{"account":{"type":"User","login":"org"}}`},
 		request{"GET", "/user/installations/42/repositories?per_page=1", "Bearer user", "", `{}`},
 		request{"GET", "/user", "Bearer user", "", `{"login":"org"}`})
+	return f
+}
+
+func TestGitHubScopedTools(t *testing.T) {
+	f := githubFixture(t)
 	f.reject("read_pr", `{"target":"other/repo#7"}`)
 	f.reject("read_file", `{"target":"org/repo","path":"../x","ref":"main"}`)
 	f.reject("list", `{"target":"org/repo","kind":"../secrets"}`)
 	f.reject("rerun_failed_ci", `{"target":"org/repo","run_id":0}`)
 	mint := request{"POST", "/app/installations/42/access_tokens", "Bearer app", `"permissions":{"pull_requests":"read"},"repositories":["repo"]`, `{"token":"scoped"}`}
-	f.requests = []request{mint, {"GET", "/repos/org/repo/pulls/7", "Bearer scoped", "", `{"number":7}`}, {"GET", "/repos/org/repo/pulls/7/reviews?per_page=20", "Bearer scoped", "", `[]`}}
+	f.requests = []request{mint, {"GET", "/repos/org/repo/pulls/7", "Bearer scoped", "", `{"number":7,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}`}, {"GET", "/repos/org/repo/pulls/7/reviews?per_page=20", "Bearer scoped", "", `[]`}}
 	f.call("read_pr", `{"target":"org/repo#7"}`)
 	mint.contains = `"pull_requests":"write"`
 	f.requests = []request{mint, {"GET", "/repos/org/repo/pulls/7", "Bearer scoped", "", `{"number":7,"state":"open","head":{"sha":"changed"}}`}}

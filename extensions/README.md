@@ -117,3 +117,58 @@ Keep the Linear parent ID under the control of the verified reply path.
 Run `go test -count=1 ./extensions/...` for in-memory fixtures. These
 exercise handlers, signed webhook parsing and simulated refresh without
 a database or provider network access.
+
+### GitHub pagination and job logs
+
+`github.list`, `github.list_runs`, `github.read_issue` and `github.read_pr`
+accept an optional integer `page`. Omit it for the first page. Increase
+it by one while a page contains 20 entries, up to page 10000. Reuse the
+same target and view. For PR continuations, send the full lowercase
+`sha` from the first response's `data.item.head.sha`. Restart if the
+head changes. These are live pages. Concurrent edits can shift entries
+and a push can race the read between fetching metadata and the page.
+
+`read_issue` returns `item` and `comments` and rejects PRs. `read_pr`
+returns `item` and the selected `view` as a field in `data`. Available
+views are `reviews` (default), `review_comments`, `comments`, `commits`,
+`diff` (changed files), `checks` (latest check runs at the returned head)
+and `metadata` (item only). A check page alone cannot establish overall
+CI status. `read_file` can also list one directory at an explicit ref.
+Use `.` for the repository root. Directory listings omit download URLs.
+Provider listing limits and the 1 MiB JSON response cap apply.
+
+`github.read_job_log` requires a repository target and positive `job_id`.
+The optional `tail` defaults to 100 lines, up to 2000. The method keeps
+the last 256 KiB and sets `byte_truncated` when earlier bytes were
+discarded. Logs over 64 MiB fail. One HTTPS 302 redirect to a subdomain
+of blob.core.windows.net or actions.githubusercontent.com is allowed,
+without forwarding authorization. Other download hosts are unsupported.
+A log grant covers the entire repository. Treat returned logs as sensitive.
+
+### Issue changes and PR watches
+
+Grant `github.update_issue` and `github.close_issue` separately. Both use
+a numbered target and verify an open issue before writing. Supply
+`title`, `text`, or both for updates. Empty text clears the body. Closing
+takes only the target. A concurrent edit can race the preflight GET.
+Check the issue before retrying an uncertain write.
+
+`github.watch_pr` makes one synchronous observation of `owner/repo#N`.
+The first call needs only `target`. To compare observations, copy the
+six fields `account`, `node`, `sha`, `ci`, `state`, and `reason` from
+`data` into `previous`. A different installation ID or PR node fails
+the poll. The caller must recheck grants for every invocation. The
+snapshot is caller-supplied comparison data and conveys no authority.
+
+* `changed` is true when a previous snapshot exists and differs.
+* `ci` is GitHub's statusCheckRollup state at the PR head. A missing
+  rollup yields UNKNOWN. A mismatched commit fails the poll.
+* `terminal` marks a merge, closure, conflict, behind-base condition
+  or failed CI. Inspect `reason` for the condition. SUCCESS does not
+  constitute merge approval or proof of every required check.
+
+The native methods do not schedule polls, persist subscriptions, dispatch
+follow-ups, deduplicate notifications across replicas, or detect a
+reconnection to the same installation ID. Legacy review-thread cursors,
+combined summary views, advanced list filters, branch deletion and
+squash merging are unsupported.
