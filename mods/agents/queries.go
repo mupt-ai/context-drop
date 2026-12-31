@@ -18,6 +18,8 @@ const changed = "updated_at=statement_timestamp()"
 
 func Statements() map[string]string {
 	return map[string]string{
+		"parent": "SELECT to_jsonb(a.machine_id) FROM agents a WHERE " + target +
+			" AND a.person_id=$1::jsonb->>'person_id' AND a.credential_id=$1::jsonb->>'credential_id' AND a.state='running'",
 		"insert": `INSERT INTO agents AS a (person_id,machine_id,kind,name,launch,state)
  VALUES ($1::jsonb->>'person_id',$1::jsonb->>'machine_id',$1::jsonb#>>'{launch,kind}',
  $1::jsonb#>>'{launch,name}',$1::jsonb->'launch',$1::jsonb->>'state')

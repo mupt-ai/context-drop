@@ -269,3 +269,14 @@ func (c Config) report(ctx modkit.Context, in api.ReportInput) (api.Agent, error
 	}
 	return c.finish(ctx, r, err)
 }
+
+// Parent resolves only the credential bound to this agent and owner.
+func Parent(ctx context.Context, h *modkit.Host, agent, person, credential string) (string, error) {
+	var machine string
+	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
+		var err error
+		machine, err = one[string](call, "parent", map[string]string{"id": agent, "person_id": "person:" + person, "credential_id": credential})
+		return err
+	})
+	return machine, err
+}
