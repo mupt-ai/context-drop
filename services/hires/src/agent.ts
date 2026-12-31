@@ -1,5 +1,4 @@
 // One scoped conversation. pi-durable owns execution, tools, and scheduling.
-import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as pi from "@earendil-works/pi-durable";
 import { openModels, selection } from "./models.ts";
@@ -17,14 +16,17 @@ type Input = Pick<TurnRequest, "id" | "text" | "images" | "by">;
 
 const DEFER_OFFER_WAIT_MS = 2000;
 
-// Keep what the provider refused out of later requests. The log keeps it, and says why.
-async function leaveOut(root: pi.Conversation, left: Swap[], why: string) {
+// Keep what the provider refused, or was too long, out of later requests. The log keeps it, and says why.
+async function leaveOut(root: pi.Conversation, turn: string, left: Swap[], why: string) {
 	const { entries, contributions } = await root.context(ctx);
+	const to = new Map(left.map((s) => [JSON.stringify(s.from), s.to]));
 	const edits = entries.flatMap((entry, i) => {
-		const messages = contributions[i]!.map((m) => left.find((s) => isDeepStrictEqual(s.from, m))?.to ?? m);
+		const messages = contributions[i]!.map((m) => to.get(JSON.stringify(m)) ?? m);
 		return messages.some((m, at) => m !== contributions[i]![at]) ? [{ target: entry.id, action: "replace" as const, messages }] : [];
 	});
-	await root.submit({ type: "write", entry: { kind: LeftOutEntry.kind, data: { why }, edits } }, ctx);
+	const start = entries.findIndex((e) => MessageEntry.is(e) && e.data.id === turn);
+	const earlier = entries.slice(0, Math.max(0, start)).some((e) => edits.some((edit) => edit.target === e.id));
+	await root.submit({ type: "write", entry: { kind: LeftOutEntry.kind, data: { why, earlier }, edits } }, ctx);
 }
 
 export class Conversation {
@@ -119,7 +121,7 @@ export class Conversation {
 		try {
 			result = await withTrace(req, async (storage) => {
 				const admitted = new Map<pi.SubmissionId, string>();
-				const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal, (left, why) => leaveOut(root, left, why));
+				const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal, (left, why) => leaveOut(root, req.id, left, why));
 				let root: pi.Conversation;
 				const harness = await pi.Harness.open(storage, {
 					models, registry: registryFor(req, signal, {

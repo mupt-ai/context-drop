@@ -6,8 +6,9 @@ import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { verifyKey } from "@mupt-ai/dari-gateway/keys";
 import { DARI_ROUTER, openModels, selection } from "./models.ts";
 import { drop, type JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
-import { askWithout, type Swap } from "./refused.ts";
+import { applied, askShorter, askWithout, canCompact, type Swap } from "./refused.ts";
 import { logClient } from "./store.ts";
+import { conversationIn, sumUpInParts } from "./summary.ts";
 import { transcript } from "./transcript.ts";
 import type { CheckRequest, Line, ReadRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
@@ -28,8 +29,12 @@ const REFUSALS = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
 // The reasons providers give for ending an answer over its content.
 const STOPPED = /content_filter|refusal|sensitive|safety|blocklist|prohibited_content|spii|recitation|model_armor/i;
 
+// Some providers say with a 400 that the account cannot pay. That is about no message.
+const UNPAID = /credit balance|billing[\w ]* limit|current quota|insufficient[_ ](funds|balance|credit|quota)|payment required/i;
+
 // Fence generation and compaction model calls with journal intents so crashes never double-spend. A request whose content
-// the provider refuses is made again without what it refuses, which leaveOut keeps out of later ones.
+// the provider refuses, or that no summary can make short enough, is made again without what it refuses or the longest
+// messages, which leaveOut keeps out of later ones.
 export function fencedModels(models: Models, storage: JournalStorage, input: string, stopped: AbortSignal, leaveOut?: (left: Swap[], why: string) => Promise<void>): Models {
 	const begin = (kind: string, phase: string, signal?: AbortSignal) => storage.beginInvocation(
 		input, kind, phase, signal ? AbortSignal.any([stopped, signal]) : stopped, ctx,
@@ -41,10 +46,14 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 		const refusal = REFUSALS.has(status) && !message.content.length &&
 			(error.startsWith(`${status}:`) || error.startsWith(`${status} `) || /^[\w.-]+ API error \((\d+)\):/.exec(error)?.[1] === String(status));
 		const why = message.stopReason === "error" ? STOPPED.exec(message.rawStopReason ?? "")?.[0] : undefined;
+		// A provider that limits how many tokens it takes a minute can say it in words like those for a long request.
+		const tooLong = status !== 429 && !message.content.length && isContextOverflow(message);
 		return {
 			message: why ? { ...message, errorMessage: `The provider stopped this answer: ${why.replaceAll("_", " ").toLowerCase()}` } : message,
-			known: message.stopReason !== "deferred" && message.stopReason !== "aborted" && (message.stopReason !== "error" || refusal || !!why),
-			refused: !!why || (refusal && (status === 400 || status === 422) && !isContextOverflow(message)),
+			known: message.stopReason !== "deferred" && message.stopReason !== "aborted" && (message.stopReason !== "error" || refusal || tooLong || !!why),
+			ok: message.stopReason !== "error",
+			refused: !!why || (refusal && (status === 400 || status === 422) && !tooLong && !UNPAID.test(error)),
+			tooLong,
 		};
 	};
 	const outcome = ({ message, known }: ReturnType<typeof read>) => {
@@ -55,33 +64,72 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 	const guarded: Pick<Models, "streamSimple" | "completeSimple"> = {
 		streamSimple(model, context, options) {
 			status = 0;
-			const started = begin("pi.generation", "request", options?.signal).then(() => models.streamSimple(model, context, { ...options, onResponse: observe }));
+			const started = begin("pi.generation", "request", options?.signal).then(({ compacted }) => ({
+				compacted, stream: models.streamSimple(model, context, { ...options, onResponse: observe }),
+			}));
 			return Object.assign(createAssistantMessageEventStream(), {
-				async *[Symbol.asyncIterator]() { yield* await started; },
+				async *[Symbol.asyncIterator]() { yield* (await started).stream; },
 				async result() {
-					const first = read(await (await started).result());
-					if (!first.refused || !leaveOut) return outcome(first);
-					const why = (first.message.errorMessage ?? "").slice(0, 200);
-					const without = await askWithout(context.messages, why, async (messages) => {
+					const { stream, compacted } = await started;
+					const whys = new Set<string>();
+					let answer = read(await stream.result());
+					const left: Swap[] = [];
+					const ask = async (more: Swap[]) => {
 						stopped.throwIfAborted();
 						options?.signal?.throwIfAborted();
 						status = 0;
+						const messages = applied(applied(context.messages, left), more);
 						return read(await models.streamSimple(model, { ...context, messages }, { ...options, onResponse: observe }).result());
-					});
-					if (!without) return outcome(first);
-					const message = outcome(without.answer);
+					};
+					// What is too long can be refused too, and the other way round.
+					for (let looks = 0; looks < 3 && leaveOut; looks++) {
+						const messages = applied(context.messages, left);
+						// pi sums up older messages once for a request, if there are any.
+						const shorten = answer.tooLong && (compacted || !canCompact(messages));
+						if (!answer.refused && !shorten) break;
+						const without = await (shorten ? askShorter : askWithout)(messages, ask);
+						if (!without) break;
+						whys.add((answer.message.errorMessage ?? "").slice(0, 200));
+						for (const { from, to } of without.left) {
+							const before = left.find((s) => s.to === from);
+							if (before) before.to = to;
+							else left.push({ from, to });
+						}
+						answer = without.answer;
+					}
+					const message = outcome(answer);
 					// An error of another kind, such as a rate limit, says nothing about what was left out.
-					if (message.stopReason === "error") return message;
+					if (!left.length || !answer.ok) return message;
 					// One that is not kept out is refused again by the next request, and left out again.
-					await leaveOut(without.left, why).catch((error) => console.error("left out", messageOf(error)));
+					await leaveOut!(left, [...whys].join("; ")).catch((error) => console.error("left out", messageOf(error)));
 					return message;
 				},
 			});
 		},
 		async completeSimple(model, context, options) {
-			status = 0;
 			await begin("pi.compaction", "summarize", options?.signal);
-			return outcome(read(await models.completeSimple(model, context, { ...options, onResponse: observe })));
+			const ask = async (messages: typeof context.messages) => {
+				stopped.throwIfAborted();
+				options?.signal?.throwIfAborted();
+				status = 0;
+				return read(await models.completeSimple(model, { ...context, messages }, { ...options, onResponse: observe }));
+			};
+			const first = await ask(context.messages);
+			const user = context.messages.at(-1), asked = user?.role === "user" && conversationIn(textIn(user.content));
+			// An error that is not about what was said, such as a rate limit, is pi's to handle, as is an unknown outcome.
+			const elsewhere = (answer: typeof first) => !answer.known || (!answer.ok && !answer.refused && !answer.tooLong);
+			if (!asked || summaryIn(first.message) || elsewhere(first)) return outcome(first);
+			let failed: typeof first | undefined;
+			const text = await sumUpInParts(asked, model.contextWindow, async (prompt) => {
+				if (failed) return "";
+				const part = await ask([...context.messages.slice(0, -1), { ...user, content: prompt }]);
+				if (elsewhere(part)) failed = part;
+				return summaryIn(part.message);
+			});
+			if (failed) return outcome(failed);
+			storage.confirmInvocation();
+			const { errorMessage: _, ...message } = first.message;
+			return { ...message, stopReason: "stop", content: [{ type: "text", text }] };
 		},
 	};
 	return new Proxy(models, {
@@ -92,6 +140,13 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 		},
 	});
 }
+
+const textIn = (content: string | { type: string; text?: string }[]) =>
+	typeof content === "string" ? content : content.flatMap((p) => (p.type === "text" ? [p.text ?? ""] : [])).join("\n");
+
+// What pi takes as a summary: an answer that came to its end, with text and no tool call.
+const summaryIn = (message: AssistantMessage) =>
+	message.stopReason === "stop" && !message.content.some((p) => p.type === "toolCall") ? textIn(message.content).trim() : "";
 
 export function read(req: ReadRequest): Promise<Line[]> {
 	// Every read asks the server for the log as its own reader, so readers of one everyone is in share the copy.

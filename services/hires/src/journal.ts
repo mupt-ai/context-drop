@@ -182,9 +182,9 @@ export class JournalStorage implements Storage {
 		return refused ? { kind: "refused", stored: done.length, refused: refused.error } : { kind: "stored", stored: done.length };
 	}
 
-	/** Fence one logical SDK call with the same CAS and owner checks as pi's writes. */
+	/** Fence one logical SDK call with the same CAS and owner checks as pi's writes. Says whether pi compacted for it. */
 	async beginInvocation(input: string, kind: string, phase: string, signal: AbortSignal | undefined, context: Context) {
-		await this.#write("a reader cannot invoke a model", async (log) => {
+		const compacted = await this.#write("a reader cannot invoke a model", async (log) => {
 			if (this.#copy.invocation) throw new UncertainInvocation();
 			const { items } = await this.#copy.memory.scanTasks({ conversationId: ROOT_CONVERSATION_ID, kind, status: "running" }, 2, undefined, context);
 			const [task] = items;
@@ -195,8 +195,10 @@ export class JournalStorage implements Storage {
 			await this.#append(log, [], { input, task: task.id, checkpoint: checkpointKey(checkpoint) });
 			this.#knownOutcome = false;
 			if (signal?.aborted) await this.#append(log, [], null);
+			return "compacted" in checkpoint && checkpoint.compacted !== undefined;
 		}, signal);
 		signal?.throwIfAborted();
+		return { compacted };
 	}
 
 	/** Give up on a model call whose turn is over, so that the next turn may make one. */

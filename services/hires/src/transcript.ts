@@ -26,8 +26,8 @@ interface Message {
 /** A message in the log, with whose it is and the turn it is in. */
 type Sent = By & { id: string; turn: string };
 export const MessageEntry = durable.defineEntry<Sent>("context-drop/message");
-/** What the provider refused is left out of what the model is given from here on. */
-export const LeftOutEntry = durable.defineEntry<{ why: string }>("context-drop/left-out");
+/** What the provider refused, or was too long, is left out of what the model is given from here on. */
+export const LeftOutEntry = durable.defineEntry<{ why: string; earlier?: boolean }>("context-drop/left-out");
 
 // How far back a reader's own part of a log that holds everyone's is looked for.
 const OWN_ENTRIES = 4000;
@@ -38,13 +38,19 @@ function isBy(sent: Sent, reader: By): boolean {
 	return !!reader.person && (reader.to ? sent.to === reader.to : !!sent.to);
 }
 
+// What the hire does in a turn. Whatever else is in the log says nothing of whose it is: a summary, what was brought in
+// from older chats, or a message from a worker that does not store it.
+const WORK = [durable.AssistantEntry, durable.ToolResultEntry, LeftOutEntry];
+
 // ownEntries is reader's part of a log that holds everyone's: their messages, and what was done in a turn for as long
 // as it had no one else's.
 function ownEntries(entries: readonly durable.EntryRecord[], reader: By): durable.EntryRecord[] {
 	let alone = false;
 	return entries.filter((e) => {
-		if (e.kind === "pi.reset" || e.kind === "pi.compaction") return false;
-		if (!MessageEntry.is(e)) return alone;
+		if (!MessageEntry.is(e)) {
+			if (durable.UserEntry.is(e)) alone = false;
+			return alone && WORK.some((kind) => kind.is(e));
+		}
 		const mine = isBy(e.data, reader);
 		alone = mine && (alone || e.data.id === e.data.turn);
 		return mine;
@@ -67,7 +73,8 @@ function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 	const calls = new Map<string | undefined, Line>();
 	for (const e of entries) {
 		if (e.kind === "pi.reset" || e.kind === "pi.compaction") out.push({ role: "compacted", text: "" });
-		if (LeftOutEntry.is(e)) out.push({ role: "error", text: `The AI provider refused something new, so it was left out: ${e.data.why}` });
+		// The provider's words can quote what it refused, which from before the turn may be someone else's.
+		if (LeftOutEntry.is(e)) out.push({ role: "error", text: e.data.earlier ? "The AI provider did not take something from earlier, so it was left out." : `The AI provider did not take something new, so it was left out: ${e.data.why}` });
 		for (const m of (e.model ?? []) as Message[]) {
 			const time = m.timestamp ? new Date(m.timestamp).toISOString() : undefined;
 			if (m.role === "user") out.push({ role: "user", text: partText(m.content), time });

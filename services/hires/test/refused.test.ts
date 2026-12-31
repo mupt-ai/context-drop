@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type Body, orgServer, PNG, scriptedModel, workerFixture } from "./fakes.ts";
-import { askWithout } from "../src/refused.ts";
+import { applied, askWithout } from "../src/refused.ts";
 
 const w = await workerFixture("shared");
 const tag = (who: string) => `<message source="slack" sender="${who}" reply_to="slack:${who}"></message>\n`;
@@ -36,7 +36,7 @@ for (const order of [["alex", "kim"], ["kim", "alex"]]) test(`work goes on witho
 	const says: Record<string, Body> = { alex: { id: "alex", text: "what is wrong here?", images: image }, kim: { id: "kim", text: "a fine message" } };
 	const r = await job(t, `image-${order[0]}`, order.map((id) => says[id]!), (b) => sent(b).includes(RED));
 	assert.deepEqual([r.receipt, r.org.calls.length, r.asked, r.later, r.laterAsked], [{ failed: "", accepted: order }, 3, 5, good, 1]);
-	assert.match(users(r.last), /what is wrong here\?.*An image here is not shown.*bad content.*Tell its sender/);
+	assert.match(users(r.last), /what is wrong here\?.*An image here is not shown.*Tell its sender/);
 	assert.match(users(r.last), /a fine message/);
 	assert.ok(r.org.calls.at(-1)!.seen.includes("alex"));
 	assert.deepEqual(r.lines.filter((l) => l.role === "error").length, 1);
@@ -125,6 +125,72 @@ test("looking for what is refused takes ten seconds at most, then everything new
 	t.mock.timers.enable({ apis: ["Date"] });
 	const messages = Array.from({ length: 40 }, (_, i) => ({ role: "user" as const, content: i === 39 ? "BROKEN" : "fine", timestamp: i }));
 	let asked = 0;
-	const found = await askWithout(messages, "bad content", async (given) => { asked++; t.mock.timers.tick(3000); return { refused: JSON.stringify(given).includes("BROKEN") }; });
+	const found = await askWithout(messages, async (left) => { asked++; t.mock.timers.tick(3000); const refused = JSON.stringify(applied(messages, left)).includes("BROKEN"); return { ok: !refused, refused, tooLong: false }; });
 	assert.deepEqual([asked, found?.left.length], [5, 40]);
+});
+
+// A hire with a memory, whose provider starts to refuse some of it, as after a switch to another one.
+async function switched(t: TestContext, name: string, texts: string[], bad: (b: Body) => boolean, extra: (i: number) => Body = () => ({})) {
+	t.after(() => w.forget(name, "ops"));
+	const org = await orgServer(t, {}, { pageSize: 1000 });
+	let on = false;
+	const model = await scriptedModel(t, [(b) => (on && bad(b) ? refuse : { say: `ok to ${(b.messages as Body[]).filter((m) => m.role === "user").length}` })]);
+	const say = async (id: string, text: string, more: Body = {}) => {
+		const from = model.seen.length;
+		return [(await w.turn(w.req(org, model, { org: name, id, scope: "org", text, tools: [], model: { provider: "dari", model: "dari/routing", base_url: model.url }, ...more }), t)).body.failed, model.seen.length - from];
+	};
+	for (const [i, text] of texts.entries()) await say(`old-${i}`, text, extra(i));
+	on = true;
+	const first = await say("new", "a new message");
+	return { first, next: await say("next", "and now?"), last: users(model.seen.at(-1)!), all: sent(model.seen.at(-1)!), org, model };
+}
+
+test("an older message that a new provider refuses is left out, and stays out", async (t) => {
+	const r = await switched(t, "older", ["one", "BROKEN", "three"], (b) => /BROKEN/.test(sent(b)));
+	assert.deepEqual([r.first[0], r.next], ["", ["", 1]]);
+	assert.match(r.last, /one.*\n.*This message is not shown: the AI provider refused it\.\]".*\n.*three.*\n.*a new message.*\n.*and now/s);
+});
+
+test("an older answer that a new provider refuses is left out", async (t) => {
+	const r = await switched(t, "older-said", ["one", "two"], (b) => /ok to 1/.test(sent(b)));
+	assert.deepEqual([r.first[0], r.next], ["", ["", 1]]);
+	assert.match(r.all, /one.*What you said here is not shown.*two.*ok to 2/);
+});
+
+test("a provider that takes no images gets the memory without them, new and old", async (t) => {
+	const r = await switched(t, "older-images", ["one", "two", "three"], (b) => /image_url/.test(sent(b)), () => ({ images: image }));
+	assert.deepEqual([r.first[0], r.next], ["", ["", 1]]);
+	assert.match(r.last, /one.*An image here.*two.*An image here.*three.*An image here.*a new message/s);
+});
+
+test("a refusal that is about no message leaves nothing out", async (t) => {
+	let on = true;
+	const r = await switched(t, "all-refused", ["one", "two"], () => on);
+	assert.match(String(r.first[0]), /bad content/);
+	on = false;
+	assert.equal(r.org.holds("not shown"), false);
+});
+
+test("a provider that quotes what it refuses does not get it back in the note", async (t) => {
+	t.after(() => w.forget("echo", "ops"));
+	const org = await orgServer(t), model = await scriptedModel(t, [(b) => (/BROKEN/.test(sent(b)) ? { refuse: [400, { error: { message: "invalid input: BROKEN" } }] } : { say: "ok" })]);
+	const say = async (id: string, text: string) => (await w.turn(w.req(org, model, { org: "echo", id, text, scope: "org" }), t)).body.failed;
+	assert.deepEqual([await say("a", "BROKEN"), await say("b", "good")], ["", ""]);
+	const lines = (await w.post("/v1/read", { ...w.req(org, model, { org: "echo", scope: "org" }), limit: 100 })).body.entries as Body[];
+	assert.ok(lines.some((l) => l.role === "error" && /invalid input: BROKEN/.test(l.text)), "Activity says why");
+});
+
+test("the hire's own summary is left out only when nothing else will do", async () => {
+	const user = (content: string) => ({ role: "user" as const, content, timestamp: 1 });
+	const summary = user("The conversation history before this point was compacted into the following summary:\n\n<summary>\nCODEWORD\n</summary>");
+	const ask = (messages: ReturnType<typeof user>[], bad: RegExp) => askWithout(messages, async (left) => {
+		const refused = bad.test(JSON.stringify(applied(messages, left)));
+		return { ok: !refused, refused, tooLong: false };
+	});
+	const kept = async (messages: ReturnType<typeof user>[], bad: RegExp) => { const found = await ask(messages, bad); return found && applied(messages, found.left).map((m) => !/not shown/.test(JSON.stringify(m))); };
+	assert.deepEqual(await kept([summary, user("BROKEN"), user("fine")], /BROKEN/), [true, false, true]);
+	assert.deepEqual(await kept([summary, user("BROKEN"), user("BROKEN")], /BROKEN/), [true, false, false]);
+	assert.deepEqual(await kept([summary, user("fine")], /CODEWORD/), [false, true]);
+	assert.deepEqual(await kept([summary, user("BROKEN")], /CODEWORD|BROKEN/), [false, false]);
+	assert.deepEqual(await kept([summary, user("fine")], /./), undefined);
 });
