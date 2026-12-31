@@ -1,6 +1,6 @@
 name: Deploy
 
-# Deploys contextdrop.dev to Cloud Run with Terraform (deploy/terraform). Only a release (release.yml) runs it, after publishing, so what is
+# Deploys contextdrop.dev to Cloud Run with Terraform (legacy/deploy/terraform). Only a release (release.yml) runs it, after publishing, so what is
 # deployed always carries a version tag.
 on:
   workflow_call:
@@ -43,24 +43,22 @@ jobs:
           terraform_wrapper: false
 
       - name: Build and push the images
+        working-directory: legacy
         run: |
           repo="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}"
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
           docker build -f services/server/Dockerfile --target server -t "$repo/server:${GITHUB_SHA::7}" .
-          docker build -f services/mods/Dockerfile -t "$repo/mods:${GITHUB_SHA::7}" .
+          docker build -f modsserver/Dockerfile -t "$repo/mods:${GITHUB_SHA::7}" .
           docker build -f services/hires/Dockerfile --target managed -t "$repo/agents-worker:${GITHUB_SHA::7}" .
-          docker build -t "$repo/billing:${GITHUB_SHA::7}" services/billing
           docker push "$repo/server:${GITHUB_SHA::7}"
           docker push "$repo/mods:${GITHUB_SHA::7}"
           docker push "$repo/agents-worker:${GITHUB_SHA::7}"
-          docker push "$repo/billing:${GITHUB_SHA::7}"
           echo "IMAGE=$repo/server:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
           echo "MODS_IMAGE=$repo/mods:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
           echo "WORKER_IMAGE=$repo/agents-worker:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          echo "BILLING_IMAGE=$repo/billing:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Plan
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: |
           terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
           terraform plan -input=false -no-color \
@@ -73,21 +71,17 @@ jobs:
             -var "image=$IMAGE" \
             -var "mods_image=$MODS_IMAGE" \
             -var "worker_image=$WORKER_IMAGE" \
-            -var "billing_image=$BILLING_IMAGE" \
-            -var "billing_url=${{ vars.BILLING_URL }}" \
-            -var "billing_stripe_prices=${{ vars.BILLING_STRIPE_PRICES }}" \
-            -var "billing_automatic_tax=${{ vars.BILLING_STRIPE_AUTOMATIC_TAX || 'false' }}" \
             -out plan
 
       # A release changes the images and nothing else. Anything more in the plan (the database, the bucket,
       # a new service) is applied by hand, after its plan is read.
       - name: Check the plan only changes the services
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: |
           terraform show -json plan > plan.json
           extra=$(jq -r '.resource_changes[]
             | select(.change.actions != ["no-op"] and .change.actions != ["read"])
-            | select(.address | test("^module\\.(public|worker\\[0\\]|mods\\[0\\]|billing\\[0\\])\\.google_cloud_run_v2_service\\.this$") | not)
+            | select(.address | test("^module\\.(public|worker\\[0\\]|mods\\[0\\])\\.google_cloud_run_v2_service\\.this$") | not)
             | .address' plan.json)
           imports=$(jq -r '.resource_changes[] | select(.change.importing != null) | .address' plan.json)
           if [ -n "$extra$imports" ]; then
@@ -97,11 +91,11 @@ jobs:
           fi
 
       - name: Deploy to Cloud Run
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: terraform apply -input=false plan
 
       - name: Check it is up
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: |
           up() {
             for i in $(seq 1 12); do
@@ -112,5 +106,3 @@ jobs:
             return 1
           }
           up "${{ vars.BASE_URL || 'https://contextdrop.dev' }}"
-          billing="$(terraform output -raw billing_url 2> /dev/null || true)"
-          if [ -n "$billing" ]; then up "$billing"; fi

@@ -1,0 +1,2939 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Context Drop API",
+    "version": "1",
+    "description": "Everyone in your org, your agents and hires among them: list, message, watch, start and stop them."
+  },
+  "servers": [
+    {
+      "url": "https://cdrop.dev"
+    }
+  ],
+  "security": [
+    {
+      "key": []
+    }
+  ],
+  "paths": {
+    "/v1/members": {
+      "get": {
+        "summary": "List Members",
+        "operationId": "listMembers",
+        "tags": [
+          "Members"
+        ],
+        "description": "Everyone in your org: its people, groups, hires, and the agents its machines share, the ones that need someone first. Subagents are part of the agent that started them.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`person`, `agent`, `hire` or `group`."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "One or more of `blocked`, `working`, `idle`, `unknown`, `offline`, separated by commas."
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only this person's agents, by their ID. `me` is whoever made the key."
+          },
+          {
+            "name": "machine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only agents on this machine."
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only agents working in a folder with this name."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The members that fit every filter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Member"
+                      }
+                    }
+                  },
+                  "required": [
+                    "members"
+                  ]
+                },
+                "example": {
+                  "members": [
+                    {
+                      "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                      "name": "ben",
+                      "kind": "person",
+                      "title": "Ben Hong",
+                      "can": [
+                        "message"
+                      ],
+                      "person": {
+                        "email": "ben@acme.dev",
+                        "role": "owner",
+                        "you": true,
+                        "machines": [
+                          "ben-mbp"
+                        ]
+                      }
+                    },
+                    {
+                      "id": "hire_2b8e1d4f6a90",
+                      "name": "ops",
+                      "kind": "hire",
+                      "status": "idle",
+                      "can": [
+                        "message",
+                        "events",
+                        "change",
+                        "remove"
+                      ]
+                    },
+                    {
+                      "id": "agent_7f3a9c0b12de",
+                      "name": "ben-mbp/cx-6a79295a",
+                      "kind": "agent",
+                      "title": "Billing migration",
+                      "status": "blocked",
+                      "owner": {
+                        "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                        "name": "Ben Hong"
+                      },
+                      "can": [
+                        "message",
+                        "ask",
+                        "events",
+                        "screen",
+                        "remove"
+                      ],
+                      "agent": {
+                        "harness": "codex",
+                        "machine": "ben-mbp",
+                        "folder": "app",
+                        "path": "/Users/ben/code/app",
+                        "open_in": "tmux",
+                        "started_at": "2026-12-24T17:02:11Z",
+                        "active_at": "2026-12-24T17:40:03Z"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      },
+      "post": {
+        "summary": "Start or Make a Member",
+        "operationId": "createMember",
+        "tags": [
+          "Members"
+        ],
+        "description": "`agent` starts one on a machine whose owner lets you. It opens in a terminal there, where a person can watch and take over. `hire` makes a [hire](/hires). `group` makes a group. An agent needs a key that can **Start**, a hire an owner's key that can **Manage**, and a group one that can **Message**.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "title": "Agent",
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "agent"
+                        ]
+                      },
+                      "prompt": {
+                        "type": "string",
+                        "description": "What to do."
+                      },
+                      "machine": {
+                        "type": "string",
+                        "description": "The machine to start it on."
+                      },
+                      "harness": {
+                        "type": "string",
+                        "description": "Installed and signed in there.",
+                        "enum": [
+                          "claude",
+                          "codex",
+                          "opencode",
+                          "pi",
+                          "agy"
+                        ]
+                      },
+                      "path": {
+                        "type": "string",
+                        "description": "Full path of the folder to work in. The folder is trusted."
+                      },
+                      "branch": {
+                        "type": "string",
+                        "description": "Give the agent its own copy of the repository, on this branch."
+                      },
+                      "base": {
+                        "type": "string",
+                        "description": "Create `branch` from this one. Without it, `branch` must exist."
+                      },
+                      "name": {
+                        "type": "string",
+                        "description": "What to call it. Defaults to the first line of the prompt."
+                      },
+                      "open_in": {
+                        "type": "string",
+                        "description": "Where it opens. `t3` starts `claude` or `codex` in T3 Code, and `desktop` starts `codex` in its desktop app; neither takes a `branch`. Conductor and Claude's desktop app need a person to send the first message, so the API cannot start them. Defaults to the machine's choice.",
+                        "enum": [
+                          "tmux",
+                          "herdr",
+                          "rex",
+                          "t3",
+                          "desktop"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "prompt",
+                      "machine",
+                      "harness",
+                      "path"
+                    ]
+                  },
+                  {
+                    "title": "Hire",
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/HireSettings"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "hire"
+                            ]
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "Lowercase letters, digits and dashes."
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "title": "Group",
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "group"
+                        ]
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "members": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "By ID or name."
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "members"
+                    ]
+                  }
+                ]
+              },
+              "example": {
+                "kind": "agent",
+                "prompt": "Billing migration",
+                "machine": "ben-mbp",
+                "harness": "codex",
+                "path": "/Users/ben/code/app"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The member. An agent can be `starting` until its machine first reports it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                },
+                "example": {
+                  "id": "agent_7f3a9c0b12de",
+                  "name": "ben-mbp/cx-6a79295a",
+                  "kind": "agent",
+                  "title": "Billing migration",
+                  "status": "starting",
+                  "owner": {
+                    "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                    "name": "Ben Hong"
+                  },
+                  "can": [
+                    "message",
+                    "ask",
+                    "events",
+                    "screen",
+                    "remove"
+                  ],
+                  "agent": {
+                    "harness": "codex",
+                    "machine": "ben-mbp",
+                    "folder": "app",
+                    "path": "/Users/ben/code/app",
+                    "open_in": "tmux",
+                    "started_at": "2026-12-24T17:02:11Z",
+                    "active_at": "2026-12-24T17:40:03Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          },
+          "409": {
+            "description": "The name is taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "exists",
+                    "message": "the org has a hire named ops already"
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The agent did not start. The message says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_ready",
+                    "message": "the agent opened on mac-mini but is not ready: it is waiting for someone at the computer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/members/{id}": {
+      "get": {
+        "summary": "Get a Member",
+        "operationId": "getMember",
+        "tags": [
+          "Members"
+        ],
+        "description": "One member, by ID or name. `me` is you.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The member's ID, or its name.",
+            "example": "agent_7f3a9c0b12de"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The member.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                },
+                "example": {
+                  "id": "agent_7f3a9c0b12de",
+                  "name": "ben-mbp/cx-6a79295a",
+                  "kind": "agent",
+                  "title": "Billing migration",
+                  "status": "blocked",
+                  "owner": {
+                    "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                    "name": "Ben Hong"
+                  },
+                  "can": [
+                    "message",
+                    "ask",
+                    "events",
+                    "screen",
+                    "remove"
+                  ],
+                  "agent": {
+                    "harness": "codex",
+                    "machine": "ben-mbp",
+                    "folder": "app",
+                    "path": "/Users/ben/code/app",
+                    "open_in": "tmux",
+                    "started_at": "2026-12-24T17:02:11Z",
+                    "active_at": "2026-12-24T17:40:03Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change a Member",
+        "operationId": "changeMember",
+        "tags": [
+          "Members"
+        ],
+        "description": "A hire takes any of the settings it is made with, and a new `name`, with a key that can **Manage**. A group takes its `members`, and you a `name`, with one that can **Message**. A person takes a `role`, with one that can **Manage**.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The member's ID, or its name.",
+            "example": "ops"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "members": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "member"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "$ref": "#/components/schemas/HireSettings"
+                  }
+                ]
+              },
+              "example": {
+                "prompt": "You watch deploys."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The member as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                },
+                "example": {
+                  "id": "hire_2b8e1d4f6a90",
+                  "name": "ops",
+                  "kind": "hire",
+                  "status": "idle",
+                  "can": [
+                    "message",
+                    "events",
+                    "change",
+                    "remove"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          },
+          "409": {
+            "description": "The name is taken, or the org would be left with no owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "exists",
+                    "message": "the name ops already exists in acme"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Stop or Remove a Member",
+        "operationId": "removeMember",
+        "tags": [
+          "Members"
+        ],
+        "description": "Stops an agent: closes the terminal the API or `cdrop start` opened for it, and removes the repository copy made for it. Its branch stays, and so do your own folders. Nothing is stopped if it is mid-task or has uncommitted work. Removes a hire, deletes a group, or takes a person out of the org. Needs a key that can **Start**, for a group **Message**, and for a hire or a person **Manage**.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The member's ID, or its name.",
+            "example": "agent_7f3a9c0b12de"
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "For an agent: stop anyway and throw that work away."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent `ended`, or the hire, person or group is `removed`. `warning` says why an agent's copy of the repository could not be removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ended",
+                        "removed"
+                      ]
+                    },
+                    "warning": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "id": "agent_7f3a9c0b12de",
+                  "status": "ended"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          },
+          "409": {
+            "description": "Mid-task (`busy`) or uncommitted work (`uncommitted`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "uncommitted",
+                    "message": "the agent has work it has not committed; add ?force=true to stop it and throw that work away"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/ask": {
+      "post": {
+        "summary": "Ask an Agent",
+        "operationId": "askAgent",
+        "tags": [
+          "Members"
+        ],
+        "description": "A copy of the agent's session answers your question, without interrupting the agent or adding to its transcript. The copy runs on the agent's machine and may read its files, so it takes what a message does. An answer can take minutes. Needs a key that can **Message**.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The member's ID, or its name.",
+            "example": "agent_7f3a9c0b12de"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "description": "What to ask it. At most 256 KB."
+                  }
+                },
+                "required": [
+                  "question"
+                ]
+              },
+              "example": {
+                "question": "Which tests are still failing?"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "answer": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "answer"
+                  ]
+                },
+                "example": {
+                  "answer": "The migration is half done; the invoices table is left."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/events": {
+      "get": {
+        "summary": "Watch an Agent",
+        "operationId": "watchAgent",
+        "tags": [
+          "Members"
+        ],
+        "description": "What an agent says and does. Send `Accept: text/event-stream` to stream it live, or leave it out for the latest 100 events as JSON, oldest first. See [watching agents](/guides/watch-agents).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The member's ID, or its name.",
+            "example": "agent_7f3a9c0b12de"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Events before this `id`. JSON only."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Events after this `id`."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": "1 to 100."
+          },
+          {
+            "name": "full",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Return whole tool inputs and outputs."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resume a stream after this event."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of events, or an event stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Event"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "There are earlier events."
+                    }
+                  },
+                  "required": [
+                    "events",
+                    "more"
+                  ]
+                },
+                "example": {
+                  "events": [
+                    {
+                      "id": "cc-6a79295a.40231",
+                      "type": "message",
+                      "from": "user",
+                      "text": "Fix the flaky test"
+                    }
+                  ],
+                  "more": true
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: status\ndata: {\"status\":\"idle\"}\n\nid: cc-6a79295a.40231\nevent: message\ndata: {\"id\":\"cc-6a79295a.40231\",\"type\":\"message\",\"from\":\"user\",\"text\":\"Fix the flaky test\"}\n"
+              }
+            }
+          },
+          "410": {
+            "description": "The `before` or `after` event is from before the agent cleared its context.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "cleared",
+                    "message": "the agent cleared its context since that event; ask without after or before for what it has done since"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/screen": {
+      "get": {
+        "summary": "Read an Agent's Screen",
+        "operationId": "readAgentScreen",
+        "tags": [
+          "Members"
+        ],
+        "description": "The last lines of the terminal the agent runs in, which shows prompts and dialogs that never reach its events. Recognizable credentials are redacted. Only an agent in its own tmux, herdr or Rex terminal has one.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The member's ID, or its name.",
+            "example": "agent_7f3a9c0b12de"
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "description": "How many lines."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its screen.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "screen": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "screen"
+                  ]
+                },
+                "example": {
+                  "screen": "✓ 42 tests passed\n>"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`hire` or `no_pane` (the agent has no terminal of its own).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "hire",
+                    "message": "a hire runs in no terminal, so it has no screen"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/links": {
+      "get": {
+        "summary": "List How You Are Notified",
+        "operationId": "listLinks",
+        "tags": [
+          "Notifications"
+        ],
+        "description": "The browsers, accounts and apps that hear of messages to you, and the ways you can add.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`, or your own ID or name.",
+            "example": "me"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Your links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "links": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "channel": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "verified": {
+                            "type": "integer",
+                            "description": "When you opened its test message, in Unix milliseconds. Left out until then."
+                          },
+                          "preferred": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "channels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "off": {
+                            "type": "string",
+                            "description": "Why it cannot be added now."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a Link",
+        "operationId": "addLink",
+        "tags": [
+          "Notifications"
+        ],
+        "description": "Only you, signed in, change how you are notified, so that nothing holding your key can have your messages sent to itself. This answers with the page you do it on.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`, or your own ID or name.",
+            "example": "me"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "open": {
+                      "type": "string",
+                      "description": "The page of the console where you do it, signed in."
+                    }
+                  },
+                  "required": [
+                    "open"
+                  ]
+                },
+                "example": {
+                  "open": "https://app.cdrop.dev/?org=acme#links"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/links/{link}": {
+      "delete": {
+        "summary": "Remove a Link",
+        "operationId": "removeLink",
+        "tags": [
+          "Notifications"
+        ],
+        "description": "Only you, signed in, change how you are notified, so that nothing holding your key can have your messages sent to itself. This answers with the page you do it on.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`, or your own ID or name.",
+            "example": "me"
+          },
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The link's ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "open": {
+                      "type": "string",
+                      "description": "The page of the console where you do it, signed in."
+                    }
+                  },
+                  "required": [
+                    "open"
+                  ]
+                },
+                "example": {
+                  "open": "https://app.cdrop.dev/?org=acme#links"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/links/{link}/test": {
+      "post": {
+        "summary": "Test a Link",
+        "operationId": "testLink",
+        "tags": [
+          "Notifications"
+        ],
+        "description": "Only you, signed in, change how you are notified, so that nothing holding your key can have your messages sent to itself. This answers with the page you do it on.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`, or your own ID or name.",
+            "example": "me"
+          },
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The link's ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "open": {
+                      "type": "string",
+                      "description": "The page of the console where you do it, signed in."
+                    }
+                  },
+                  "required": [
+                    "open"
+                  ]
+                },
+                "example": {
+                  "open": "https://app.cdrop.dev/?org=acme#links"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/members/{id}/links/{link}/prefer": {
+      "put": {
+        "summary": "Prefer a Link",
+        "operationId": "preferLink",
+        "tags": [
+          "Notifications"
+        ],
+        "description": "Only you, signed in, change how you are notified, so that nothing holding your key can have your messages sent to itself. This answers with the page you do it on.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`, or your own ID or name.",
+            "example": "me"
+          },
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The link's ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where to go.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "open": {
+                      "type": "string",
+                      "description": "The page of the console where you do it, signed in."
+                    }
+                  },
+                  "required": [
+                    "open"
+                  ]
+                },
+                "example": {
+                  "open": "https://app.cdrop.dev/?org=acme#links"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/messages": {
+      "get": {
+        "summary": "Read Messages",
+        "operationId": "readMessages",
+        "tags": [
+          "Messages"
+        ],
+        "description": "`to=me` is what was sent to you and you have not read, from the oldest. `with` is what you and a member said to each other, and `thread` one conversation of an app with a key to one hire, both from the newest page.",
+        "parameters": [
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`me`."
+          },
+          {
+            "name": "with",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A member, by ID or name."
+          },
+          {
+            "name": "thread",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The app's name for the conversation."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The ID of a message: go on from there. With `to=me`, it and those before it are marked read."
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The ID of a message: go back from there. Not with `to=me`."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            },
+            "description": "1 to 60."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The messages, oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Message"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "more"
+                  ]
+                },
+                "example": {
+                  "messages": [
+                    {
+                      "id": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2",
+                      "at": 1798131731000,
+                      "kind": "send",
+                      "from": {
+                        "id": "hire_2b8e1d4f6a90",
+                        "name": "ops",
+                        "kind": "pi"
+                      },
+                      "to": {
+                        "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                        "name": "Ben Hong",
+                        "kind": "person"
+                      },
+                      "text": "The invoice export is fixed."
+                    }
+                  ],
+                  "more": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      },
+      "post": {
+        "summary": "Send a Message",
+        "operationId": "sendMessage",
+        "tags": [
+          "Messages"
+        ],
+        "description": "Send as yourself to a person, a group, a hire, an agent or a place. An agent gets your words as its next prompt; a busy one takes them in without dropping what it is doing. A person's message waits until they read it. See [messaging agents](/guides/message-agents). Needs a key that can **Message**.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Retry with the same value and the message is delivered once within a day."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "description": "A member by ID or name, `me`, or a place an extension reaches, such as `#deploys`. Left out, a key to one hire messages that hire."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "At most 256 KB."
+                  },
+                  "thread": {
+                    "type": "string",
+                    "description": "Only with a key to one hire: your name for the conversation, up to 128 letters, digits, and `. _ : -`. The hire keeps each one apart."
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              },
+              "example": {
+                "to": "ben",
+                "text": "ship it?"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A result for each member it went to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sent"
+                },
+                "example": {
+                  "results": [
+                    {
+                      "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                      "message": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2",
+                      "delivered": true,
+                      "via": "slack"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          },
+          "409": {
+            "description": "`unconfirmed`, or `conflict`: the Idempotency-Key was used for another message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unconfirmed",
+                    "message": "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/messages/{id}/reply": {
+      "post": {
+        "summary": "Answer a Message",
+        "operationId": "replyToMessage",
+        "tags": [
+          "Messages"
+        ],
+        "description": "Answer a message sent to you: whoever sent it hears, in the same thread. Needs a key that can **Message**.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The message's ID."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Retry with the same value and the message is delivered once within a day."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "At most 256 KB."
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              },
+              "example": {
+                "text": "Yes, ship it."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A result for each member it went to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sent"
+                },
+                "example": {
+                  "results": [
+                    {
+                      "id": "u_3f9a1c0b7d2e4a6f8b1c9d0e",
+                      "message": "18a4c1f0b2d3e4f55b1d0e9a7c3f2a6481e0c9d2",
+                      "delivered": true,
+                      "via": "slack"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          },
+          "409": {
+            "description": "`unconfirmed`, or `conflict`: the Idempotency-Key was used for another message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unconfirmed",
+                    "message": "the first try with this Idempotency-Key is still being delivered, or its machine never answered; look at the agent before sending it again"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/messages/graph": {
+      "get": {
+        "summary": "List Who Is Talking to Whom",
+        "operationId": "messageGraph",
+        "tags": [
+          "Messages"
+        ],
+        "description": "Each pair of agents that have messaged or asked each other, the latest first: the edges of a graph whose nodes are `GET /v1/members`. Only pairs where you can see both agents now are listed, a subagent's messages count as its agent's, and no message text is included. A server keeps messages for 30 days unless set otherwise.",
+        "parameters": [
+          {
+            "name": "with",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only pairs with this agent, by ID."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only count messages from this time on, such as `2026-12-24T17:00:00Z`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pairs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversations": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Conversation"
+                      }
+                    }
+                  },
+                  "required": [
+                    "conversations"
+                  ]
+                },
+                "example": {
+                  "conversations": [
+                    {
+                      "agents": [
+                        "agent_2b8e1d4f6a90",
+                        "agent_7f3a9c0b12de"
+                      ],
+                      "messages": 6,
+                      "started_at": "2026-12-24T17:05:00Z",
+                      "last_at": "2026-12-24T17:38:12Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/approvals": {
+      "get": {
+        "summary": "List Approvals",
+        "operationId": "listApprovals",
+        "tags": [
+          "Approvals"
+        ],
+        "description": "The permission prompts your agents are waiting at. Needs a key with **Approve**, and covers only your own machines. Claude Code, Codex and Antigravity.",
+        "responses": {
+          "200": {
+            "description": "What is waiting, and any machines that could not be asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "approvals": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Approval"
+                      }
+                    },
+                    "unavailable": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "machine": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "machine",
+                          "message"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "approvals",
+                    "unavailable"
+                  ]
+                },
+                "example": {
+                  "approvals": [
+                    {
+                      "id": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f",
+                      "agent": "agent_7f3a9c0b12de",
+                      "name": "Billing migration",
+                      "harness": "claude",
+                      "machine": "ben-mbp",
+                      "prompt": " Bash command\n npm run migrate\n Do you want to proceed?"
+                    }
+                  ],
+                  "unavailable": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/approvals/{id}/answer": {
+      "post": {
+        "summary": "Answer an Approval",
+        "operationId": "answerApproval",
+        "tags": [
+          "Approvals"
+        ],
+        "description": "Allow once or deny one prompt on your own machine with an **Approve** key. Use the complete ID from the list. Current daemons issue single-use IDs valid for five minutes. On 409, list and review again.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The approval's ID.",
+            "example": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "choice": {
+                    "type": "string",
+                    "description": "`allow` is for this once, never \"don't ask again\".",
+                    "enum": [
+                      "allow",
+                      "deny"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "With `deny`, typed to the agent as what to do instead. Cannot start with `/`, `!` or `#`."
+                  }
+                },
+                "required": [
+                  "choice"
+                ]
+              },
+              "example": {
+                "choice": "deny",
+                "reason": "Not on the shared database"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "allowed",
+                        "denied"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status"
+                  ]
+                },
+                "example": {
+                  "id": "agent_7f3a9c0b12de.3f9a1c0b7d2e4a6f",
+                  "status": "denied"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already answered, or the agent moved on. Nothing was pressed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_asking",
+                    "message": "it was already answered, or the agent moved on"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Offline"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/machines": {
+      "get": {
+        "summary": "List Machines",
+        "operationId": "listMachines",
+        "tags": [
+          "Machines"
+        ],
+        "description": "The computers connected to your org, online ones first.",
+        "responses": {
+          "200": {
+            "description": "The machines.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "machines": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Machine"
+                      }
+                    }
+                  },
+                  "required": [
+                    "machines"
+                  ]
+                },
+                "example": {
+                  "machines": [
+                    {
+                      "id": "mac-mini",
+                      "status": "online",
+                      "owner": {
+                        "id": "u_5b1d0e9a7c3f2a6481e0c9d2",
+                        "name": "Avyay"
+                      },
+                      "agents": 4,
+                      "seen_at": "2026-12-24T17:40:05Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/invites": {
+      "post": {
+        "summary": "Invite a Person or a Machine",
+        "operationId": "invite",
+        "tags": [
+          "Org"
+        ],
+        "description": "A link that brings one person into the org, or the invite a machine joins with. Needs a key that can **Manage**.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "machine"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              "example": {
+                "kind": "person"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "For a person, `url` is the link to send them. For a machine, `command` is what it runs to join. Each works once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
+                    "expires": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "expires"
+                  ]
+                },
+                "example": {
+                  "url": "https://app.cdrop.dev/join/8f2c…",
+                  "expires": "2026-12-31T17:00:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    },
+    "/v1/mods/{name}/call": {
+      "post": {
+        "summary": "Run a Mod",
+        "operationId": "callMod",
+        "tags": [
+          "Org"
+        ],
+        "description": "Run one of your org's [mods](/mods). Needs a key that can **Start**.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The mod's name."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "description": "What the mod takes."
+                  }
+                }
+              },
+              "example": {
+                "input": {
+                  "days": 1
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What it answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "output": {}
+                  }
+                },
+                "example": {
+                  "output": "3 pull requests"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadKey"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotAllowed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/SlowDown"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API key, made in the console under API Keys. Each level includes those before it: Read, Message, Start, Manage. Approve is separate. A key to one hire works only on /v1/messages and /v1/messages/{id}/reply."
+      }
+    },
+    "schemas": {
+      "Person": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The person's ID.",
+            "example": "u_3f9a1c0b7d2e4a6f8b1c9d0e"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ben Hong"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "Machine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The machine's name."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "online",
+              "offline"
+            ]
+          },
+          "owner": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Person"
+              }
+            ],
+            "nullable": true,
+            "description": "Who it belongs to."
+          },
+          "agents": {
+            "type": "integer",
+            "description": "How many agents it shares."
+          },
+          "seen_at": {
+            "type": "string",
+            "description": "When it last reported. Left out if it never has.",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "owner",
+          "agents"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Where to go on from: pass it as `Last-Event-ID`, `before` or `after`."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "message",
+              "tool",
+              "compaction",
+              "error"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "description": "On a message: `user`, `self` (the agent) or `agent` (another one).",
+            "enum": [
+              "user",
+              "self",
+              "agent"
+            ]
+          },
+          "agent": {
+            "type": "string",
+            "description": "Which other agent a message is from."
+          },
+          "text": {
+            "type": "string",
+            "description": "A message's or error's text."
+          },
+          "call": {
+            "type": "string",
+            "description": "Joins a tool's start to its end."
+          },
+          "name": {
+            "type": "string",
+            "description": "The tool."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "started",
+              "done",
+              "failed"
+            ]
+          },
+          "input": {
+            "type": "string",
+            "description": "What the tool was given."
+          },
+          "output": {
+            "type": "string",
+            "description": "What it answered."
+          },
+          "cut": {
+            "type": "boolean",
+            "description": "The text, input or output is longer than what is here."
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ]
+      },
+      "Approval": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "This one question. An answer can never land on a different one."
+          },
+          "agent": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "agy"
+            ]
+          },
+          "machine": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "What the agent wants to do and its question, as its screen shows them."
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "name",
+          "harness",
+          "machine",
+          "prompt"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "For your program."
+              },
+              "message": {
+                "type": "string",
+                "description": "For you. Says what to do next."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Conversation": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The two agents' IDs.",
+            "example": [
+              "agent_2b8e1d4f6a90",
+              "agent_7f3a9c0b12de"
+            ]
+          },
+          "messages": {
+            "type": "integer",
+            "description": "Messages and questions that got through, either way.",
+            "example": 6
+          },
+          "started_at": {
+            "type": "string",
+            "description": "The first one counted.",
+            "example": "2026-12-24T17:05:00Z",
+            "format": "date-time"
+          },
+          "last_at": {
+            "type": "string",
+            "description": "The latest.",
+            "example": "2026-12-24T17:38:12Z",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "agents",
+          "messages",
+          "started_at",
+          "last_at"
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ask` is a question a copy of an agent answered. `done` tells an app that a hire is finished with its message, with an `error` if it gave up.",
+            "enum": [
+              "send",
+              "ask",
+              "done"
+            ]
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              }
+            }
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              }
+            }
+          },
+          "text": {
+            "type": "string"
+          },
+          "human": {
+            "type": "boolean",
+            "description": "A person wrote it themselves."
+          },
+          "reply_to": {
+            "type": "string",
+            "description": "The message it answers."
+          },
+          "thread": {
+            "type": "string",
+            "description": "An app's name for the conversation."
+          },
+          "error": {
+            "$ref": "#/components/schemas/Problem"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "from",
+          "to",
+          "text"
+        ]
+      },
+      "Member": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stays theirs: an agent keeps its ID when it clears its context. It starts with `u_`, `agent_`, `hire_` or `group_`."
+          },
+          "name": {
+            "type": "string",
+            "description": "What people type for them: `ben`, `ops`, `laptop/cc-6a79295a`. Every call takes it in place of the ID."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "person",
+              "agent",
+              "hire",
+              "group"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "A person's full name, or what an agent is working on."
+          },
+          "status": {
+            "type": "string",
+            "description": "`blocked` needs a person. `working` is mid-turn and `idle` has finished one. `offline` is on a disconnected machine. `unknown` is a program that does not say. A Codex asking for permission still shows `working`. People and groups have none.",
+            "enum": [
+              "blocked",
+              "working",
+              "idle",
+              "unknown",
+              "offline",
+              "starting"
+            ]
+          },
+          "owner": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Person"
+              }
+            ],
+            "description": "Whose agent it is. A hire is the org's, and has none."
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "message",
+                "ask",
+                "events",
+                "screen",
+                "change",
+                "remove"
+              ]
+            },
+            "description": "What this key's calls do with them."
+          },
+          "agent": {
+            "type": "object",
+            "properties": {
+              "harness": {
+                "type": "string",
+                "description": "The agent program.",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "opencode",
+                  "pi",
+                  "agy"
+                ]
+              },
+              "machine": {
+                "type": "string",
+                "description": "The machine it runs on."
+              },
+              "folder": {
+                "type": "string",
+                "description": "Name of the folder it works in."
+              },
+              "path": {
+                "type": "string",
+                "description": "Where that folder is."
+              },
+              "open_in": {
+                "type": "string",
+                "description": "Where a person sees it: `tmux`, `herdr`, `rex`, `terminal`, or an app such as `conductor` or `t3-code`. Left out when unknown."
+              },
+              "started_at": {
+                "type": "string",
+                "description": "Left out when unknown.",
+                "format": "date-time"
+              },
+              "active_at": {
+                "type": "string",
+                "description": "When it last did something. Left out when unknown.",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "harness",
+              "machine",
+              "folder",
+              "path"
+            ],
+            "description": "Only for an agent on a machine."
+          },
+          "person": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "member"
+                ]
+              },
+              "you": {
+                "type": "boolean",
+                "description": "Set for the person the key belongs to."
+              },
+              "machines": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The machines they added."
+              }
+            },
+            "description": "Only for a person."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only for a group: its members' IDs."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "can"
+        ]
+      },
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Sent": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Who it went to."
+                },
+                "message": {
+                  "type": "string",
+                  "description": "The message's ID."
+                },
+                "delivered": {
+                  "type": "boolean",
+                  "description": "An agent has it, or a person was notified. A message to a person waits for them either way."
+                },
+                "via": {
+                  "type": "string",
+                  "description": "How it went."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Why a person was not notified."
+                },
+                "delivery_method": {
+                  "type": "string",
+                  "description": "The transport the daemon actually used. A relayed Claude Code message reports how it reached the parent, not confirmation that the parent forwarded it.",
+                  "enum": [
+                    "claude_terminal",
+                    "claude_peer_socket",
+                    "codex_steer",
+                    "codex_queue",
+                    "pi_extension_socket",
+                    "pi_terminal",
+                    "opencode_api",
+                    "antigravity_terminal",
+                    "t3_prompt"
+                  ]
+                },
+                "fallback_reason": {
+                  "type": "string",
+                  "description": "A coarse category for why another route was used. Only shown to the machine owner, when the daemon reported a known fallback.",
+                  "enum": [
+                    "claude_not_idle",
+                    "claude_text_not_typable",
+                    "claude_input_unavailable",
+                    "codex_steer_unavailable",
+                    "pi_extension_unavailable"
+                  ]
+                },
+                "error": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "required": [
+                "id",
+                "delivered"
+              ]
+            },
+            "description": "One for each member it went to."
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "It was sent before under the same Idempotency-Key, so nothing was sent now."
+          }
+        },
+        "required": [
+          "results"
+        ]
+      },
+      "HireSettings": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What it is told to do and be."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "Its own key for the model. Without one it uses the org's saved credentials, or the server's.",
+            "writeOnly": true
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`all`, `none`, or names such as `#deploys`."
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allow": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tools to give it."
+          },
+          "deny": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tools to take away."
+          },
+          "front": {
+            "type": "boolean",
+            "description": "It takes what people say to the org's app."
+          },
+          "e2b_saved": {
+            "type": "boolean",
+            "description": "Require the organization's saved E2B key. Creation prefers it by default when no account is specified."
+          },
+          "e2b_key": {
+            "type": "string",
+            "description": "An E2B key for its computer.",
+            "writeOnly": true
+          }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Something in the request is wrong. The message says what.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "bad_request",
+                "message": "kind is agent, hire, or group; POST /v1/invites brings a person"
+              }
+            }
+          }
+        }
+      },
+      "BadKey": {
+        "description": "The key is missing, wrong or revoked.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "bad_key",
+                "message": "this key is missing, wrong, or revoked; make one on the API Keys page of the console"
+              }
+            }
+          }
+        }
+      },
+      "NotAllowed": {
+        "description": "The key cannot do this, or the machine's owner does not let you.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "not_allowed",
+                "message": "this key can only read; make one that can message on the API Keys page of the console"
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Nothing you can see has that ID or name.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "not_found",
+                "message": "no member you can see has this ID or name; GET /v1/members lists them"
+              }
+            }
+          }
+        }
+      },
+      "SlowDown": {
+        "description": "Too many calls. Wait for Retry-After seconds.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "slow_down",
+                "message": "this key made more than 600 calls in a minute; wait for Retry-After seconds"
+              }
+            }
+          }
+        }
+      },
+      "Offline": {
+        "description": "The machine is asleep or disconnected.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "machine_offline",
+                "message": "machine mac-mini is not connected"
+              }
+            }
+          }
+        }
+      },
+      "Timeout": {
+        "description": "The machine did not answer in time. The action may still have happened.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "timeout",
+                "message": "the machine did not answer in time"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -93,9 +93,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+            legacy/go.sum
 
       - run: make coverage
+      - run: make -C legacy coverage
 
       - name: Build archives
         run: |
@@ -110,7 +114,7 @@ jobs:
             local archive_arch="$4"
             local out="dist/context-drop_${version}_${archive_os}_${archive_arch}.tar.gz"
 
-            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go -C legacy build \
               -trimpath \
               -ldflags "-s -w -X main.version=${TAG} -X main.commit=${GITHUB_SHA::7} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
               -o "$PWD/dist/cdrop" ./cmd/cdrop

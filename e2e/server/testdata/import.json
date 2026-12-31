@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "org": "fixture",
+  "excluded": {"groups": 0, "messages": 0, "hires": 0, "hire_log_entries": 0},
+  "domains": {
+    "people": [{"org":"fixture","id":"u_00112233445566778899aabb","name":"Test Owner","email":"owner@example.com","created_at":"2025-01-01T00:00:00Z"}],
+    "hires": [{"org":"fixture","session":"pi-1234abcd","name":"Imported","owner":"u_00112233445566778899aabb","model":"synthetic","instructions":"Review changes","memory":"Approved summary"}],
+    "groups": [],
+    "messages": []
+  }
+}

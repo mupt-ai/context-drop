@@ -1,48 +1,72 @@
+// Command cdrop discovers and invokes methods on the selected relay.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
-
-	"contextdrop.dev/context-drop/client/cli"
+	"os/signal"
+	"syscall"
 )
 
-var (
-	version = "dev"
-	commit  = "none"
-	date    = "unknown"
-	exit    = os.Exit
-)
+const usage = `Usage:
+  cdrop HARNESS [native arguments ...]
+  cdrop login SERVER [--no-browser]
+  cdrop servers [--json]
+  cdrop use SERVER
+  cdrop logout [SERVER]
+  cdrop daemon [SERVER]
+  cdrop mods [--json]
+  cdrop MOD METHOD [--help | --FIELD VALUE ... | --json INPUT] [--print-json]
+  cdrop call MOD.METHOD [arguments ...]
+
+Set CDROP_RELAY_URL and CDROP_RELAY_TOKEN to override the active profile for relay commands.`
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		code, say := exitFor(err)
-		if say {
-			cli.PrintError(os.Stderr, err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Stdout, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(exitCode(err))
+	}
+}
+
+func run(ctx context.Context, w io.Writer, args []string) error {
+	showUsage := func() error {
+		_, err := fmt.Fprintln(w, usage)
+		return err
+	}
+	if len(args) == 0 {
+		return showUsage()
+	}
+	if handled, err := native(ctx, args); handled {
+		return err
+	}
+	cmd := client{ctx, w}
+
+	switch args[0] {
+	case "login", "servers", "use", "logout", "daemon":
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			return showUsage()
 		}
-		exit(code)
+		return profileCommand(cmd, args)
+	case "help", "-h", "--help":
+		return showUsage()
+	case "mods":
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			return showUsage()
+		}
+		if len(args) > 2 || len(args) == 2 && args[1] != "--json" {
+			return errors.New("usage: cdrop mods [--json]")
+		}
+		return listRelay(cmd, len(args) == 2)
+	case "call":
+		args = args[1:]
+		if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+			return showUsage()
+		}
 	}
-}
-
-// exitFor is the exit status for an error, and whether to print it. A program run in this one's place
-// (`cdrop claude`) has said what it had to, and its status is this one's.
-func exitFor(err error) (code int, say bool) {
-	var status cli.ExitStatus
-	if errors.As(err, &status) {
-		return int(status), false
-	}
-	return 1, true
-}
-
-func run(args []string, stdout, stderr io.Writer) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	cmd := cli.NewRootCommand(cli.BuildInfo{Version: version, Commit: commit, Date: date})
-	cmd.SetArgs(cli.CommandArgs(cmd, args))
-	cmd.SetOut(stdout)
-	cmd.SetErr(stderr)
-	cmd.SetContext(ctx)
-	return cli.WithAliasHint(cmd, args, cmd.Execute())
+	return callRelay(cmd, args[0], args[1:])
 }

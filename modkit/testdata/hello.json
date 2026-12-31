@@ -1,0 +1,17 @@
+{
+  "name": "hello",
+  "description": "A greeting",
+  "methods": {
+    "greet": {
+      "description": "Greet someone by name",
+      "input": {
+        "type": "object",
+        "properties": { "name": { "type": "string" } },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "output": { "type": "string" }
+    }
+  },
+  "events": { "greeted": { "input": { "type": "string" } } }
+}

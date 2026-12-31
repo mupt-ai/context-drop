@@ -1,12 +1,12 @@
-PROGRAMS := cdrop context-drop-server context-drop-managed context-drop-mods
 PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
 
-.PHONY: lint-labels build install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
+.PHONY: build install run test race e2e e2e-native test-modkit validate coverage fmt tidy clean
 
 build:
-	go build -o bin/ $(PROGRAMS:%=./cmd/%)
+	cd core && go build -o ../bin/context-drop-relay ./cmd/context-drop-relay
+	go build -o bin/ ./cmd/...
 
 install:
 	mkdir -p $(INSTALL_DIR)
@@ -15,45 +15,38 @@ install:
 run:
 	go run ./cmd/cdrop
 
-run-server:
-	go run ./cmd/context-drop-server
-
-run-managed:
-	go run ./cmd/context-drop-managed
-
-run-mods:
-	go run ./cmd/context-drop-mods
-
 test:
+	cd core && go test ./...
 	go test ./...
 
-# Drives the real tmux, herdr and rex, each on a server the test starts and kills. A multiplexer that
-# is not installed is skipped.
-e2e:
-	CONTEXT_DROP_E2E=1 go test ./client/agents -run EndToEnd -count=1 -v
-
-# Runs the server, mods service and cdrop together on loopback with temporary databases. Skipped
-# without deno.
-e2e-stack:
-	go test -count=1 -v ./e2e
-
 race:
+	cd core && go test -race ./...
 	go test -race ./...
 
-lint-labels:
-	deno test --allow-read=web,extensions --lock=web/deno.lock --frozen web/labels_test.js
+e2e e2e-native:
+	go test -count=1 -v ./e2e/...
 
-validate: lint-labels fmt test race
+test-modkit:
+	go test -race -count=1 ./modkit/... ./mods/...
+
+validate: fmt test race
 
 coverage:
+	cd core && go test -race -cover ./...
 	go test ./... -covermode=atomic -coverprofile=$(COVERAGE_PROFILE)
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w client cmd core e2e extensions mods services/mods services/server web
+	gofmt -s -w client cmd core e2e examples extensions modkit mods sdk server
 
 tidy:
+	cd core && go mod tidy
 	go mod tidy
 
 clean:
 	rm -rf bin coverage.out
+
+.PHONY: package-native
+package-native: build
+	mkdir -p dist
+	tar -czf dist/cdrop-native-$$(go env GOOS)-$$(go env GOARCH).tar.gz bin/cdrop bin/cdrop-server bin/cdrop-hire-worker bin/cdrop-hire-supervisor cmd/cdrop-hire-supervisor/README.md mods/hires/README.md mods/harnesses/README.md bin/cdrop-migrate bin/context-drop-relay README.md LICENSE server/README.md client/README.md extensions/README.md cmd/cdrop-migrate/README.md cmd/cdrop-migrate/export.sql cmd/cdrop-migrate/inventory.sql cmd/cdrop-migrate/rehearse.sh

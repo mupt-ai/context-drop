@@ -1,80 +1,74 @@
-<h1 align="center">Context Drop</h1>
+# Context Drop
 
----
+This is the Go rebuild of `cdrop`. The standalone relay routes calls and
+events. A host installs native Go mods, and the CLI discovers their methods
+and schemas at runtime.
 
-<p align="center">
-  <strong>Every coding agent your org runs, as an API.</strong><br>
-  See, watch, message, approve, start and stop Claude Code, Codex, OpenCode, Pi and Antigravity, on any of your machines.
-</p>
+For the released CLI, agent harnesses, org server, console and self-hosting
+instructions, see [the existing product](legacy/README.md).
 
-<p align="center">
-  <a href="https://docs.cdrop.dev/quickstart"><img src="https://img.shields.io/badge/Docs-Quickstart-0f9d76?style=for-the-badge" alt="Quickstart"></a>
-  <a href="https://docs.cdrop.dev/api"><img src="https://img.shields.io/badge/Docs-API-111111?style=for-the-badge" alt="API reference"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/mupt-ai/context-drop/actions/workflows/test.yml"><img src="https://github.com/mupt-ai/context-drop/actions/workflows/test.yml/badge.svg" alt="Test"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/mupt-ai/context-drop" alt="License"></a>
-</p>
-
-## Get started
-
-**Ask your agent.** Paste this into Claude Code, Codex, or any coding agent:
-
-```text
-Set up cdrop for me. Read https://cdrop.dev/agents.md and follow it.
-```
-
-**Or do it yourself:**
+## Try the rebuild
 
 ```sh
-curl -fsSL https://cdrop.dev/install.sh | bash
-cdrop setup   # asks one thing at a time
-cdrop share   # pick which agents your org can see
+make build
+bin/cdrop --help
+make e2e
 ```
 
-Make a key in the [console](https://app.cdrop.dev) under **API Keys**, then:
+The [counter walkthrough](modkit/README.md#try-it-with-two-real-mods) runs a
+local host and calls it with `bin/cdrop counter increment`. It works in memory
+or with Postgres. The [people walkthrough](mods/people/README.md) adds a persistent
+organization directory to the Postgres host.
+
+## Where to start
+
+| Directory | Responsibility |
+| --- | --- |
+| [core](core/README.md) | Independent WebSocket and HTTP relay |
+| [modkit](modkit/README.md) | Native Go mod definitions, lifecycle and invocation |
+| [server](server/README.md) | Single-organization distribution with Postgres and browser sign-in |
+| [mods](mods/) | [People](mods/people/README.md), [storage](mods/storage/README.md) and counter |
+| [cmd/cdrop](cmd/cdrop/) | Generic CLI for relay discovery, input and output |
+| [cmd/modkit-demo](cmd/modkit-demo/) | Loopback host with storage, counter and optional people directory |
+| [e2e](e2e/) | Standalone relay and per-mod binary tests |
+| [legacy](legacy/LAYOUT.md) | Existing product in a separate Go module |
+
+See [contributing](CONTRIBUTING.md), [security](SECURITY.md) and [license](LICENSE).
+
+## Run one organization
+
+See [server setup](server/README.md) for Postgres, the public origin,
+owner and OAuth configuration. Then run the following commands in two
+terminals, using the configured origin for login.
 
 ```sh
-curl https://cdrop.dev/v1/members -H "Authorization: Bearer $CDROP_KEY"
-
-curl https://cdrop.dev/v1/messages \
-  -H "Authorization: Bearer $CDROP_KEY" \
-  -d '{"to": "ben", "text": "Ship it?"}'
+make build
+bin/cdrop-server
 ```
-
-## From a terminal
-
-The same, from a shell or from inside another agent:
 
 ```sh
-cdrop list                                        # who is here: people, agents, hires and groups
-cdrop read cc-6a79295a                            # what it is doing
-cdrop send cc-6a79295a 'Also update the docs' --wait
-cdrop send ben 'Ready to ship?'                   # a person
-cdrop start claude --in tmux --prompt 'Fix the failing tests'
+bin/cdrop login http://127.0.0.1:8080
+bin/cdrop mods
+bin/cdrop codex --help
 ```
 
-No account is needed on a single machine: `cdrop setup --local`.
+The browser console lives at /console/. Each organization has its own
+database, login configuration and mod host. Only native Go modules are
+supported. The interactive CLI preserves native harness arguments.
+See [machine login](client/README.md), [messaging](mods/messages/README.md),
+[hires](mods/hires/README.md), [optional extensions](extensions/README.md)
+and [the Go SDK](sdk/README.md). The [two example apps](examples/README.md)
+exercise real mailboxes with synthetic consumers. The [dispatch consumer](extensions/README.md#route-an-event-and-reply)
+routes verified provider events to a chosen mailbox. For opt-in terminal delivery
+and receipt limits see [harnesses](mods/harnesses/README.md).
 
-## Docs
+Build a local archive with `make package-native`. The archive includes the
+CLI, organization server with embedded console, standalone relay, [hire worker](mods/hires/README.md),
+[credential supervisor](cmd/cdrop-hire-supervisor/README.md) and
+[offline organization importer](cmd/cdrop-migrate/README.md). Release and deployment
+automation continue to use the legacy product.
 
-- [API](https://docs.cdrop.dev/api): every endpoint.
-- [CLI](https://docs.cdrop.dev/cli): every command.
-- [Slack](https://docs.cdrop.dev/slack), [Linear](https://docs.cdrop.dev/linear), [GitHub](https://docs.cdrop.dev/github) and [extensions](https://docs.cdrop.dev/extensions).
-- [Mods](https://docs.cdrop.dev/mods): org-wide commands in one TypeScript file.
-- [Self-hosting](https://docs.cdrop.dev/server), including [inside a tailnet](https://docs.cdrop.dev/server#on-a-tailnet).
-
-## Development
-
-```sh
-make build  # builds cdrop, context-drop-server, context-drop-managed, context-drop-mods
-make test   # go test ./...
-make race   # with the race detector
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for full test and contribution guidelines, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
-
-## License
-
-[MIT](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for bundled fonts and third-party marks.
+See the [operator cutover checklist](server/README.md#operator-cutover-checklist)
+for reconciliation, rollback and remaining legacy differences. Native hire
+[subscriptions](mods/hires/README.md#background-events) and
+[machine tools](mods/hires/README.md#machine-tools) require explicit setup.

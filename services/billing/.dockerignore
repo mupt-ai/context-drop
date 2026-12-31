@@ -1,4 +1,0 @@
-.env
-.env.*
-*.db
-**/*_test.go

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 # The Postgres run takes about as long as everything else, so the two run side by side. `test` is the check
-# the branch rules require: it passes only when both do.
+# the branch rules require: it also waits for the socket-only migration rehearsal.
 jobs:
   cli:
     runs-on: ubuntu-latest
@@ -20,22 +20,27 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+            legacy/go.sum
 
       # `coverage` runs every test; `make test` after it would run them all a second time.
       - run: make coverage
+      - run: make -C legacy coverage
+      - run: make test-modkit
 
       - name: Multiplexers end to end (tmux)
-        run: sudo apt-get install -y --no-install-recommends tmux && make e2e
+        run: sudo apt-get install -y --no-install-recommends tmux && make -C legacy e2e
 
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      - run: make lint-labels
+      - run: make -C legacy lint-labels
 
       - name: Multi-binary stack end to end
-        run: make e2e-stack
+        run: make -C legacy e2e-stack
 
   postgres:
     runs-on: ubuntu-latest
@@ -56,23 +61,57 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+            legacy/go.sum
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./services/server/... ./services/mods/... ./mods/... ./extensions/...
+        run: |
+          go test -race -count=1 ./server/... ./mods/... ./e2e/...
+          cd legacy
+          go test -race -count=1 ./services/server/... ./modsserver/... ./mods/... ./agentapi/... ./hireapi/... ./bundled/... ./e2e/... ./extensions/...
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
+  migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+      - name: Rehearse offline import and first native hire turn
+        run: |
+          pg_bin=$(find /usr/lib/postgresql -type f -name initdb | sort -V | tail -1)
+          test -x "$pg_bin"
+          export PATH="$(dirname "$pg_bin"):$PATH"
+          bash cmd/cdrop-migrate/rehearse.sh
+          make package-native
+          mkdir "$RUNNER_TEMP/native"
+          tar -xzf dist/cdrop-native-linux-amd64.tar.gz -C "$RUNNER_TEMP/native"
+          bash "$RUNNER_TEMP/native/cmd/cdrop-migrate/rehearse.sh" fixture e2e/server/testdata/import.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-rehearsal-linux-amd64
+          path: dist/cdrop-native-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   test:
-    needs: [cli, postgres]
+    needs: [cli, postgres, migration]
     # A skipped required check counts as passed, so this one runs even when a job it needs failed.
     if: always()
     runs-on: ubuntu-latest
 
     steps:
-      - name: Both passed
+      - name: Check all prerequisites
         run: |
-          [ "${{ needs.cli.result }}" = success ] && [ "${{ needs.postgres.result }}" = success ]
+          [ "${{ needs.cli.result }}" = success ] && [ "${{ needs.postgres.result }}" = success ] && [ "${{ needs.migration.result }}" = success ]
 
   agents-worker:
     runs-on: ubuntu-latest
@@ -84,13 +123,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: services/hires/package-lock.json
+          cache-dependency-path: legacy/services/hires/package-lock.json
 
       - run: npm ci --ignore-scripts
-        working-directory: services/hires
+        working-directory: legacy/services/hires
 
       - run: npm run check
-        working-directory: services/hires
+        working-directory: legacy/services/hires
 
       - run: npm test
-        working-directory: services/hires
+        working-directory: legacy/services/hires

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "org": "fixture",
+  "domains": {
+    "people": [
+      {"org":"fixture","id":"u_00112233445566778899aabb","name":" Ada O'Neil ","email":"ADA@example.org","created_at":"2025-02-01T02:03:04.123456789Z"},
+      {"org":"fixture","id":"u_0102030405060708090a0b0c","name":"Grace","email":"grace@example.org","created_at":"2025-03-01T02:03:04Z"}
+    ]
+  }
+}
