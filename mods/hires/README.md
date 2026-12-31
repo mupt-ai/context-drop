@@ -232,7 +232,10 @@ and spend limits before enabling one.
    starts at the current tip. Replacing it discards the previous backlog.
    A disconnect or new OAuth installation invalidates its generation even
    for the same account. Routine token refresh preserves the generation.
-   Every claim requires the owner and worker to retain feed access.
+   Every event claim requires the owner and worker to retain feed access.
+   The host checks the policy revision and provider installation generation
+   under database row locks held through the lease commit. If an unrelated
+   role edit changes the revision first, the next poll checks both grants again.
 4. Read the result in owner history or activity. The trigger sender is
    `event:<subscription revision>:<cursor>`. Event turns get hire instructions,
    bounded event text, empty memory and zero tools. Long event text is shortened

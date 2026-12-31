@@ -16,6 +16,10 @@ const createKV = `CREATE TABLE kv (
  PRIMARY KEY (owner,key)
 )`
 
+// SchemaName returns the fixed identifier for trusted host composition.
+// Only the distribution selects the namespace and mod, never wire input.
+func SchemaName(namespace, owner string) string { return schemaName(namespace, owner) }
+
 // Fixed-size lowercase identifiers fit PostgreSQL's 63 byte limit. Length
 // framing keeps different namespace/owner pairs distinct even with separators.
 func schemaName(namespace, owner string) string {

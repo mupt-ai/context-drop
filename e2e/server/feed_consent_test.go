@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"context"
-	agents "contextdrop.dev/context-drop/mods/agents/api"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,16 +15,20 @@ import (
 	"contextdrop.dev/context-drop/extensions"
 	ext "contextdrop.dev/context-drop/extensions/api"
 	"contextdrop.dev/context-drop/modkit"
+	agents "contextdrop.dev/context-drop/mods/agents/api"
 	"contextdrop.dev/context-drop/mods/auth"
 	hires "contextdrop.dev/context-drop/mods/hires/api"
 	perms "contextdrop.dev/context-drop/mods/permissions/api"
+	"contextdrop.dev/context-drop/mods/storage"
+	store "contextdrop.dev/context-drop/mods/storage/api"
 	"contextdrop.dev/context-drop/sdk"
 	"contextdrop.dev/context-drop/server"
+	"github.com/jackc/pgx/v5"
 )
 
 // A member owns the hire. The organization owner grants and revokes access
 // separately for that person and the worker. Hold a feed response in flight
-// to verify that disconnect cannot finish in the verification-to-lease gap.
+// to verify that invalidation before the lease prevents delivery.
 func TestFeedConsent(t *testing.T) {
 	db := harness.FreshDatabase(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -43,7 +46,7 @@ func TestFeedConsent(t *testing.T) {
 	login.TokenURL, login.UserURL = provider.URL+"/token", provider.URL+"/who"
 	ts := httptest.NewUnstartedServer(nil)
 	origin := "http://" + ts.Listener.Addr().String()
-	entered, release, disconnected := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
 	feed := modkit.Handle("hold fixture event", func(c modkit.Context, in ext.FeedInput) (ext.Feed, error) {
 		out := ext.Feed{Generation: "00000000-0000-4000-8000-000000000111"}
 		if in.Generation != "" {
@@ -58,8 +61,15 @@ func TestFeedConsent(t *testing.T) {
 		}
 		return out, nil
 	})
-	disconnect := modkit.Handle("disconnect", func(c modkit.Context, _ struct{}) (bool, error) { disconnected <- struct{}{}; return true, nil })
-	bundle := server.Bundle{Definition: modkit.Definition{Name: "slack", Version: "1.0.0", Methods: map[string]modkit.Method{"feed": feed, "disconnect": disconnect}}}
+	disconnect := modkit.Handle("disconnect", func(c modkit.Context, _ struct{}) (bool, error) {
+		_, err := store.Query[bool](c, "disconnect", struct{}{})
+		return err == nil, err
+	})
+	bundle := server.Bundle{
+		Migrations: []string{`CREATE TABLE installation(generation uuid NOT NULL);
+ INSERT INTO installation VALUES ('00000000-0000-4000-8000-000000000111')`},
+		Statements: map[string]string{"disconnect": `DELETE FROM installation WHERE $1::jsonb IS NOT NULL`},
+		Definition: modkit.Definition{Name: "slack", Version: "1.0.0", Requires: map[string]string{"storage": "1.1.0"}, Permissions: []string{store.QueryMethod}, Methods: map[string]modkit.Method{"feed": feed, "disconnect": disconnect}}}
 	app, err := server.New(server.Config{PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}, AllowSignup: true, Bundles: []server.Bundle{bundle}})
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +152,7 @@ func TestFeedConsent(t *testing.T) {
 	if err != nil || state.Status != "unavailable" {
 		t.Fatal(state, err)
 	}
-	grant(h.Owner)
+	access = grant(h.Owner)
 	claimDone := make(chan error, 1)
 	go func() { _, err := hires.Claim(worker, h.ID); claimDone <- err }()
 	select {
@@ -152,23 +162,91 @@ func TestFeedConsent(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	end := make(chan error, 1)
-	go func() { _, err := modkit.Invoke[bool](admin, "slack.disconnect", struct{}{}); end <- err }()
-	select {
-	case <-disconnected:
-		close(release)
-		t.Fatal("disconnect crossed in-flight claim")
-	case <-time.After(100 * time.Millisecond):
+	if _, err := modkit.Invoke[bool](admin, "slack.disconnect", struct{}{}); err != nil {
+		t.Fatal(err)
 	}
 	close(release)
-	if err := <-claimDone; err != nil {
+	if err := <-claimDone; err == nil {
+		t.Fatal("stale generation leased after disconnect")
+	}
+	if turns, err := hires.History(person, hires.HistoryInput{ID: h.ID}); err != nil || len(turns) != 1 {
+		t.Fatal("stale event stored", err)
+	}
+
+	// Simulate a fresh installation for the commit regression. A deferred
+	// constraint trigger stops PostgreSQL in COMMIT after the statement returned.
+	conn, err := pgx.Connect(ctx, db)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := <-end; err != nil {
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(ctx, `INSERT INTO `+storage.SchemaName("org", "slack")+`.installation VALUES ('00000000-0000-4000-8000-000000000111');
+ CREATE FUNCTION public.delay_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ -- Simulate a late commit even when the driver sends a cancellation.
+ LOOP
+ BEGIN
+ PERFORM pg_advisory_xact_lock(761215);
+ RETURN NEW;
+ EXCEPTION WHEN query_canceled THEN NULL;
+ END;
+ END LOOP;
+ END $$;
+ CREATE CONSTRAINT TRIGGER delay_claim AFTER INSERT ON `+storage.SchemaName("org", "hires")+`.turns
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.delay_claim();
+ SELECT pg_advisory_lock(761215)`); err != nil {
 		t.Fatal(err)
 	}
-	if len(disconnected) != 1 {
-		t.Fatal("disconnect did not run")
+	if _, err := hires.Subscribe(person, hires.SubscribeInput{ID: h.ID, Provider: "slack", Target: "T/C", Kind: "message"}); err != nil {
+		t.Fatal(err)
+	}
+	request, abort := context.WithCancel(ctx)
+	defer abort()
+	go func() { _, err := hires.Claim(client.Invoker(request), h.ID); claimDone <- err }()
+	var committing int32
+	for {
+		if err := conn.QueryRow(ctx, `SELECT coalesce(max(pid),0) FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)) AND lower(query)='commit'`).Scan(&committing); err != nil {
+			t.Fatal(err)
+		}
+		if committing != 0 {
+			break
+		}
+		select {
+		case err := <-claimDone:
+			t.Fatal("did not reach COMMIT", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	abort()
+	if err := <-claimDone; err == nil {
+		t.Fatal("cancelled call returned work")
+	}
+	// Both independent mutations must wait on the unresolved transaction,
+	// even though the worker has already disconnected.
+	mutations := make(chan error, 2)
+	go func() { _, err := modkit.Invoke[bool](admin, "slack.disconnect", struct{}{}); mutations <- err }()
+	go func() { _, err := perms.Revoke(admin, access); mutations <- err }()
+	for {
+		var blocked int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))`, committing).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked >= 2 {
+			break
+		}
+		select {
+		case err := <-mutations:
+			t.Fatal("invalidation overtook unresolved commit", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_unlock(761215)"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-mutations; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

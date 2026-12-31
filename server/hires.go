@@ -6,6 +6,7 @@ import (
 	"contextdrop.dev/context-drop/mods/auth"
 	"contextdrop.dev/context-drop/mods/hires"
 	"contextdrop.dev/context-drop/mods/hires/api"
+	"contextdrop.dev/context-drop/mods/storage"
 	"errors"
 	"time"
 )
@@ -60,4 +61,23 @@ func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateW
 	s.sockets.revoke(cred.ID)
 	s.credentials.Unlock()
 	return token, err
+}
+
+// Only the trusted distribution binds the cross-mod locks. No column other
+// than the two version identifiers is referenced. FOR SHARE is held through
+// COMMIT even if cancellation has already unwound the relay handler.
+func hireStatements(bundles []Bundle) map[string]string {
+	statements := hires.Statements()
+	for _, b := range bundles {
+		name := b.Definition.Name
+		if !hires.FeedMethod(name + ".feed") {
+			continue
+		}
+		guard := `EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "permissions") + `.policy
+ WHERE revision=($1::jsonb->>'policy')::uuid FOR SHARE)
+ AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, name) + `.installation
+ WHERE generation=($1::jsonb#>>'{subscription,generation}')::uuid FOR SHARE)`
+		statements["claimEvent_"+name] = hires.ClaimEventSQL(guard)
+	}
+	return statements
 }

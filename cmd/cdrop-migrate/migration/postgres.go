@@ -2,7 +2,6 @@ package migration
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -178,8 +177,7 @@ func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []
 
 // Mirror storage.schemaName for the native distribution's fixed namespace.
 func schemaName(mod string) string {
-	sum := sha256.Sum256([]byte("3:org" + mod))
-	return fmt.Sprintf("cdrop_%x", sum[:24])
+	return store.SchemaName("org", mod)
 }
 
 func inspect(ctx context.Context, conn *pgx.Conn, batches []batch, m *Manifest, apply bool) (Report, error) {

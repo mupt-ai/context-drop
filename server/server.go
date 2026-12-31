@@ -34,17 +34,16 @@ type activity struct {
 }
 
 type Server struct {
-	origin        string
-	relay         *core.Runtime
-	host          *modkit.Host
-	policy        *permissions.Policy
-	sockets       sockets
-	installations sync.RWMutex
-	activityMu    sync.RWMutex
-	active        map[string]map[string]activity // principal -> credential -> activity
-	credentials   sync.RWMutex
-	bootstrap     sync.Mutex
-	initialized   bool
+	origin      string
+	relay       *core.Runtime
+	host        *modkit.Host
+	policy      *permissions.Policy
+	sockets     sockets
+	activityMu  sync.RWMutex
+	active      map[string]map[string]activity // principal -> credential -> activity
+	credentials sync.RWMutex
+	bootstrap   sync.Mutex
+	initialized bool
 }
 
 func New(c Config) (*Server, error) {
@@ -85,7 +84,7 @@ func New(c Config) (*Server, error) {
 		{Mod: "messages", Migrations: messages.Migrations(), Statements: messages.Statements()},
 		{Mod: "groups", Migrations: groups.Migrations(), Statements: groups.Statements()},
 		{Mod: "files", Migrations: files.Migrations(), Statements: files.Statements()},
-		{Mod: "hires", Migrations: hires.Migrations(), Statements: hires.Statements()},
+		{Mod: "hires", Migrations: hires.Migrations(), Statements: hireStatements(c.Bundles)},
 		{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
 		{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
 		{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
@@ -119,9 +118,9 @@ func New(c Config) (*Server, error) {
 	}
 	managed := agents.WithHires(agentConfig, s.hireMachine)
 	installed = append(installed, managed)
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.holdFeed, installed...), console.ForProviders(providers...)}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.policy.GrantRevision, installed...), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
-		defs = append(defs, s.guardInstallation(b.settingsDefinition()))
+		defs = append(defs, b.settingsDefinition())
 	}
 	if err := s.host.Install(defs...); err != nil {
 		s.Close()
