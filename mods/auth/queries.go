@@ -5,7 +5,7 @@ import _ "embed"
 //go:embed migrations/001_auth.sql
 var initial string
 
-func Migrations() []string { return []string{initial} }
+func Migrations() []string { return []string{initial, "DROP INDEX machine_name"} }
 
 func Statements() map[string]string {
 	return map[string]string{
@@ -29,9 +29,11 @@ func Statements() map[string]string {
  AND (google IS NULL OR NOT ($1::jsonb ? 'google') OR google=$1::jsonb->>'google')
  AND (email=$1::jsonb->>'email' OR github=$1::jsonb->>'github' OR google=$1::jsonb->>'google')
  RETURNING to_jsonb(person_id)`,
-		"issue": `INSERT INTO credentials(person_id,kind,label,digest,expires_at)
- VALUES (($1::jsonb->>'person')::uuid,$1::jsonb->>'kind',$1::jsonb->>'label',$1::jsonb->>'digest',
- now()+($1::jsonb->>'ttl')::bigint * interval '1 second') RETURNING to_jsonb(id)`,
+		"issue": `WITH expired AS (UPDATE credentials SET revoked_at=now()
+ WHERE kind='agent' AND label=$1::jsonb->>'label' AND revoked_at IS NULL AND expires_at<=now() RETURNING id)
+ INSERT INTO credentials(person_id,kind,label,digest,expires_at)
+ SELECT ($1::jsonb->>'person')::uuid,$1::jsonb->>'kind',$1::jsonb->>'label',$1::jsonb->>'digest',
+ now()+($1::jsonb->>'ttl')::bigint * interval '1 second' FROM (SELECT count(*) FROM expired) AS completed RETURNING to_jsonb(id)`,
 		"inspect": `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(id)
  WHERE c.digest=$1::jsonb->>'digest' AND c.revoked_at IS NULL AND c.expires_at > now()`,
 		"identity": `SELECT to_jsonb(m) FROM metadata m WHERE identity_id=$1::jsonb->>'identity'
