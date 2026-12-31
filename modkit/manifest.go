@@ -65,6 +65,7 @@ func (d Definition) Manifest() Manifest {
 }
 
 func (d Definition) clone() Definition {
+	d.Routes = slices.Clone(d.Routes)
 	d.Requires = maps.Clone(d.Requires)
 	d.Permissions = slices.Clone(d.Permissions)
 	d.Methods = maps.Clone(d.Methods)

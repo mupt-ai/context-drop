@@ -35,6 +35,7 @@ type Error = core.Error
 
 // Definition uses local names. An export called greet in hello is hello.greet.
 type Definition struct {
+	Routes        []Route                     `json:"-"`
 	Name          string                      `json:"name"`
 	Description   string                      `json:"description,omitempty"`
 	Version       string                      `json:"version,omitempty"`
@@ -115,7 +116,10 @@ func Define(d Definition) (Definition, error) {
 	if err := validateManifest(d); err != nil {
 		return Definition{}, err
 	}
-	if len(d.Methods)+len(d.Events)+len(d.Subscriptions) == 0 {
+	if err := validateRoutes(d.Routes); err != nil {
+		return Definition{}, err
+	}
+	if len(d.Methods)+len(d.Events)+len(d.Subscriptions)+len(d.Routes) == 0 {
 		return Definition{}, fmt.Errorf("%s has no exports", d.Name)
 	}
 	valid := func(name string) bool { return localName.MatchString(name) && len(d.Name)+1+len(name) <= 128 }

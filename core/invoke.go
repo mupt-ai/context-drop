@@ -166,3 +166,26 @@ func (r *Runtime) dispatch(ctx context.Context, p *peer, id Identity, q Request)
 		return nil, bad
 	}
 }
+
+// WithProvider starts a host-only call under a local provider's own identity.
+// The runtime owner supplies the identity. This entry point is never available
+// to a remote peer. Nested calls retain their normal policy and depth checks.
+func (r *Runtime) WithProvider(ctx context.Context, owner Identity, action, name string, fn func(*Call) error) (err error) {
+	defer r.protect(&err)
+	if !owner.Provider || owner.ID == "" || owner.Namespace == "" || fn == nil {
+		return bad
+	}
+	if !r.tryWork() {
+		return busy
+	}
+	defer func() { <-r.work }()
+	ctx, cancel := context.WithTimeout(ctx, r.cfg.Limits.Timeout)
+	defer cancel()
+	stop := context.AfterFunc(r.ctx, cancel)
+	defer stop()
+	a := Access{Action: action, Name: name, Caller: owner, Owner: owner}
+	if !r.allowed(ctx, a) {
+		return denied
+	}
+	return fn(&Call{r, ctx, a})
+}
