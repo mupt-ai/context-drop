@@ -34,6 +34,7 @@ func (c hire) takesIn(t, w job) bool {
 	return t.OpenUntil.IsZero() || time.Now().Before(t.OpenUntil) || c.inChat(t, w, nil)
 }
 
+// fits reports whether the files of w may join the turn too. A message that doesn't fit waits for its own turn.
 // The worker may re-encode images larger than they arrived. At its IMAGE_CAP (1.5 MiB in base64),
 // eight files take at most 12 MiB in the one log entry for a round (maxLogEntry is 16 MiB).
 func (c hire) fits(w job) bool {
