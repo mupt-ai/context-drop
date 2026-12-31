@@ -17,10 +17,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache: plain
 
       # `coverage` runs every test; `make test` after it would run them all a second time.
       - run: make coverage
@@ -37,8 +36,18 @@ jobs:
       - name: Multi-binary stack end to end
         run: make e2e-stack
 
+  # The org server's tests run one at a time and take minutes, so three runners share them. On one runner they slow each
+  # other down until some time out.
   postgres:
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, rest]
+
+    env:
+      CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
     services:
       postgres:
@@ -53,15 +62,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache: race
 
-      - name: Org server against Postgres
-        run: go test -race -count=1 ./services/server/... ./services/mods/... ./mods/... ./extensions/...
-        env:
-          CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
+      - name: Org server, a third of the tests
+        if: matrix.part != 'rest'
+        shell: bash # with pipefail, so that finding no tests fails
+        run: |
+          names=$(grep -hoE '^func (Test|Example|Fuzz)\w*' services/server/orgserver/*_test.go | cut -c6- |
+            awk 'NR % 3 == ${{ matrix.part }}' | paste -sd '|' -)
+          go test -race -count=1 -run "^($names)\$" ./services/server/orgserver
+
+      - name: Everything else on the server
+        if: matrix.part == 'rest'
+        shell: bash
+        run: |
+          go list ./services/server/... ./services/mods/... ./mods/... ./extensions/... |
+            grep -v '/services/server/orgserver$' | xargs go test -race -count=1
 
   test:
     needs: [cli, postgres]

@@ -1,0 +1,36 @@
+name: Go
+description: Go, with a build cache.
+
+inputs:
+  cache:
+    description: The cache's name. A job that builds with other flags needs one of its own, or it builds everything again.
+    required: true
+
+# Only main saves a cache, and every pull request reads main's. Each is about 1 GB, and GitHub keeps 10 GB for the
+# repository: when every pull request saved its own, main's was gone, and a new pull request began with none.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      id: go
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - uses: actions/cache@v4
+      if: github.ref == 'refs/heads/main'
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.cache }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ github.sha }}
+        restore-keys: go-${{ inputs.cache }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+
+    - uses: actions/cache/restore@v4
+      if: github.ref != 'refs/heads/main'
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.cache }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ github.sha }}
+        restore-keys: go-${{ inputs.cache }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
