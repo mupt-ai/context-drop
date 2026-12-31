@@ -19,8 +19,12 @@ var destinations = map[string]*regexp.Regexp{
 // ProviderTool is the full list of provider operations a hire can request.
 // The organization must also grant the worker the exact method in relay policy.
 func ProviderTool(name string) bool {
+	return providerRead(name) || name == "github.reply_to" || name == "linear.reply_to" || name == "slack.reply_to"
+}
+
+func providerRead(name string) bool {
 	switch name {
-	case "github.read_pr", "github.read_issue", "github.watch_pr", "linear.details", "slack.history", "github.reply_to", "linear.reply_to", "slack.reply_to":
+	case "github.read_pr", "github.read_issue", "github.watch_pr", "linear.details", "slack.history":
 		return true
 	}
 	return false
@@ -55,10 +59,26 @@ func providerCall(c modkit.Context, in api.ToolInput) (api.Observation, error) {
 		return zero, invalid("unsupported provider grant")
 	}
 	raw, err := modkit.Invoke[json.RawMessage](c, in.Method, input)
+	// Only known reads may clear the uncertain reservation on failure.
+	// Provider diagnostics can contain private data or untrusted instructions.
+	if providerRead(in.Method) {
+		if cause := c.Err(); cause != nil {
+			return zero, cause
+		}
+		if e, ok := err.(*modkit.Error); ok {
+			switch e.Code {
+			case "busy", "unavailable", "timeout":
+				return api.Observation{Status: "read_failed", Text: "Read temporarily unavailable."}, nil
+			}
+		}
+	}
 	if err != nil {
 		return zero, err
 	}
 	if len(raw) > 65536 {
+		if providerRead(in.Method) {
+			return api.Observation{Status: "read_failed", Text: "Read exceeded 64 KiB."}, nil
+		}
 		return zero, invalid("provider result exceeds 64 KiB")
 	}
 	if strings.HasSuffix(in.Method, ".reply_to") {
