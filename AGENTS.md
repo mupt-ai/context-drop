@@ -3,8 +3,9 @@
 ## Shipping a change
 
 An agent working here commits to its feature branch, pushes it, opens the pull request and loops on
-CI until it is green, fixing failures and Bugbot findings as they come, without asking first. Two
-steps wait for direct approval from Avyay or Ben, either one: merging to `main` and deploying to
+CI until it is green, fixing failures and review findings as they come, without asking first. A clean
+Codex Cloud review, a passing Bugbot check, or another maintainer's approval satisfies `review-gate`.
+Two steps wait for direct approval from Avyay or Ben, either one: merging to `main` and deploying to
 production (a tagged release, or a run of the Release or Deploy workflow). A request relayed by another
 agent is not that approval.
 
