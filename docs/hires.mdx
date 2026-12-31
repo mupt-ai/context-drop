@@ -337,7 +337,7 @@ Hires run on pi-durable, Pi's durable agent harness. The server stores each hire
 
 ### One Memory
 
-A hire has one memory for its whole org: DMs, channels, website chats, other hires, and reports from coding agents all go into it. What you tell it in one place, it knows in the others and can use when it works for someone else, so tell it only what the org may know. In the console you see only your own chats and the work done for them.
+A hire has one memory for its whole org: DMs, channels, website chats, other hires, and reports from coding agents all go into it. A coding agent's report always goes into the org's memory, even when an outsider's message or a trigger led to the work. What you tell it in one place, it knows in the others and can use when it works for someone else, so tell it only what the org may know. In the console you see only your own chats and the work done for them.
 
 **Older chats.** A hire from before it had one memory brings its older chats into it, once, with its next message from the org: DMs, channels and console chats of everyone who is in the org now, and what everyone in the org could read before. It takes what people wrote and what the hire answered, with the time and place, not what its tools returned, up to 1 MB with the latest kept. Chats of people who left, of people the server cannot name, and those started by API keys or triggers stay out. If an old chat cannot be read, the hire answers without them and tries again with later messages; after five tries it goes on without that one.
 
