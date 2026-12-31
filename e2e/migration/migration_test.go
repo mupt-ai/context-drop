@@ -181,14 +181,42 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	run(true, "hires row")
 	m.Domains.Hires[0].Owner = m.Domains.People[1].ID
 	m.Domains.Hires[0].Memory = "reviewed"
+	child := &m.Domains.Messages[1]
+	original := *child
+	child.Thread = "another"
+	run(true, "messages row 2")
+	*child = original
+	child.Sender = child.Recipient
+	run(true, "messages row 2")
+	*child = original
+	child.ReplyTo = child.ID
+	run(true, "messages row 2")
+	*child = original
+	f := &m.Domains.Messages[0].Files[0]
+	saved := *f
+	f.Name = "../note.txt"
+	run(true, "attachment metadata")
+	*f = saved
+	f.Data = "!!!!"
+	run(true, "attachment content")
+	*f = saved
+	f.Size++
+	run(true, "attachment")
+	*f = saved
+	if got := m.Domains.Hires[0].Aliases; len(got) != 1 || got[0] != "ops" {
+		t.Fatal(got)
+	}
+	m.Domains.Hires[0].Aliases = []string{"deployer"}
+	run(true, "invalid alias")
+	m.Domains.Hires[0].Aliases = []string{"ops"}
 	for _, apply := range []bool{false, true} {
 		got := run(apply, "")
-		if got.Inserts != 6 || got.Domains["messages"].Inserts != 2 || got.Applied != apply || *got.Excluded != *m.Excluded {
+		if got.Inserts != 11 || got.Domains["messages"].Inserts != 2 || got.Domains["files"].Inserts != 1 || got.Domains["provenance"].Inserts != 4 || got.Applied != apply || *got.Excluded != *m.Excluded {
 			t.Fatal(got)
 		}
 	}
 	for _, apply := range []bool{false, true} {
-		if got := run(apply, ""); got.Unchanged != 6 || got.Inserts != 0 {
+		if got := run(apply, ""); got.Unchanged != 11 || got.Inserts != 0 {
 			t.Fatal(got)
 		}
 	}
@@ -215,8 +243,23 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	exec("UPDATE hires SET worker_credential=gen_random_uuid()")
 	run(false, "hires conflict")
 	exec("UPDATE hires SET worker_credential=NULL")
+	setSchema("attachments")
+	check(`SELECT owner=$1 AND recipient=$2 AND readers=ARRAY[$2::text] AND name='note.txt' AND content=decode('616263','hex') AND sha256=encode(sha256(content),'hex') FROM attachments`, ada, grace)
+	exec("UPDATE attachments SET readers=ARRAY['other']")
+	run(true, "files conflict")
+	if _, err := conn.Exec(ctx, "UPDATE attachments SET readers=ARRAY[$1::text]", grace); err != nil {
+		t.Fatal(err)
+	}
+	setSchema("provenance")
+	check("SELECT aliases=ARRAY['ops'] FROM provenance WHERE kind='hire'")
+	check("SELECT aliases=ARRAY['ada-old'] FROM provenance WHERE kind='person'")
+	check("SELECT count(*)=2 AND sum(cardinality(files))=1 FROM provenance WHERE kind='message' AND thread='review'")
+	m.Domains.Hires[0].Aliases[0] = "changed"
+	run(true, "provenance conflict")
+	m.Domains.Hires[0].Aliases[0] = "ops"
 	setSchema("messages")
-	check(`SELECT bool_and("from"=$1 AND invoker=$1 AND "to"=$2) AND array_agg(body ORDER BY seq)=ARRAY['hello1','hello2'] AND count(read_at)=1 AND max(read_at)=to_timestamp(1700000000.010) FROM messages`, ada, grace)
+	check(`SELECT p."from"=$1 AND p."to"=$2 AND p.reply_count=1 AND c."from"=$2 AND c."to"=$1 AND c.kind='reply' AND c.depth=1 FROM messages p JOIN messages c ON c.parent_id=p.id`, ada, grace)
+	check(`SELECT bool_and(invoker="from") AND array_agg(body ORDER BY seq)=ARRAY['hello1','hello2'] AND count(read_at)=1 AND max(read_at)=to_timestamp(1700000000.010) FROM messages`)
 	m.Domains.Messages[0].Body = "changed"
 	run(false, "messages conflict")
 	run(true, "messages conflict")
@@ -226,12 +269,12 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
  BEGIN RAISE EXCEPTION 'reject %',NEW.body; END $$;
  CREATE CONSTRAINT TRIGGER reject_message AFTER INSERT ON messages DEFERRABLE INITIALLY DEFERRED
  FOR EACH ROW EXECUTE FUNCTION reject_message()`)
-	for _, name := range []string{"groups", "hires", "people"} {
+	for _, name := range []string{"groups", "hires", "people", "attachments", "provenance"} {
 		setSchema(name)
 		exec("TRUNCATE " + name + " CASCADE")
 	}
 	run(true, "import failed")
-	if got := run(false, ""); got.Inserts != 6 || got.Unchanged != 0 {
+	if got := run(false, ""); got.Inserts != 11 || got.Unchanged != 0 {
 		t.Fatal(got)
 	}
 	m.Org = "other"
@@ -239,6 +282,7 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	m.Domains.People = m.Domains.People[:1]
 	m.Domains.People[0].Org = m.Org
 	m.Domains.People[0].Email = "other@example.org"
+	m.Domains.People[0].Alias = ""
 	m.Version = 1
 	m.Domains.Hires = nil
 	m.Domains.Messages = nil

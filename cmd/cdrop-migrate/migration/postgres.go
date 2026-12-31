@@ -15,6 +15,7 @@ import (
 
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/files"
 	"contextdrop.dev/context-drop/mods/groups"
 	groupapi "contextdrop.dev/context-drop/mods/groups/api"
 	"contextdrop.dev/context-drop/mods/hires"
@@ -97,7 +98,7 @@ type batch struct {
 	size                        int
 }
 
-func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []Hire, history []dm) ([]batch, error) {
+func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []Hire, history []dm, attachments []attachment, archive []record) ([]batch, error) {
 	var batches []batch
 	for _, spec := range []struct {
 		name                         string
@@ -126,12 +127,22 @@ func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []
  AND p.attempts=0 AND p.lease_limit IS NULL AND p.worker_credential IS NULL`,
 			`INSERT INTO hires(id,name,owner,model,instructions,memory,state) SELECT *, 'paused' FROM missing`},
 		{"messages", messages.Migrations(), history, len(history),
-			"id uuid,sender text,recipient text,body text,created_at timestamptz,read_at timestamptz", "p.id=i.id",
-			`p.kind='send' AND p."from"=i.sender AND p.invoker=i.sender AND p."to"=i.recipient AND p.body=i.body
+			"id uuid,sender text,recipient text,body text,created_at timestamptz,read_at timestamptz,kind text,parent_id uuid,depth int,replies int,reply_limit int", "p.id=i.id",
+			`p.kind=i.kind AND p."from"=i.sender AND p.invoker=i.sender AND p."to"=i.recipient AND p.body=i.body
  AND p.created_at=i.created_at AND p.read_at IS NOT DISTINCT FROM i.read_at
- AND p.delivered_at IS NULL AND p.parent_id IS NULL AND p.depth=0 AND p.max_replies=1 AND p.reply_count=0`,
-			`INSERT INTO messages(id,kind,"from",invoker,"to",body,created_at,read_at)
- SELECT id,'send',sender,sender,recipient,body,created_at,read_at FROM missing ORDER BY created_at,ordinality`},
+ AND p.delivered_at IS NULL AND p.parent_id IS NOT DISTINCT FROM i.parent_id AND p.depth=i.depth AND p.max_replies=i.reply_limit AND p.reply_count=i.replies`,
+			`INSERT INTO messages(id,kind,"from",invoker,"to",body,created_at,read_at,parent_id,depth,reply_count,max_replies)
+ SELECT id,kind,sender,sender,recipient,body,created_at,read_at,parent_id,depth,replies,reply_limit FROM missing ORDER BY created_at,ordinality`},
+		{"files", files.Migrations(), attachments, len(attachments),
+			"id uuid,name text,owner text,recipient text,data text,sha256 text,created_at timestamptz", "p.id=i.id",
+			`p.name=i.name AND p.owner=i.owner AND p.recipient=i.recipient AND p.readers=ARRAY[i.recipient]
+ AND p.content=decode(i.data,'base64') AND p.sha256=i.sha256 AND p.created_at=i.created_at`,
+			`INSERT INTO attachments(id,name,owner,recipient,readers,content,sha256,created_at)
+ SELECT id,name,owner,recipient,ARRAY[recipient],decode(data,'base64'),sha256,created_at FROM missing`},
+		{"provenance", []string{`CREATE TABLE provenance(id uuid PRIMARY KEY, kind text NOT NULL, aliases text[], thread text, files uuid[])`}, archive, len(archive),
+			"id uuid,kind text,aliases text[],thread text,files uuid[]", "p.id=i.id",
+			`p.kind=i.kind AND p.aliases IS NOT DISTINCT FROM i.aliases AND p.thread IS NOT DISTINCT FROM i.thread AND p.files IS NOT DISTINCT FROM i.files`,
+			"INSERT INTO provenance(id,kind,aliases,thread,files) SELECT * FROM missing"},
 	} {
 		b := batch{schema: store.Schema{Mod: spec.name, Migrations: spec.migrations}, match: spec.match, equal: spec.equal, write: spec.write}
 		if spec.rows != nil {
@@ -179,6 +190,10 @@ func inspect(ctx context.Context, conn *pgx.Conn, batches []batch, m *Manifest, 
 	err := pgx.BeginTxFunc(ctx, conn, opts, func(tx pgx.Tx) error {
 		for _, b := range batches {
 			name := b.schema.Mod
+			table := name
+			if name == "files" {
+				table = "attachments"
+			}
 			schema := schemaName(name)
 			var exists bool
 			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_namespace WHERE nspname=$1)", schema).Scan(&exists); err != nil {
@@ -213,7 +228,7 @@ func inspect(ctx context.Context, conn *pgx.Conn, batches []batch, m *Manifest, 
 			}
 			var matches, same int
 			if exists {
-				query := b.source + "SELECT count(*),count(*) FILTER (WHERE " + b.equal + ") FROM incoming i JOIN " + name + " p ON " + b.match
+				query := b.source + "SELECT count(*),count(*) FILTER (WHERE " + b.equal + ") FROM incoming i JOIN " + table + " p ON " + b.match
 				if err := tx.QueryRow(ctx, query, b.args).Scan(&matches, &same); err != nil {
 					return err
 				}
@@ -227,7 +242,7 @@ func inspect(ctx context.Context, conn *pgx.Conn, batches []batch, m *Manifest, 
 			report.Inserts += counts.Inserts
 			report.Unchanged += same
 			if apply && counts.Inserts > 0 {
-				query := b.source + ", missing AS (SELECT i.* FROM incoming i WHERE NOT EXISTS (SELECT FROM " + name + " p WHERE " + b.match + ")) " + b.write
+				query := b.source + ", missing AS (SELECT i.* FROM incoming i WHERE NOT EXISTS (SELECT FROM " + table + " p WHERE " + b.match + ")) " + b.write
 				tag, err := tx.Exec(ctx, query, b.args)
 				if err != nil {
 					return err

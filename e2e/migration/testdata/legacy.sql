@@ -24,3 +24,9 @@ CREATE TEMP TABLE messages AS
 UPDATE messages SET other_reader='' WHERE id LIKE '3%';
 CREATE TEMP TABLE web_messages AS SELECT org,id AS message_id,'null' AS metadata,
  CASE WHEN id LIKE '4%' THEN '[{}]' ELSE '[]' END AS payload FROM messages WHERE id NOT LIKE '5%';
+INSERT INTO names SELECT 'fixture',id,'ada-old' FROM users WHERE name='Ada';
+ALTER TABLE messages ADD COLUMN reply_to text DEFAULT '', ADD COLUMN thread text DEFAULT 'review';
+UPDATE messages SET sender=recipient,recipient=sender,reader=other_reader,other_reader=reader,
+ reply_to=repeat('1',40) WHERE id LIKE '2%';
+UPDATE web_messages SET metadata='[{"name":"note.txt","size":3,"type":"text/plain"}]',
+ payload='[{"name":"note.txt","size":3,"type":"text/plain","data":"YWJj"}]' WHERE message_id LIKE '1%';

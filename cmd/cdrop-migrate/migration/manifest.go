@@ -34,6 +34,7 @@ type Manifest struct {
 }
 
 type Member struct {
+	Alias     string    `json:"alias,omitempty"`
 	Org       string    `json:"org"`
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`

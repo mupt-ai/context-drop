@@ -42,15 +42,19 @@ type Group struct {
 	Members []string `json:"members"`
 }
 type Hire struct {
-	Org          string `json:"org"`
-	Session      string `json:"session"`
-	Name         string `json:"name"`
-	Owner        string `json:"owner"`
-	Model        string `json:"model"`
-	Instructions string `json:"instructions"`
-	Memory       string `json:"memory"`
+	Aliases      []string `json:"aliases,omitempty"`
+	Org          string   `json:"org"`
+	Session      string   `json:"session"`
+	Name         string   `json:"name"`
+	Owner        string   `json:"owner"`
+	Model        string   `json:"model"`
+	Instructions string   `json:"instructions"`
+	Memory       string   `json:"memory"`
 }
 type Message struct {
+	ReplyTo   string `json:"reply_to,omitempty"`
+	Thread    string `json:"thread,omitempty"`
+	Files     []File `json:"files,omitempty"`
 	Org       string `json:"org"`
 	ID        string `json:"id"`
 	Sender    string `json:"sender"`
@@ -71,6 +75,11 @@ func label(s string, max int) bool {
 }
 
 type dm struct {
+	Parent    string     `json:"parent_id,omitempty"`
+	Depth     int        `json:"depth"`
+	Replies   int        `json:"replies"`
+	Limit     int        `json:"reply_limit"`
+	Kind      string     `json:"kind"`
 	ID        string     `json:"id"`
 	Sender    string     `json:"sender"`
 	Recipient string     `json:"recipient"`
@@ -85,8 +94,15 @@ func (m *Manifest) batches() ([]batch, error) {
 	if err != nil {
 		return nil, err
 	}
+	var archive []record
 	principals := map[string]string{}
 	for i, u := range m.Domains.People {
+		if u.Alias != "" {
+			if m.Version != 2 || !label(u.Alias, 256) {
+				return nil, fmt.Errorf("people row %d: invalid alias", i+1)
+			}
+			archive = append(archive, record{ID: people[i].ID, Kind: "person", Aliases: []string{u.Alias}})
+		}
 		principals[u.ID] = "person:" + people[i].ID
 	}
 	seen := map[string]bool{}
@@ -118,9 +134,22 @@ func (m *Manifest) batches() ([]batch, error) {
 		seen[h.Session] = true
 		h.Owner = principals[h.Owner]
 		h.Session = stableID("hires", m.Org, h.Session)
+		if len(h.Aliases) > 0 {
+			names := map[string]bool{strings.ToLower(h.Name): true}
+			for _, a := range h.Aliases {
+				k := strings.ToLower(a)
+				if !label(a, 256) || names[k] {
+					return nil, fmt.Errorf("hires row %d: invalid alias", i+1)
+				}
+				names[k] = true
+			}
+			archive = append(archive, record{ID: h.Session, Kind: "hire", Aliases: h.Aliases})
+		}
 		workers = append(workers, h)
 	}
 	var history []dm
+	var attachments []attachment
+	indices := map[string]int{}
 	for i, msg := range m.Domains.Messages {
 		if msg.Org != m.Org || !messageID.MatchString(msg.ID) || seen[msg.ID] ||
 			principals[msg.Sender] == "" || principals[msg.Recipient] == "" ||
@@ -135,7 +164,40 @@ func (m *Manifest) batches() ([]batch, error) {
 			at := time.UnixMilli(msg.ReadAt).UTC()
 			row.Read = &at
 		}
+		row.Kind, row.Limit = "send", 1
+		if msg.ReplyTo != "" {
+			j, ok := indices[msg.ReplyTo]
+			if !ok {
+				return nil, fmt.Errorf("messages row %d: require earlier parent", i+1)
+			}
+			parent := &history[j]
+			if parent.Sender != row.Recipient || parent.Recipient != row.Sender || parent.Created.After(row.Created) || parent.Depth >= 16 || parent.Replies >= 16 || m.Domains.Messages[j].Thread != msg.Thread {
+				return nil, fmt.Errorf("messages row %d: invalid reply scope or limit", i+1)
+			}
+			parent.Replies++
+			parent.Limit = parent.Replies
+			row.Parent, row.Depth, row.Kind = parent.ID, parent.Depth+1, "reply"
+			if row.Depth == 16 {
+				row.Limit = 0
+			}
+		}
+		if msg.Thread != "" || len(msg.Files) > 0 {
+			if msg.Thread != "" && !label(msg.Thread, 256) {
+				return nil, fmt.Errorf("messages row %d: invalid thread", i+1)
+			}
+			rec := record{ID: row.ID, Kind: "message", Thread: msg.Thread}
+			files, err := msg.attachments(row)
+			if err != nil {
+				return nil, fmt.Errorf("messages row %d: %w", i+1, err)
+			}
+			for _, f := range files {
+				rec.Files = append(rec.Files, f.ID)
+			}
+			attachments = append(attachments, files...)
+			archive = append(archive, rec)
+		}
+		indices[msg.ID] = len(history)
 		history = append(history, row)
 	}
-	return makeBatches(people, rosters, workers, history)
+	return makeBatches(people, rosters, workers, history, attachments, archive)
 }

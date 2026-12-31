@@ -14,8 +14,8 @@ With psql configured for an offline copy of the legacy database, run
     umask 077
     psql -XAt -v ON_ERROR_STOP=1 -v org=fixture -f cmd/cdrop-migrate/export.sql > snapshot.json
 
-Protect the snapshot like the original data. Messages and prompts can contain
-sensitive text. Review the organization, people, addresses, retention
+Protect the snapshot like the original data. Review prompts, messages and attachment bytes for secrets before import.
+The exporter cannot identify secrets embedded in user content. Review the organization, people, addresses, retention
 requirements and all four `excluded` counts before applying. The counts
 describe rows omitted by the export query and are reported as supplied.
 They do not cover unrelated tables. Never pass a raw extension dump.
@@ -30,7 +30,7 @@ For v2, complete these fields in the private snapshot before preflight.
   empty and unresolved rosters are excluded as a unit. Groups larger than
   16 cannot be used for native message fan-out.
 * Set each hire's blank `owner` to an explicitly approved legacy person ID.
-  The export uses the current preferred name and omits historical aliases.
+  The export uses the current preferred name and archives older names.
   A creator or credential holder does not establish ownership. Check
   `model` and fill in a native model label if absent. Review the exported
   prompt in `instructions` (16 KiB limit). Leave `memory` empty or supply
@@ -40,12 +40,33 @@ For v2, complete these fields in the private snapshot before preflight.
   a stable pi session are excluded. Imported hires start paused with no
   delegate, queue, credentials or leases. Review before enabling them.
 * Keep message order and participant IDs intact. Only successful human
-  web sends between current people with matching reader IDs, no files and
+  web sends between current people with matching reader IDs and
   no answer qualify. The exporter counts all other message rows as excluded.
   Text (up to 8192 bytes), sender, recipient, creation time and read time
   transfer. The sender becomes the invoker. Unread messages enter the
-  recipient's inbox. Messages become independent sends ordered by time
-  then legacy ID. Delivery time remains unknown. Native retention may differ.
+  recipient's inbox. The export sorts by time then legacy ID.
+  Delivery time remains unknown. Native retention may differ.
+* For each nonempty `reply_to`, verify that the parent precedes the reply.
+  Reorder equal-time ties if necessary. Native replies require reversed
+  participants, identical thread labels, depth at most 16 and at most
+  16 children per parent. Missing parents and incompatible chains fail
+  validation. Reconcile them offline before proceeding. Imported children
+  consume the parent's reply budget.
+* Review each message's optional `files` array in order. The exporter
+  excludes the entire message for mismatched metadata or out-of-range
+  file sizes. Each file needs a unique simple `name`, standard base64
+  `data` and matching byte `size` (1–524288, up to four files). Invalid
+  payloads can fail export or preflight. The sender owns the native file
+  and the recipient is its only listed reader. The importer computes SHA-256
+  and derives stable file IDs from organization, message ID and array index.
+
+The offline `provenance` table stores the optional person `alias`, hire
+`aliases`, and message `thread` and ordered file UUIDs, keyed by native
+entity UUID. Its count is one per entity with metadata. These records
+provide no runtime name resolution, thread lookup, attachment UI or grants.
+Thread labels never establish readership or create reply links. Treat this
+table as private and reconcile it separately when deleting native data.
+The `files` count covers individual native attachments.
 
 ## Preflight and apply
 
@@ -59,7 +80,7 @@ Run the second command only when ready.
 Preflight is read-only. Unknown fields, duplicate keys, invalid references,
 duplicate records and manifests over 8 MiB fail validation. Schema creation
 can commit independently. Source binding, profiles, email markers, groups,
-hires and messages commit together after a second conflict check. Repeat
+hires, messages, files and provenance commit together after a second conflict check. Repeat
 preflight before cutover and expect zero inserts. Reapplying the same
 snapshot is safe. Rows absent from the snapshot are never deleted.
 Subsequent edits or receipts can cause conflicts. Restore the backup to
@@ -68,11 +89,10 @@ roll back. Keep the legacy data until exclusions have been reconciled.
 ## Other unsupported data
 
 OAuth can link imported identities by verified email under normal admission
-rules. Check OWNER_EMAIL before startup. Handles, roles, membership policy,
+rules. Check OWNER_EMAIL before startup. Active handles, roles, membership policy,
 provider identities, login sessions, keys, machines, agent sessions,
-permissions, files, provider installations, extension data outside the
-listed projection and audit history stay behind. Message threads, reply
-links, conversation IDs, batches, transport details, historical display
-names and original receipt metadata do not transfer. Hire aliases, provider
+permissions, non-DM files, MIME types, provider installations, extension data outside the
+listed projection and audit history stay behind. App conversation IDs, batches, transport details, historical display
+names and original receipt metadata do not transfer. Hire provider
 settings, tools, triggers, access grants, jobs, transcripts and runtime
 state also stay behind.
