@@ -36,7 +36,7 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{origin: c.PublicURL}
-	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Allow: allow})
+	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Registered: s.registered, Allow: allow})
 	s.relay = core.New(core.Config{Authenticate: s.authenticate, Authorize: s.policy.Authorize})
 	s.host = modkit.NewHost(s.relay, namespace)
 	db := storage.Postgres(c.DatabaseURL, namespace,
@@ -155,4 +155,8 @@ func allow(id core.Identity, a core.Access) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) registered(ctx context.Context, id string) bool {
+	return auth.Registered(ctx, s.host, id)
 }
