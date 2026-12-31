@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,24 +43,48 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{origin: c.PublicURL}
-	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Allow: allow})
+	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Allow: func(id core.Identity, a core.Access) bool {
+		if id.Provider {
+			for _, b := range c.Bundles {
+				if b.Definition.Name == id.ID {
+					if a.Action == "http" {
+						return true
+					}
+					if a.Action == "invoke" && len(a.Via) > 0 && a.Via[len(a.Via)-1] == id {
+						return slices.Contains(b.Definition.Permissions, a.Name)
+					}
+				}
+			}
+		}
+		return allow(id, a)
+	}})
 	s.relay = core.New(core.Config{Authenticate: s.authenticate, Authorize: s.authorize})
 	s.host = modkit.NewHost(s.relay, namespace)
-	db := storage.Postgres(c.DatabaseURL, namespace,
-		storage.Schema{Mod: "machines", Migrations: machines.Migrations(), Statements: machines.Statements()},
-		storage.Schema{Mod: "agents", Migrations: agents.Migrations(), Statements: agents.Statements()},
-		storage.Schema{Mod: "messages", Migrations: messages.Migrations(), Statements: messages.Statements()},
-		storage.Schema{Mod: "groups", Migrations: groups.Migrations(), Statements: groups.Statements()},
-		storage.Schema{Mod: "files", Migrations: files.Migrations(), Statements: files.Statements()},
-		storage.Schema{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
-		storage.Schema{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
-		storage.Schema{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
-	)
+	schemas := []storage.Schema{
+		{Mod: "machines", Migrations: machines.Migrations(), Statements: machines.Statements()},
+		{Mod: "agents", Migrations: agents.Migrations(), Statements: agents.Statements()},
+		{Mod: "messages", Migrations: messages.Migrations(), Statements: messages.Statements()},
+		{Mod: "groups", Migrations: groups.Migrations(), Statements: groups.Statements()},
+		{Mod: "files", Migrations: files.Migrations(), Statements: files.Statements()},
+		{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
+		{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
+		{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
+	}
+	for _, b := range c.Bundles {
+		if len(b.Statements) > 0 || len(b.Migrations) > 0 {
+			schemas = append(schemas, storage.Schema{Mod: b.Definition.Name, Migrations: b.Migrations, Statements: b.Statements})
+		}
+	}
+	db := storage.Postgres(c.DatabaseURL, namespace, schemas...)
 	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnRevoke: s.revoke})
 	mail := messages.New(messages.Config{Resolve: groupapi.Resolve})
 	mail.Requires["groups"] = "1.0.0"
 	mail.Permissions = append(mail.Permissions, groupapi.ExpandMethod)
-	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail); err != nil {
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail}
+	for _, b := range c.Bundles {
+		defs = append(defs, b.Definition)
+	}
+	if err := s.host.Install(defs...); err != nil {
 		s.Close()
 		return nil, err
 	}

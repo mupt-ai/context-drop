@@ -1,0 +1,232 @@
+// Package bridge implements the org-scoped lifecycle shared by the providers.
+package bridge
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/extensions"
+	"contextdrop.dev/context-drop/extensions/api"
+	"contextdrop.dev/context-drop/modkit"
+	storage "contextdrop.dev/context-drop/mods/storage/api"
+)
+
+type Provider interface {
+	Authorize(url.Values)
+	Install(context.Context, Client, Exchange, url.Values) (Grant, error)
+	Read(context.Context, Client, Grant, string) (api.Item, error)
+	Send(context.Context, Client, Grant, api.Message) (api.Receipt, error)
+	Event(string, http.Header, []byte) (Event, error)
+}
+type Event struct {
+	extensions.Incoming
+	Challenge string
+	Ignore    bool
+}
+type Bridge struct {
+	Client
+	provider Provider
+	mu       sync.Mutex // serialize installation changes and rotating token refresh
+}
+
+func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
+	c.APIURL = strings.TrimRight(c.APIURL, "/")
+	c.Key = slices.Clone(c.Key)
+	b := &Bridge{Client: Client{c}, provider: p}
+	deps := map[string]string{}
+	maps.Copy(deps, c.Dependencies)
+	deps[storage.Name] = "1.1.0"
+	return modkit.Definition{Name: name, Version: "1.0.0", Requires: deps, Permissions: append([]string{storage.QueryMethod}, c.Permissions...),
+		Start: func(context.Context) error {
+			if len(c.Key) != 32 || c.ClientID == "" || c.ClientSecret == "" || c.WebhookSecret == "" || !endpoint(c.AuthorizeURL) || !endpoint(c.TokenURL) || !endpoint(c.APIURL) || !endpoint(c.RedirectURL) {
+				return errors.New("invalid extension credentials or endpoints")
+			}
+			return nil
+		},
+		Methods: map[string]modkit.Method{
+			"incoming": modkit.Handle("Read one verified inbound event after a cursor", func(ctx modkit.Context, in api.Cursor) ([]api.Envelope, error) {
+				return storage.Query[api.Envelope](ctx, "incoming", in)
+			}),
+			"connect":    modkit.Handle("Start organization authorization", b.connect),
+			"status":     modkit.Handle("Show the connected account", b.status),
+			"disconnect": modkit.Handle("Forget credentials and pending authorizations", b.disconnect),
+			"send":       modkit.Handle("Post a message or issue comment", b.send),
+			"read":       modkit.Handle("Read a channel or issue", b.read),
+		},
+		Routes: []modkit.Route{{Method: "GET", Path: "/oauth", Handler: b.callback}, {Method: "POST", Path: "/webhook", Handler: b.webhook}},
+	}
+}
+
+func digest(raw []byte) string { d := sha256.Sum256(raw); return hex.EncodeToString(d[:]) }
+func (b *Bridge) connect(ctx modkit.Context, _ struct{}) (api.Authorization, error) {
+	state := rand.Text()
+	_, err := storage.Query[bool](ctx, "beginOAuth", map[string]string{"digest": digest([]byte(state)), "by": ctx.Caller().ID})
+	if err != nil {
+		return api.Authorization{}, err
+	}
+	q := url.Values{"client_id": {b.Config.ClientID}, "redirect_uri": {b.Config.RedirectURL}, "state": {state}, "response_type": {"code"}}
+	b.provider.Authorize(q)
+	return api.Authorization{URL: b.Config.AuthorizeURL + "?" + q.Encode()}, nil
+}
+
+func (b *Bridge) callback(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("code") == "" || q.Get("state") == "" || q.Has("error") {
+		w.WriteHeader(400)
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rows, err := storage.Query[string](ctx, "consume", map[string]string{"digest": digest([]byte(q.Get("state")))})
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	if len(rows) != 1 {
+		w.WriteHeader(403)
+		return
+	}
+	x, err := b.exchange(ctx, url.Values{"grant_type": {"authorization_code"}, "code": {q.Get("code")}, "redirect_uri": {b.Config.RedirectURL}})
+	if err != nil {
+		w.WriteHeader(502)
+		return
+	}
+	g, err := b.provider.Install(ctx, b.Client, x, q)
+	if err != nil || g.Account == "" {
+		w.WriteHeader(403)
+		return
+	}
+	g.By = rows[0]
+	if b.save(ctx, g) != nil {
+		w.WriteHeader(503)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (b *Bridge) status(ctx modkit.Context, _ struct{}) (api.Status, error) {
+	g, err := b.load(ctx)
+	return api.Status{Connected: g.Account != "", Account: g.Account, By: g.By}, err
+}
+func (b *Bridge) disconnect(ctx modkit.Context, _ struct{}) (api.Status, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, err := storage.Query[bool](ctx, "disconnect", struct{}{})
+	return api.Status{}, err
+}
+func (b *Bridge) grant(ctx modkit.Context) (Grant, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	g, err := b.load(ctx)
+	if err != nil {
+		return Grant{}, err
+	}
+	if g.Account == "" {
+		return Grant{}, errors.New("provider disconnected")
+	}
+	if !g.Expires.IsZero() && time.Until(g.Expires) < time.Minute {
+		if g.Refresh == "" {
+			return Grant{}, ErrProvider
+		}
+		x, err := b.exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {g.Refresh}})
+		if err != nil {
+			return Grant{}, err
+		}
+		if x.Refresh == "" {
+			x.Refresh = g.Refresh
+		}
+		g.Token = x.Token
+		if err = b.save(ctx, g); err != nil {
+			return Grant{}, err
+		}
+	}
+	return g, nil
+}
+func (b *Bridge) send(ctx modkit.Context, m api.Message) (api.Receipt, error) {
+	if strings.TrimSpace(m.Text) == "" || m.Target == "" {
+		return api.Receipt{}, errors.New("target and text required")
+	}
+	g, err := b.grant(ctx)
+	if err != nil {
+		return api.Receipt{}, err
+	}
+	return b.provider.Send(ctx, b.Client, g, m)
+}
+func (b *Bridge) read(ctx modkit.Context, t api.Target) (api.Item, error) {
+	g, err := b.grant(ctx)
+	if err != nil {
+		return api.Item{}, err
+	}
+	return b.provider.Read(ctx, b.Client, g, t.Target)
+}
+
+func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		w.WriteHeader(400)
+		return
+	}
+	ev, err := b.provider.Event(b.Config.WebhookSecret, r.Header, body)
+	if err != nil {
+		w.WriteHeader(403)
+		return
+	}
+	if ev.Challenge != "" {
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, ev.Challenge)
+		return
+	}
+	if ev.Ignore {
+		w.WriteHeader(204)
+		return
+	}
+	g, err := b.load(ctx)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	if g.Account == "" || ev.Account != g.Account {
+		w.WriteHeader(403)
+		return
+	}
+	if ev.Sender != "" && ev.Sender == g.Bot {
+		w.WriteHeader(204)
+		return
+	}
+
+	ev.Provider = ctx.Self().ID
+	if ev.Delivery == "" {
+		ev.Delivery = digest(body)
+	}
+	key := map[string]string{"digest": digest([]byte(ev.Account + "\x00" + ev.Delivery))}
+	if b.Config.Deliver == nil {
+		if _, err := storage.Query[bool](ctx, "receive", map[string]any{"digest": key["digest"], "payload": ev.Incoming}); err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	rows, err := storage.Query[bool](ctx, "claim", key)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	if len(rows) > 0 && b.Config.Deliver(ctx, ev.Incoming) != nil {
+		storage.Query[bool](ctx, "release", key)
+		w.WriteHeader(503)
+		return
+	}
+	w.WriteHeader(204)
+}

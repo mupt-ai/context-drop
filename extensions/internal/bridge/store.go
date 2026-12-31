@@ -1,0 +1,81 @@
+package bridge
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/json"
+	"errors"
+
+	"contextdrop.dev/context-drop/modkit"
+	storage "contextdrop.dev/context-drop/mods/storage/api"
+)
+
+func Migrations() []string {
+	return []string{`
+ CREATE TABLE installation (singleton boolean PRIMARY KEY CHECK(singleton), sealed text NOT NULL);
+ CREATE TABLE oauth_pending (digest text PRIMARY KEY, initiator text NOT NULL, expires timestamptz NOT NULL);
+ CREATE TABLE delivery (digest text PRIMARY KEY, received timestamptz NOT NULL DEFAULT now());
+ CREATE INDEX delivery_age ON delivery(received);
+`, `CREATE TABLE inbox (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, digest text NOT NULL UNIQUE, payload jsonb NOT NULL);`}
+}
+
+func Statements() map[string]string {
+	return map[string]string{
+		"receive":  `INSERT INTO inbox(digest,payload) VALUES($1::jsonb->>'digest',$1::jsonb->'payload') ON CONFLICT DO NOTHING`,
+		"incoming": `SELECT jsonb_build_object('id',id,'event',payload) FROM inbox WHERE id>($1::jsonb->>'after')::bigint ORDER BY id LIMIT 1`,
+		"beginOAuth": `WITH cleanup AS (DELETE FROM oauth_pending WHERE expires <= now())
+ INSERT INTO oauth_pending VALUES ($1::jsonb->>'digest',$1::jsonb->>'by',now()+interval '10 minutes')`,
+		"consume": `DELETE FROM oauth_pending WHERE digest=$1::jsonb->>'digest' AND expires>now() RETURNING to_jsonb(initiator)`,
+		"load":    `SELECT to_jsonb(sealed) FROM installation WHERE singleton AND $1::jsonb IS NOT NULL`,
+		"save": `INSERT INTO installation VALUES(true,$1::jsonb->>'sealed')
+ ON CONFLICT(singleton) DO UPDATE SET sealed=excluded.sealed`,
+		"disconnect": `WITH clear AS (DELETE FROM inbox), cancel AS (DELETE FROM oauth_pending) DELETE FROM installation WHERE $1::jsonb IS NOT NULL`,
+		"claim": `WITH cleanup AS (DELETE FROM delivery WHERE received < now()-interval '7 days' AND digest<>$1::jsonb->>'digest')
+ INSERT INTO delivery(digest) VALUES($1::jsonb->>'digest') ON CONFLICT DO NOTHING RETURNING to_jsonb(true)`,
+		"release": `DELETE FROM delivery WHERE digest=$1::jsonb->>'digest'`,
+	}
+}
+
+type Grant struct {
+	Account, By, Bot, Installation string
+	Token
+}
+
+func (b *Bridge) vault(ctx modkit.Context) (cipher.AEAD, []byte, error) {
+	block, err := aes.NewCipher(b.Config.Key)
+	if err != nil {
+		return nil, nil, err
+	}
+	a, err := cipher.NewGCMWithRandomNonce(block)
+	return a, []byte(ctx.Self().Namespace + "/" + ctx.Self().ID), err
+}
+
+func (b *Bridge) save(ctx modkit.Context, g Grant) error {
+	a, scope, err := b.vault(ctx)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(g)
+	if err != nil {
+		return err
+	}
+	_, err = storage.Query[bool](ctx, "save", map[string][]byte{"sealed": a.Seal(nil, nil, raw, scope)})
+	return err
+}
+
+func (b *Bridge) load(ctx modkit.Context) (Grant, error) {
+	rows, err := storage.Query[[]byte](ctx, "load", struct{}{})
+	if err != nil || len(rows) == 0 {
+		return Grant{}, err
+	}
+	a, scope, err := b.vault(ctx)
+	if err != nil {
+		return Grant{}, err
+	}
+	raw, err := a.Open(nil, nil, rows[0], scope)
+	var g Grant
+	if err != nil || json.Unmarshal(raw, &g) != nil {
+		return Grant{}, errors.New("cannot open installation")
+	}
+	return g, nil
+}

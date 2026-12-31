@@ -10,6 +10,7 @@ import (
 )
 
 type Config struct {
+	Bundles                            []Bundle
 	PublicURL, DatabaseURL, OwnerEmail string
 	AllowSignup                        bool
 	Logins                             []*auth.Login
