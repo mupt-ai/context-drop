@@ -9,6 +9,7 @@ import (
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/machines"
 	"contextdrop.dev/context-drop/mods/people"
 	"contextdrop.dev/context-drop/mods/permissions"
 	"contextdrop.dev/context-drop/mods/storage"
@@ -39,12 +40,13 @@ func New(c Config) (*Server, error) {
 	s.relay = core.New(core.Config{Authenticate: s.authenticate, Authorize: s.policy.Authorize})
 	s.host = modkit.NewHost(s.relay, namespace)
 	db := storage.Postgres(c.DatabaseURL, namespace,
+		storage.Schema{Mod: "machines", Migrations: machines.Migrations(), Statements: machines.Statements()},
 		storage.Schema{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
 		storage.Schema{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
 		storage.Schema{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
 	)
 	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnRevoke: s.revoke})
-	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod()); err != nil {
+	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines()); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -108,7 +110,17 @@ func allow(id core.Identity, a core.Access) bool {
 	if a.Action != "invoke" {
 		return false
 	}
+	if strings.HasPrefix(id.ID, "machine:") {
+		switch a.Name {
+		case "machines.get", "machines.register", "machines.heartbeat":
+			return true
+		}
+	}
 	if strings.HasPrefix(id.ID, "person:") {
+		switch a.Name {
+		case "machines.get", "machines.list", "machines.register", "machines.rename", "machines.revoke":
+			return true
+		}
 		switch a.Name {
 		case "people.list", "people.get", "auth.listCredentials", "auth.createKey", "auth.revoke":
 			return true

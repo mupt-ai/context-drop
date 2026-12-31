@@ -8,17 +8,23 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"syscall"
 )
 
 const usage = `Usage:
+  cdrop login SERVER [--no-browser]
+  cdrop servers [--json]
+  cdrop use SERVER
+  cdrop logout [SERVER]
+  cdrop daemon [SERVER]
   cdrop mods [--json]
   cdrop MOD METHOD [--help | --FIELD VALUE ... | --json INPUT] [--print-json]
   cdrop call MOD.METHOD [arguments ...]
 
-Set CDROP_RELAY_URL and CDROP_RELAY_TOKEN to select a relay.`
+Set CDROP_RELAY_URL and CDROP_RELAY_TOKEN to override the active profile for relay commands.`
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Stdout, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -35,8 +41,13 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 		return showUsage()
 	}
 	cmd := client{ctx, w}
-	endpoint := os.Getenv("CDROP_RELAY_URL")
+
 	switch args[0] {
+	case "login", "servers", "use", "logout", "daemon":
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			return showUsage()
+		}
+		return profileCommand(cmd, args)
 	case "help", "-h", "--help":
 		return showUsage()
 	case "mods":
@@ -46,12 +57,12 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 		if len(args) > 2 || len(args) == 2 && args[1] != "--json" {
 			return errors.New("usage: cdrop mods [--json]")
 		}
-		return listRelay(cmd, endpoint, len(args) == 2)
+		return listRelay(cmd, len(args) == 2)
 	case "call":
 		args = args[1:]
 		if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 			return showUsage()
 		}
 	}
-	return callRelay(cmd, endpoint, args[0], args[1:])
+	return callRelay(cmd, args[0], args[1:])
 }

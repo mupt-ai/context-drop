@@ -5,7 +5,7 @@ import _ "embed"
 //go:embed migrations/001_auth.sql
 var initial string
 
-func Migrations() []string { return []string{initial} }
+func Migrations() []string { return []string{initial, "DROP INDEX machine_name"} }
 
 func Statements() map[string]string {
 	return map[string]string{

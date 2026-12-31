@@ -3,13 +3,16 @@ package server_test
 import (
 	"bytes"
 	"context"
+	local "contextdrop.dev/context-drop/client"
 	"contextdrop.dev/context-drop/e2e/internal/harness"
+	machines "contextdrop.dev/context-drop/mods/machines/api"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +81,53 @@ func TestOwnerSession(t *testing.T) {
 	if !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
 		t.Fatalf("unexpected owner discovery %.200s", data)
 	}
+	// A real client approves a device in the same browser session and
+	// reaches the registered machine over the private daemon socket.
+	dir, err := os.MkdirTemp("/tmp", "cd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	store, err := local.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := store.Login(t.Context(), origin, "laptop", func(link, code string) {
+		if !strings.HasPrefix(link, origin+"/auth/device") {
+			t.Fatal(link)
+		}
+		request("POST", "/auth/device/approve", fmt.Sprintf(`{"code":%q}`, code), origin, 200)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- store.Serve(run, origin) }()
+	daemon, err := store.Local(run, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		m, err := machines.Get(daemon, strings.TrimPrefix(profile.Machine, "machine:"))
+		if err == nil && m.Online && m.Name == "laptop" {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("daemon exited", err)
+		case <-run.Done():
+			t.Fatal("no machine heartbeat", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	if _, err := daemon.Invoke("permissions.grant", []byte("{}")); err == nil {
+		t.Fatal("machine has admin rights")
+	}
+	stop()
+	<-done
+
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	headers := http.Header{"Origin": {origin}}

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"contextdrop.dev/context-drop/modkit"
 )
 
 type client struct {
@@ -21,7 +23,30 @@ type client struct {
 	io.Writer
 }
 
+type relay interface {
+	modkit.Invoker
+	Discover() (json.RawMessage, error)
+}
+
+type direct struct {
+	cmd      client
+	endpoint string
+}
+
+func (d direct) Discover() (json.RawMessage, error) {
+	return relayRequest(d.cmd, d.endpoint, nil)
+}
+
+func (d direct) Invoke(name string, input json.RawMessage) (json.RawMessage, error) {
+	body, err := json.Marshal(map[string]any{"name": name, "input": input})
+	if err != nil {
+		return nil, err
+	}
+	return relayRequest(d.cmd, d.endpoint, body)
+}
+
 type relayMethod struct {
+	Aliases     []string        `json:"aliases,omitempty"`
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	Input       json.RawMessage `json:"input"`
@@ -74,18 +99,32 @@ func relayRequest(cmd client, endpoint string, body []byte) (json.RawMessage, er
 	return out.Result, nil
 }
 
-func relayCatalog(cmd client, endpoint string) ([]relayMethod, error) {
-	data, err := relayRequest(cmd, endpoint, nil)
+func relayCatalog(r relay) ([]relayMethod, error) {
+	data, err := r.Discover()
 	if err != nil {
 		return nil, err
 	}
 	var list []relayMethod
-	err = json.Unmarshal(data, &list)
-	return list, err
+	if err = json.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	for i, m := range list {
+		var metadata struct {
+			Aliases []string `json:"x-cdrop-aliases"`
+		}
+		if json.Unmarshal(m.Input, &metadata) == nil {
+			list[i].Aliases = append(m.Aliases, metadata.Aliases...)
+		}
+	}
+	return list, nil
 }
 
-func listRelay(cmd client, endpoint string, asJSON bool) error {
-	list, err := relayCatalog(cmd, endpoint)
+func listRelay(cmd client, asJSON bool) error {
+	r, err := selectedRelay(cmd)
+	if err != nil {
+		return err
+	}
+	list, err := relayCatalog(r)
 	if err != nil {
 		return err
 	}
@@ -94,43 +133,81 @@ func listRelay(cmd client, endpoint string, asJSON bool) error {
 	}
 	for _, m := range list {
 		if !m.Event {
-			fmt.Fprintln(cmd.Writer, m.Name, m.Description)
+			label := m.Name
+			if len(m.Aliases) > 0 {
+				label += " (" + strings.Join(m.Aliases, ", ") + ")"
+			}
+			fmt.Fprintln(cmd.Writer, label, m.Description)
 		}
 	}
 	return nil
 }
 
-func callRelay(cmd client, endpoint, name string, args []string) error {
-	list, err := relayCatalog(cmd, endpoint)
+func callRelay(cmd client, name string, args []string) error {
+	r, err := selectedRelay(cmd)
 	if err != nil {
 		return err
 	}
+	list, err := relayCatalog(r)
+	if err != nil {
+		return err
+	}
+	m, args, err := resolve(list, name, args)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		return writeJSON(cmd.Writer, m)
+	}
+	input, raw, err := relayInput(m.Input, args)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	out, err := r.Invoke(m.Name, body)
+	if err != nil {
+		return err
+	}
+	return printOutput(cmd.Writer, out, raw)
+}
+
+// Canonical names win, including the two-word MOD METHOD form. Only
+// advertised, unambiguous aliases may select a method.
+func resolve(list []relayMethod, name string, args []string) (relayMethod, []string, error) {
+	pair := ""
 	if !strings.Contains(name, ".") && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		name += "." + args[0]
-		args = args[1:]
+		pair = name + "." + args[0]
 	}
 	for _, m := range list {
-		if m.Event || m.Name != name {
+		if !m.Event && pair != "" && m.Name == pair {
+			return m, args[1:], nil
+		}
+	}
+	for _, m := range list {
+		if !m.Event && m.Name == name {
+			return m, args, nil
+		}
+	}
+	var match relayMethod
+	for _, m := range list {
+		if m.Event || !slices.Contains(m.Aliases, name) {
 			continue
 		}
-		if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-			return writeJSON(cmd.Writer, m)
+		if match.Name != "" {
+			return relayMethod{}, nil, fmt.Errorf("ambiguous alias %q, use MOD.METHOD", name)
 		}
-		input, raw, err := relayInput(m.Input, args)
-		if err != nil {
-			return err
-		}
-		body, err := json.Marshal(map[string]any{"name": name, "input": input})
-		if err != nil {
-			return err
-		}
-		out, err := relayRequest(cmd, endpoint, body)
-		if err != nil {
-			return err
-		}
-		return printOutput(cmd.Writer, out, raw)
+		match = m
 	}
-	return fmt.Errorf("unknown relay method %q, see cdrop mods", name)
+	if match.Name != "" {
+		return match, args, nil
+	}
+	if pair != "" {
+		name = pair
+	}
+	return relayMethod{}, nil, fmt.Errorf("unknown relay method %q, see cdrop mods", name)
 }
 
 func relayInput(schema json.RawMessage, args []string) (any, bool, error) {
