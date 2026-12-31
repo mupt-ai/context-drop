@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 )
 
 const usage = `Usage:
   cdrop HARNESS [native arguments ...]
+  cdrop version
   cdrop login SERVER [--no-browser]
   cdrop servers [--json]
   cdrop use SERVER
@@ -23,6 +25,25 @@ const usage = `Usage:
   cdrop call MOD.METHOD [arguments ...]
 
 Set CDROP_RELAY_URL and CDROP_RELAY_TOKEN to override the active profile for relay commands.`
+
+var version string // Set by package-native via -ldflags.
+
+func buildVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if v := info.Main.Version; v != "" && v != "(devel)" {
+			return v
+		}
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" && setting.Value != "" {
+				return setting.Value
+			}
+		}
+	}
+	return "dev"
+}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -40,6 +61,16 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 	}
 	if len(args) == 0 {
 		return showUsage()
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			return showUsage()
+		}
+		if len(args) != 1 {
+			return errors.New("usage: cdrop version")
+		}
+		_, err := fmt.Fprintln(w, "cdrop", buildVersion())
+		return err
 	}
 	if handled, err := native(ctx, args); handled {
 		return err

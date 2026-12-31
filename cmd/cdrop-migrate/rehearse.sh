@@ -34,6 +34,7 @@ if (( $# == 0 )); then
   # Socket-only tests skip on the TCP service used by normal CI.
   cd "$root"
   bash cmd/cdrop-migrate/inventory-all-check.sh "$work"
+  bash cmd/cdrop-migrate/preflight-check.sh "$work"
   "${clean_env[@]}" GOPATH="$(go env GOPATH)" GOCACHE="$(go env GOCACHE)" \
     CONTEXT_DROP_TEST_POSTGRES="postgres://postgres@/postgres?host=$work&port=5432" \
     go test -p 1 -race -count=1 -v ./e2e/migration ./e2e/server \
@@ -44,6 +45,9 @@ if (( $# == 0 )); then
 fi
 
 if [[ -x $root/bin/cdrop-migrate && ! -f $root/go.mod ]]; then
+  if [[ ${CDROP_SMOKE_PACKAGE:-} == 1 ]]; then
+    (cd "$root" && "${clean_env[@]}" python3 -I deploy/native/smoke.py "$work")
+  fi
   importer="$root/bin/cdrop-migrate"
 else
   importer="$work/cdrop-migrate"

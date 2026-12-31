@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/native-candidate.yml'
-      - 'deploy/native/container/**'
+      - 'deploy/native/**'
       - 'cmd/**'
       - 'server/**'
       - 'Makefile'
@@ -48,7 +48,10 @@ jobs:
 
       - name: Build native archive and verify SHA-256
         run: |
-          make package-native
+          python3 -B deploy/native/verify-restore-test.py
+          python3 -I deploy/native/stage.py --help
+          python3 -I deploy/native/activate.py --help
+          make package-native VERSION="native-$GITHUB_SHA"
           archive="cdrop-native-$(go env GOOS)-$(go env GOARCH).tar.gz"
           cd dist
           shasum -a 256 "$archive" > "$archive.sha256"
@@ -63,6 +66,9 @@ jobs:
           for binary in cdrop cdrop-server cdrop-hire-worker cdrop-hire-supervisor cdrop-migrate context-drop-relay; do
             test -x "bin/$binary"
           done
+          version=$(bin/cdrop version)
+          echo "$version"
+          test "$version" = "cdrop native-$GITHUB_SHA"
           bin/cdrop --help
           bin/context-drop-relay --help
           bin/cdrop-migrate --help
@@ -73,7 +79,7 @@ jobs:
           pg_bin=$(find /usr/lib/postgresql -type f -name initdb | sort -V | tail -1)
           test -x "$pg_bin"
           export PATH="$(dirname "$pg_bin"):$PATH"
-          bash "$RUNNER_TEMP/native/cmd/cdrop-migrate/rehearse.sh" fixture e2e/server/testdata/import.json
+          CDROP_SMOKE_PACKAGE=1 bash "$RUNNER_TEMP/native/cmd/cdrop-migrate/rehearse.sh" fixture e2e/server/testdata/import.json
 
       - uses: actions/upload-artifact@v4
         with:
