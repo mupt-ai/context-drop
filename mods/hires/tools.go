@@ -26,10 +26,6 @@ func WithMail(d modkit.Definition, providers ...modkit.Definition) modkit.Defini
 			}
 		}
 	}
-	d.Methods["subscribe"] = modkit.Handle("Follow one exact provider event stream from now on", subscribe(installed))
-	d.Methods["unsubscribe"] = modkit.Handle("Stop future event delivery", unsubscribe)
-	d.Methods["subscription"] = modkit.Handle("Inspect your hire subscription", byID[api.Subscription]("subscription"))
-	d.Methods["claim"] = modkit.Handle("Lease the next queued turn or verified event", claim)
 	d.Methods["setTools"] = modkit.Handle("Replace explicit sender and target grants", setTools(installed))
 	return d
 }

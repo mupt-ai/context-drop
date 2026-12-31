@@ -1,0 +1,240 @@
+package server_test
+
+import (
+	"context"
+	agents "contextdrop.dev/context-drop/mods/agents/api"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/e2e/internal/harness"
+	"contextdrop.dev/context-drop/extensions"
+	ext "contextdrop.dev/context-drop/extensions/api"
+	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/auth"
+	hires "contextdrop.dev/context-drop/mods/hires/api"
+	perms "contextdrop.dev/context-drop/mods/permissions/api"
+	"contextdrop.dev/context-drop/sdk"
+	"contextdrop.dev/context-drop/server"
+)
+
+// A member owns the hire. The organization owner grants and revokes access
+// separately for that person and the worker. Hold a feed response in flight
+// to verify that disconnect cannot finish in the verification-to-lease gap.
+func TestFeedConsent(t *testing.T) {
+	db := harness.FreshDatabase(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			fmt.Fprintf(w, `{"access_token":%q}`, r.FormValue("code"))
+			return
+		}
+		sub := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		fmt.Fprintf(w, `{"sub":%q,"email":%q,"email_verified":true,"name":%q}`, sub, sub+"@example.com", sub)
+	}))
+	defer provider.Close()
+	login := auth.GoogleLogin("test", "test")
+	login.TokenURL, login.UserURL = provider.URL+"/token", provider.URL+"/who"
+	ts := httptest.NewUnstartedServer(nil)
+	origin := "http://" + ts.Listener.Addr().String()
+	entered, release, disconnected := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
+	feed := modkit.Handle("hold fixture event", func(c modkit.Context, in ext.FeedInput) (ext.Feed, error) {
+		out := ext.Feed{Generation: "00000000-0000-4000-8000-000000000111"}
+		if in.Generation != "" {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-c.Done():
+				return out, c.Err()
+			}
+			out.Cursor = 1
+			out.Event = &extensions.Incoming{Provider: "slack", Target: "C", Account: "T", Kind: "message", Text: "only with consent"}
+		}
+		return out, nil
+	})
+	disconnect := modkit.Handle("disconnect", func(c modkit.Context, _ struct{}) (bool, error) { disconnected <- struct{}{}; return true, nil })
+	bundle := server.Bundle{Definition: modkit.Definition{Name: "slack", Version: "1.0.0", Methods: map[string]modkit.Method{"feed": feed, "disconnect": disconnect}}}
+	app, err := server.New(server.Config{PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}, AllowSignup: true, Bundles: []server.Bundle{bundle}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	ts.Config.Handler = app
+	ts.Start()
+	defer ts.Close()
+	signin := func(name string) (modkit.Invoker, *http.Client) {
+		t.Helper()
+		jar, _ := cookiejar.New(nil)
+		client := &http.Client{Jar: jar, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		res, err := client.Get(origin + "/auth/google/start")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		next, err := res.Location()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err = client.Get(origin + "/auth/google/callback?code=" + name + "&state=" + next.Query().Get("state"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		for _, cookie := range jar.Cookies(res.Request.URL) {
+			if cookie.Name == auth.SessionCookie {
+				cl, err := sdk.New(origin, cookie.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cl.Invoker(ctx), client
+			}
+		}
+		t.Fatal("login", name, res.Status)
+		return nil, nil
+	}
+	admin, browser := signin("owner")
+	if _, err := perms.Define(admin, perms.Role{Name: "feed_reader", Scopes: []perms.Scope{{Action: "invoke", Name: "slack.feed"}}}); err != nil {
+		t.Fatal(err)
+	}
+	person, _ := signin("member")
+	h, err := hires.Create(person, hires.CreateInput{Name: "member", Model: "offline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := modkit.Invoke[string](person, "hires.workerKey", hires.ByID{ID: h.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := sdk.New(origin, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := client.Invoker(ctx)
+	grant := func(id string) string {
+		a, err := perms.Grant(admin, perms.GrantInput{Principal: id, Role: "feed_reader"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	grant(h.Agent)
+	testOtherMachine(t, origin, browser, admin, person, worker, h)
+	access := grant(h.Owner)
+	if _, err := hires.Subscribe(person, hires.SubscribeInput{ID: h.ID, Provider: "slack", Target: "T/C", Kind: "message"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := perms.Revoke(admin, access); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hires.Claim(worker, h.ID); err == nil {
+		t.Fatal("owner lost permission")
+	}
+	if len(entered) > 0 {
+		t.Fatal("provider read after owner revocation")
+	}
+	state, err := hires.GetSubscription(person, h.ID)
+	if err != nil || state.Status != "unavailable" {
+		t.Fatal(state, err)
+	}
+	grant(h.Owner)
+	claimDone := make(chan error, 1)
+	go func() { _, err := hires.Claim(worker, h.ID); claimDone <- err }()
+	select {
+	case <-entered:
+	case err := <-claimDone:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	end := make(chan error, 1)
+	go func() { _, err := modkit.Invoke[bool](admin, "slack.disconnect", struct{}{}); end <- err }()
+	select {
+	case <-disconnected:
+		close(release)
+		t.Fatal("disconnect crossed in-flight claim")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-claimDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-end; err != nil {
+		t.Fatal(err)
+	}
+	if len(disconnected) != 1 {
+		t.Fatal("disconnect did not run")
+	}
+}
+
+// An explicit grant by a hire owner cannot authorize someone else's device.
+func testOtherMachine(t *testing.T, origin string, browser *http.Client, admin, person, worker modkit.Invoker, h hires.Hire) {
+	post := func(path, body string, out any) {
+		req, err := http.NewRequestWithContext(t.Context(), "POST", origin+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		res, err := browser.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatal(path, res.Status)
+		}
+		if out != nil {
+			if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var start struct{ Code, Poll string }
+	post("/auth/device/start", `{"machine":"admin"}`, &start)
+	post("/auth/device/approve", fmt.Sprintf(`{"code":%q}`, start.Code), nil)
+	var device struct {
+		Credential string
+		MachineID  string `json:"machine_id"`
+	}
+	post("/auth/device/poll", fmt.Sprintf(`{"poll":%q}`, start.Poll), &device)
+	client, err := sdk.New(origin, device.Credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := client.Invoker(t.Context())
+	if _, err := machine.Invoke("machines.register", json.RawMessage(`{"name":"admin"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := perms.Define(admin, perms.Role{Name: "launch", Scopes: []perms.Scope{{Action: "invoke", Name: agents.HireStart}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := perms.Grant(admin, perms.GrantInput{Principal: h.Agent, Role: "launch"}); err != nil {
+		t.Fatal(err)
+	}
+	target := "machine:" + device.MachineID + "/codex"
+	if _, err := hires.SetTools(person, hires.SetToolsInput{ID: h.ID, Tools: []hires.Grant{{Sender: h.Owner, Method: agents.HireStart, Target: target}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hires.Send(person, hires.SendInput{ID: h.ID, Text: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	work, err := hires.Claim(worker, h.ID)
+	if err != nil || len(work.Tools) != 1 {
+		t.Fatal(err)
+	}
+	if _, err := hires.Tool(worker, hires.ToolInput{ID: h.ID, Lease: work.Lease, Target: target, Method: agents.HireStart, Text: "test"}); err == nil {
+		t.Fatal("cross-owner launch")
+	}
+	if p, err := agents.Poll(machine); err != nil || p.Work != nil {
+		t.Fatal("unexpected machine launch", err)
+	}
+	if _, err := hires.Finish(worker, hires.FinishInput{ID: h.ID, Lease: work.Lease, Failed: true}); err != nil {
+		t.Fatal(err)
+	}
+}

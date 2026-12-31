@@ -156,7 +156,11 @@ func testProviderHire(t *testing.T, origin string, call func(string, any, any), 
 		if ok != (err == nil) {
 			t.Fatal(method, target, out, err)
 		}
-		if ok && (text == "" && !strings.Contains(out.Text, "offline response") || text != "" && out.Text != "222") {
+		if target == "T/C429" || target == "T/C502" || target == "T/CTIMEOUT" {
+			if out.Status != "read_failed" || out.Text != "Read temporarily unavailable." {
+				t.Fatal(out)
+			}
+		} else if ok && (text == "" && !strings.Contains(out.Text, "offline response") || text != "" && out.Text != "222") {
 			t.Fatal(out)
 		}
 		if _, err = hires.Finish(worker, hires.FinishInput{ID: h.ID, Lease: work.Lease, Failed: true}); err != nil {
@@ -170,6 +174,10 @@ func testProviderHire(t *testing.T, origin string, call func(string, any, any), 
 		t.Fatal("direct history read accepted")
 	}
 	run("slack.history", "OTHER/C", "", false)
+	run("slack.history", "T/C403", "", false)
+	run("slack.history", "T/C429", "", true)
+	run("slack.history", "T/C502", "", true)
+	run("slack.history", "T/CTIMEOUT", "", true)
 	run("slack.history", "T/C", "", true)
 	id := strconv.FormatInt(event, 10)
 	run("slack.reply_to", "T/C2@"+id, "response", false)
@@ -210,4 +218,13 @@ func testProviderHire(t *testing.T, origin string, call func(string, any, any), 
 		t.Fatal("old key still active", err)
 	}
 	call("hires.fire", hires.ByID{ID: h.ID}, new(hires.Hire))
+}
+
+type readTimeoutFixture struct{}
+
+func (readTimeoutFixture) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/api/conversations.history" && r.URL.Query().Get("channel") == "CTIMEOUT" {
+		return nil, context.DeadlineExceeded
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }

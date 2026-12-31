@@ -9,6 +9,7 @@ type SubscribeInput struct {
 	Kind     string `json:"kind"`
 }
 type Subscription struct {
+	Status     string `json:"status"`
 	Provider   string `json:"provider"`
 	Target     string `json:"target"`
 	Kind       string `json:"kind"`

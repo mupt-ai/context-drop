@@ -46,7 +46,7 @@ func grantMethods(call ownerRPC, h hires.Hire, role string, methods ...string) p
 	return grant
 }
 
-func testFeed(t *testing.T, origin string, call ownerRPC, post func(string), reinstall func()) {
+func testFeed(t *testing.T, origin string, call ownerRPC, post func(string), install, reinstall func()) {
 	h, c, key := fixtureHire(t, origin, call, "digest")
 	id := hires.ByID{ID: h.ID}
 	sub := hires.SubscribeInput{ID: h.ID, Provider: "slack", Target: "T/C", Kind: "message"}
@@ -115,6 +115,10 @@ func testFeed(t *testing.T, origin string, call ownerRPC, post func(string), rei
 	call("permissions.revoke", perms.ByID{ID: grant.ID}, new(bool))
 	send("after-revoke", "C")
 	idle()
+	call("hires.subscription", id, &state)
+	if state.Status != "unavailable" {
+		t.Fatal("missing feed grant not surfaced", state)
+	}
 	call("hires.unsubscribe", id, new(bool))
 	call("permissions.grant", perms.GrantInput{Principal: h.Agent, Role: "digest_feed"}, new(perms.Assignment))
 	idle()
@@ -124,6 +128,18 @@ func testFeed(t *testing.T, origin string, call ownerRPC, post func(string), rei
 	}
 	idle()
 
+	install()
+	send("after-oauth", "C")
+	idle()
+	call("hires.subscription", id, &state)
+	if state.Status != "unavailable" {
+		t.Fatal("replacement not surfaced", state)
+	}
+	call("hires.subscribe", sub, &state)
+	if state.Generation == before.Generation {
+		t.Fatal("OAuth replacement preserved old consent")
+	}
+	before = state
 	reinstall()
 	send("different-installation", "C")
 	idle()

@@ -61,6 +61,17 @@ func TestOwnerSession(t *testing.T) {
 			}
 			fmt.Fprint(w, `{"ok":true,"access_token":"bot","team":{"id":"T"},"bot_user_id":"B"}`)
 		case "/api/conversations.history":
+			switch r.URL.Query().Get("channel") {
+			case "C429":
+				http.Error(w, "sensitive diagnostic", 429)
+				return
+			case "C502":
+				http.Error(w, "sensitive diagnostic", 502)
+				return
+			case "C403":
+				http.Error(w, "sensitive diagnostic", 403)
+				return
+			}
 			if r.Header.Get("Authorization") != "Bearer bot" || r.URL.Query().Get("channel") != "C" {
 				t.Error("unexpected history request")
 			}
@@ -93,7 +104,7 @@ func TestOwnerSession(t *testing.T) {
 	login.UserURL = provider.URL + "/who"
 	ts := httptest.NewUnstartedServer(nil)
 	origin := "http://" + ts.Listener.Addr().String()
-	cfgSlack := extensions.Config{AuthorizeURL: provider.URL + "/install", TokenURL: provider.URL + "/slack-token", APIURL: provider.URL + "/api", RedirectURL: origin + "/slack/oauth", ClientID: "app", ClientSecret: "local", WebhookSecret: "hook", Key: bytes.Repeat([]byte("k"), 32)}
+	cfgSlack := extensions.Config{Transport: readTimeoutFixture{}, AuthorizeURL: provider.URL + "/install", TokenURL: provider.URL + "/slack-token", APIURL: provider.URL + "/api", RedirectURL: origin + "/slack/oauth", ClientID: "app", ClientSecret: "local", WebhookSecret: "hook", Key: bytes.Repeat([]byte("k"), 32)}
 	bundle := server.Bundle{Definition: slack.Mod(cfgSlack), Migrations: slack.Migrations(), Statements: slack.Statements()}
 	app, err := server.New(server.Config{Bundles: []server.Bundle{bundle, mailingBundle("mailing", true), mailingBundle("limited", false)}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
 	if err != nil {
@@ -218,7 +229,7 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(receipt)
 		}
 		t.Run("Feed", func(t *testing.T) {
-			testFeed(t, origin, ownerCall, postEvent, func() {
+			testFeed(t, origin, ownerCall, postEvent, install, func() {
 				ownerCall("slack.disconnect", struct{}{}, new(ext.Status))
 				install()
 			})

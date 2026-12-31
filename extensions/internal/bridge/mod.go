@@ -44,7 +44,7 @@ type Bridge struct {
 func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 	c.APIURL = strings.TrimRight(c.APIURL, "/")
 	c.Key = slices.Clone(c.Key)
-	b := &Bridge{Client: Client{c}, provider: p}
+	b := &Bridge{Client: Client{Config: c}, provider: p}
 	deps := map[string]string{}
 	maps.Copy(deps, c.Dependencies)
 	deps[storage.Name] = "1.1.0"
@@ -92,6 +92,21 @@ func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 		}
 	}
 	return d
+}
+
+// ReadTool preserves retryable HTTP status across adapters that deliberately
+// collapse errors. The flag belongs to this invocation, never a write.
+func ReadTool[I, O any](b *Bridge, description string, fn func(context.Context, Client, Grant, I) (O, error)) modkit.Method {
+	return Tool(b, description, func(ctx context.Context, c Client, g Grant, in I) (O, error) {
+		var temporary bool
+		c.temporary = &temporary
+		out, err := fn(ctx, c, g, in)
+		if err != nil && temporary && ctx.Err() == nil {
+			var zero O
+			return zero, &modkit.Error{Code: "unavailable", Message: "provider read unavailable"}
+		}
+		return out, err
+	})
 }
 
 // Tool binds a separately permissioned method to this installation's grant.
@@ -162,7 +177,7 @@ func (b *Bridge) callback(ctx modkit.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	g.By = rows[0]
-	if b.save(ctx, g) != nil {
+	if b.save(ctx, g, true) != nil {
 		w.WriteHeader(503)
 		return
 	}
@@ -201,7 +216,7 @@ func (b *Bridge) grant(ctx modkit.Context) (Grant, error) {
 			x.Refresh = g.Refresh
 		}
 		g.Token = x.Token
-		if err = b.save(ctx, g); err != nil {
+		if err = b.save(ctx, g, false); err != nil {
 			return Grant{}, err
 		}
 	}

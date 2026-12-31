@@ -15,13 +15,13 @@ import (
 
 func (p provider) Tools(b *bridge.Bridge) map[string]modkit.Method {
 	return map[string]modkit.Method{
-		"watch_pr":        bridge.Tool(b, "Poll one PR and compare GitHub aggregate CI with a previous observation", p.watch),
+		"watch_pr":        bridge.ReadTool(b, "Poll one PR and compare GitHub aggregate CI with a previous observation", p.watch),
 		"read_job_log":    bridge.Tool(b, "Read the bounded tail of one Actions job log", p.jobLog),
 		"update_issue":    bridge.Tool(b, "Edit a numbered issue title or body", p.updateIssue),
 		"close_issue":     bridge.Tool(b, "Close a numbered open issue", p.closeIssue),
 		"list":            bridge.Tool(b, "List pulls, issues, branches or commits in one repository", p.list),
-		"read_issue":      bridge.Tool(b, "Read an issue with up to 20 comments", p.detail(false)),
-		"read_pr":         bridge.Tool(b, "Read a pull request with a selected view", p.detail(true)),
+		"read_issue":      bridge.ReadTool(b, "Read an issue with up to 20 comments", p.detail(false)),
+		"read_pr":         bridge.ReadTool(b, "Read a pull request with a selected view", p.detail(true)),
 		"read_file":       bridge.Tool(b, "Read a repository file or directory at an explicit ref", p.file),
 		"list_runs":       bridge.Tool(b, "List Actions runs or jobs for one run", p.runs),
 		"issue":           bridge.Tool(b, "Create an issue in one repository", p.create),

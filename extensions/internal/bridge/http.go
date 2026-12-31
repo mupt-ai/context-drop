@@ -25,7 +25,10 @@ func endpoint(raw string) bool {
 		(u.Scheme == "https" || u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())
 }
 
-type Client struct{ Config extensions.Config }
+type Client struct {
+	Config    extensions.Config
+	temporary *bool
+}
 
 func (c Client) request(ctx context.Context, endpoint, token, content string, body io.Reader, out any) error {
 	method := http.MethodGet
@@ -49,10 +52,16 @@ func (c Client) do(ctx context.Context, method, endpoint, token, content string,
 	client := http.Client{Transport: c.Config.Transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
+		if c.temporary != nil && ctx.Err() == nil {
+			*c.temporary = true
+		}
 		return ErrProvider
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
+		if c.temporary != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 && resp.StatusCode < 600) {
+			*c.temporary = true
+		}
 		return ErrProvider
 	}
 	if out == nil {
@@ -62,6 +71,9 @@ func (c Client) do(ctx context.Context, method, endpoint, token, content string,
 		return nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if err != nil && c.temporary != nil && ctx.Err() == nil {
+		*c.temporary = true
+	}
 	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, out) != nil {
 		return ErrProvider
 	}

@@ -2,6 +2,7 @@ package hires
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -65,7 +66,8 @@ func providerCall(c modkit.Context, in api.ToolInput) (api.Observation, error) {
 		if cause := c.Err(); cause != nil {
 			return zero, cause
 		}
-		if e, ok := err.(*modkit.Error); ok {
+		var e *modkit.Error
+		if errors.As(err, &e) {
 			switch e.Code {
 			case "busy", "unavailable", "timeout":
 				return api.Observation{Status: "read_failed", Text: "Read temporarily unavailable."}, nil

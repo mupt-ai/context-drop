@@ -38,7 +38,8 @@ func Statements() map[string]string {
 		"consume": `DELETE FROM oauth_pending WHERE digest=$1::jsonb->>'digest' AND expires>now() RETURNING to_jsonb(initiator)`,
 		"load":    `SELECT to_jsonb(sealed) FROM installation WHERE singleton AND $1::jsonb IS NOT NULL`,
 		"save": `INSERT INTO installation VALUES(true,$1::jsonb->>'sealed')
- ON CONFLICT(singleton) DO UPDATE SET sealed=excluded.sealed`,
+ ON CONFLICT(singleton) DO UPDATE SET sealed=excluded.sealed,
+ generation=CASE WHEN ($1::jsonb->>'install')::boolean THEN excluded.generation ELSE installation.generation END`,
 		"disconnect": `WITH clear AS (DELETE FROM inbox), cancel AS (DELETE FROM oauth_pending) DELETE FROM installation WHERE $1::jsonb IS NOT NULL`,
 		"complete": `WITH cleanup AS (DELETE FROM delivery WHERE received < now()-interval '7 days' AND digest<>$1::jsonb->>'digest')
  INSERT INTO delivery(digest) VALUES($1::jsonb->>'digest') ON CONFLICT DO NOTHING`,
@@ -60,7 +61,7 @@ func (b *Bridge) vault(ctx modkit.Context) (cipher.AEAD, []byte, error) {
 	return a, []byte(ctx.Self().Namespace + "/" + ctx.Self().ID), err
 }
 
-func (b *Bridge) save(ctx modkit.Context, g Grant) error {
+func (b *Bridge) save(ctx modkit.Context, g Grant, install bool) error {
 	a, scope, err := b.vault(ctx)
 	if err != nil {
 		return err
@@ -69,7 +70,7 @@ func (b *Bridge) save(ctx modkit.Context, g Grant) error {
 	if err != nil {
 		return err
 	}
-	_, err = storage.Query[bool](ctx, "save", map[string][]byte{"sealed": a.Seal(nil, nil, raw, scope)})
+	_, err = storage.Query[bool](ctx, "save", map[string]any{"sealed": a.Seal(nil, nil, raw, scope), "install": install})
 	return err
 }
 

@@ -225,13 +225,18 @@ and spend limits before enabling one.
    `pull_request.merged` and `check_run.completed` for
    `installation/owner/repo#number`. There are no wildcard filters.
 3. Use `hires.subscription` with the hire ID to inspect the revision,
-   installation generation and last claimed inbox cursor. A new subscription
+   installation generation and last claimed inbox cursor. Status is
+   `pending` until polled, `ready` after successful polling and
+   `unavailable` after a failed authorization or feed lookup. It describes
+   the last poll, not the current worker process. A new subscription
    starts at the current tip. Replacing it discards the previous backlog.
-   A disconnect invalidates its generation even if the same account reconnects.
+   A disconnect or new OAuth installation invalidates its generation even
+   for the same account. Routine token refresh preserves the generation.
+   Every claim requires the owner and worker to retain feed access.
 4. Read the result in owner history or activity. The trigger sender is
    `event:<subscription revision>:<cursor>`. Event turns get hire instructions,
    bounded event text, empty memory and zero tools. Long event text is shortened
-   to fit the turn. No automatic reply is sent. The result never updates
+   to fit the turn. Oversized metadata becomes an omission notice. No automatic reply is sent. The result never updates
    owner or delegate memory. Delivery and lease creation commit together.
    A lost or interrupted event lease fails on the next eligible claim,
    without another model attempt.

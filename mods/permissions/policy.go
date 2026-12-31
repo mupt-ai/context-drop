@@ -29,7 +29,7 @@ type Config struct {
 
 type Policy struct {
 	cfg     Config
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	host    *modkit.Host // guarded by mu
 	retry   bool         // guarded by mu, set after an ambiguous write
 	current atomic.Pointer[snapshot]
@@ -135,4 +135,20 @@ func (p *Policy) Authorize(ctx context.Context, subject core.Identity, a core.Ac
 		return true
 	}
 	return p.has(ctx, s, id, api.Scope{Action: a.Action, Name: a.Name}) || (p.cfg.Allow != nil && p.cfg.Allow(a.Caller, a))
+}
+
+// HoldGrant protects a background operation from policy replacement. The
+// owner must still exist and hold the exact permission independently of a
+// browser session. The worker goes through normal relay authorization too.
+func (p *Policy) HoldGrant(ctx context.Context, owner, method string) (func(), bool) {
+	scope := api.Scope{Action: "invoke", Name: method}
+	if !validScope(scope) || !isPerson(owner) || !p.mu.TryRLock() {
+		return nil, false
+	}
+	s := p.current.Load()
+	if s == nil || !p.registered(ctx, owner) || !p.has(ctx, s, owner, scope) {
+		p.mu.RUnlock()
+		return nil, false
+	}
+	return p.mu.RUnlock, true
 }

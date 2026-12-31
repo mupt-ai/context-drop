@@ -108,7 +108,7 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 }
 
 func (provider) Tools(b *bridge.Bridge) map[string]modkit.Method {
-	return map[string]modkit.Method{"details": bridge.Tool(b, "Read one Linear issue and its latest comments", details)}
+	return map[string]modkit.Method{"details": bridge.ReadTool(b, "Read one Linear issue and its latest comments", details)}
 }
 func details(ctx context.Context, c bridge.Client, g bridge.Grant, in api.Target) (linear.Details, error) {
 	if strings.TrimSpace(in.Target) == "" {

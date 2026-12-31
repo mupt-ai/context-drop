@@ -18,7 +18,7 @@ var (
 )
 
 func (p provider) Tools(b *bridge.Bridge) map[string]modkit.Method {
-	methods := map[string]modkit.Method{"history": bridge.Tool(b, "Read a Slack channel or thread by ID", history)}
+	methods := map[string]modkit.Method{"history": bridge.ReadTool(b, "Read a Slack channel or thread by ID", history)}
 	if p.reactions {
 		methods["react"] = bridge.Tool(b, "Add an emoji to one Slack message", react)
 	}

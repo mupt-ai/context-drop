@@ -34,16 +34,17 @@ type activity struct {
 }
 
 type Server struct {
-	origin      string
-	relay       *core.Runtime
-	host        *modkit.Host
-	policy      *permissions.Policy
-	sockets     sockets
-	activityMu  sync.RWMutex
-	active      map[string]map[string]activity // principal -> credential -> activity
-	credentials sync.RWMutex
-	bootstrap   sync.Mutex
-	initialized bool
+	origin        string
+	relay         *core.Runtime
+	host          *modkit.Host
+	policy        *permissions.Policy
+	sockets       sockets
+	installations sync.RWMutex
+	activityMu    sync.RWMutex
+	active        map[string]map[string]activity // principal -> credential -> activity
+	credentials   sync.RWMutex
+	bootstrap     sync.Mutex
+	initialized   bool
 }
 
 func New(c Config) (*Server, error) {
@@ -118,9 +119,9 @@ func New(c Config) (*Server, error) {
 	}
 	managed := agents.WithHires(agentConfig, s.hireMachine)
 	installed = append(installed, managed)
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithMail(s.hires(), installed...), console.ForProviders(providers...)}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.holdFeed, installed...), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
-		defs = append(defs, b.settingsDefinition())
+		defs = append(defs, s.guardInstallation(b.settingsDefinition()))
 	}
 	if err := s.host.Install(defs...); err != nil {
 		s.Close()
