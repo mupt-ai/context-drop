@@ -23,6 +23,9 @@ export const keyOf = (org: string, agent: string) => `${org}\0${agent}`;
 
 const REFUSALS = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
 
+// The reasons providers give for ending an answer over its content.
+const STOPPED = /content_filter|refusal|sensitive|safety|blocklist|prohibited_content|spii|recitation|model_armor/i;
+
 // Fence generation and compaction model calls with journal intents so crashes never double-spend.
 export function fencedModels(models: Models, storage: JournalStorage, input: string, stopped: AbortSignal): Models {
 	const begin = (kind: string, phase: string, signal?: AbortSignal) => storage.beginInvocation(
@@ -34,9 +37,10 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 		const error = message.errorMessage ?? "";
 		const refusal = REFUSALS.has(status) && !message.content.length &&
 			(error.startsWith(`${status}:`) || error.startsWith(`${status} `) || /^[\w.-]+ API error \((\d+)\):/.exec(error)?.[1] === String(status));
-		if (message.stopReason === "deferred" || message.stopReason === "aborted" || (message.stopReason === "error" && !refusal)) throw new UncertainInvocation();
+		const why = message.stopReason === "error" ? STOPPED.exec(message.rawStopReason ?? "")?.[0] : undefined;
+		if (message.stopReason === "deferred" || message.stopReason === "aborted" || (message.stopReason === "error" && !refusal && !why)) throw new UncertainInvocation();
 		storage.confirmInvocation();
-		return message;
+		return why ? { ...message, errorMessage: `The provider stopped this answer: ${why.replaceAll("_", " ").toLowerCase()}` } : message;
 	};
 	const guarded: Pick<Models, "streamSimple" | "completeSimple"> = {
 		streamSimple(model, context, options) {

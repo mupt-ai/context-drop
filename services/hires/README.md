@@ -37,7 +37,7 @@ The server decides what a tool call may do, from the inputs the worker says the 
 
 Each input is stored with whose it is (`by`), which the model never sees. A read of the org's journal names its reader (`own`), and the worker returns only that reader's messages, and the answers and tool calls of turns that held nobody else's.
 
-After disconnect, the inbox keeps the primary input and linked offers. The worker first checks the journal without calling a model. It records a lease-fenced intent before each logical generation or compaction call and resolves it in the same commit as the known outcome. An uncertain call fails the input and the offers the model had read; the journal goes on with the next message. This does not prevent SDK-internal retries or make arbitrary tool effects exactly once.
+After disconnect, the inbox keeps the primary input and linked offers. The worker first checks the journal without calling a model. It records a lease-fenced intent before each logical generation or compaction call and resolves it in the same commit as the known outcome. An answer the provider stops over its content, such as by a content filter, is a known outcome, and the failure gives the reason. An uncertain call fails the input and the offers the model had read; the journal goes on with the next message. This does not prevent SDK-internal retries or make arbitrary tool effects exactly once.
 
 ## Rollout and Existing Data
 

@@ -55,6 +55,17 @@ test("a turn whose log is taken away after a send, as when settings change, goes
 	assert.match(model.seen.at(-1)?.messages.find((m: Body) => m.role === "tool").content, /interrupted and may have partially run/);
 });
 
+test("an answer the provider stops over its content fails with the reason, and one it drops stays uncertain", async (t) => {
+	const org = await orgServer(t);
+	const model = await scriptedModel(t, [{ say: "half", stop: "content_filter" }, { say: "half", stop: "network_error" }, { say: "ok" }]);
+	t.after(() => w.forget("acme-stopped", "ops"));
+	const say = (id: string) => w.turn(w.req(org, model, { org: "acme-stopped", agent: "ops", id, tools: [] }), t);
+	assert.deepEqual(await say("job-1"), { status: 200, body: { failed: "model_error: The provider stopped this answer: content filter", accepted: [] } });
+	assert.equal((await say("job-2")).status, 423);
+	assert.equal((await say("job-3")).body.failed, "");
+	assert.equal(model.seen.length, 3);
+});
+
 test("auth refusal, denied org tool, 409 log conflict, turn limit, and model and key checks", async (t) => {
 	assert.equal((await w.post("/v1/check", {}, "wrong")).status, 401);
 	const org = await orgServer(t, { list_agents: () => "working" });

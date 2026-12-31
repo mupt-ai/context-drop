@@ -140,7 +140,7 @@ export async function scopedOrg(t: TestContext, onCommit?: (data: string) => Pro
 	return { ...org, authorized, toolOpen: opened.promise, releaseTool: release.resolve };
 }
 
-type Reply = { calls?: [string, object][]; call?: [string, object]; say?: string; refuse?: [number, object]; prompt?: number };
+type Reply = { calls?: [string, object][]; call?: [string, object]; say?: string; stop?: string; refuse?: [number, object]; prompt?: number };
 export async function scriptedModel(t: TestContext, steps: (Reply | ((body: Body) => Reply | Promise<Reply>))[]) {
 	const seen: Body[] = [], headers: IncomingHttpHeaders[] = [];
 	let next = 0;
@@ -157,7 +157,7 @@ export async function scriptedModel(t: TestContext, steps: (Reply | ((body: Body
 		const send = (choices: object[], extra: object = {}) => res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: body.model, choices, ...extra })}\n\n`);
 		res.writeHead(200, { "Content-Type": "text/event-stream" });
 		send([{ index: 0, delta: calls.length ? { role: "assistant", content: null, tool_calls: toolCalls } : { role: "assistant", content: step.say }, finish_reason: null }]);
-		send([{ index: 0, delta: {}, finish_reason: calls.length ? "tool_calls" : "stop" }]);
+		send([{ index: 0, delta: {}, finish_reason: step.stop ?? (calls.length ? "tool_calls" : "stop") }]);
 		send([], { usage });
 		res.end("data: [DONE]\n\n");
 	}, t);
