@@ -24,7 +24,7 @@ func (h *parentHost) Unseal(s string) (string, error) { return s, nil }
 
 func TestParentRequiresSameDeliveryAndExpires(t *testing.T) {
 	k := parentKey{"T1", "A1", "agent-ops/pi-00000001", "D1", "1.1", "U1"}
-	h := &parentHost{post: parentPost{k, "private", time.Now()}}
+	h := &parentHost{post: parentPost{Key: k, Sealed: "private", At: time.Now()}}
 	e := Ext{host: h}
 	if e.parent("acme", k) != "private" || e.parent("other", k) != "" {
 		t.Fatal("wrong organization scope")

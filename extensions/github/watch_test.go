@@ -147,3 +147,41 @@ func TestWatchPR(t *testing.T) {
 		t.Fatal("duplicate notification from stale replica")
 	}
 }
+
+func TestWorkTracksSuccessfulDirectActionsBySession(t *testing.T) {
+	h := &watchHost{}
+	pat, _ := h.Seal("secret")
+	h.record = install{PAT: pat, Account: "octo"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user/repos":
+			fmt.Fprint(w, `[{"full_name":"octo/docs"}]`)
+		case "/repos/octo/docs/issues/42/comments":
+			fmt.Fprint(w, `{"id":100}`)
+		case "/repos/octo/docs/issues/43/comments":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	e := &Ext{host: h, base: srv.URL}
+	caller := sdk.Caller{Org: "acme", Machine: "agent-ops", ReplyTo: subscriber, OriginHost: "test"}
+	body := "Reviewed"
+	comment := func(n int) error {
+		_, err := e.executeFor(t.Context(), caller, []string{"octo/docs"}, "comment", Input{Repo: "OCTO/Docs", Number: n, Body: &body})
+		return err
+	}
+	if comment(43) == nil || len(h.st.Work) != 0 {
+		t.Fatal("credited failed work")
+	}
+	if err := comment(42); err != nil {
+		t.Fatal(err)
+	}
+	if err := comment(42); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.st.Work) != 1 || h.st.Work[0] != (itemWork{subscriber, "octo/docs", 42, h.record.Since}) {
+		t.Fatal(h.st.Work)
+	}
+}

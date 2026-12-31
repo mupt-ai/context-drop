@@ -115,7 +115,7 @@ function drawCode(lines) {
 
 function drawFiles(lines) {
   lines.shift();
-  return [el("ul", { class: "files", "aria-label": "Files sent with this message" }, takeWhile(lines, (line) => line.startsWith("- ")).map((line) => {
+  return [el("ul", { class: "files", "aria-label": "Files Sent with This Message" }, takeWhile(lines, (line) => line.startsWith("- ")).map((line) => {
     const [, path, about = ""] = FILE.exec(line), folder = path.endsWith("/");
     const name = path.replace(/\/$/, "").split("/").pop() + (folder ? "/" : "");
     const size = about.replace(/^(\d+) bytes$/, (_, n) => bytes(Number(n)));

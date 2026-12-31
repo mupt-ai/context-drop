@@ -25,7 +25,10 @@ type prWatch struct {
 	Since                  time.Time
 }
 
-type subscriptions struct{ Watches []prWatch }
+type subscriptions struct {
+	Watches []prWatch
+	Work    []itemWork
+}
 
 func (e *Ext) followUp(ctx context.Context, org string, w *prWatch, text string) error {
 	h, ok := e.host.(sdk.FollowUps)
@@ -125,6 +128,7 @@ func (e *Ext) subscribe(ctx context.Context, c sdk.Caller, args json.RawMessage)
 	}
 	var st subscriptions
 	err = e.host.Update(ctx, watchStore, c.Org, &st, func() error {
+		st.record(itemWork{w.Agent, w.Repo, w.PR, w.Since})
 		for i, old := range st.Watches {
 			if old.Agent == w.Agent && old.Repo == repo && old.PR == in.PR {
 				st.Watches[i] = w
@@ -144,12 +148,20 @@ func (e *Ext) subscribe(ctx context.Context, c sdk.Caller, args json.RawMessage)
 }
 
 func (e *Ext) Run(ctx context.Context) {
+	// Scanning repositories must not delay an existing one-shot watch.
+	done := make(chan struct{})
+	go func() { defer close(done); pollEvery(ctx, e.scanTriggers) }()
+	pollEvery(ctx, e.scan)
+	<-done
+}
+
+func pollEvery(ctx context.Context, scan func(context.Context)) {
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(2 * time.Minute):
-			e.scan(ctx)
+			scan(ctx)
 		}
 	}
 }
