@@ -1,0 +1,19 @@
+# Permissions
+
+Create one Policy per server namespace. Supply an Active callback for
+the local identity directory and an Allow callback for installed service
+routes and default operations. Both run during authorization, including
+nested calls. Keep them local and nonblocking.
+
+Install Policy.Mod with the permissions storage schema. Set core.Config.Authorize
+to Policy.Authorize. Call Reload after installation and BootstrapOwner with
+the authenticated founding person's full ID. Reload again after a failed
+write. A missing snapshot denies user requests.
+
+The owner defines immutable roles containing exact action and method pairs.
+A direct grant can be delegable. Its holder may delegate a subset once.
+Deleting the parent removes all dependents. Data ownership remains the
+responsibility of each destination mod.
+
+One process owns writes and serves an in-memory snapshot. Run the Postgres
+tests with CONTEXT_DROP_TEST_POSTGRES set and go test -race ./e2e/mods/permissions.

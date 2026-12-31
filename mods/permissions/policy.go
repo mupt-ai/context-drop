@@ -1,0 +1,126 @@
+// Package permissions implements a single organization's relay policy.
+package permissions
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"contextdrop.dev/context-drop/core"
+	"contextdrop.dev/context-drop/mods/permissions/api"
+	storage "contextdrop.dev/context-drop/mods/storage/api"
+)
+
+type Config struct {
+	Namespace string
+	// Active must be a concurrent, local lookup by full principal ID.
+	// Return false for unknown, disabled or unavailable principals.
+	Active func(string) bool
+	// Allow supplies trusted provider rules and optional default user scopes.
+	// It cannot grant permissions administration or direct storage access.
+	Allow func(core.Identity, core.Access) bool
+}
+
+type Policy struct {
+	cfg     Config
+	mu      sync.Mutex
+	current atomic.Pointer[snapshot]
+}
+
+func New(cfg Config) *Policy { return &Policy{cfg: cfg} }
+
+func isPerson(id string) bool { return strings.HasPrefix(id, "person:") }
+func (p *Policy) active(id string) bool {
+	return p.cfg.Active != nil && principal.MatchString(id) && p.cfg.Active(id)
+}
+
+func (p *Policy) has(s *snapshot, id string, scope api.Scope) bool {
+	if id == s.Directory.Owner {
+		return true
+	}
+	for _, source := range s.sources[id][scope] {
+		if source == "" || p.active(source) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Policy) provider(id core.Identity, a core.Access) bool {
+	if id.ID == api.Name {
+		return (a.Action == "service" && a.Name == api.Name && len(a.Via) == 0) ||
+			(a.Action == "invoke" && a.Name == storage.QueryMethod && len(a.Via) == 1 && a.Via[0] == id)
+	}
+	return p.cfg.Allow != nil && p.cfg.Allow(id, a)
+}
+
+// Authorize checks the whole path even when called for a single subject.
+func (p *Policy) Authorize(ctx context.Context, subject core.Identity, a core.Access) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	ns := p.cfg.Namespace
+	if ctx.Err() != nil || ns == "" || a.Caller.Namespace != ns || a.Owner.Namespace != ns || !a.Owner.Provider || a.Owner.ID == "" || (subject != a.Caller && !slices.Contains(a.Via, subject)) {
+		return false
+	}
+	switch a.Action {
+	case "http", "service":
+		return a.Caller == a.Owner && len(a.Via) == 0 && p.provider(subject, a)
+	case "subscribe":
+		if len(a.Via) != 0 {
+			return false
+		}
+	case "invoke", "publish":
+	default:
+		return false
+	}
+	if !strings.HasPrefix(a.Name, a.Owner.ID+".") || len(a.Name) > 128 || !qualified.MatchString(a.Name) {
+		return false
+	}
+	if a.Owner.ID == api.Name && (a.Caller.Provider || len(a.Via) != 0 || a.Action != "invoke") {
+		return false
+	}
+	if a.Owner.ID == storage.Name && (len(a.Via) == 0 || a.Action != "invoke") {
+		return false
+	}
+	for _, v := range a.Via {
+		if !v.Provider || v.Namespace != ns || v.ID == "" || !p.provider(v, a) {
+			return false
+		}
+	}
+	if a.Caller.Provider {
+		if len(a.Via) == 0 {
+			return a.Action == "subscribe" && p.provider(a.Caller, a)
+		}
+		return a.Via[0] == a.Caller
+	}
+	s := p.current.Load()
+	id := a.Caller.ID
+	if s == nil || !p.active(id) {
+		return false
+	}
+	switch a.Owner.ID {
+	case api.Name:
+		switch a.Name {
+		case api.CheckMethod, api.ListMethod:
+			return true
+		case api.DelegateMethod:
+			return s.delegators[id]
+		case api.RevokeMethod:
+			return s.Directory.Owner == id || s.delegators[id]
+		case api.DefineMethod, api.GrantMethod:
+			return s.Directory.Owner == id
+		default:
+			return false
+		}
+	case storage.Name:
+		// Storage isolates data by the verified immediate provider. Every hop
+		// above must have approved this specific nested storage call.
+		return true
+	}
+	return p.has(s, id, api.Scope{Action: a.Action, Name: a.Name}) || (p.cfg.Allow != nil && p.cfg.Allow(a.Caller, a))
+}
