@@ -72,17 +72,24 @@ function toolInput(name: string | undefined, args: unknown): string {
 	return JSON.stringify(args ?? {});
 }
 
-function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
+// A provider can echo any part of the shared context, regardless of its status code.
+export const privateFailure = "The AI provider could not complete the turn.";
+
+function renderEntries(entries: readonly durable.EntryRecord[], shared = false): Line[] {
 	const out: Line[] = [];
 	const calls = new Map<string | undefined, Line>();
 	for (const e of entries) {
 		if (e.kind === "pi.reset" || e.kind === "pi.compaction") out.push({ role: "compacted", text: "" });
 		// The provider's words can quote what it refused, which from before the turn may be someone else's.
-		if (LeftOutEntry.is(e)) out.push({ role: "error", text: e.data.earlier ? "The AI provider did not take something from earlier, so it was left out." : `The AI provider did not take something new, so it was left out: ${e.data.why}` });
+		if (LeftOutEntry.is(e)) out.push({ role: "error", text: e.data.earlier ? "The AI provider did not take something from earlier, so it was left out." : shared ? "The AI provider did not take something new, so it was left out." : `The AI provider did not take something new, so it was left out: ${e.data.why}` });
 		for (const m of (e.model ?? []) as Message[]) {
 			const time = m.timestamp ? new Date(m.timestamp).toISOString() : undefined;
 			if (m.role === "user") out.push({ role: "user", text: partText(m.content), time });
 			if (m.role === "assistant") {
+				if (shared && m.stopReason === "error") {
+					out.push({ role: "error", text: privateFailure, time });
+					continue;
+				}
 				const said = partText(m.content);
 				if (said) out.push({ role: "assistant", text: said, time });
 				else if (m.stopReason === "error" && m.errorMessage) out.push({ role: "error", text: m.errorMessage, time });
@@ -106,18 +113,18 @@ function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 const isSaid = (l: Line) => l.role === "user" || l.role === "assistant" || (l.role === "tool" && l.name === "send" && !l.failed);
 
 // transcript turns a conversation's latest entries, or own's part of them, into what `cdrop read` shows.
-export async function transcript(storage: durable.Storage, { limit, own, said }: Pick<ReadRequest, "limit" | "own" | "said">): Promise<Line[]> {
+export async function transcript(storage: durable.Storage, { limit, own, said, scope }: Pick<ReadRequest, "limit" | "own" | "said" | "scope">): Promise<Line[]> {
 	const conversationId = durable.ROOT_CONVERSATION_ID;
 	if (!(await storage.conversation(conversationId, ctx))) return [];
 	if (said) {
 		const { items } = await storage.scanEntries({ conversationId }, Number.MAX_SAFE_INTEGER, undefined, ctx);
-		const lines = renderEntries(items.toReversed()).filter(isSaid);
+		const lines = renderEntries(items.toReversed(), !!own || scope === "org").filter(isSaid);
 		let left = said;
 		return lines.slice(lines.findLastIndex((l) => (left -= (l.text ?? l.input ?? "").length) < 0) + 1);
 	}
 	const cap = Math.min(limit ?? 400, 2000);
 	const page = await storage.scanEntries({ conversationId }, own ? OWN_ENTRIES : cap, undefined, ctx);
 	const entries = [...page.items].reverse();
-	if (!own) return renderEntries(entries);
-	return renderEntries(ownEntries(entries, own).slice(-cap)).map((line) => ({ ...line, own: true }));
+	if (!own) return renderEntries(entries, scope === "org");
+	return renderEntries(ownEntries(entries, own).slice(-cap), true).map((line) => ({ ...line, own: true }));
 }

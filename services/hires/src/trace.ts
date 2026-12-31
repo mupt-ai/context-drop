@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
 import { failure, keyOf } from "./session.ts";
+import { privateFailure } from "./transcript.ts";
 import { logClient } from "./store.ts";
 import type { TurnRequest } from "./types.ts";
 import { exclusive } from "./util.ts";
@@ -28,6 +29,8 @@ export function withTrace(req: TurnRequest, run: (storage: JournalStorage) => Pr
 		}
 		if (storage.broken) throw new Error("input was not durably committed");
 		keep(cache, copy);
+		// Apply to recovered receipts too, including errors from older workers.
+		if (req.scope === "org" && result.failed) return { ...result, failed: privateFailure };
 		return result;
 	});
 }

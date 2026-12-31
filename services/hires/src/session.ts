@@ -8,7 +8,7 @@ import { DARI_ROUTER, openModels, selection } from "./models.ts";
 import { drop, type JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
 import { applied, askShorter, askWithout, canCompact, type Swap } from "./refused.ts";
 import { logClient } from "./store.ts";
-import { conversationIn, sumUpInParts } from "./summary.ts";
+import { conversationIn, rawSummary, summaryDeadline, sumUpInParts } from "./summary.ts";
 import { transcript } from "./transcript.ts";
 import type { CheckRequest, Line, ReadRequest } from "./types.ts";
 import { exclusive, messageOf } from "./util.ts";
@@ -121,32 +121,55 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 				requestSignal.throwIfAborted();
 				return read(response);
 			};
-			const first = await ask(context);
 			const user = context.messages.at(-1), asked = user?.role === "user" && conversationIn(textIn(user.content));
-			// An error that is not about what was said, such as a rate limit, is pi's to handle, as is an unknown outcome.
-			const elsewhere = (answer: typeof first) => !answer.known || (!answer.ok && !answer.refused && !answer.tooLong);
-			if (!asked || summaryIn(first.message) || elsewhere(first)) return outcome(first);
-			let failed: typeof first | undefined, answers = false;
-			// A provider can refuse everything, as some do with a wrong key. That is about no message, so nothing is cut for it.
-			const checked = async (answer: typeof first, requestSignal = signal) => {
-				if (!answer.refused || answers) return;
-				const plain = await ask({ messages: [{ role: "user", content: "Say OK", timestamp: Date.now() }] }, requestSignal);
-				answers = plain.ok;
-				if (!answers) failed = elsewhere(plain) ? plain : answer;
-			};
-			await checked(first);
-			const text = failed ? "" : await sumUpInParts(asked, model.contextWindow, signal, async (prompt, waits, partSignal) => {
-				if (failed) return "";
-				const part = await ask({ ...context, messages: [...context.messages.slice(0, -1), { ...user, content: prompt }] }, partSignal);
-				if (waits && part.limited) return undefined;
-				if (elsewhere(part)) failed = part;
-				else await checked(part, partSignal);
-				return summaryIn(part.message);
-			});
-			if (failed) return outcome(failed);
-			storage.confirmInvocation();
-			const { errorMessage: _, ...message } = first.message;
-			return { ...message, stopReason: "stop", content: [{ type: "text", text }] };
+			if (!asked) return outcome(await ask(context));
+			const deadline = summaryDeadline();
+			const bounded = AbortSignal.any([signal, deadline.signal]);
+			// A provider may ignore cancellation. Stop waiting, and ignore any late response.
+			const interrupted = Promise.withResolvers<never>();
+			const stop = () => interrupted.reject(bounded.reason);
+			bounded.addEventListener("abort", stop, { once: true });
+			try {
+				bounded.throwIfAborted();
+				const first = await Promise.race([ask(context, bounded), interrupted.promise]);
+				// An error that is not about what was said, such as a rate limit, is pi's to handle, as is an unknown outcome.
+				const elsewhere = (answer: typeof first) => !answer.known || (!answer.ok && !answer.refused && !answer.tooLong);
+				if (summaryIn(first.message) || elsewhere(first)) return outcome(first);
+				let failed: typeof first | undefined, answers = false;
+				// A provider can refuse everything, as some do with a wrong key. That is about no message, so nothing is cut for it.
+				const checked = async (answer: typeof first, requestSignal = signal) => {
+					if (!answer.refused || answers) return;
+					const plain = await ask({ messages: [{ role: "user", content: "Say OK", timestamp: Date.now() }] }, requestSignal);
+					answers = plain.ok;
+					if (!answers) failed = elsewhere(plain) ? plain : answer;
+				};
+				await Promise.race([checked(first, bounded), interrupted.promise]);
+				const text = failed ? "" : await sumUpInParts(asked, model.contextWindow, signal, async (prompt, waits, partSignal) => {
+					if (failed) return "";
+					const part = await ask({ ...context, messages: [...context.messages.slice(0, -1), { ...user, content: prompt }] }, partSignal);
+					if (waits && part.limited) return undefined;
+					if (elsewhere(part)) failed = part;
+					else await checked(part, partSignal);
+					return summaryIn(part.message);
+				}, deadline.signal);
+				if (failed) return outcome(failed);
+				storage.confirmInvocation();
+				const { errorMessage: _, ...message } = first.message;
+				return { ...message, stopReason: "stop", content: [{ type: "text", text }] };
+			} catch (error) {
+				signal.throwIfAborted();
+				if (!deadline.signal.aborted) throw error;
+				storage.confirmInvocation();
+				return {
+					role: "assistant", api: model.api, model: model.id, provider: model.provider, timestamp: Date.now(),
+					content: [{ type: "text", text: rawSummary(asked.said, model.contextWindow) }], stopReason: "stop",
+					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				};
+			} finally {
+				deadline.close();
+				bounded.removeEventListener("abort", stop);
+			}
 		},
 	};
 	return new Proxy(models, {

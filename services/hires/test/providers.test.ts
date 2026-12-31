@@ -97,3 +97,29 @@ test("when the time for a summary runs out, the end of what was not summed up is
 		t.mock.timers.reset();
 	}
 });
+
+for (const stage of ["initial", "probe"] as const) test(`the shared deadline interrupts a stalled ${stage} request`, async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const pending = Promise.withResolvers<AbortSignal>();
+	let calls = 0;
+	const models = {
+		completeSimple: async (_model: unknown, _context: Context, options: { signal: AbortSignal; onResponse: (r: { status: number }) => void }) => {
+			if (++calls === 1 && stage === "probe") {
+				t.mock.timers.tick(60_000);
+				options.onResponse({ status: 400 });
+				return { role: "assistant", content: [], stopReason: "error", errorMessage: "400: refused" };
+			}
+			pending.resolve(options.signal);
+			return new Promise(() => {});
+		},
+	} as unknown as Models;
+	const fenced = fencedModels(models, storage, "turn", new AbortController().signal);
+	const result = fenced.completeSimple({ contextWindow: 200_000 } as Model<never>, { messages: [user("<conversation>\nraw history\n</conversation>\nSummarize.")] }, {});
+	const signal = await pending.promise;
+	t.mock.timers.tick(stage === "initial" ? 179_999 : 119_999);
+	assert.equal(signal.aborted, false);
+	t.mock.timers.tick(1);
+	assert.equal(signal.aborted, true);
+	assert.deepEqual((await result).content, [{ type: "text", text: "raw history" }]);
+	assert.equal(calls, stage === "initial" ? 1 : 2);
+});

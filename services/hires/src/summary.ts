@@ -3,7 +3,7 @@ import timers from "node:timers/promises";
 
 // A part that cannot be summed up is halved this many times before it is skipped.
 const HALVINGS = 5;
-const PARTS_MS = 3 * 60_000;
+const SUMMARY_MS = 3 * 60_000;
 // How long to wait before a part is asked for again when the provider takes no more for now.
 const LIMITED_MS = 10_000;
 // How much of either end is kept as it was, in characters, when nothing can be summed up.
@@ -24,15 +24,22 @@ function halves(text: string): [string, string] {
 	return [text.slice(0, at), text.slice(at)];
 }
 
+// One elapsed budget covers the initial summary, any probe, and all recovery work.
+export function summaryDeadline() {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), SUMMARY_MS);
+	return { signal: controller.signal, close: () => clearTimeout(timer) };
+}
+
 /**
  * Sums up what was said in parts, folding each into the summary so far. ask gives an empty string for a summary that is no
  * use. With waits, once a part is summed up and paid for, it may give undefined to be asked again in a while.
  */
-export async function sumUpInParts({ said, rest }: { said: string; rest: string }, contextWindow: number, signal: AbortSignal, ask: (prompt: string, waits: boolean, signal: AbortSignal) => Promise<string | undefined>): Promise<string> {
+export async function sumUpInParts({ said, rest }: { said: string; rest: string }, contextWindow: number, signal: AbortSignal, ask: (prompt: string, waits: boolean, signal: AbortSignal) => Promise<string | undefined>, sharedDeadline?: AbortSignal): Promise<string> {
 	signal.throwIfAborted();
-	const deadline = new AbortController();
-	const partSignal = AbortSignal.any([signal, deadline.signal]);
-	const timer = setTimeout(() => deadline.abort(), PARTS_MS);
+	const local = sharedDeadline ? undefined : summaryDeadline();
+	const deadline = sharedDeadline ?? local!.signal;
+	const partSignal = AbortSignal.any([signal, deadline]);
 	const interrupted = Promise.withResolvers<undefined>();
 	const stop = () => interrupted.resolve(undefined);
 	partSignal.addEventListener("abort", stop, { once: true });
@@ -48,11 +55,11 @@ export async function sumUpInParts({ said, rest }: { said: string; rest: string 
 				if (!partSignal.aborted) throw error;
 			}
 			signal.throwIfAborted();
-			if (deadline.signal.aborted) break;
+			if (deadline.aborted) break;
 			if (text === undefined) await timers.setTimeout(LIMITED_MS, undefined, { signal: partSignal }).catch(() => signal.throwIfAborted());
 		}
 		signal.throwIfAborted();
-		if (deadline.signal.aborted) late += part;
+		if (deadline.aborted) late += part;
 		else if (text) summary = text;
 		else if (halvings > 0) for (const half of halves(part)) await add(half, halvings - 1);
 		else skipped++;
@@ -61,7 +68,7 @@ export async function sumUpInParts({ said, rest }: { said: string; rest: string 
 		for (const half of halves(said)) await add(half, HALVINGS - 1);
 		signal.throwIfAborted();
 	} finally {
-		clearTimeout(timer);
+		local?.close();
 		partSignal.removeEventListener("abort", stop);
 	}
 	if (summary) return [
@@ -69,6 +76,11 @@ export async function sumUpInParts({ said, rest }: { said: string; rest: string 
 		skipped && `(Some older messages could not be summed up, and are missing here: ${skipped} ${skipped === 1 ? "part" : "parts"}.)`,
 		late && `(There was no time to sum up the last of the older messages. This is how they end, as they were.)\n\n${late.length > kept ? "[...]\n\n" : ""}${late.slice(-kept).toWellFormed()}`,
 	].filter(Boolean).join("\n\n");
+	return rawSummary(said, contextWindow);
+}
+
+export function rawSummary(said: string, contextWindow: number): string {
+	const kept = Math.min(KEPT_CHARS, Math.floor(contextWindow / 2));
 	if (said.length <= 2 * kept) return said;
 	return `(The older messages could not be summed up. This is how they start and end, as they were.)\n\n${said.slice(0, kept).toWellFormed()}\n\n[...]\n\n${said.slice(-kept).toWellFormed()}`;
 }

@@ -55,7 +55,7 @@ test("a refused text is left out, and its sender and place are kept", async (t) 
 	assert.match(users(r.last), /sender=\\"alex\\" reply_to=\\"slack:alex\\"><\/message>\\n\[This message is not shown/);
 	assert.match(users(r.last), /a fine message/);
 	assert.ok(r.lines.some((l) => l.role === "user" && /BROKEN/.test(l.text)), "the log keeps what was refused");
-	assert.ok(r.lines.some((l) => l.role === "error" && /bad content/.test(l.text)));
+	assert.ok(r.lines.some((l) => l.role === "error" && /left out/.test(l.text)));
 });
 
 test("with two refused, everything new is left out and the work goes on", async (t) => {
@@ -167,7 +167,7 @@ test("a provider that takes no images gets the memory without them, new and old"
 test("a refusal that is about no message leaves nothing out", async (t) => {
 	let on = true;
 	const r = await switched(t, "all-refused", ["one", "two"], () => on);
-	assert.match(String(r.first[0]), /bad content/);
+	assert.match(String(r.first[0]), /could not complete the turn/);
 	on = false;
 	assert.equal(r.org.holds("not shown"), false);
 });
@@ -178,7 +178,7 @@ test("a provider that quotes what it refuses does not get it back in the note", 
 	const say = async (id: string, text: string) => (await w.turn(w.req(org, model, { org: "echo", id, text, scope: "org" }), t)).body.failed;
 	assert.deepEqual([await say("a", "BROKEN"), await say("b", "good")], ["", ""]);
 	const lines = (await w.post("/v1/read", { ...w.req(org, model, { org: "echo", scope: "org" }), limit: 100 })).body.entries as Body[];
-	assert.ok(lines.some((l) => l.role === "error" && /invalid input: BROKEN/.test(l.text)), "Activity says why");
+	assert.ok(lines.some((l) => l.role === "error" && /left out/.test(l.text) && !/BROKEN/.test(l.text)), "Activity omits provider text");
 });
 
 test("the hire's own summary, and its older chats, are left out only when nothing else will do", async () => {
@@ -233,4 +233,22 @@ test("refusals after compaction hide text of uncertain authorship", async () => 
 	};
 	await leaveOut(root as unknown as Parameters<typeof leaveOut>[0], "compacted-turn", [], "prior sender's text");
 	assert.equal(earlier, true);
+});
+
+test("a provider error cannot quote another sender in Activity or Failed, including replay", async t => {
+	const org = await orgServer(t, {}, { pageSize: 1000 });
+	const model = await scriptedModel(t, [{ say: "ok" }, { refuse: [403, { error: { message: "Request blocked by policy: 'private phrase'" } }] }]);
+	const base = { org: "error-privacy", scope: "org", model: { provider: "dari", model: "dari/routing", base_url: model.url } };
+	t.after(() => w.forget(base.org, "ops"));
+	for (const [person, text] of [["bob", "private phrase"], ["ada", "hello"], ["ada", "hello"]] as const) {
+		const res = await w.turn(w.req(org, model, { ...base, id: person, text, by: { person, since: "1", to: "console" } }), t);
+		assert.equal(res.status, 200);
+		assert.equal(res.body.failed, person === "bob" ? "" : "The AI provider could not complete the turn.");
+	}
+	assert.equal(model.seen.length, 2);
+	for (const own of [undefined, { person: "ada", since: "1" }]) {
+		const res = await w.post("/v1/read", { ...base, agent: "ops", api: org.url, token: "cdh_test", own });
+		const errors = res.body.entries.filter((line: Body) => line.role === "error");
+		assert.deepEqual(errors.map((line: Body) => line.text), ["The AI provider could not complete the turn."]);
+	}
 });
