@@ -434,6 +434,12 @@ func TestCustomCredentialAllowlistAndRotation(t *testing.T) {
 	checkTurns("replacement")
 }
 
+// The worker records its answer before the hire finishes the turn.
+func waitForHireIdle(t *testing.T, b *browser, name string) {
+	t.Helper()
+	waitFor(t, name+" done", func() bool { return hireOf(t, b, name).Waiting == 0 })
+}
+
 func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	ext := newAgents(t, "")
 	w := fakeWorkerOf(t, ext)
@@ -465,6 +471,7 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	)
 	say(t, l, "first use")
 	requiretest.That(t, wantWorkerTurn(t, w, 0).Key == secondary, "hire did not use selected slot")
+	waitForHireIdle(t, l.ada, "ops")
 
 	rotate := map[string]any{"org": true, "id": other.ID, "at": other.At, "provider": "anthropic", "key": replacement}
 	runCalls(t,
@@ -475,6 +482,7 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	say(t, l, "after rotation")
 	turn := wantWorkerTurn(t, w, 1)
 	requiretest.That(t, turn.Key == replacement && turn.Model.Model == in.Model.Model, "rotation lost model or slot")
+	waitForHireIdle(t, l.ada, "ops")
 
 	rows := credentials(t, l.ada).Org
 	n := slices.IndexFunc(rows, func(i hireapi.SavedItem) bool { return i.ID == other.ID })
