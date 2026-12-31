@@ -116,7 +116,12 @@ func (cfg Config) signIn(ctx modkit.Context, provider string, who identity) (str
 	if first && cfg.OwnerEmail != "" && !strings.EqualFold(email, strings.TrimSpace(cfg.OwnerEmail)) || !first && !cfg.AllowSignup {
 		return "", denied
 	}
-	p, err := people.Create(ctx, people.CreateInput{Name: name, Email: email, AvatarURL: who.avatar})
+	in := people.CreateInput{Name: name, Email: email, AvatarURL: who.avatar}
+	in.SignupID, err = one[string](ctx, "reserve", args{"provider": provider, "subject": who.subject, "email": email})
+	if err != nil {
+		return "", err
+	}
+	p, err := people.Create(ctx, in)
 	if err != nil {
 		return "", err
 	}
