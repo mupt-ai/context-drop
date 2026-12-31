@@ -41,6 +41,25 @@ func (p *Policy) Mod() modkit.Definition {
 // from ambiguous storage failures. An unowned directory denies user calls.
 func (p *Policy) Reload(ctx context.Context, h *modkit.Host) error { return p.load(ctx, h, "") }
 
+// Recover retries a failed storage fence when an authenticated request arrives.
+// One request performs the load. Others remain denied until it succeeds.
+// Never wait behind a writer or bootstrap an unowned directory here.
+func (p *Policy) Recover(ctx context.Context) {
+	if p.current.Load() != nil || !p.mu.TryLock() {
+		return
+	}
+	defer p.mu.Unlock()
+	if !p.retry || p.host == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// On failure the snapshot remains nil and the next request can retry.
+	_ = p.host.Service(ctx, api.Name, func(c modkit.Context) error {
+		return p.loadLocked(c, "")
+	})
+}
+
 // BootstrapOwner is a trusted host hook. It never replaces an existing owner.
 func (p *Policy) BootstrapOwner(ctx context.Context, h *modkit.Host, id string) error {
 	if !isPerson(id) || !p.active(id) {
@@ -90,6 +109,7 @@ func (p *Policy) loadLocked(c modkit.Context, owner string) error {
 		return err
 	}
 	p.current.Store(s)
+	p.retry = false
 	if owner != "" && owner != r.Directory.Owner {
 		return denied()
 	}
@@ -109,6 +129,7 @@ func (p *Policy) save(c modkit.Context, r record) error {
 	rev, err := storage.Query[string](c, "save", r)
 	if err != nil || len(rev) != 1 || rev[0] == "" {
 		p.current.Store(nil)
+		p.retry = true
 		// The caller may already be cancelled. Keep writers serialized and
 		// deny user calls until a fresh service call verifies durable state.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -123,6 +144,7 @@ func (p *Policy) save(c modkit.Context, r record) error {
 		}
 		return &modkit.Error{Code: "conflict", Message: "policy revision changed"}
 	}
+	p.retry = false
 	next.Revision = rev[0]
 	p.current.Store(next)
 	return nil

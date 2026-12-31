@@ -31,6 +31,7 @@ type Policy struct {
 	cfg     Config
 	mu      sync.Mutex
 	host    *modkit.Host // guarded by mu
+	retry   bool         // guarded by mu, set after an ambiguous write
 	current atomic.Pointer[snapshot]
 }
 
