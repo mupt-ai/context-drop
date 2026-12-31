@@ -71,6 +71,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
 			return errChanged
 		}
+		if in.TriggerRevision != "" && ch.triggerRevision() != in.TriggerRevision {
+			return errChanged
+		}
 		if !planStands(in, st, mind) {
 			return errChanged
 		}

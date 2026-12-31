@@ -379,7 +379,7 @@ async function checkTools(page, server) {
   const core = ["members", "send_to_agents", "send_to_people", "reply", "ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys"];
   const tools = [...core, "send_to_chat", "watch", "merge"];
   const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
-    repos: ["team/demo"], unavailable_tools: ["watch"], denied: ["merge", "watch"], tools: core };
+    trigger_revision: "version-1", repos: ["team/demo"], unavailable_tools: ["watch"], denied: ["merge", "watch"], tools: core };
   server.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" },
     { name: "empty", title: "Endpoint Only", connected: false, repos_endpoint: "unused" }, { name: "chat", title: "Chat", connected: true }];
   const answers = [];
@@ -482,6 +482,7 @@ async function checkTools(page, server) {
   const n = answers.length;
   await dialog.getByText("Save", { exact: true }).click();
   assert.deepEqual((await put).postDataJSON(), {
+    trigger_revision: "version-1",
     trigger_changes: { "code/merged": true },
     trigger_rules: { "code/merged": [{ work: "self", branch: "main" }, { author: "@self" }] },
     trigger_accounts: { code: "atlas-bot" },
@@ -493,7 +494,12 @@ async function checkTools(page, server) {
   assert.equal(await dialog.getByLabel("Target Branch", { exact: true }).inputValue(), "main");
   assert.equal(await dialog.getByPlaceholder("Dedicated login").inputValue(), "atlas-bot");
   assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
+  const failed = answers.length;
+  await dialog.getByText("Save", { exact: true }).click();
+  while (answers.length === failed) await page.waitForTimeout(10);
   await dialog.getByText("Cancel", { exact: true }).click();
+  answers[failed](new Error("Save rejected"));
+  await page.locator("#error").filter({ hasText: "Save rejected" }).waitFor();
   assert.ok(await page.locator(".hire-tools").evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth)));
 }
 

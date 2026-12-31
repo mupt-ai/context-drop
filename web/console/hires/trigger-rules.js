@@ -1,7 +1,7 @@
 // Configure and enable a trigger in one save, so it never briefly receives every event.
 import { el, icon } from "../../shared/dom.js";
 import { api } from "../api.js";
-import { actions, button, errorBox, field, showError, submitButton, textInput } from "../components/controls.js";
+import { actions, button, errorBox, fail, field, showError, submitButton, textInput } from "../components/controls.js";
 import { cancelButton, closeDialog, dialogText, openDialog } from "../components/dialog.js";
 import { loadHires, sameHire } from "./store.js";
 
@@ -14,11 +14,12 @@ function pick(label, options, value, change) {
 
 export function configureTrigger(hire, key, spec, title) {
   const ext = key.split("/")[0], endpoint = sameHire(hire);
+  const revision = hire.trigger_revision, originalLogin = hire.trigger_accounts?.[ext] || "";
   const rules = structuredClone(hire.trigger_rules?.[key] || []);
   let saving = false;
   const enabled = el("input", { type: "checkbox", class: "hire-box" });
   enabled.checked = !!hire.triggers?.[key];
-  const login = textInput({ value: hire.trigger_accounts?.[ext] || "", placeholder: "Dedicated login", maxlength: 100 });
+  const login = textInput({ value: originalLogin, placeholder: "Dedicated login", maxlength: 100 });
   const identity = el("div", { class: "trigger-identity" }, field("This Hire’s Account", login),
     dialogText("Use a dedicated login only. This applies to all " + title + " rules for this hire."));
   const list = el("div", { class: "trigger-list" });
@@ -70,8 +71,8 @@ export function configureTrigger(hire, key, spec, title) {
   async function submit(e) {
     e.preventDefault();
     if (save.disabled) return;
-    const body = { trigger_changes: { [key]: enabled.checked }, trigger_rules: { [key]: rules } };
-    if (login.value.trim() !== (hire.trigger_accounts?.[ext] || "")) body.trigger_accounts = { [ext]: login.value.trim() };
+    const body = { trigger_revision: revision, trigger_changes: { [key]: enabled.checked }, trigger_rules: { [key]: rules } };
+    if (login.value.trim() !== originalLogin) body.trigger_accounts = { [ext]: login.value.trim() };
     saving = true;
     save.disabled = true;
     try {
@@ -81,7 +82,9 @@ export function configureTrigger(hire, key, spec, title) {
     } catch (err) {
       saving = false;
       draw();
-      showError(error, err.message);
+      if (error.isConnected && error.closest("dialog[open]")) showError(error, err.message);
+      else fail("Couldn’t save " + spec.label + ". " + err.message);
+      if (err.status === 409) await loadHires();
     }
   }
 

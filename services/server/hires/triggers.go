@@ -107,7 +107,16 @@ func (e *Ext) RoutedTriggerEnabled(org, agent, key string, defaultOn bool) bool 
 		return false
 	}
 	c, err := e.byID(org, agent)
-	if err != nil || c.ModelFrom == senderPlan {
+	// An ended route must still reach the ordinary not_found handler, which
+	// removes it and tells the sender. Never opt a missing hire into reactions.
+	if err == errNoAgent {
+		return defaultOn
+	}
+	if err != nil {
+		e.host.Log().Warn("cannot read routed trigger subscription", "org", org, "agent", agent, "trigger", key)
+		return false
+	}
+	if c.ModelFrom == senderPlan {
 		return false
 	}
 	on, set := c.Triggers[key]

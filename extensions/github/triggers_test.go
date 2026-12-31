@@ -2,15 +2,17 @@ package github
 
 import (
 	"context"
-	"contextdrop.dev/context-drop/extensions/sdk"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 type triggerHost struct {
@@ -20,14 +22,19 @@ type triggerHost struct {
 	events      []string
 	facts       []*sdk.TriggerFacts
 	history     subscriptions
+	failHistory bool
 }
 
+func (h *triggerHost) Log() *slog.Logger { return slog.Default() }
 func (h *triggerHost) Each(_ string, fn func(string, json.RawMessage) error) error {
 	raw, _ := json.Marshal(h.record)
 	return fn("acme", raw)
 }
 func (h *triggerHost) Get(name, org string, v any) (bool, error) {
 	if name == watchStore {
+		if h.failHistory {
+			return false, fmt.Errorf("unavailable")
+		}
 		*v.(*subscriptions) = h.history
 		return true, nil
 	}
@@ -94,6 +101,12 @@ func TestRedTransition(t *testing.T) {
 				t.Fatal("lost baseline during lookup failure")
 			}
 			h.unavailable = false
+			h.failHistory = true
+			e.scanTriggers(t.Context())
+			if h.state.Revision != 2 {
+				t.Fatal("consumed event before work history was available")
+			}
+			h.failHistory = false
 		}
 		e.scanTriggers(t.Context())
 		if len(h.events) != []int{0, 0, 1, 1, 1, 2}[i] {
@@ -203,6 +216,31 @@ func TestUnreadableChecksAreNotTransitions(t *testing.T) {
 		}
 		if changed := (item{State: "OPEN", HeadRefOid: "def"}).observe(known); changed.Check != "" {
 			t.Fatal("inherited previous head status")
+		}
+	}
+}
+
+func TestFastChecksAndPollBoundary(t *testing.T) {
+	since := time.Unix(100, 500000000)
+	p := item{State: "OPEN", CreatedAt: since.Truncate(time.Second)}
+	for result, want := range map[string]string{"SUCCESS": "pr-green", "FAILURE": redTrigger, "ERROR": redTrigger} {
+		now := observation{State: "OPEN", Head: "new", Check: result}
+		if got := p.changes(false, observation{}, now, false, since); !slices.Equal(got, []string{"pr-opened", want}) {
+			t.Fatal(got)
+		}
+		if got := p.changes(false, observation{}, now, false, time.Time{}); len(got) != 0 {
+			t.Fatal("replayed baseline", got)
+		}
+		var head item
+		if err := json.Unmarshal([]byte(`{"state":"OPEN","headRefOid":"new","commits":{"nodes":[{"commit":{"oid":"new","statusCheckRollup":null}}]}}`), &head); err != nil {
+			t.Fatal(err)
+		}
+		pending := head.observe(observation{State: "OPEN", Head: "old", Check: "SUCCESS"})
+		if got := head.changes(false, pending, now, true, since); !slices.Equal(got, []string{want}) {
+			t.Fatal("missed first result on push", got)
+		}
+		if got := head.changes(false, now, head.observe(now), true, since); len(got) != 0 {
+			t.Fatal("replayed result", got)
 		}
 	}
 }

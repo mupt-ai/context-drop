@@ -45,9 +45,9 @@ async function saveTools(id, edit) {
     try {
       const changes = { allow: chosen(true), deny: chosen(false) };
       if (Object.keys(triggerChanges).length) changes.trigger_changes = triggerChanges;
-      const { denied, tools, unavailable_tools, triggers } = await api("PUT", sameHire(hire), changes);
+      const { denied, tools, unavailable_tools, triggers, trigger_revision, trigger_rules, trigger_accounts } = await api("PUT", sameHire(hire), changes);
       const now = hireByID(id);
-      if (now) Object.assign(now, { denied, tools, unavailable_tools, triggers });
+      if (now) Object.assign(now, { denied, tools, unavailable_tools, triggers, trigger_revision, trigger_rules, trigger_accounts });
       if (before !== roster) loadHires(); // it may have been read before the change was made
     } catch (e) {
       edit.error = "Couldn't confirm changes to " + [...edit.saving.keys()].map((tool) => edit.labels.get(tool)).join(", ") + ": " + e.message;

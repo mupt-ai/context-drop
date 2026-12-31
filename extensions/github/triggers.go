@@ -45,6 +45,7 @@ func (e *Ext) scanTriggers(ctx context.Context) {
 		}
 		return nil
 	}) != nil {
+		e.host.Log().Warn("GitHub trigger installation scan failed")
 		return
 	}
 orgLoop:
@@ -56,6 +57,7 @@ orgLoop:
 		for _, spec := range triggerSpecs() {
 			repos, err := h.TriggerScopes(ctx, org, spec.Name)
 			if err != nil {
+				e.host.Log().Warn("GitHub trigger scopes unavailable", "org", org, "trigger", spec.Name)
 				continue orgLoop
 			}
 			if len(repos) > 0 {
@@ -68,11 +70,16 @@ orgLoop:
 
 func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scopes map[string][]string) {
 	i, err := e.load(org)
-	if err != nil || i.Account == "" {
+	if err != nil {
+		e.host.Log().Warn("GitHub trigger installation unavailable", "org", org)
+		return
+	}
+	if i.Account == "" {
 		return
 	}
 	var before triggerState
 	if _, err = e.host.Get(triggerStore, org, &before); err != nil {
+		e.host.Log().Warn("GitHub trigger snapshot unavailable", "org", org)
 		return
 	}
 	if len(scopes) == 0 {
@@ -84,10 +91,12 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 	}
 	c, err := e.client(ctx, org, i)
 	if err != nil {
+		e.host.Log().Warn("GitHub trigger client unavailable", "org", org)
 		return
 	}
 	repos, err := c.catalog(ctx, i.ID != 0)
 	if err != nil {
+		e.host.Log().Warn("GitHub trigger repository catalog unavailable", "org", org)
 		return
 	}
 	next := triggerState{Since: i.Since, Revision: before.Revision + 1, Repos: map[string]snapshot{}}
@@ -127,6 +136,7 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 				vars["finished"] = slices.Contains(listening, "pr-merged") || slices.Contains(listening, "pr-closed") || slices.Contains(listening, "pr-opened")
 			}
 			if c.graphql(ctx, query, vars, &data) != nil || !strings.EqualFold(data.Repository.NameWithOwner, repo) {
+				e.host.Log().Warn("GitHub trigger query failed", "org", org, "query", key)
 				next.Repos[key] = old
 				continue
 			}
@@ -151,11 +161,16 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 			next.Repos[key] = cur
 		}
 	}
-	if !e.advanceSnapshot(ctx, org, next) || len(events) == 0 {
-		return
-	}
+	// Read all inputs before claiming the batch. A failed work lookup
+	// must leave the transition available for the next poll.
 	var history subscriptions
-	if _, err := e.host.Get(watchStore, org, &history); err != nil {
+	if len(events) > 0 {
+		if _, err := e.host.Get(watchStore, org, &history); err != nil {
+			e.host.Log().Warn("GitHub trigger work history unavailable", "org", org)
+			return
+		}
+	}
+	if !e.advanceSnapshot(ctx, org, next) || len(events) == 0 {
 		return
 	}
 	labels := map[string]string{}
@@ -164,7 +179,11 @@ func (e *Ext) checkOrg(ctx context.Context, h sdk.TriggerHost, org string, scope
 	}
 	for _, ev := range events {
 		now, err := e.load(org)
-		if err != nil || now.Account != i.Account || !now.Since.Equal(i.Since) {
+		if err != nil {
+			e.host.Log().Warn("GitHub trigger installation recheck failed", "org", org)
+			return
+		}
+		if now.Account != i.Account || !now.Since.Equal(i.Since) {
 			return
 		}
 		for _, w := range history.Work {
@@ -194,5 +213,8 @@ func (e *Ext) advanceSnapshot(ctx context.Context, org string, next triggerState
 		}
 		return nil
 	})
+	if err != nil {
+		e.host.Log().Warn("GitHub trigger snapshot save failed", "org", org)
+	}
 	return err == nil && claimed
 }

@@ -60,6 +60,11 @@ func (p item) observe(previous observation) observation {
 	o := observation{State: p.State, Head: p.HeadRefOid}
 	if p.HeadRefOid != "" && len(p.Commits.Nodes) == 1 && p.Commits.Nodes[0].Commit.Oid == p.HeadRefOid {
 		o.Check = p.Commits.Nodes[0].Commit.StatusCheckRollup.State
+		// A matching commit with no rollup yet is different from an unreadable
+		// head. Preserve a known result across a gap on that same head.
+		if o.Check == "" && (p.HeadRefOid != previous.Head || previous.Check == "") {
+			o.Check = "NONE"
+		}
 	}
 	// A missing rollup is not a transition. Carry forward the last readable
 	// state only for the same head. A new head needs its own first reading.
@@ -98,14 +103,20 @@ func (p item) changes(issue bool, old, now observation, seen bool, since time.Ti
 	if issue {
 		prefix = "issue-"
 	}
-	if !seen && p.CreatedAt.After(since) {
+	// GitHub timestamps have second precision. Include the poll second for
+	// unseen items, but never replay the initial snapshot.
+	recent := func(at time.Time) bool {
+		return !since.IsZero() && !at.IsZero() && !at.Before(since.Truncate(time.Second))
+	}
+	opened := !seen && recent(p.CreatedAt)
+	if opened {
 		events = append(events, prefix+"opened")
 	}
-	if now.State == "CLOSED" && ((seen && old.State != "CLOSED") || (!seen && p.ClosedAt.After(since))) {
+	if now.State == "CLOSED" && ((seen && old.State != "CLOSED") || (!seen && recent(p.ClosedAt))) {
 		events = append(events, prefix+"closed")
 	}
 	if issue {
-		if seen || p.CreatedAt.After(since) {
+		if seen || opened {
 			if len(added(now.Assignees, old.Assignees)) > 0 {
 				events = append(events, "issue-assigned")
 			}
@@ -115,23 +126,26 @@ func (p item) changes(issue bool, old, now observation, seen bool, since time.Ti
 		}
 		return events
 	}
-	if now.State == "MERGED" && ((seen && old.State != "MERGED") || (!seen && p.MergedAt.After(since))) {
+	if now.State == "MERGED" && ((seen && old.State != "MERGED") || (!seen && recent(p.MergedAt))) {
 		return append(events, "pr-merged")
 	}
 	if now.State != "OPEN" {
 		return events
 	}
-	if (seen || p.CreatedAt.After(since)) && len(added(now.Reviewers, old.Reviewers)) > 0 {
+	if (seen || opened) && len(added(now.Reviewers, old.Reviewers)) > 0 {
 		events = append(events, "review-requested")
 	}
 	if seen && old.State == "OPEN" {
 		if old.Head != "" && now.Head != "" && old.Head != now.Head {
 			events = append(events, "pr-pushed")
 		}
-		if old.Check != "" && !red(old.Check) && red(now.Check) {
+	}
+	// Fast checks can finish between polls, before a new PR is first observed.
+	if opened || (seen && old.State == "OPEN" && old.Check != "") {
+		if !red(old.Check) && red(now.Check) {
 			events = append(events, redTrigger)
 		}
-		if old.Check != "" && old.Check != "SUCCESS" && now.Check == "SUCCESS" {
+		if old.Check != "SUCCESS" && now.Check == "SUCCESS" {
 			events = append(events, "pr-green")
 		}
 	}

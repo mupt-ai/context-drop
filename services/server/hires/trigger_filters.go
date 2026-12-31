@@ -16,6 +16,11 @@ func accountField(field string) bool {
 	return field == "author" || field == "assignee" || field == "reviewer" || field == "merged_by"
 }
 
+// A dialog edits one trigger and may also change the shared account.
+func (c hire) triggerRevision() string {
+	return hashJSON([]any{c.Triggers, c.TriggerRules, c.TriggerAccounts})
+}
+
 func (c *hire) changeFilters(in hireapi.Settings, available map[string][]sdk.TriggerSpec, st *orgState) error {
 	if len(in.TriggerRules)+len(in.TriggerAccounts) == 0 {
 		return nil

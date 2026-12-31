@@ -36,6 +36,7 @@ type Settings struct {
 	// Rules and switches are keyed by extension/event. Accounts are keyed by extension.
 	TriggerRules    map[string][]TriggerRule `json:"trigger_rules,omitempty"`
 	TriggerAccounts map[string]string        `json:"trigger_accounts,omitempty"`
+	TriggerRevision string                   `json:"trigger_revision,omitempty"`
 	TriggerChanges  map[string]bool          `json:"trigger_changes,omitempty"`
 	// Allow gives tools back, and Deny takes them away.
 	Allow []string `json:"allow,omitempty"`
@@ -103,6 +104,7 @@ type Status struct {
 	// Rules and switches are keyed by extension/event. Accounts are keyed by extension.
 	TriggerRules    map[string][]TriggerRule `json:"trigger_rules,omitempty"`
 	TriggerAccounts map[string]string        `json:"trigger_accounts,omitempty"`
+	TriggerRevision string                   `json:"trigger_revision,omitempty"`
 	Triggers        map[string]bool          `json:"triggers,omitempty"`
 	Denied          []string                 `json:"denied"`
 	Prompt          string                   `json:"prompt,omitempty"`
