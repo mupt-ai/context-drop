@@ -75,13 +75,9 @@ func (r Runner) launch(ctx context.Context, w agents.Work) *process {
 	cmd.Stdout = &p.log
 	cmd.Stderr = &p.log
 	cmd.WaitDelay = time.Second
-	cleanup, err := r.Attach(ctx, cmd, w)
-	if err != nil {
-		return p
-	}
 	prepare(cmd)
-	if err := cmd.Start(); err != nil {
-		cleanup()
+	cleanup, err := r.Start(ctx, cmd, w)
+	if err != nil {
 		return p
 	}
 	p.cmd = cmd

@@ -19,8 +19,8 @@ import (
 	messages "contextdrop.dev/context-drop/mods/messages/api"
 )
 
-// Exercises a real Pi terminal against a loopback-only model fixture and a
-// managed Claude CLI. Neither inherits user settings.
+// Real Pi and Codex terminals plus a managed Claude CLI, with isolated
+// homes and loopback-only model fixtures.
 func liveDelivery(t *testing.T, dir string, store local.Store, profile local.Profile, ownerCall func(string, any, any)) {
 	pi, err := exec.LookPath("pi")
 	if err != nil {
@@ -31,10 +31,21 @@ func liveDelivery(t *testing.T, dir string, store local.Store, profile local.Pro
 	home := t.TempDir()
 	const body = "disposable 雪 $(literal)\nnext line"
 	modelSeen := make(chan bool, 1)
+	codexSeen := make(chan bool, 1)
 	claudeSeen := make(chan bool, 1)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var b strings.Builder
 		_, _ = io.Copy(&b, r.Body)
+		if strings.HasSuffix(r.URL.Path, "/responses") {
+			if strings.Contains(b.String(), "disposable 雪") {
+				select {
+				case codexSeen <- true:
+				default:
+				}
+			}
+			http.Error(w, "offline fixture", 400)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/messages") {
 			select {
 			case claudeSeen <- strings.Contains(b.String(), "disposable 雪"):
@@ -61,12 +72,24 @@ func liveDelivery(t *testing.T, dir string, store local.Store, profile local.Pro
 	if err := os.Symlink(mustPath(t, "claude"), bin+"/claude"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	if err := os.Symlink(mustPath(t, "codex"), bin+"/codex"); err != nil {
+		t.Fatal(err)
+	}
+	write(home+"/config.toml", fmt.Sprintf(`model_provider="fixture"
+model="gpt-5.4"
+[model_providers.fixture]
+name="Fixture"
+base_url="%s/v1"
+wire_api="responses"
+[analytics]
+enabled=false
+`, model.URL))
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
 	defer cancel()
 	command := func(name string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir = home
-		cmd.Env = []string{"HOME=" + home, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ANTHROPIC_API_KEY=fixture", "ANTHROPIC_BASE_URL=" + model.URL, "DISABLE_AUTOUPDATER=1", "PATH=" + bin + ":" + filepath.Dir(pi) + ":" + filepath.Dir(mustPath(t, "node")) + ":/usr/bin:/bin", "CDROP_HOME=" + dir, "CDROP_LIVE_MESSAGES=1", "CDROP_ALLOW_START=1", "PI_CODING_AGENT_DIR=" + home, "PI_SKIP_VERSION_CHECK=1", "TERM=xterm-256color"}
+		cmd.Env = []string{"HOME=" + home, "CODEX_HOME=" + home, "OPENAI_API_KEY=fixture", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ANTHROPIC_API_KEY=fixture", "ANTHROPIC_BASE_URL=" + model.URL, "DISABLE_AUTOUPDATER=1", "PATH=" + bin + ":" + filepath.Dir(pi) + ":" + filepath.Dir(mustPath(t, "node")) + ":/usr/bin:/bin:/usr/sbin", "CDROP_HOME=" + dir, "CDROP_LIVE_MESSAGES=1", "CDROP_ALLOW_START=1", "PI_CODING_AGENT_DIR=" + home, "PI_SKIP_VERSION_CHECK=1", "TERM=xterm-256color"}
 		return cmd
 	}
 	daemon := command(cli, "daemon", profile.Server)
@@ -147,6 +170,35 @@ func liveDelivery(t *testing.T, dir string, store local.Store, profile local.Pro
 	until("terminal cleanup", func() bool {
 		s, err := agents.Read(client, interactive.ID)
 		return err == nil && s.Output == "" && s.Agent.State == "stopped"
+	})
+	tmux("new-session", "-d", "-x", "110", "-y", "35", cli, "codex", "--no-daemon", "initial fixture turn")
+	until("Codex terminal", func() bool {
+		list, _ := agents.List(client, agents.ListInput{})
+		for _, a := range list {
+			if a.Kind == "codex" && a.State == "running" {
+				interactive = a
+				return true
+			}
+		}
+		return false
+	})
+	deliver(interactive)
+	select {
+	case <-codexSeen:
+	case <-ctx.Done():
+		t.Fatal("no Codex model request")
+	}
+	until("Codex cleanup", func() bool {
+		s, err := agents.Read(client, interactive.ID)
+		if err == nil && s.Agent.State != "running" {
+			if s.Output != "" {
+				t.Fatal("terminal output uploaded")
+			}
+			return true
+		}
+		// Codex can exit after one interrupt or first cancel a running turn.
+		_ = command("tmux", "-S", dir+"/tmux", "send-keys", "C-c").Run()
+		return false
 	})
 	var managed agents.Agent
 	ownerCall("agents.start", agents.StartInput{MachineID: profile.Machine, Launch: agents.Launch{Kind: "claude", Dir: home, Args: []string{"--tools", "", "--model", "claude-sonnet-4-5"}, Prompt: "offline"}}, &managed)

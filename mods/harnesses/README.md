@@ -59,10 +59,10 @@ as each harness. No provider CLI or account is required.
 
 ## Live inbox
 
-Set `CDROP_LIVE_MESSAGES=1` locally when launching a signed-in `cdrop pi`
-or `cdrop claude`, or on the daemon alongside `CDROP_ALLOW_START=1` for
+Set `CDROP_LIVE_MESSAGES=1` locally when launching a signed-in harness
+or on the daemon alongside `CDROP_ALLOW_START=1` for
 managed processes. Restart an existing daemon to change its environment.
-This permits incoming messages to start Pi turns, which may incur model costs.
+Incoming messages may start model turns and incur costs.
 Pi polls once per second while idle and accepts on a matching user message
 start. Disabled extensions stay disabled. Claude includes one message as
 additional context per UserPromptSubmit, accepting on a successful hook
@@ -70,7 +70,24 @@ output write. Neither receipt proves the model acted on the message.
 One-shot processes exit normally and may end before checking for mail.
 No terminal keys, trust settings or tool permissions change.
 
-Other adapters (including Codex, OpenCode and Antigravity) need a consumer.
+Codex uses `codex queue` after the first saved turn. A plain `cdrop codex`
+uses `--no-daemon` under this opt-in. With native arguments, pass
+`--no-daemon` yourself for an interactive session. Only a single writer
+lock owned by the exact child PID (via lsof) qualifies. Shared daemon
+threads, remote sessions and ambiguous locks are left alone. Queueing
+does not steer an active turn. A one-shot exec may exit with mail queued.
+
+OpenCode uses a random new session ID on a plain launch, `--standalone`,
+or a fresh `run`. Existing session selectors, forks and server overrides
+are left alone. The prompt API must return a message ID for that session.
+Standalone requests enqueue without resuming from another process.
+For both CLIs the helper receives message text in its arguments, which may
+be visible in local process listings. Uncertain submissions stop the automatic
+consumer for that launch and leave the relay message unread.
+
+Antigravity needs an external consumer. Legacy terminal typing lacks a
+receipt and can conflict with approvals. To implement a consumer, use
+the following protocol.
 Connect to the private launch's CDROP_INBOX_SOCKET Unix stream for one
 newline-delimited JSON object with id and text. EOF without an offer means
 empty or unavailable. After accepting, write `{"accepted":"<id>"}` within
@@ -78,6 +95,7 @@ five seconds and close. A missing or mismatched acknowledgement leaves
 mail unread. A lost acknowledgement can cause redelivery. The bridge uses
 only the child agent credential. Interactive output stays local.
 
-Run `CDROP_TEST_LIVE_DELIVERY=1 go test -count=1 -v ./e2e/server` with
-CONTEXT_DROP_TEST_POSTGRES, tmux, node, Pi and Claude installed to test a
-private terminal and managed launch against local synthetic model endpoints.
+Run `CDROP_TEST_LIVE_DELIVERY=1 go test -count=1 -v ./mods/harnesses ./e2e/server`
+with CONTEXT_DROP_TEST_POSTGRES, tmux, node, lsof, sqlite3, Pi, Claude,
+Codex and OpenCode installed. The tests use isolated homes and loopback
+model fixtures. Queue checks read only the disposable CLI databases.

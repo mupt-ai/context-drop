@@ -79,12 +79,12 @@ func native(ctx context.Context, args []string) (bool, error) {
 			if err != nil {
 				return true, err
 			}
-			cleanup, err := runner.Attach(ctx, cmd, work)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			cleanup, err := runner.Start(context.WithoutCancel(ctx), cmd, work)
 			if err != nil {
 				return true, err
 			}
 			defer cleanup()
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 			state, err = runRegistered(ctx, cmd, store, v, work.Agent.ID)
 			return true, err
 		}
@@ -106,9 +106,6 @@ func exitCode(err error) int {
 // Keep the controlling terminal and process group untouched. Only signal the
 // process we launched. No terminal bytes go into a status report.
 func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v profiles.Profile, id string) (string, error) {
-	if err := cmd.Start(); err != nil {
-		return "failed", err
-	}
 	// An interactive Ctrl-C can cancel a turn without ending the harness.
 	watch, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
