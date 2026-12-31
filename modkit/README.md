@@ -31,7 +31,10 @@ The counter is shared by the callers of that mod in the namespace. Each storage
 record is scoped by verified invoking provider and namespace. An empty revision
 means absent. Stored JSON null has a revision. Compare-and-swap retries avoid
 lost increments. This example has no durability, expiration or quotas. Restarting
-the demo resets its state.
+the demo resets its state. For persistent counters, set `DATABASE_URL` to a
+development database and start `bin/modkit-demo -postgres -port 18787`.
+The [storage guide](../mods/storage/README.md) covers migration ownership,
+named SQL statements and atomic batches.
 
 Setting `CDROP_RELAY_URL` selects relay discovery and calls for `cdrop mods` and
 the generic mod command. Use `cdrop call MOD.METHOD` to avoid command-name

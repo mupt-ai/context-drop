@@ -1,13 +1,9 @@
-// Package storage supplies an in-memory key-value mod for native hosts.
-// Each instance owns its data. A missing revision denotes an absent key.
+// Package storage provides private Postgres storage and an in-memory KV backend.
+// A missing revision denotes an absent key.
 package storage
 
 import (
-	"crypto/rand"
 	"encoding/json"
-	"slices"
-	"strings"
-	"sync"
 
 	"contextdrop.dev/context-drop/modkit"
 )
@@ -15,11 +11,6 @@ import (
 type key struct {
 	owner modkit.Identity
 	name  string
-}
-
-type store struct {
-	mu     sync.Mutex
-	values map[key]record
 }
 
 type record struct {
@@ -43,8 +34,20 @@ type query struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
+// Mod returns a volatile KV store for local development and tests.
 func Mod() modkit.Definition {
-	s := &store{values: make(map[key]record)}
+	return definition(&store{values: make(map[key]record)})
+}
+
+type backend interface {
+	get(modkit.Context, lookup) (record, error)
+	set(modkit.Context, write) (string, error)
+	remove(modkit.Context, lookup) (bool, error)
+	list(modkit.Context, query) ([]string, error)
+	cas(modkit.Context, swap) (bool, error)
+}
+
+func definition(s backend) modkit.Definition {
 	return modkit.Definition{
 		Name: "storage", Version: "1.0.0", Description: "Volatile private storage for each calling mod",
 		Methods: map[string]modkit.Method{
@@ -63,69 +66,4 @@ func private(ctx modkit.Context, name string) (key, error) {
 		return key{}, &modkit.Error{Code: "denied", Message: "storage requires a calling provider"}
 	}
 	return key{owner, name}, nil
-}
-
-func (s *store) get(ctx modkit.Context, q lookup) (record, error) {
-	k, err := private(ctx, q.Key)
-	if err != nil {
-		return record{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.values[k], nil
-}
-
-func (s *store) set(ctx modkit.Context, q write) (string, error) {
-	k, err := private(ctx, q.Key)
-	if err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v := record{q.Value, rand.Text()}
-	s.values[k] = v
-	return v.Revision, nil
-}
-
-func (s *store) cas(ctx modkit.Context, q swap) (bool, error) {
-	k, err := private(ctx, q.Key)
-	if err != nil {
-		return false, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.values[k].Revision != q.Expected {
-		return false, nil
-	}
-	s.values[k] = record{q.Value, rand.Text()}
-	return true, nil
-}
-
-func (s *store) remove(ctx modkit.Context, q lookup) (bool, error) {
-	k, err := private(ctx, q.Key)
-	if err != nil {
-		return false, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.values[k]
-	delete(s.values, k)
-	return ok, nil
-}
-
-func (s *store) list(ctx modkit.Context, q query) ([]string, error) {
-	k, err := private(ctx, q.Prefix)
-	if err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	keys := []string{}
-	for other := range s.values {
-		if other.owner == k.owner && strings.HasPrefix(other.name, q.Prefix) {
-			keys = append(keys, other.name)
-		}
-	}
-	slices.Sort(keys)
-	return keys, nil
 }
