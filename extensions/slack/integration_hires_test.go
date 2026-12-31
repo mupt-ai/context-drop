@@ -106,6 +106,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil)
 	o.sendTo(t, ops, "post in C0000DEP: now it is out")
 	waitFor(t, "granted channel post", func() bool { return len(o.posts()) == 1 })
+	said(t, o.c, ops, "tool send: Posted") // it is done with the message before its settings change
 	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["text"] != "now it is out" {
 		t.Fatalf("posted %v", got)
 	}

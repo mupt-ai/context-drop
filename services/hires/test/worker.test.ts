@@ -41,6 +41,20 @@ test("turn lifecycle: empty read, tools, idempotency, warm open, cold status/rec
 	assert.deepEqual(read.body.entries.filter((e: Body) => e.role === "assistant" && e.text).map((e: Body) => e.text), ["first answer", "second answer", "third answer"]);
 });
 
+test("a turn whose log is taken away after a send, as when settings change, goes on without sending again", async (t) => {
+	const sent: string[] = [];
+	let changed = false;
+	const org = await orgServer(t, { message_agent: (args) => { sent.push(args.text); changed = true; return "sent"; } }, { refuseCommit: () => changed });
+	const model = await scriptedModel(t, [{ call: ["message_agent", { id: "x/y", text: "it is out" }] }, { say: "done" }]);
+	t.after(() => w.forget("acme-changed", "ops"));
+	const req = w.req(org, model, { org: "acme-changed", agent: "ops", tools: [MSG_TOOL] });
+	assert.equal((await w.turn(req, t)).status, 409);
+	changed = false;
+	assert.equal((await w.turn(req, t)).body.failed, "");
+	assert.deepEqual(sent, ["it is out"]);
+	assert.match(model.seen.at(-1)?.messages.find((m: Body) => m.role === "tool").content, /interrupted and may have partially run/);
+});
+
 test("auth refusal, denied org tool, 409 log conflict, turn limit, and model and key checks", async (t) => {
 	assert.equal((await w.post("/v1/check", {}, "wrong")).status, 401);
 	const org = await orgServer(t, { list_agents: () => "working" });

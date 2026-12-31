@@ -89,7 +89,7 @@ export async function workerFixture(token = "shared") {
 export async function orgServer(
 	t: TestContext,
 	tools: Record<string, (args: Body, body: Body) => string | Body | Promise<string | Body>> = {},
-	opts: { pageSize?: number; scoped?: { authorized: Map<string, string>; onCommit?: (data: string) => Promise<void> } } = {},
+	opts: { pageSize?: number; refuseCommit?: () => boolean; scoped?: { authorized: Map<string, string>; onCommit?: (data: string) => Promise<void> } } = {},
 ) {
 	const log: { seq: number; id: string; data: string }[] = [], logs = new Map<string, typeof log>();
 	const placed = new Set<string>();
@@ -115,7 +115,7 @@ export async function orgServer(
 			return send(200, { entries: rest.slice(0, pageSize), ...(rest.length > pageSize && { more: true }) });
 		}
 		if (path.endsWith("/agents/log/commit")) {
-			if (body.seq !== (active.at(-1)?.seq ?? 0) + 1) return send(409, { error: { message: "written" } });
+			if (opts.refuseCommit?.() || body.seq !== (active.at(-1)?.seq ?? 0) + 1) return send(409, { error: { message: "written" } });
 			for (const id of body.placed ?? []) placed.add(id);
 			active.push({ seq: body.seq, id: body.id, data: body.data });
 			await opts.scoped?.onCommit?.(body.data);
