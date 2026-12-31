@@ -3,7 +3,10 @@ package server_test
 import (
 	"context"
 	perms "contextdrop.dev/context-drop/mods/permissions/api"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -131,7 +134,7 @@ func testHireTools(t *testing.T, origin string, call func(string, any, any)) {
 
 // The hire owner's resource grant and organization method permission are
 // independent. Neither a direct worker call nor a different installation works.
-func testProviderHire(t *testing.T, origin string, call func(string, any, any), event int64) {
+func testProviderHire(t *testing.T, origin string, call func(string, any, any), event int64, posting <-chan struct{}, releasePost chan<- struct{}) {
 	var h hires.Hire
 	call("hires.create", hires.CreateInput{Name: "reader", Model: "offline"}, &h)
 	var key string
@@ -171,5 +174,40 @@ func testProviderHire(t *testing.T, origin string, call func(string, any, any), 
 	id := strconv.FormatInt(event, 10)
 	run("slack.reply_to", "T/C2@"+id, "response", false)
 	run("slack.reply_to", "T/C@"+id, "response", true)
+	// Rotate after the provider receives the post but before saving its receipt.
+	// No new worker request may reactivate the caller before the assertion.
+	call("hires.send", hires.SendInput{ID: h.ID, Text: "rotate"}, new(hires.Turn))
+	work, err := hires.Claim(worker, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := hires.Tool(worker, hires.ToolInput{ID: h.ID, Lease: work.Lease, Method: "slack.reply_to", Target: "T/C@" + id, Text: "rotate"})
+		done <- err
+	}()
+	func() {
+		defer close(releasePost)
+		select {
+		case <-posting:
+		case err := <-done:
+			t.Fatal("tool ended before post", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("post stalled")
+		}
+		digest := sha256.Sum256([]byte(key))
+		call("hires.rotateWorkerKey", hires.RotateWorkerKeyInput{ID: h.ID, CurrentDigest: base64.RawURLEncoding.EncodeToString(digest[:])}, new(string))
+	}()
+	if err := <-done; err != nil {
+		t.Fatal("rotation interrupted receipt", err)
+	}
+	var activity hires.Activity
+	call("hires.activity", hires.ActivityInput{ID: h.ID, Sequence: work.Turn.Sequence}, &activity)
+	if len(activity.Steps) != 1 || activity.Steps[0].Receipt != "222" {
+		t.Fatal(activity)
+	}
+	if _, err := c.Discover(t.Context()); !errors.Is(err, sdk.ErrUnauthorized) {
+		t.Fatal("old key still active", err)
+	}
 	call("hires.fire", hires.ByID{ID: h.ID}, new(hires.Hire))
 }

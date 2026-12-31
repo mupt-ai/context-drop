@@ -52,6 +52,7 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	posting, releasePost := make(chan struct{}), make(chan struct{})
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/slack-token":
@@ -66,8 +67,16 @@ func TestOwnerSession(t *testing.T) {
 			fmt.Fprint(w, `{"ok":true,"messages":[{"ts":"111","text":"offline response"}]}`)
 		case "/api/chat.postMessage":
 			var m map[string]string
-			if r.Header.Get("Authorization") != "Bearer bot" || json.NewDecoder(r.Body).Decode(&m) != nil || m["channel"] != "C" || m["thread_ts"] != "111" || m["text"] != "response" {
+			if r.Header.Get("Authorization") != "Bearer bot" || json.NewDecoder(r.Body).Decode(&m) != nil || m["channel"] != "C" || m["thread_ts"] != "111" || (m["text"] != "response" && m["text"] != "rotate") {
 				t.Error("unexpected post")
+			}
+			if m["text"] == "rotate" {
+				close(posting)
+				select {
+				case <-releasePost:
+				case <-r.Context().Done():
+					return
+				}
 			}
 			fmt.Fprint(w, `{"ok":true,"ts":"222"}`)
 		case "/token":
@@ -195,7 +204,7 @@ func TestOwnerSession(t *testing.T) {
 		if len(events) != 1 || events[0].Event.Text != "hello" {
 			t.Fatal(events)
 		}
-		testProviderHire(t, origin, ownerCall, events[0].ID)
+		testProviderHire(t, origin, ownerCall, events[0].ID, posting, releasePost)
 		var receipt ext.Receipt
 		ownerCall("slack.reply", ext.ReplyInput{ID: events[0].ID, Text: "response"}, &receipt)
 		if receipt.ID != "222" {

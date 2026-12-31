@@ -54,6 +54,11 @@ func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateW
 	if err != nil {
 		return "", err
 	}
-	s.revoke(cred.IdentityID, cred.ID)
+	// Wait for any authentication using the old digest to finish binding.
+	// The principal and credential ID survive rotation. Keep in-flight HTTP
+	// calls active so a dispatched tool can still commit its receipt.
+	s.credentials.Lock()
+	s.sockets.revoke(cred.ID)
+	s.credentials.Unlock()
 	return token, nil
 }
