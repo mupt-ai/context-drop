@@ -26,6 +26,7 @@ type Manifest struct {
 	Org      string    `json:"org"`
 	Excluded *Excluded `json:"excluded,omitzero"`
 	Domains  struct {
+		Journals []Journal `json:"journals,omitzero"`
 		People   []Member  `json:"people"`
 		Groups   []Group   `json:"groups,omitzero"`
 		Messages []Message `json:"messages,omitzero"`
@@ -107,7 +108,7 @@ func parse(r io.Reader, org string) (*Manifest, error) {
 	if org == "" || strings.TrimSpace(org) != org || strings.ContainsFunc(org, unicode.IsControl) || org != m.Org {
 		return nil, errors.New("manifest must match explicit org")
 	}
-	if m.Version == 1 && (m.Excluded != nil || m.Domains.Groups != nil || m.Domains.Messages != nil || m.Domains.Hires != nil) {
+	if m.Version == 1 && (m.Domains.Journals != nil || m.Excluded != nil || m.Domains.Groups != nil || m.Domains.Messages != nil || m.Domains.Hires != nil) {
 		return nil, errors.New("additional domains require v2")
 	}
 	if m.Version == 2 && (m.Excluded == nil || m.Domains.Groups == nil ||

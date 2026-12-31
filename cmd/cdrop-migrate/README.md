@@ -68,6 +68,51 @@ Thread labels never establish readership or create reply links. Treat this
 table as private and reconcile it separately when deleting native data.
 The `files` count covers individual native attachments.
 
+## Optional reviewed journal archive
+
+Skip this step to leave all journals behind. The exporter only counts
+legacy log rows. It also includes the original hire name as `source_name`
+because the preferred display name can change.
+
+1. On the offline copy, independently verify the original log path
+   `agents-log/<source_name>/<session>/scope/<scope>` in the selected org.
+   Match the exported hire's original name and session exactly. Keep the
+   full 64-character lowercase hex scope, including any generation changes.
+   Verify a single approved legacy person ID for that scope against trusted
+   records. The hash alone cannot prove who participated. Omit unscoped,
+   mixed, uncertain or unmappable logs. Never infer the person from hire
+   ownership, aliases or credentials.
+2. Add a `journals` array under v2 `domains`. Supply one object per scope.
+   For each selected entry, retain the positive source sequence and original
+   lowercase UUIDv4 ID. Use strictly increasing sequence order. Gaps are
+   allowed. Write only reviewed, redacted text (up to 64 KiB per entry).
+   Never copy raw log data, tool state, grants or credentials. Free text
+   requires manual secret review. Leave the export exclusion counts intact
+   because they count omitted raw rows.
+
+Example of one synthetic array element
+
+```json
+{
+  "org": "fixture",
+  "source_name": "ops",
+  "session": "pi-1234abcd",
+  "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "principal": "u_00112233445566778899aabb",
+  "entries": [
+    {"seq": 2, "id": "12345678-1234-4234-8234-123456789abc", "text": "Reviewed the checklist."}
+  ]
+}
+```
+
+3. Append `--archive-journals` to both commands below. Check the
+   `journals` count against approved scopes. The private offline table
+   preserves the source fields alongside native hire and person identifiers.
+   It grants no access and never populates hire memory or queues. Include
+   it in backup, retention and deletion reviews. An existing scope must
+   match exactly on reimport, including its principal and ordered entries.
+   Any change requires offline reconciliation.
+
 ## Preflight and apply
 
 Use the target server's local Postgres socket on port 5432. Compare total
@@ -80,7 +125,7 @@ Run the second command only when ready.
 Preflight is read-only. Unknown fields, duplicate keys, invalid references,
 duplicate records and manifests over 8 MiB fail validation. Schema creation
 can commit independently. Source binding, profiles, email markers, groups,
-hires, messages, files and provenance commit together after a second conflict check. Repeat
+hires, messages, files, journals and provenance commit together after a second conflict check. Repeat
 preflight before cutover and expect zero inserts. Reapplying the same
 snapshot is safe. Rows absent from the snapshot are never deleted.
 Subsequent edits or receipts can cause conflicts. Restore the backup to

@@ -25,6 +25,12 @@ func TestReviewedSnapshot(t *testing.T) {
 	if err := validate(source); err != nil {
 		t.Fatal(err)
 	}
+	for _, field := range []string{`{"grant":{}}`, `{"entries":[{"key_sealed":"excluded"}]}`, `{"entries":[{"data":"excluded"}]}`} {
+		raw := strings.Replace(source, `"groups":[`, `"journals":[`+field+`],"groups":[`, 1)
+		if _, err := parse(strings.NewReader(raw), "fixture"); err == nil {
+			t.Fatal("unsupported journal field decoded")
+		}
+	}
 	for _, tc := range []struct{ name, old, new string }{
 		{"v1", `"version":2`, `"version":1`},
 		{"missing count", `,"hire_log_entries":0`, ``},
@@ -43,6 +49,41 @@ func TestReviewedSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := validate(strings.Replace(source, tc.old, tc.new, 1)); err == nil {
 				t.Fatal("invalid snapshot accepted")
+			}
+		})
+	}
+}
+
+func TestJournalMapping(t *testing.T) {
+	const person = "u_00112233445566778899aabb"
+	const session = "pi-11111111"
+	m := Manifest{Org: "fixture"}
+	m.Domains.Hires = []Hire{{Session: session, SourceName: "ops"}}
+	principals := map[string]string{person: "person:" + PersonID(m.Org, person)}
+	for name, change := range map[string]func(*Journal){
+		"foreign":           func(j *Journal) { j.Org = "other" },
+		"unknown":           func(j *Journal) { j.Session = "pi-22222222" },
+		"alias":             func(j *Journal) { j.SourceName = "new-name" },
+		"unscoped":          func(j *Journal) { j.Scope = "" },
+		"invalid scope":     func(j *Journal) { j.Scope = strings.Repeat("z", 64) },
+		"missing principal": func(j *Journal) { j.Principal = "" },
+		"unknown principal": func(j *Journal) { j.Principal = "ops" },
+		"missing entries":   func(j *Journal) { j.Entries = nil },
+		"out of order":      func(j *Journal) { j.Entries[1].Seq = 1 },
+		"duplicate id":      func(j *Journal) { j.Entries[1].ID = j.Entries[0].ID },
+		"empty text":        func(j *Journal) { j.Entries[0].Text = " " },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m.Domains.Journals = []Journal{{Org: m.Org, Session: session, SourceName: "ops", Scope: strings.Repeat("a", 64), Principal: person, Entries: []JournalEntry{
+				{2, "12345678-1234-4234-8234-123456789abc", "one"},
+				{5, "12345678-1234-4234-8234-123456789abd", "two"},
+			}}}
+			if _, err := m.journals(principals); err != nil {
+				t.Fatal(err)
+			}
+			change(&m.Domains.Journals[0])
+			if _, err := m.journals(principals); err == nil {
+				t.Fatal("invalid journal mapping accepted")
 			}
 		})
 	}

@@ -17,6 +17,7 @@ func main() {
 	flag.StringVar(&options.Org, "org", "", "expected server org ID")
 	flag.StringVar(&options.Socket, "socket", "", "absolute local Postgres socket directory")
 	flag.StringVar(&options.Database, "database", "", "target database name")
+	flag.BoolVar(&options.ArchiveJournals, "archive-journals", false, "accept reviewed offline journals in v2")
 	flag.BoolVar(&options.Apply, "apply", false, "commit after checking for conflicts (default read-only)")
 	flag.Parse()
 	if *file == "" || flag.NArg() != 0 {

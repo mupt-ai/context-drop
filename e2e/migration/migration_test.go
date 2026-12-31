@@ -280,6 +280,37 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	m.Domains.Hires[0].Aliases[0] = "changed"
 	run(true, "provenance conflict")
 	m.Domains.Hires[0].Aliases[0] = "ops"
+	// Add reviewed scopes to an already imported snapshot.
+	j := migration.Journal{Org: "fixture", Session: "pi-1234abcd", SourceName: "ops", Scope: strings.Repeat("a", 64), Principal: m.Domains.People[0].ID,
+		Entries: []migration.JournalEntry{{Seq: 2, ID: "12345678-1234-4234-8234-123456789abc", Text: "reviewed A"}}}
+	m.Domains.Journals = []migration.Journal{j, j}
+	run(true, "require explicit")
+	opts.ArchiveJournals = true
+	second := &m.Domains.Journals[1]
+	second.Principal = m.Domains.People[1].ID
+	run(false, "duplicate scoped")
+	second.Scope = strings.Repeat("b", 64)
+	second.Entries = []migration.JournalEntry{{Seq: 1, ID: "12345678-1234-4234-8234-123456789abd", Text: "reviewed B"}}
+	for _, apply := range []bool{false, true} {
+		if got := run(apply, ""); got.Domains["journals"].Inserts != 2 || got.Unchanged != 11 {
+			t.Fatal(got)
+		}
+	}
+	if got := run(true, ""); got.Unchanged != 13 {
+		t.Fatal(got)
+	}
+	setSchema("hires")
+	check("SELECT memory='reviewed' AND delegate_memory='' AND state='paused' FROM hires")
+	setSchema("journals")
+	check(`SELECT count(*)=2 AND count(DISTINCT hire_id)=1 AND bool_and(org='fixture' AND source_name='ops' AND session='pi-1234abcd') FROM journals`)
+	check(`SELECT person=$1 AND principal=$2 AND entries->0->>'text'='reviewed A' AND entries->0->>'seq'='2' FROM journals WHERE scope=repeat('a',64)`, ada, j.Principal)
+	check(`SELECT person=$1 AND entries->0->>'text'='reviewed B' FROM journals WHERE scope=repeat('b',64)`, grace)
+	second.Principal = j.Principal
+	run(false, "journals conflict")
+	second.Principal = m.Domains.People[1].ID
+	second.Entries[0].Text = "changed"
+	run(true, "journals conflict")
+	second.Entries[0].Text = "reviewed B"
 	setSchema("messages")
 	check(`SELECT p."from"=$1 AND p."to"=$2 AND p.reply_count=1 AND c."from"=$2 AND c."to"=$1 AND c.kind='reply' AND c.depth=1 FROM messages p JOIN messages c ON c.parent_id=p.id`, ada, grace)
 	check(`SELECT bool_and(invoker="from") AND array_agg(body ORDER BY seq)=ARRAY['hello1','hello2'] AND count(read_at)=1 AND max(read_at)=to_timestamp(1700000000.010) FROM messages`)
@@ -292,12 +323,12 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
  BEGIN RAISE EXCEPTION 'reject %',NEW.body; END $$;
  CREATE CONSTRAINT TRIGGER reject_message AFTER INSERT ON messages DEFERRABLE INITIALLY DEFERRED
  FOR EACH ROW EXECUTE FUNCTION reject_message()`)
-	for _, name := range []string{"groups", "hires", "people", "attachments", "provenance"} {
+	for _, name := range []string{"groups", "hires", "people", "attachments", "provenance", "journals"} {
 		setSchema(name)
 		exec("TRUNCATE " + name + " CASCADE")
 	}
 	run(true, "import failed")
-	if got := run(false, ""); got.Inserts != 11 || got.Unchanged != 0 {
+	if got := run(false, ""); got.Inserts != 13 || got.Unchanged != 0 {
 		t.Fatal(got)
 	}
 	m.Org = "other"
@@ -306,6 +337,7 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	m.Domains.People[0].Org = m.Org
 	m.Domains.People[0].Email = "other@example.org"
 	m.Domains.People[0].Alias = ""
+	m.Domains.Journals = nil
 	m.Version = 1
 	m.Domains.Hires = nil
 	m.Domains.Messages = nil

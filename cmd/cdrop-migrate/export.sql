@@ -14,7 +14,7 @@ WITH members AS (
     WHERE n.org=:'org' AND left(n.member,6)='group_'
     GROUP BY n.org,n.member,n.name
 ), workers AS (
-    SELECT e.org, h->>'session' AS session, coalesce(h->'names'->>0,h->>'name') AS name,
+    SELECT e.org, h->>'name' AS source_name, h->>'session' AS session, coalesce(h->'names'->>0,h->>'name') AS name,
            CASE WHEN jsonb_typeof(h->'names')='array' THEN (h->'names')-0 ELSE '[]'::jsonb END AS aliases,
            '' AS owner, coalesce(h->>'model','') AS model,
            coalesce(h->>'prompt','') AS instructions, '' AS memory

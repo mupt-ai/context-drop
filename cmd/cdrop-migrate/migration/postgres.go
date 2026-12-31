@@ -28,8 +28,8 @@ import (
 )
 
 type Options struct {
-	Org, Socket, Database string
-	Apply                 bool
+	Org, Socket, Database  string
+	Apply, ArchiveJournals bool
 }
 
 type Counts struct {
@@ -53,6 +53,9 @@ func Run(ctx context.Context, r io.Reader, o Options) (Report, error) {
 	manifest, err := parse(r, o.Org)
 	if err != nil {
 		return Report{}, err
+	}
+	if manifest.Domains.Journals != nil && !o.ArchiveJournals {
+		return Report{}, errors.New("journals require explicit --archive-journals")
 	}
 	batches, err := manifest.batches()
 	if err != nil {
@@ -98,7 +101,7 @@ type batch struct {
 	size                        int
 }
 
-func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []Hire, history []dm, attachments []attachment, archive []record) ([]batch, error) {
+func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []Hire, history []dm, attachments []attachment, archive []record, journals []archivedJournal) ([]batch, error) {
 	var batches []batch
 	for _, spec := range []struct {
 		name                         string
@@ -139,6 +142,14 @@ func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []
  AND p.content=decode(i.data,'base64') AND p.sha256=i.sha256 AND p.created_at=i.created_at`,
 			`INSERT INTO attachments(id,name,owner,recipient,readers,content,sha256,created_at)
  SELECT id,name,owner,recipient,ARRAY[recipient],decode(data,'base64'),sha256,created_at FROM missing`},
+		{"journals", []string{`CREATE TABLE journals(
+ org text NOT NULL, session text NOT NULL, source_name text NOT NULL, scope text NOT NULL,
+ principal text NOT NULL, entries jsonb NOT NULL, hire_id uuid NOT NULL, person text NOT NULL,
+ PRIMARY KEY(org,session,scope))`}, journals, len(journals),
+			"org text,session text,source_name text,scope text,principal text,entries jsonb,hire_id uuid,person text",
+			"p.org=i.org AND p.session=i.session AND p.scope=i.scope",
+			"p.source_name=i.source_name AND p.principal=i.principal AND p.entries=i.entries AND p.hire_id=i.hire_id AND p.person=i.person",
+			"INSERT INTO journals(org,session,source_name,scope,principal,entries,hire_id,person) SELECT * FROM missing"},
 		{"provenance", []string{`CREATE TABLE provenance(id uuid PRIMARY KEY, kind text NOT NULL, aliases text[], thread text, files uuid[])`}, archive, len(archive),
 			"id uuid,kind text,aliases text[],thread text,files uuid[]", "p.id=i.id",
 			`p.kind=i.kind AND p.aliases IS NOT DISTINCT FROM i.aliases AND p.thread IS NOT DISTINCT FROM i.thread AND p.files IS NOT DISTINCT FROM i.files`,

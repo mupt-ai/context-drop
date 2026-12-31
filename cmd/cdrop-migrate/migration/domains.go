@@ -42,6 +42,7 @@ type Group struct {
 	Members []string `json:"members"`
 }
 type Hire struct {
+	SourceName   string   `json:"source_name,omitempty"`
 	Aliases      []string `json:"aliases,omitempty"`
 	Org          string   `json:"org"`
 	Session      string   `json:"session"`
@@ -199,5 +200,9 @@ func (m *Manifest) batches() ([]batch, error) {
 		indices[msg.ID] = len(history)
 		history = append(history, row)
 	}
-	return makeBatches(people, rosters, workers, history, attachments, archive)
+	journals, err := m.journals(principals)
+	if err != nil {
+		return nil, err
+	}
+	return makeBatches(people, rosters, workers, history, attachments, archive, journals)
 }
