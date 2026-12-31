@@ -271,7 +271,7 @@ func (e *Ext) echo(ctx context.Context, org, channel, thread, ts, sender, text, 
 	if sender == "" || thread == "" {
 		return
 	}
-	others := slices.DeleteFunc(e.inThread(org, channel, thread), func(a string) bool { return a == sender })
+	others := slices.DeleteFunc(e.inThread(org, channel, thread), func(a string) bool { return a == sender || !e.receives(org, a, "message") })
 	if len(others) == 0 {
 		return
 	}

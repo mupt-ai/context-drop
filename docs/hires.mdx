@@ -134,6 +134,23 @@ Each hire has its own [E2B](https://e2b.dev) Linux sandbox with internet, git, P
 - Deleted when the hire is removed, loses its computer, or changes E2B account. If E2B loses it, the hire gets an empty new one.
 - It uses the server's E2B account unless the hire has `--e2b-key`. With neither, `create` makes no hire.
 
+## Extension Triggers
+
+Once the org connects an extension, an owner can open a hire's **Tools → Extension Triggers** and switch individual events on or off. New event subscriptions start off. Slack’s existing message delivery stays on until you disable it. An event arrives through the same inbox as a Slack message. It speaks for nobody and grants no tools, repository access or reply permission.
+
+### GitHub Rules
+
+Open **Tools → Extension Triggers → GitHub**, choose an event, check **Enabled**, then select **Add Rule**. Each rule requires all of its conditions. A match on any rule wakes the hire once. You can save up to 16 alternatives. Removing every rule while leaving the trigger enabled accepts all events of that type in accessible repositories.
+
+For example, to hear about merges into `main` only for PRs this hire worked on, choose **PR Merged**, add **Involvement → Worked on by This Hire** and **Target Branch → main** to the same rule. To include PRs assigned to you too, add a second rule with **Assigned To → Specific User** and your login. Repeat the branch condition in that rule if it should also apply there.
+
+- **Involvement** uses the hire session that successfully watched, commented on, rebased, closed, or squash-merged a PR, or created, changed or commented on an issue through the built-in GitHub tools. Reading alone, external commits and actions through a shared login outside those tools do not establish involvement. The org keeps the latest 1,024 item and hire associations for this connection.
+- **Author**, **Assigned To**, **Review Requested From** and **Merged By** match GitHub logins. Choose **Specific User** for a login without `@`. **This Hire** uses a dedicated login specified by the owner, shared across that hire’s GitHub rules. **Another Hire** matches other hires with configured logins. These are owner-provided filters, not verified account links. Use involvement when hires share credentials.
+- **Repository** takes `owner/repo`, **Number** takes a positive number, and **Label** takes one label. Match branch names exactly. For **Review Requested**, **Issue Assigned** and **Issue Labeled**, the corresponding field matches newly added values. Review requests cover individual users.
+- Give the hire **Read PRs** or **Read Issues** and repository access. PR events cover opening, closing without merge, merging, head changes, review requests, and checks turning red or green. Issue events cover opening, closing, assignment and labeling.
+
+The server polls about every two minutes. It checks up to 100 recently updated open PRs, 100 recently updated closed or merged PRs when needed, and 100 recently updated issues per eligible repository. The first observation establishes a baseline. Brief transitions and events outside those windows can be missed. Delivery is best effort.
+
 ## Its Tools
 
 A hire's plain output is seen by nobody; it speaks only through messaging tools.
@@ -332,6 +349,7 @@ To make a hire forget, [remove it](#commands) and make a new one.
 These never go into it, and never join a run for the org. Each keeps a history of its own:
 
 - Messages from a Slack account that is not linked to someone in the org, and Linear comments, whose author the server cannot verify.
+- Events from triggers, such as GitHub activity, by repository.
 - Messages sent with an [API key](/agent-api): a person's, by key, and an app's, by thread.
 - Messages the sender pays for with their own subscription, each on its own.
 

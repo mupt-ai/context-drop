@@ -166,7 +166,7 @@ func (e *Ext) commandInstall(ctx context.Context, req sdk.CommandRequest) (sdk.C
 			Kind:   sdk.StepForm,
 			Title:  "Connect Linear with a personal API key",
 			Note:   "This server has no Linear app. Paste a workspace admin's personal API key (Settings → Security & access → Personal API keys).",
-			Fields: []sdk.Field{{Name: "key", Label: "Linear API key", Hint: "lin_api_...", Secret: true}},
+			Fields: []sdk.Field{{Name: "key", Label: "Linear API Key", Hint: "lin_api_...", Secret: true}},
 		}}}, nil
 	}
 	if err := sdk.CheckApproval(ctx, e.host, c, Name+".connect", key); err != nil { // with this key, or with the server's app

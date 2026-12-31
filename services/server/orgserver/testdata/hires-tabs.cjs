@@ -379,7 +379,7 @@ async function checkTools(page, server) {
   const core = ["members", "send_to_agents", "send_to_people", "reply", "ask_agent", "list_machines", "list_sessions", "peek_pane", "send_keys"];
   const tools = [...core, "send_to_chat", "watch", "merge"];
   const hire = { name: "atlas", agent: "agent-atlas/pi-test", can_edit: true, machines: [], sources: [],
-    repos: ["team/demo"], unavailable_tools: ["watch"], denied: ["merge", "watch"], tools: core };
+    trigger_revision: "version-1", repos: ["team/demo"], unavailable_tools: ["watch"], denied: ["merge", "watch"], tools: core };
   server.integrations = [{ name: "code", title: "Code", connected: true, repos_endpoint: "repos" },
     { name: "empty", title: "Endpoint Only", connected: false, repos_endpoint: "unused" }, { name: "chat", title: "Chat", connected: true }];
   const answers = [];
@@ -388,11 +388,17 @@ async function checkTools(page, server) {
     if (file.includes("/machine")) return { machines: [] };
     if (method === "PUT") return new Promise(resolve => answers.push(error => {
       if (error) return resolve(error);
-      hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
+      if (body.trigger_changes) hire.triggers = { ...hire.triggers, ...body.trigger_changes };
+      if (body.trigger_rules) hire.trigger_rules = { ...hire.trigger_rules, ...body.trigger_rules };
+      if (body.trigger_accounts) hire.trigger_accounts = { ...hire.trigger_accounts, ...body.trigger_accounts };
+      if (body.allow) hire.denied = [...hire.denied.filter(t => !body.allow.includes(t)), ...body.deny];
       hire.tools = tools.filter(t => !hire.denied.includes(t));
       resolve(structuredClone(hire));
     }));
     return { agents: [hire], providers: [], sandbox_tools: [], tools,
+      extension_triggers: { chat: [{ name: "message", label: "Message Received", default_on: true }, { name: "reaction", label: "Reaction Received" }], code: [{ name: "red", label: "PR Goes Red" },
+        { name: "merged", label: "PR Merged", fields: [{ name: "work", label: "Involvement", kind: "work" },
+          { name: "author", label: "Author", kind: "account" }, { name: "branch", label: "Target Branch" }] }] },
       extension_tools: [{ name: "send_to_chat", label: "Post", extension: "chat" },
         ...["watch", "merge"].map(name => ({ name, extension: "code", safe: name === "watch", default_denied: name === "merge" }))] };
   };
@@ -443,6 +449,57 @@ async function checkTools(page, server) {
   assert.equal(await button("Agents: Ask").getAttribute("aria-pressed"), "true");
   assert.equal(await merge.getAttribute("aria-pressed"), "true");
   assert.equal(await advanced.getAttribute("aria-expanded"), "false");
+  const red = page.getByRole("region", { name: "Extension Triggers" }).getByRole("button", { name: "Code: PR Goes Red" });
+  assert.equal(await red.getAttribute("aria-pressed"), "false");
+  const message = button("Chat: Message Received"), reaction = button("Chat: Reaction Received");
+  assert.equal(await message.getAttribute("aria-pressed"), "true");
+  assert.equal(await reaction.getAttribute("aria-pressed"), "false");
+  for (const [control, key, on] of [[red, "code/red", true], [red, "code/red", false], [reaction, "chat/reaction", true], [message, "chat/message", false]]) {
+    const request = page.waitForRequest(r => r.method() === "PUT");
+    const n = answers.length;
+    await control.click();
+    assert.deepEqual((await request).postDataJSON(), { allow: [], deny: [], trigger_changes: { [key]: on } });
+    while (answers.length === n) await page.waitForTimeout(10);
+    answers[n]();
+    await page.waitForFunction(() => !document.querySelector('.hire-tool[aria-busy="true"]'));
+    assert.equal(await control.getAttribute("aria-pressed"), String(on));
+  }
+  assert.equal(await reaction.getAttribute("aria-pressed"), "true");
+  const merged = button("Code: PR Merged");
+  const dialog = page.getByRole("dialog");
+  await merged.click();
+  await dialog.getByLabel("Enabled").check();
+  await dialog.getByText("Add Rule").click();
+  const add = dialog.getByLabel("Add Condition");
+  await add.first().selectOption("work");
+  await add.first().selectOption("branch");
+  await dialog.getByLabel("Target Branch", { exact: true }).fill("main");
+  await dialog.getByText("Add Rule").click();
+  await add.last().selectOption("author");
+  await dialog.getByRole("combobox", { name: "Author" }).selectOption("@self");
+  await dialog.getByPlaceholder("Dedicated login").fill("atlas-bot");
+  const put = page.waitForRequest(r => r.method() === "PUT");
+  const n = answers.length;
+  await dialog.getByText("Save", { exact: true }).click();
+  assert.deepEqual((await put).postDataJSON(), {
+    trigger_revision: "version-1",
+    trigger_changes: { "code/merged": true },
+    trigger_rules: { "code/merged": [{ work: "self", branch: "main" }, { author: "@self" }] },
+    trigger_accounts: { code: "atlas-bot" },
+  });
+  while (answers.length === n) await page.waitForTimeout(10);
+  answers[n]();
+  await page.locator('button[aria-label="Code: PR Merged"][aria-pressed="true"]').waitFor();
+  await merged.click();
+  assert.equal(await dialog.getByLabel("Target Branch", { exact: true }).inputValue(), "main");
+  assert.equal(await dialog.getByPlaceholder("Dedicated login").inputValue(), "atlas-bot");
+  assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
+  const failed = answers.length;
+  await dialog.getByText("Save", { exact: true }).click();
+  while (answers.length === failed) await page.waitForTimeout(10);
+  await dialog.getByText("Cancel", { exact: true }).click();
+  answers[failed](new Error("Save rejected"));
+  await page.locator("#error").filter({ hasText: "Save rejected" }).waitFor();
   assert.ok(await page.locator(".hire-tools").evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth)));
 }
 

@@ -31,7 +31,7 @@ Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in pr
 
 A hire has one journal for its org, in the scope `org`: people's messages from every place, other hires, and what its coding agents report. All of them steer into the running turn. After a tool round or a final answer, the worker waits for the inputs it has received to enter the durable inbox, and the next model request sees them together in arrival order. A parallel tool batch is one round; an already-sent model request cannot change. After 10 minutes a turn takes only inputs from the chats it already has, so it ends; the rest start the next one.
 
-These have scopes of their own and wait for the running turn: an API key, an app conversation, someone the server cannot name, and each sender-funded input. They share no model history, tools, credentials or sandbox with the org's.
+These have scopes of their own and wait for the running turn: an API key, an app conversation, someone the server cannot name, a trigger's events, and each sender-funded input. They share no model history, tools, credentials or sandbox with the org's.
 
 The server decides what a tool call may do, from the inputs the worker says the model has seen (`seen`). With several senders the turn acts for none of them in particular, so a machine owner's own permission does not count. A `send` is deferred when a newer message from the chat being answered is waiting. Slack reads, sends and deliberate reactions are extension tools, not part of this loop. `react_slack` needs the tool grant, the bot's `reactions:write` scope and access to the target; no automatic acknowledgment is sent.
 

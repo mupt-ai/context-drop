@@ -57,3 +57,13 @@ cdrop extension remove pagerduty
 - [Manifest](/extensions/manifest): what an extension declares.
 - [HTTP protocol](/extensions/protocol): signed calls and the Host API.
 - [Use extensions from a mod](/mods/extensions): `cd.send`, `cd.ext(name).call`, versions.
+
+## Hire triggers
+
+An in-process extension with a connected org summary can declare `Manifest.Triggers`. Give each `sdk.TriggerSpec` a stable lowercase name and label. Set `ReadTool` to the extension's safe hire tool when reading protected resources. A repository-scoped read requires an exact repository on publication.
+
+Use the registered host's `sdk.TriggerHost` interface. `TriggerScopes` returns the union of eligible repositories, or `*` for unrestricted scope. Authenticate the provider, derive the org from its connection and verify the resource before calling `PublishTrigger(ctx, org, name, resource, eventID, text)`. Supply a stable event ID and a short factual summary. Omit secrets, instructions, titles and logs. The host binds the extension identity and chooses subscribers. Each hire remembers its last 256 event IDs by source, trigger and resource across restarts.
+
+For provider-addressed messages, set `Routed` and check `sdk.RoutedTriggerHost.RoutedTriggerEnabled` for the already authorized hire before calling `DeliverWatched`. Only these routes can set `DefaultOn` to preserve existing delivery. A routed trigger cannot broadcast through `PublishTrigger`.
+
+The console reads `extension_triggers` from the agents list. An owner can send `{"trigger_changes":{"github/pr-red":true}}` through the existing hire edit request. Changing a subscription leaves tool permissions alone.

@@ -137,7 +137,7 @@ async function check(browser, mobile) {
     await account.getByText(sandbox.label).waitFor();
     inventory.org = [];
     await reload();
-    await account.getByText("Choose an E2B account").waitFor();
+    await account.getByText("Choose an E2B Account").waitFor();
     assert.ok(await make.isDisabled());
     inventory.org = [sandbox];
     await reload();

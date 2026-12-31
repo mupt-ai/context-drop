@@ -458,6 +458,11 @@ func (r *runner) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.Send
 		if (c.ModelFrom == senderPlan) != (j.Grant != nil) {
 			return agentapi.Errorf("forbidden", needConsent)
 		}
+		if o := in.Origin; o != nil && o.Trigger != nil {
+			if err := c.acceptTrigger(o); err != nil {
+				return err
+			}
+		}
 		if len(c.Pending) >= maxPending {
 			return errQueueFull
 		}

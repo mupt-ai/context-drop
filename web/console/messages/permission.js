@@ -7,10 +7,10 @@ export function showPermission(box, { agentID, asking, prompt }, answer) {
   if (box.firstElementChild?.dataset.approval === key) return;
   const status = el("span", { role: "status" }, "Messages paused");
   const deny = el("button", { type: "button", class: "btn", onclick: () => decide("deny") }, "Deny");
-  const allow = el("button", { type: "button", class: "btn primary", onclick: () => decide("allow") }, "Allow once");
+  const allow = el("button", { type: "button", class: "btn primary", onclick: () => decide("allow") }, "Allow Once");
   const panel = el("section", { class: "notice warning chat-approval", "data-approval": key },
     el("strong", {}, "Permission requested"),
-    el("pre", { class: "chat-permission", tabindex: "0", "aria-label": "Permission details" }, prompt),
+    el("pre", { class: "chat-permission", tabindex: "0", "aria-label": "Permission Details" }, prompt),
     el("div", { class: "chat-decision" }, status, deny, allow));
   box.replaceChildren(panel);
   async function decide(choice) {

@@ -50,15 +50,15 @@ function activityLog(hire) {
 // tool calls, on the log's own rail, which the conversation then takes the place of.
 export function loadingLog() {
   const bar = (size) => el("span", { class: "hire-sk-bar hire-sk-" + size });
-  const row = (kind, meta, ...body) => el("div", { class: "entry hire-sk" + kind, "aria-hidden": "true" },
+  const skeletonRow = (kind, meta, ...body) => el("div", { class: "entry hire-sk" + kind, "aria-hidden": "true" },
     el("div", { class: "entry-meta" }, bar(meta)), el("div", { class: "entry-body" }, body));
   const call = (size, came) => el("div", { class: "tool-line" }, el("span", { class: "tool-time" }, bar("time")),
     el("span", { class: "tool-text" }, bar(size)), el("span", { class: "tool-text" }, bar(came)));
   return [el("span", { class: "sr-only", role: "status" }, "Loading…"),
-    row(" user", "meta", bar("ask")),
-    row("", "meta", bar("full"), bar("most"), bar("half")),
-    row(" tool", "meta-wide", call("most", "half"), call("half", "most"), call("full", "half")),
-    row("", "meta", bar("full"), bar("most"))];
+    skeletonRow(" user", "meta", bar("ask")),
+    skeletonRow("", "meta", bar("full"), bar("most"), bar("half")),
+    skeletonRow(" tool", "meta-wide", call("most", "half"), call("half", "most"), call("full", "half")),
+    skeletonRow("", "meta", bar("full"), bar("most"))];
 }
 
 // Share an in-flight read across redraws and leave a scrolled-up reader in place.
