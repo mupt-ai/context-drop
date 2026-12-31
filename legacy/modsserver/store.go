@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/legacy/mods"
-	"contextdrop.dev/context-drop/services/server/db"
+	"contextdrop.dev/context-drop/legacy/services/server/db"
 )
 
 // Store keeps mods, their version history, call counts, and key-value data in the mods service's

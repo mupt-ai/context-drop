@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/extensions/sdk/remote"
 	"contextdrop.dev/context-drop/legacy/agentapi"
-	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk/remote"
+	"contextdrop.dev/context-drop/legacy/services/server/orgserver/logintest"
 )
 
 func runScenarioExtensions(t *testing.T, s *e2eStack) {

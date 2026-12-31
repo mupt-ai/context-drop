@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk"
 )
 
 // Agent is one agent in the org: a main session, a subagent, or a workflow agent.

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/legacy/agentapi"
-	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/legacy/services/server/orgserver/logintest"
 )
 
 func runScenarioLinear(t *testing.T, s *e2eStack) {

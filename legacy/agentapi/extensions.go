@@ -1,7 +1,7 @@
 package agentapi
 
 import (
-	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk"
 )
 
 // ExtensionInfo is one row returned by `POST /v1/{org}/extensions` (`cdrop extension list`).

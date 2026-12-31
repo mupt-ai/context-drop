@@ -1,0 +1,119 @@
+---
+title: "Compiled-In Extensions"
+sidebarTitle: "Go Package"
+description: "Write an extension as a Go package and compile it into your own server build with one blank import."
+icon: "golang"
+---
+
+A Go package that runs inside the org server, sharing its database. It requires building your own server binary; otherwise write a [remote extension](/extensions/remote).
+
+## Register a Package
+
+Register a factory in `init()` using `contextdrop.dev/context-drop/legacy/extensions/sdk`. A complete example is [`extensions/example/example.go`](https://github.com/mupt-ai/context-drop/blob/main/legacy/extensions/example/example.go):
+
+```go
+package example
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"contextdrop.dev/context-drop/legacy/extensions/sdk"
+)
+
+func init() {
+	sdk.Register("example", func(_ context.Context, _ sdk.BuildContext) (sdk.Extension, error) {
+		return &Ext{}, nil
+	})
+}
+
+type Ext struct{ host sdk.Host }
+
+func (e *Ext) Name() string            { return "example" }
+func (e *Ext) Owns(target string) bool { return strings.HasPrefix(target, "example:") }
+func (e *Ext) Register(_ *http.ServeMux, h sdk.Host) error {
+	e.host = h
+	return nil
+}
+
+func (e *Ext) Manifest() sdk.Manifest {
+	return sdk.Manifest{
+		Name:    "example",
+		Version: "1.0.0",
+		Title:   "Example",
+		Targets: []sdk.TargetSpec{{Prefix: "example:", Example: "example:alerts"}},
+	}
+}
+
+func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, _, _ string) (sdk.SendResult, *sdk.Error) {
+	if !c.May("example") {
+		return sdk.SendResult{}, sdk.Errorf("forbidden", "mod lacks capability example")
+	}
+	var last struct{ Target, Text string }
+	if err := e.host.Update(ctx, e.Name(), c.Org, &last, func() error {
+		last.Target, last.Text = target, text
+		return nil
+	}); err != nil {
+		return sdk.SendResult{}, sdk.Errorf("failed", "%v", err)
+	}
+	return sdk.SendResult{ID: target}, nil
+}
+```
+
+Then blank-import it in a server `main.go`, in this repo or your own module:
+
+```go
+package main
+
+import (
+	_ "contextdrop.dev/context-drop/legacy/extensions/example"
+
+	"contextdrop.dev/context-drop/legacy/services/server"
+)
+
+func main() {
+	server.Main()
+}
+```
+
+`server.Main` builds every registered extension with a `BuildContext`: config lookup (`Getenv`), logger, optional small LLM (`Model`), and sealing-key status.
+
+## Feature to Go Interface Mapping
+
+Each optional interface in `sdk` maps to a manifest `Feature`:
+
+| Feature | Go Interface | Purpose |
+| --- | --- | --- |
+| `send` | `Extension.Send` / `Owns` | Post messages to extension-owned send targets |
+| `tools` | `ToolHandler` / `Manifest.Tools` | Named tools for coding and hires |
+| `capabilities` | `Capable`, `MethodHandler` | Mod capabilities and `POST /v1/{org}/ext/{name}/{method}` |
+| `connect` | `Connecter` | One-click OAuth connection from the console |
+| `item_connect` | `ItemConnecter` | Per-item OAuth connection (e.g. hire model) |
+| `form` | `Former` | Setup form submitted from the console |
+| `summary` | `Summarizer` | Connection status shown on the console Extensions page |
+| `disconnect` | `Disconnecter` | Disconnect an org from the console or on org deletion |
+| `webhooks` | `Publisher` / `Manifest.Webhooks` | Inbound webhooks (`public: true` allowed on Funnel) |
+| `background` | `Background` | Long-running background loop |
+| `source` | `Source` | Hire bots/apps and named places |
+| `front` | `Fronter` | Front-agent routing for org app messages |
+| `address` | `Addresser` | Resolve extension-owned agent addresses |
+| `overhear` | `Overhearer` | Channel listeners for unaddressed messages |
+| `limit` | `Limiter` | Constrain which channels/users machines may reach |
+| `attachments` | `Attacher` | Fetch message attachments for agents |
+| `watch` | `Watcher` | Receive delivery/read receipts for watched messages |
+| `icons` | `Iconer` | Update org app icons from the console |
+| `agent_icons` | `AgentIconer` | Update a single hire's app icon |
+| `commands` | `CommandHandler` / `Manifest.Commands` | Declarative server-executed CLI commands |
+
+See the [manifest](/extensions/manifest) for every field `Manifest()` returns.
+
+## Messaging a hire
+
+Implement `sdk.Source` in a compiled extension to add a card under **Hires → Extensions → Messaging**. The host calls `Apps` with the org and full agent ID. Return an `sdk.AgentSource` with a title, optional plain-text help, connection and readiness state, and the apps for that hire. The host supplies the extension name and detects `Iconer` and `AgentIconer` separately. A matching organization summary supplies the icon and setup page.
+
+Owners can create an app when the source is ready. Supply an install URL for approvals and a settings URL for editing when available. Console messaging and hire API keys are built in.
+
+Use `Targets` or `Owns` to identify your destinations and `Places` to resolve each one to a stable ID. When several messaging sources are installed, give each destination a distinct prefix. A bare name that no source claims works only with one source. The host scopes grants and reply permissions to the source, so two services can use the same channel ID.
+
+A summary icon can be a console symbol or a base64 PNG or SVG image data URL. The console displays image data in an image element. `AgentIconer` receives the stored photo and handles any provider-specific sizing before upload.

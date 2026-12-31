@@ -20,23 +20,27 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+            legacy/go.sum
 
       # `coverage` runs every test; `make test` after it would run them all a second time.
       - run: make coverage
+      - run: make -C legacy coverage
       - run: make test-modkit
 
       - name: Multiplexers end to end (tmux)
-        run: sudo apt-get install -y --no-install-recommends tmux && make e2e
+        run: sudo apt-get install -y --no-install-recommends tmux && make -C legacy e2e
 
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      - run: make lint-labels
+      - run: make -C legacy lint-labels
 
       - name: Multi-binary stack end to end
-        run: make e2e-stack
+        run: make -C legacy e2e-stack
 
   postgres:
     runs-on: ubuntu-latest
@@ -57,10 +61,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+            legacy/go.sum
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/... ./e2e/mods/storage
+        run: |
+          go test -race -count=1 ./mods/... ./e2e/mods/storage
+          cd legacy
+          go test -race -count=1 ./services/server/... ./modsserver/... ./mods/... ./agentapi/... ./hireapi/... ./bundled/... ./e2e/... ./extensions/...
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
@@ -85,13 +95,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: services/hires/package-lock.json
+          cache-dependency-path: legacy/services/hires/package-lock.json
 
       - run: npm ci --ignore-scripts
-        working-directory: services/hires
+        working-directory: legacy/services/hires
 
       - run: npm run check
-        working-directory: services/hires
+        working-directory: legacy/services/hires
 
       - run: npm test
-        working-directory: services/hires
+        working-directory: legacy/services/hires

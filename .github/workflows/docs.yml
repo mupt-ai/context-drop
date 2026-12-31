@@ -3,9 +3,9 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: [docs/**]
+    paths: [legacy/docs/**]
   pull_request:
-    paths: [docs/**]
+    paths: [legacy/docs/**]
 
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: docs/package-lock.json
+          cache-dependency-path: legacy/docs/package-lock.json
       - run: npm ci --ignore-scripts
-        working-directory: docs
+        working-directory: legacy/docs
       - run: npm run validate
-        working-directory: docs
+        working-directory: legacy/docs

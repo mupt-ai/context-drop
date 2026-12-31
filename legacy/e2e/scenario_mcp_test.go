@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/legacy/agentapi"
-	"contextdrop.dev/context-drop/services/server/mcpremote/mcptest"
-	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
-	"contextdrop.dev/context-drop/services/server/orgserver/workertest"
+	"contextdrop.dev/context-drop/legacy/services/server/mcpremote/mcptest"
+	"contextdrop.dev/context-drop/legacy/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/legacy/services/server/orgserver/workertest"
 )
 
 // trackerServer is a remote MCP server behind OAuth, with a tool that reads and one that writes.

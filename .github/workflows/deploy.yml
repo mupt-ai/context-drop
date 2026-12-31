@@ -1,6 +1,6 @@
 name: Deploy
 
-# Deploys contextdrop.dev to Cloud Run with Terraform (deploy/terraform). Only a release (release.yml) runs it, after publishing, so what is
+# Deploys contextdrop.dev to Cloud Run with Terraform (legacy/deploy/terraform). Only a release (release.yml) runs it, after publishing, so what is
 # deployed always carries a version tag.
 on:
   workflow_call:
@@ -43,11 +43,12 @@ jobs:
           terraform_wrapper: false
 
       - name: Build and push the images
+        working-directory: legacy
         run: |
           repo="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}"
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
           docker build -f services/server/Dockerfile --target server -t "$repo/server:${GITHUB_SHA::7}" .
-          docker build -f legacy/modsserver/Dockerfile -t "$repo/mods:${GITHUB_SHA::7}" .
+          docker build -f modsserver/Dockerfile -t "$repo/mods:${GITHUB_SHA::7}" .
           docker build -f services/hires/Dockerfile --target managed -t "$repo/agents-worker:${GITHUB_SHA::7}" .
           docker push "$repo/server:${GITHUB_SHA::7}"
           docker push "$repo/mods:${GITHUB_SHA::7}"
@@ -57,7 +58,7 @@ jobs:
           echo "WORKER_IMAGE=$repo/agents-worker:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Plan
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: |
           terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
           terraform plan -input=false -no-color \
@@ -75,7 +76,7 @@ jobs:
       # A release changes the images and nothing else. Anything more in the plan (the database, the bucket,
       # a new service) is applied by hand, after its plan is read.
       - name: Check the plan only changes the services
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: |
           terraform show -json plan > plan.json
           extra=$(jq -r '.resource_changes[]
@@ -90,11 +91,11 @@ jobs:
           fi
 
       - name: Deploy to Cloud Run
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: terraform apply -input=false plan
 
       - name: Check it is up
-        working-directory: deploy/terraform
+        working-directory: legacy/deploy/terraform
         run: |
           up() {
             for i in $(seq 1 12); do

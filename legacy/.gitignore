@@ -1,0 +1,27 @@
+# Binaries
+/bin/
+/dist/
+
+# Local env/secrets
+.env
+.env.*
+!.env.example
+*.credentials.json
+*gcp-service-account*.json
+*.key
+
+# Local dev storage
+/.data/
+/.data-mods/
+
+# Go build/test artifacts
+*.test
+*.out
+coverage.out
+
+# OS/editor files
+.DS_Store
+.idea/
+.vscode/
+__pycache__/
+node_modules/

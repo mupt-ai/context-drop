@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/legacy/mods"
-	"contextdrop.dev/context-drop/services/server/db"
+	"contextdrop.dev/context-drop/legacy/services/server/db"
 )
 
 // databases runs fn on an empty SQLite database, and on a Postgres one when CONTEXT_DROP_TEST_POSTGRES

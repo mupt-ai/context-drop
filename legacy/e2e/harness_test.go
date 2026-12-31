@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/legacy/agentapi"
-	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
-	"contextdrop.dev/context-drop/services/server/orgserver/workertest"
+	"contextdrop.dev/context-drop/legacy/client/local"
+	"contextdrop.dev/context-drop/legacy/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/legacy/services/server/orgserver/workertest"
 )
 
 // ── Shared binary build cache (built once per `go test` run) ────────────────
@@ -86,7 +86,7 @@ func requireDenoAndBinaries(t *testing.T) builtBinaries {
 			return
 		}
 
-		cliDir, err := filepath.Abs(filepath.Join("..", ".."))
+		cliDir, err := filepath.Abs("..")
 		if err != nil {
 			binErr = err
 			return

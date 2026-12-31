@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/extensions/sdk/remote"
 	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk/remote"
 	"contextdrop.dev/context-drop/legacy/mods"
-	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/legacy/services/server/orgserver/logintest"
 )
 
 func runScenarioMods(t *testing.T, s *e2eStack) {

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/legacy/mods"
-	"contextdrop.dev/context-drop/services/server/db"
+	"contextdrop.dev/context-drop/legacy/services/server/db"
 )
 
 const (

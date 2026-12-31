@@ -6,7 +6,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk"
 )
 
 // Who a machine accepts messages and questions (ask) from: a message becomes an agent's next prompt,

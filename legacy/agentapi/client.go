@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/legacy/extensions/sdk"
 )
 
 // DefaultServer is hosted Context Drop.

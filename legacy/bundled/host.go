@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/client/agents"
 	"contextdrop.dev/context-drop/legacy/mods"
 	"github.com/spf13/cobra"
 )
