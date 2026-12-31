@@ -293,13 +293,7 @@ func TestWebDMTypingIndicators(t *testing.T) {
 	adaHireConv := conversationID(l.ada.me().User.ID, ops)
 	bobHireConv := conversationID(l.bob.me().User.ID, ops)
 	labCall(t, l.bob, "POST", "messages", map[string]string{"to": ops, "text": "bob earlier"}, nil, 200)
-	waitFor(t, "bob turn settled", func() bool {
-		var p struct {
-			Typing map[string]bool `json:"typing"`
-		}
-		labCall(t, l.bob, "GET", "conversations", nil, &p, 200)
-		return !p.Typing[bobHireConv]
-	})
+	waitTurnCount(t, w, 1) // Wait for Bob's answer so Ada's message starts its own turn.
 	stalledOn(t, w, func() {
 		labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "stall once"}, nil, 200)
 	})
