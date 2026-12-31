@@ -33,3 +33,15 @@ test("a cancelled turn does not become a partial summary", async () => {
 	});
 	await assert.rejects(result, /turn cancelled/);
 });
+
+test("the elapsed deadline ends all recovery even when wall time falls behind", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let calls = 0;
+	const result = sumUpInParts({ said: "unchanged", rest: "" }, 1000, new AbortController().signal, async () => {
+		calls++;
+		return new Promise<string>(() => {});
+	});
+	t.mock.timers.tick(180_000);
+	assert.equal(await result, "unchanged");
+	assert.equal(calls, 1);
+});

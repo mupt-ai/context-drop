@@ -117,7 +117,7 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 			const ask = async (request: typeof context, requestSignal = signal) => {
 				requestSignal.throwIfAborted();
 				status = 0;
-				const response = await models.completeSimple(model, request, { ...options, signal: requestSignal, onResponse: observe });
+				const response = await models.completeSimple(model, request, { ...options, signal: requestSignal, onResponse: response => { if (!requestSignal.aborted) observe(response); } });
 				requestSignal.throwIfAborted();
 				return read(response);
 			};
