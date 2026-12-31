@@ -49,8 +49,15 @@ func New(c Config) (*Server, error) {
 		storage.Schema{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
 		storage.Schema{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
 	)
-	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnCredentialRevoke: s.revoke})
-	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod()); err != nil {
+	agentConfig := s.agentConfig()
+	identity := auth.Mod(auth.Config{
+		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins,
+		OnCredentialRevoke: s.revoke,
+		OnMachineRevoke: func(ctx context.Context, machine string) error {
+			return agentConfig.RevokeMachine(ctx, s.host, machine)
+		},
+	})
+	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines(), agents.Mod(agentConfig), harnesses.Mod()); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -140,7 +147,9 @@ func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
 func allow(id core.Identity, a core.Access) bool {
 	if id.Provider {
 		switch a.Action {
-		case "http", "service":
+		case "service":
+			return id.ID == "auth" || id.ID == "agents"
+		case "http":
 			return id.ID == "auth"
 		case "invoke":
 			if a.Owner.ID == "storage" {

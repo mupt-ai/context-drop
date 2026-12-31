@@ -42,8 +42,8 @@ func Statements() map[string]string {
 		"list": `SELECT to_jsonb(m) FROM metadata m WHERE person_id=($1::jsonb->>'person')::uuid
  AND revoked_at IS NULL AND expires_at>now() AND id>coalesce(($1::jsonb->>'after')::uuid,'00000000-0000-0000-0000-000000000000')
  ORDER BY id LIMIT 100`,
-		"revoke": `UPDATE credentials SET revoked_at=now() WHERE id=($1::jsonb->>'id')::uuid
- AND revoked_at IS NULL AND (NOT ($1::jsonb ? 'person') OR person_id=($1::jsonb->>'person')::uuid)
+		"revoke": `UPDATE credentials SET revoked_at=coalesce(revoked_at,now()) WHERE id=($1::jsonb->>'id')::uuid
+ AND (revoked_at IS NULL OR kind='machine') AND (NOT ($1::jsonb ? 'person') OR person_id=($1::jsonb->>'person')::uuid)
  RETURNING (SELECT to_jsonb(m.identity_id) FROM metadata m WHERE m.id=credentials.id)`,
 		"start": `WITH cleanup AS (DELETE FROM devices WHERE expires_at<=now())
  INSERT INTO devices(code,poll,machine) VALUES ($1::jsonb->>'code',$1::jsonb->>'poll',$1::jsonb->>'machine')`,

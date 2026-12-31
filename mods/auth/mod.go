@@ -16,10 +16,12 @@ import (
 )
 
 type Config struct {
-	PublicURL          string
-	Logins             []*Login
-	OwnerEmail         string
-	AllowSignup        bool
+	PublicURL   string
+	Logins      []*Login
+	OwnerEmail  string
+	AllowSignup bool
+	// OnMachineRevoke receives the full identity after commit, including on retries.
+	OnMachineRevoke    func(context.Context, string) error
 	OnRevoke           func(identityID string)
 	OnCredentialRevoke func(identityID, credentialID string)
 }
