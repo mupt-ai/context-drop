@@ -128,6 +128,7 @@ func TestFeedConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	person, _ := signin("member")
+	testQueueRevocation(t, ctx, db, origin, person)
 	h, err := hires.Create(person, hires.CreateInput{Name: "member", Model: "offline"})
 	if err != nil {
 		t.Fatal(err)
@@ -412,5 +413,62 @@ func testOtherMachine(t *testing.T, origin string, browser *http.Client, admin, 
 	}
 	if _, err := hires.Finish(worker, hires.FinishInput{ID: h.ID, Lease: work.Lease, Failed: true}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Let HTTP authenticate against the previous committed version, then commit
+// revocation while the queue claim is waiting on the credential row.
+func testQueueRevocation(t *testing.T, ctx context.Context, db, origin string, owner modkit.Invoker) {
+	t.Helper()
+	h, err := hires.Create(owner, hires.CreateInput{Name: "queue", Model: "offline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := modkit.Invoke[string](owner, "hires.workerKey", hires.ByID{ID: h.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := sdk.New(origin, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hires.Send(owner, hires.SendInput{ID: h.ID, Text: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, "UPDATE "+storage.SchemaName("org", "auth")+".credentials SET revoked_at=now() WHERE kind='agent' AND label=$1", h.ID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal(tag, err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := hires.Claim(c.Invoker(ctx), h.ID); done <- err }()
+	for {
+		var blocked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("queue claim passed unresolved revocation", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("revoked worker received queued work")
 	}
 }

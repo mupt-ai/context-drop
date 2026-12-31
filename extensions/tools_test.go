@@ -58,7 +58,7 @@ func (f *fixture) Invoke(name string, in json.RawMessage) (json.RawMessage, erro
 		return []byte(`["person:fixture"]`), nil
 	case "load":
 		if f.sealed != nil {
-			return json.Marshal([][]byte{f.sealed})
+			return json.Marshal([]map[string]any{{"sealed": f.sealed, "generation": "fixture"}})
 		}
 	case "save":
 		var data struct{ Sealed []byte }
@@ -72,6 +72,7 @@ func (f *fixture) Invoke(name string, in json.RawMessage) (json.RawMessage, erro
 			f.t.Fatal("invalid event")
 		}
 		f.event = in.Payload
+		return []byte("[true]"), nil
 	case "event":
 		return json.Marshal([]extensions.Incoming{f.event})
 	default:

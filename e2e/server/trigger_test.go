@@ -14,11 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/extensions/slack"
 	"contextdrop.dev/context-drop/modkit"
 	agents "contextdrop.dev/context-drop/mods/agents/api"
 	hires "contextdrop.dev/context-drop/mods/hires/api"
 	perms "contextdrop.dev/context-drop/mods/permissions/api"
+	"contextdrop.dev/context-drop/mods/storage"
 	"contextdrop.dev/context-drop/sdk"
+	"github.com/jackc/pgx/v5"
 )
 
 type ownerRPC func(string, any, any)
@@ -46,7 +49,7 @@ func grantMethods(call ownerRPC, h hires.Hire, role string, methods ...string) p
 	return grant
 }
 
-func testFeed(t *testing.T, origin string, call ownerRPC, post func(string), install, reinstall func()) {
+func testFeed(t *testing.T, db, origin string, call ownerRPC, post func(string), install, reinstall func()) {
 	h, c, key := fixtureHire(t, origin, call, "digest")
 	id := hires.ByID{ID: h.ID}
 	sub := hires.SubscribeInput{ID: h.ID, Provider: "slack", Target: "T/C", Kind: "message"}
@@ -138,6 +141,40 @@ func testFeed(t *testing.T, origin string, call ownerRPC, post func(string), ins
 	call("hires.subscribe", sub, &state)
 	if state.Generation == before.Generation {
 		t.Fatal("OAuth replacement preserved old consent")
+	}
+	// An already allocated ID may still be invisible at subscription time.
+	// A second webhook verified before OAuth must not enter the new inbox.
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(ctx, "SET search_path TO "+storage.SchemaName("org", "slack")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var delayed int64
+	if err := tx.QueryRow(ctx, `INSERT INTO inbox(digest,generation,payload)
+ SELECT 'late',generation,'{"Account":"T","Provider":"slack","Kind":"message","Target":"C","Text":"old"}' FROM installation RETURNING id`).Scan(&delayed); err != nil {
+		t.Fatal(err)
+	}
+	install()
+	call("hires.subscribe", sub, &state)
+	if state.Cursor < delayed {
+		t.Fatal("uncommitted ID outside consent boundary")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	idle()
+	var accepted bool
+	if err := conn.QueryRow(ctx, slack.Statements()["receive"], map[string]any{"generation": before.Generation, "digest": "prior", "payload": map[string]string{"Text": "old"}}).Scan(&accepted); err != pgx.ErrNoRows {
+		t.Fatal("stale intake", err)
 	}
 	before = state
 	reinstall()

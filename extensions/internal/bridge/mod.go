@@ -287,7 +287,7 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 	}
 	key := map[string]string{"digest": digest([]byte(ev.Account + "\x00" + ev.Delivery))}
 	if b.Config.Deliver == nil {
-		if _, err := storage.Query[bool](ctx, "receive", map[string]any{"digest": key["digest"], "payload": ev.Incoming}); err != nil {
+		if rows, err := storage.Query[bool](ctx, "receive", map[string]any{"digest": key["digest"], "payload": ev.Incoming, "generation": g.generation}); err != nil || len(rows) != 1 {
 			w.WriteHeader(503)
 			return
 		}

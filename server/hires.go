@@ -67,7 +67,11 @@ func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateW
 // version locks survive through COMMIT even if cancellation has already
 // unwound the relay handler. Profile edits can proceed, deletion must wait.
 func hireStatements(bundles []Bundle) map[string]string {
-	statements := hires.Statements()
+	liveWorker := `h.worker_credential=($1::jsonb->>'credential')::uuid AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "auth") + `.credentials c
+ WHERE c.id=h.worker_credential AND c.kind='agent' AND c.label=h.id::text
+ AND c.person_id=substring(h.owner FROM 8)::uuid AND c.revoked_at IS NULL
+ AND c.expires_at>clock_timestamp() FOR SHARE)`
+	statements := hires.StatementsWithWorkerGuard(liveWorker)
 	for _, b := range bundles {
 		name := b.Definition.Name
 		if !hires.FeedMethod(name + ".feed") {
@@ -77,10 +81,7 @@ func hireStatements(bundles []Bundle) map[string]string {
  WHERE revision=($1::jsonb->>'policy')::uuid FOR SHARE)
  AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, name) + `.installation
  WHERE generation=($1::jsonb#>>'{subscription,generation}')::uuid FOR SHARE)
- AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "auth") + `.credentials c
- WHERE c.id=h.worker_credential AND c.kind='agent' AND c.label=h.id::text
- AND c.person_id=substring(h.owner FROM 8)::uuid AND c.revoked_at IS NULL
- AND c.expires_at>clock_timestamp() FOR SHARE)
+ AND ` + liveWorker + `
  AND ($1::jsonb->'members') ? substring(h.owner FROM 8)
  AND jsonb_array_length($1::jsonb->'members')=(SELECT count(*) FROM (
  SELECT p.id FROM ` + storage.SchemaName(namespace, "people") + `.people p

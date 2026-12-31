@@ -229,7 +229,7 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(receipt)
 		}
 		t.Run("Feed", func(t *testing.T) {
-			testFeed(t, origin, ownerCall, postEvent, install, func() {
+			testFeed(t, db, origin, ownerCall, postEvent, install, func() {
 				ownerCall("slack.disconnect", struct{}{}, new(ext.Status))
 				install()
 			})

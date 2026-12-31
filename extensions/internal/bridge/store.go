@@ -16,27 +16,38 @@ func Migrations() []string {
  CREATE TABLE oauth_pending (digest text PRIMARY KEY, initiator text NOT NULL, expires timestamptz NOT NULL);
  CREATE TABLE delivery (digest text PRIMARY KEY, received timestamptz NOT NULL DEFAULT now());
  CREATE INDEX delivery_age ON delivery(received);
-`, `CREATE TABLE inbox (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, digest text NOT NULL UNIQUE, payload jsonb NOT NULL);`, `ALTER TABLE installation ADD COLUMN generation uuid NOT NULL DEFAULT gen_random_uuid(); CREATE INDEX inbox_target_kind ON inbox ((payload->>'Target'),(payload->>'Kind'),id);`}
+`, `CREATE TABLE inbox (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, digest text NOT NULL UNIQUE, payload jsonb NOT NULL);`, `ALTER TABLE installation ADD COLUMN generation uuid NOT NULL DEFAULT gen_random_uuid(); CREATE INDEX inbox_target_kind ON inbox ((payload->>'Target'),(payload->>'Kind'),id);`,
+		`ALTER TABLE inbox ADD COLUMN generation uuid,
+ ADD COLUMN singleton boolean NOT NULL DEFAULT true REFERENCES installation(singleton) ON DELETE CASCADE;`}
 }
 
 func Statements() map[string]string {
 	return map[string]string{
+		// Identity allocation is not rolled back. Include uncommitted IDs in
+		// the consent boundary; MAX(id) would miss a cancelled, late COMMIT.
 		"feed": `SELECT jsonb_build_object('generation',generation,
- 'cursor',CASE WHEN NOT ($1::jsonb ? 'generation') THEN (SELECT coalesce(max(id),0) FROM inbox)
+ 'cursor',CASE WHEN NOT ($1::jsonb ? 'generation') THEN coalesce(pg_sequence_last_value('inbox_id_seq'),0)
  ELSE coalesce(e.id,($1::jsonb->>'after')::bigint,0) END,'event',e.payload)
  FROM installation LEFT JOIN LATERAL (
- SELECT id,payload FROM inbox WHERE $1::jsonb ? 'generation'
+ SELECT id,payload FROM inbox i WHERE i.generation=installation.generation AND $1::jsonb ? 'generation'
  AND id>coalesce(($1::jsonb->>'after')::bigint,0) AND payload->>'Account'=$1::jsonb->>'account'
  AND payload->>'Target'=$1::jsonb->>'target' AND payload->>'Kind'=$1::jsonb->>'kind'
  ORDER BY id LIMIT 1) e ON true WHERE NOT ($1::jsonb ? 'generation') OR generation::text=$1::jsonb->>'generation'`,
-		"receive":  `INSERT INTO inbox(digest,payload) VALUES($1::jsonb->>'digest',$1::jsonb->'payload') ON CONFLICT DO NOTHING`,
+		// Serialize identity allocation through commit and reject a webhook
+		// verified against an installation that has since been replaced.
+		"receive": `WITH current_install AS MATERIALIZED (
+ SELECT generation FROM installation WHERE generation=($1::jsonb->>'generation')::uuid FOR UPDATE
+ ), added AS (
+ INSERT INTO inbox(digest,payload,generation)
+ SELECT $1::jsonb->>'digest',$1::jsonb->'payload',generation FROM current_install ON CONFLICT DO NOTHING
+ ) SELECT to_jsonb(true) FROM current_install`,
 		"event":    `SELECT payload FROM inbox WHERE id=($1::jsonb->>'id')::bigint`,
 		"events":   `SELECT jsonb_build_object('id',id,'event',payload) FROM inbox WHERE id>($1::jsonb->>'after')::bigint AND payload->>'Target'=$1::jsonb->>'target' ORDER BY id LIMIT 1`,
 		"incoming": `SELECT jsonb_build_object('id',id,'event',payload) FROM inbox WHERE id>($1::jsonb->>'after')::bigint ORDER BY id LIMIT 1`,
 		"beginOAuth": `WITH cleanup AS (DELETE FROM oauth_pending WHERE expires <= now())
  INSERT INTO oauth_pending VALUES ($1::jsonb->>'digest',$1::jsonb->>'by',now()+interval '10 minutes')`,
 		"consume": `DELETE FROM oauth_pending WHERE digest=$1::jsonb->>'digest' AND expires>now() RETURNING to_jsonb(initiator)`,
-		"load":    `SELECT to_jsonb(sealed) FROM installation WHERE singleton AND $1::jsonb IS NOT NULL`,
+		"load":    `SELECT jsonb_build_object('sealed',sealed,'generation',generation) FROM installation WHERE singleton AND $1::jsonb IS NOT NULL`,
 		"save": `INSERT INTO installation VALUES(true,$1::jsonb->>'sealed')
  ON CONFLICT(singleton) DO UPDATE SET sealed=excluded.sealed,
  generation=CASE WHEN ($1::jsonb->>'install')::boolean THEN excluded.generation ELSE installation.generation END`,
@@ -48,6 +59,7 @@ func Statements() map[string]string {
 }
 
 type Grant struct {
+	generation                     string
 	Account, By, Bot, Installation string
 	Token
 }
@@ -75,7 +87,10 @@ func (b *Bridge) save(ctx modkit.Context, g Grant, install bool) error {
 }
 
 func (b *Bridge) load(ctx modkit.Context) (Grant, error) {
-	rows, err := storage.Query[[]byte](ctx, "load", struct{}{})
+	rows, err := storage.Query[struct {
+		Sealed     []byte
+		Generation string
+	}](ctx, "load", struct{}{})
 	if err != nil || len(rows) == 0 {
 		return Grant{}, err
 	}
@@ -83,10 +98,11 @@ func (b *Bridge) load(ctx modkit.Context) (Grant, error) {
 	if err != nil {
 		return Grant{}, err
 	}
-	raw, err := a.Open(nil, nil, rows[0], scope)
+	raw, err := a.Open(nil, nil, rows[0].Sealed, scope)
 	var g Grant
 	if err != nil || json.Unmarshal(raw, &g) != nil {
 		return Grant{}, errors.New("cannot open installation")
 	}
+	g.generation = rows[0].Generation
 	return g, nil
 }
