@@ -7,6 +7,34 @@ derive stable UUIDs and binds the database to that source on first apply.
 It cannot detect prior use of a database by a server or older importer
 without that marker. Verify the destination independently.
 
+## Rehearse without touching production
+
+The **migration** job in GitHub Actions runs a synthetic export/import and
+checks that the verified owner can resume a paused hire and run its first
+turn with the approved summary. From a source checkout, run the same check
+with `bash cmd/cdrop-migrate/rehearse.sh`. Never send real snapshots to CI.
+
+For each org, run this counts-only query on a trusted offline restore, not
+the live database. Confirm the org exists and compare hire totals, excluded
+sessions, journal rows and machines against the source inventory.
+
+    psql -X -v ON_ERROR_STOP=1 -v org=fixture -f cmd/cdrop-migrate/inventory.sql
+
+After the export and owner review below, rehearse one or more approved
+manifests on a private encrypted host. From the extracted native package
+or a checkout, pass pairs of exact org IDs and private manifest paths:
+
+    bash cmd/cdrop-migrate/rehearse.sh orgA /private/a.json orgB /private/b.json
+
+Requires Bash, jq, PostgreSQL server tools on PATH, and Go for a checkout.
+Run as a non-root user with private scratch space in /tmp. The script
+creates a socket-only temporary cluster, one fresh database per input, and
+compares preflight, apply and repeat preflight counts. It removes this
+cluster on exit. It never applies to an existing database. The summary
+reports exclusions, not permission to discard them. Stop if any org or hire
+is unaccounted for. Journals require separate manual review and the explicit
+archive procedure below. This does not grant access or switch live traffic.
+
 ## Export and review
 
 With psql configured for an offline copy of the legacy database, run

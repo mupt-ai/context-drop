@@ -47,8 +47,11 @@ func TestOwnerSession(t *testing.T) {
 	}
 	imported := filepath.IsAbs(cfg.Host) && cfg.Port == 5432
 	if imported {
-		snapshot := strings.NewReader(`{"version":1,"org":"fixture","domains":{"people":[{"org":"fixture","id":"u_00112233445566778899aabb","name":"Test Owner","email":"owner@example.com","created_at":"2025-01-01T00:00:00Z"}]}}`)
-		if _, err := migration.Run(t.Context(), snapshot, migration.Options{Org: "fixture", Socket: cfg.Host, Database: cfg.Database, Apply: true}); err != nil {
+		snapshot, err := os.ReadFile("testdata/import.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := migration.Run(t.Context(), bytes.NewReader(snapshot), migration.Options{Org: "fixture", Socket: cfg.Host, Database: cfg.Database, Apply: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -182,6 +185,38 @@ func TestOwnerSession(t *testing.T) {
 		if err := json.Unmarshal(r.Result, out); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if imported {
+		t.Run("ImportedHire", func(t *testing.T) {
+			var list []hires.Hire
+			ownerCall("hires.list", hires.ListInput{}, &list)
+			if len(list) != 1 || list[0].Name != "Imported" || list[0].State != "paused" || list[0].Delegate != "" || list[0].Submitted != 0 {
+				t.Fatal("expected one paused imported hire without delegation or queued work")
+			}
+			id := hires.ByID{ID: list[0].ID}
+			ownerCall("hires.resume", id, new(hires.Hire))
+			var key string
+			ownerCall("hires.workerKey", id, &key)
+			client, err := sdk.New(origin, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ownerCall("hires.send", hires.SendInput{ID: id.ID, Text: "first native turn"}, new(hires.Turn))
+			turn, err := worker.RunOne(t.Context(), client.Invoker(t.Context()), id.ID, func(_ context.Context, job worker.Job) (worker.Result, error) {
+				if job.Memory.Text != "Approved summary" || job.Instructions != "Review changes" || job.Model != "synthetic" || job.Tools != nil || job.Turn.Text != "first native turn" {
+					return worker.Result{}, fmt.Errorf("unexpected imported worker inputs")
+				}
+				return worker.Result{Reply: "done", Memory: "Updated summary"}, nil
+			})
+			if err != nil || turn.Reply != "done" {
+				t.Fatal("first native turn", err)
+			}
+			var memory hires.Memory
+			ownerCall("hires.readMemory", id, &memory)
+			if memory.Text != "Updated summary" {
+				t.Fatal("owner did not see the worker's memory update")
+			}
+		})
 	}
 	// Exercise the optional Slack bundle through the signed-in owner session.
 	{
