@@ -8,7 +8,9 @@ import (
 
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/agents"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/harnesses"
 	"contextdrop.dev/context-drop/mods/machines"
 	"contextdrop.dev/context-drop/mods/people"
 	"contextdrop.dev/context-drop/mods/permissions"
@@ -41,12 +43,13 @@ func New(c Config) (*Server, error) {
 	s.host = modkit.NewHost(s.relay, namespace)
 	db := storage.Postgres(c.DatabaseURL, namespace,
 		storage.Schema{Mod: "machines", Migrations: machines.Migrations(), Statements: machines.Statements()},
+		storage.Schema{Mod: "agents", Migrations: agents.Migrations(), Statements: agents.Statements()},
 		storage.Schema{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
 		storage.Schema{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
 		storage.Schema{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
 	)
 	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnRevoke: s.revoke})
-	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines()); err != nil {
+	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod()); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -103,6 +106,9 @@ func allow(id core.Identity, a core.Access) bool {
 			if a.Owner.ID == "storage" {
 				return len(a.Via) > 0
 			}
+			if id.ID == "agents" && a.Name == "machines.get" {
+				return true
+			}
 			return id.ID == "auth" && (a.Name == "people.get" || a.Name == "people.update" || a.Name == "people.create" || a.Name == "auth.revoke")
 		}
 		return false
@@ -110,7 +116,19 @@ func allow(id core.Identity, a core.Access) bool {
 	if a.Action != "invoke" {
 		return false
 	}
+	switch a.Name {
+	case "agents.list", "agents.get", "agents.read", "harnesses.list":
+		return true
+	case "agents.stop":
+		return strings.HasPrefix(id.ID, "agent:") || strings.HasPrefix(id.ID, "person:")
+	case "agents.start":
+		return strings.HasPrefix(id.ID, "person:")
+	}
 	if strings.HasPrefix(id.ID, "machine:") {
+		switch a.Name {
+		case "agents.register", "agents.poll", "agents.report":
+			return true
+		}
 		switch a.Name {
 		case "machines.get", "machines.register", "machines.heartbeat":
 			return true

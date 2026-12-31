@@ -197,6 +197,7 @@ func connect(ctx context.Context, server string, l login, ready chan<- *session,
 	}()
 	select {
 	case <-registered:
+		go s.runWorker(server)
 	case <-ctx.Done():
 		return ctx.Err()
 	}

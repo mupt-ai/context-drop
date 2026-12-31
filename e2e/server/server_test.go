@@ -5,6 +5,7 @@ import (
 	"context"
 	local "contextdrop.dev/context-drop/client"
 	"contextdrop.dev/context-drop/e2e/internal/harness"
+	agents "contextdrop.dev/context-drop/mods/agents/api"
 	machines "contextdrop.dev/context-drop/mods/machines/api"
 	"encoding/json"
 	"fmt"
@@ -125,6 +126,28 @@ func TestOwnerSession(t *testing.T) {
 	if _, err := daemon.Invoke("permissions.grant", []byte("{}")); err == nil {
 		t.Fatal("machine has admin rights")
 	}
+	work, err := agents.Register(daemon, agents.Launch{Kind: "codex", Name: "fake"})
+	if err != nil || work.Token == "" {
+		t.Fatal("agent registration", err)
+	}
+	agentStatus := func(want int) {
+		req, _ := http.NewRequest("GET", origin+"/discover", nil)
+		req.Header.Set("Authorization", "Bearer "+work.Token)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		if r.StatusCode != want {
+			t.Fatalf("agent HTTP status %d, want %d", r.StatusCode, want)
+		}
+	}
+	agentStatus(200)
+	if _, err := agents.Report(daemon, agents.ReportInput{ID: work.Agent.ID, State: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	agentStatus(401)
+
 	stop()
 	<-done
 

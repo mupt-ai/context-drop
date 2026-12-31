@@ -1,0 +1,43 @@
+package agents
+
+import _ "embed"
+
+//go:embed migrations/001_agents.sql
+var initial string
+
+func Migrations() []string { return []string{initial} }
+
+const public = "to_jsonb(a) - 'launch' - 'credential_id' - 'output'"
+const record = "jsonb_build_object('agent'," + public + ",'credential_id',a.credential_id)"
+const target = "a.id=$1::jsonb->>'id'"
+const machine = "a.machine_id=$1::jsonb->>'machine_id' AND a.person_id=$1::jsonb->>'person_id'"
+const changed = "updated_at=statement_timestamp()"
+
+func Statements() map[string]string {
+	return map[string]string{
+		"insert": `INSERT INTO agents AS a (person_id,machine_id,kind,name,launch,state)
+ VALUES ($1::jsonb->>'person_id',$1::jsonb->>'machine_id',$1::jsonb#>>'{launch,kind}',
+ $1::jsonb#>>'{launch,name}',$1::jsonb->'launch',$1::jsonb->>'state')
+ RETURNING ` + record + ` || jsonb_build_object('launch',a.launch)`,
+		"get": "SELECT " + public + " FROM agents a WHERE " + target,
+		"list": "SELECT " + public + ` FROM agents a
+ WHERE (NOT ($1::jsonb ? 'machine_id') OR machine_id=$1::jsonb->>'machine_id')
+ AND (NOT ($1::jsonb ? 'after') OR id>$1::jsonb->>'after') ORDER BY id LIMIT 100`,
+		"read": "SELECT jsonb_build_object('agent'," + public + ",'output',output) FROM agents a WHERE " + target +
+			" AND (person_id=$1::jsonb->>'caller' OR id=$1::jsonb->>'caller' OR machine_id=$1::jsonb->>'caller')",
+		"claim": `UPDATE agents a SET state='starting',` + changed + `
+ WHERE id=(SELECT id FROM agents a WHERE ` + machine + ` AND state='queued'
+ ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+ RETURNING ` + record + ` || jsonb_build_object('launch',a.launch)`,
+		"bind": `UPDATE agents a SET credential_id=$1::jsonb->>'credential_id',state='running',launch='{}',` + changed +
+			" WHERE " + target + " AND state='starting' RETURNING " + public,
+		"fail": "UPDATE agents a SET state='failed',launch='{}'," + changed + " WHERE " + target + " AND state='starting' RETURNING " + public,
+		"stop": `UPDATE agents a SET state=CASE WHEN state='running' THEN 'stopping'
+ WHEN state IN ('queued','starting') THEN 'stopped' ELSE state END,launch='{}',` + changed +
+			" WHERE " + target + " AND (person_id=$1::jsonb->>'caller' OR id=$1::jsonb->>'caller') RETURNING " + record,
+		"report": `UPDATE agents a SET state=CASE WHEN state='stopping' AND $1::jsonb->>'state'='running'
+ THEN 'stopping' ELSE $1::jsonb->>'state' END,output=coalesce($1::jsonb->>'output',''),` + changed +
+			" WHERE " + target + " AND " + machine + ` AND (state IN ('running','stopping') OR state=$1::jsonb->>'state')
+ RETURNING ` + record,
+	}
+}

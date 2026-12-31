@@ -15,3 +15,16 @@ The Unix client uses a private directory (override with CDROP_HOME) and
 a Unix socket per login. The daemon registers the device, sends heartbeats
 and reconnects automatically. Interrupted requests are never replayed.
 CDROP_RELAY_URL and CDROP_RELAY_TOKEN select a direct client instead.
+
+## Harnesses
+
+Run `cdrop claude`, `cdrop codex`, `cdrop pi`, `cdrop opencode` or
+`cdrop agy` followed by native flags. Without a saved profile these use
+the native program directly. A signed-in interactive launch registers an
+agent and passes the agent credential to its environment. Local interactive
+sessions keep their terminal output local and report completion on exit.
+
+Remote launch polling is opt-in. Only start a daemon with CDROP_ALLOW_START=1
+when you trust the server to run programs on this machine. A managed launch
+can choose the working directory and native arguments. Child processes
+run with your OS permissions. This is not a sandbox.

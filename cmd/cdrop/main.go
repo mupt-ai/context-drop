@@ -12,6 +12,7 @@ import (
 )
 
 const usage = `Usage:
+  cdrop HARNESS [native arguments ...]
   cdrop login SERVER [--no-browser]
   cdrop servers [--json]
   cdrop use SERVER
@@ -28,7 +29,7 @@ func main() {
 	defer stop()
 	if err := run(ctx, os.Stdout, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
 }
 
@@ -39,6 +40,9 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 	}
 	if len(args) == 0 {
 		return showUsage()
+	}
+	if handled, err := native(ctx, args); handled {
+		return err
 	}
 	cmd := client{ctx, w}
 
