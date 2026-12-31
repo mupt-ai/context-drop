@@ -6,7 +6,7 @@ COVERAGE_PROFILE ?= coverage.out
 
 build:
 	cd core && go build -o ../bin/context-drop-relay ./cmd/context-drop-relay
-	go build -o bin/ ./cmd/...
+	go build $(CDROP_BUILD_FLAGS) -o bin/ ./cmd/...
 
 install:
 	mkdir -p $(INSTALL_DIR)
@@ -47,6 +47,8 @@ clean:
 	rm -rf bin coverage.out
 
 .PHONY: package-native
+package-native: VERSION ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+package-native: CDROP_BUILD_FLAGS = -ldflags='contextdrop.dev/context-drop/cmd/cdrop=-X main.version=$(VERSION)'
 package-native: build
 	mkdir -p dist
-	tar -czf dist/cdrop-native-$$(go env GOOS)-$$(go env GOARCH).tar.gz bin/cdrop bin/cdrop-server bin/cdrop-hire-worker bin/cdrop-hire-supervisor cmd/cdrop-hire-supervisor/README.md mods/hires/README.md mods/harnesses/README.md bin/cdrop-migrate bin/context-drop-relay README.md LICENSE server/README.md client/README.md extensions/README.md cmd/cdrop-migrate/README.md cmd/cdrop-migrate/export.sql cmd/cdrop-migrate/inventory.sql cmd/cdrop-migrate/rehearse.sh
+	tar -czf dist/cdrop-native-$$(go env GOOS)-$$(go env GOARCH).tar.gz bin/cdrop bin/cdrop-server bin/cdrop-hire-worker bin/cdrop-hire-supervisor cmd/cdrop-hire-supervisor/README.md mods/hires/README.md mods/harnesses/README.md bin/cdrop-migrate bin/context-drop-relay README.md LICENSE server/README.md client/README.md extensions/README.md cmd/cdrop-migrate/README.md cmd/cdrop-migrate/export.sql cmd/cdrop-migrate/inventory.sql cmd/cdrop-migrate/inventory-all.sql cmd/cdrop-migrate/inventory-all.md cmd/cdrop-migrate/inventory-all-check.sh cmd/cdrop-migrate/rehearse.sh cmd/cdrop-migrate/drain.sql cmd/cdrop-migrate/drain.md cmd/cdrop-migrate/measure.py cmd/cdrop-migrate/history.py cmd/cdrop-migrate/review-memory.py cmd/cdrop-migrate/scope-inventory.sql deploy/native/*.md deploy/native/*.py

@@ -1,0 +1,91 @@
+name: Native candidate
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/native-candidate.yml'
+      - 'deploy/native/**'
+      - 'cmd/**'
+      - 'server/**'
+      - 'Makefile'
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify Linux server image build without publishing
+        run: |
+          docker buildx build --platform linux/amd64 \
+            --file deploy/native/container/Dockerfile \
+            --output type=cacheonly .
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build native archive and verify SHA-256
+        run: |
+          python3 -B deploy/native/verify-restore-test.py
+          python3 -I deploy/native/stage.py --help
+          python3 -I deploy/native/activate.py --help
+          make package-native VERSION="native-$GITHUB_SHA"
+          archive="cdrop-native-$(go env GOOS)-$(go env GOARCH).tar.gz"
+          cd dist
+          shasum -a 256 "$archive" > "$archive.sha256"
+          shasum -a 256 -c "$archive.sha256"
+          mkdir "$RUNNER_TEMP/native"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/native"
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+
+      - name: Smoke check extracted binaries
+        run: |
+          cd "$RUNNER_TEMP/native"
+          for binary in cdrop cdrop-server cdrop-hire-worker cdrop-hire-supervisor cdrop-migrate context-drop-relay; do
+            test -x "bin/$binary"
+          done
+          version=$(bin/cdrop version)
+          echo "$version"
+          test "$version" = "cdrop native-$GITHUB_SHA"
+          bin/cdrop --help
+          bin/context-drop-relay --help
+          bin/cdrop-migrate --help
+
+      - name: Rehearse packaged importer with synthetic fixture
+        if: runner.os == 'Linux'
+        run: |
+          pg_bin=$(find /usr/lib/postgresql -type f -name initdb | sort -V | tail -1)
+          test -x "$pg_bin"
+          export PATH="$(dirname "$pg_bin"):$PATH"
+          CDROP_SMOKE_PACKAGE=1 bash "$RUNNER_TEMP/native/cmd/cdrop-migrate/rehearse.sh" fixture e2e/server/testdata/import.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-candidate-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/${{ env.ARCHIVE }}
+            dist/${{ env.ARCHIVE }}.sha256
+          if-no-files-found: error
+          retention-days: 7

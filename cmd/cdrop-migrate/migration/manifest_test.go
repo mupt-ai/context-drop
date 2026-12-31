@@ -12,7 +12,7 @@ func TestReviewedSnapshot(t *testing.T) {
  "people":[{"org":"fixture","id":"u_00112233445566778899aabb","email":"ada@example.org","name":"Ada","created_at":"2025-01-01T00:00:00Z"}],
  "groups":[{"org":"fixture","id":"group_00112233445566778899aabb","name":"ops","owner":"u_00112233445566778899aabb","members":["u_00112233445566778899aabb"]}],
  "messages":[{"org":"fixture","id":"1111111111111111111111111111111111111111","sender":"u_00112233445566778899aabb","recipient":"u_00112233445566778899aabb","body":"test","at":10,"read_at":11}],
- "hires":[{"org":"fixture","session":"pi-11111111","owner":"u_00112233445566778899aabb","name":"tester","model":"demo","instructions":"test","memory":""}]
+ "hires":[{"org":"fixture","session":"pi-11111111","owner":"u_00112233445566778899aabb","name":"tester","model":"demo","instructions":"test","approve_empty_memory":true,"memory":""}]
  }}`
 	validate := func(raw string) error {
 		m, err := parse(strings.NewReader(raw), "fixture")
@@ -32,12 +32,14 @@ func TestReviewedSnapshot(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ name, old, new string }{
+		{"unreviewed reset", `"approve_empty_memory":true,`, ``},
+		{"ambiguous approval", `"memory":""`, `"memory":"reviewed"`},
 		{"v1", `"version":2`, `"version":1`},
 		{"missing count", `,"hire_log_entries":0`, ``},
 		{"unknown field", `"memory":""`, `"key_sealed":"excluded"`},
 		{"folded duplicate", `"version":2`, `"version":2,"verſion":2`},
 		{"duplicate key", `"memory":""`, `"memory":"","Memory":""`},
-		{"oversized memory", `"memory":""`, `"memory":"` + strings.Repeat("x", 65537) + `"`},
+		{"oversized memory", `"approve_empty_memory":true,"memory":""`, `"memory":"` + strings.Repeat("x", 65537) + `"`},
 		{"foreign hire", `"fixture","session"`, `"other","session"`},
 		{"foreign message", `"fixture","id":"111`, `"other","id":"111`},
 		{"foreign group", `"fixture","id":"group`, `"other","id":"group`},

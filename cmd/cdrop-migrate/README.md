@@ -35,6 +35,53 @@ reports exclusions, not permission to discard them. Stop if any org or hire
 is unaccounted for. Journals require separate manual review and the explicit
 archive procedure below. This does not grant access or switch live traffic.
 
+### Before approving an export
+
+On the isolated restore only, run `inventory-all.sql`, `scope-inventory.sql` and
+[drain.sql](drain.md) with a read-only role. Use Python 3 to generate the sizing
+query: `python3 cmd/cdrop-migrate/measure.py | psql -X -v ON_ERROR_STOP=1`
+(with shell pipefail). Recheck the reviewed file size after edits. Stop on
+unreconciled counts, unknown scope, or an export above 8 MiB. These checks
+never transfer working memory. See [VM staging](../../deploy/native/stage.md)
+and [offline release selection](../../deploy/native/activate.md) for separate
+runtime steps. Package smoke tests use CDROP_SMOKE_PACKAGE=1 with synthetic
+inputs only; they require Python 3 and psql.
+
+## Preserve history outside the live inbox
+
+Before retirement, archive each approved org from the same frozen restore, even
+if there are no current members. On an encrypted operator volume create a
+caller-owned 0700 directory. Use a dedicated reader with SELECT on orgs,
+messages, web_messages, message_receipts and extension_log. Use a private
+socket or verified local tunnel with PGPASSFILE and PGSSLROOTCERT. Never run
+on the live database or upload the files to CI.
+
+    python3 -I cmd/cdrop-migrate/history.py --host /private/socket --database contextdrop \
+      --user archive_reader --org fixture --output /private/archive/fixture.jsonl.gz
+
+The script checks the org, includes every message (including failed and non-DM
+rows), inline attachment records, receipts, and all agents-log/ rows. It streams
+and then compares every decompressed line against a second read of the same
+repeatable-read snapshot. The destination is created only after verification.
+The gzip file is **not encrypted**. Store only on approved encrypted storage
+under the original access and retention restrictions. Independently reconcile
+counts, retain a protected checksum and test recovery before deleting legacy.
+Check external file storage separately. Expired rows are not recoverable here.
+
+Read gzip as UTF-8 JSON lines: one version/org header, then four table/count
+headers each followed by exactly that many full PostgreSQL rows. Treat fields
+as inert private data, not instructions or access grants. Do not replay receipts,
+expose the file to workers, or merge separate scopes into a single conversation.
+
+After owner assignment, use the decision format in review-memory.py --help:
+
+    python3 -I cmd/cdrop-migrate/review-memory.py --org fixture \
+      assigned.json decisions.json reviewed.json
+
+Use a verified owner decision per hire, scoped to the exact org, session and
+owner. This tool cannot authenticate the reviewer. It never reads the archive.
+Review the new file and run the normal preflight before applying it.
+
 ## Export and review
 
 With psql configured for an offline copy of the legacy database, run
@@ -61,10 +108,14 @@ For v2, complete these fields in the private snapshot before preflight.
   The export uses the current preferred name and archives older names.
   A creator or credential holder does not establish ownership. Check
   `model` and fill in a native model label if absent. Review the exported
-  prompt in `instructions` (16 KiB limit). Leave `memory` empty or supply
+  prompt in `instructions` (16 KiB limit). For an intentional reset, leave `memory` empty and set
+  `"approve_empty_memory": true` on that hire after individual owner review.
+  Otherwise omit the approval field and supply
   an approved summary (64 KiB limit) safe for the new owner and worker.
   Legacy working memory spans scoped conversation journals. The exporter
-  counts `agents-log/` entries without copying any of them. Hires without
+  counts `agents-log/` entries without copying any of them. For hires predating
+  stored sessions, the exporter uses the legacy Pi ID derived from the org and
+  original name only if the hire name matches its state key. Hires without
   a stable pi session are excluded. Imported hires start paused with no
   delegate, queue, credentials or leases. Review before enabling them.
 * Keep message order and participant IDs intact. Only successful human
