@@ -8,27 +8,28 @@ name: Review Gate
 # commit. Every trigger here runs this file as it is on the default branch, so
 # a PR cannot change the rule it is judged by, and nothing from the PR is
 # checked out or run:
-# - pull_request_target: a PR is opened or pushed to, from a fork too.
+# - workflow_run: a PR Test run starts or finishes. Use only GitHub's
+#   head SHA to find open PRs, including forks. Never consume artifacts,
+#   caches, code or a verdict from the triggering run.
 # - check_run: Cursor Bugbot finished.
 # - workflow_call from review-gate-sweep.yml, on a schedule: picks up
 #   approvals. Reviews only trigger workflows that run the PR's own copy of a
 #   file, which the PR could edit to post success, so they are not a trigger.
-#   An approval counts within a few minutes. The schedule lives in its own file
+#   An approval counts on the next sweep. The schedule lives in its own file
 #   because GitHub disables a scheduled workflow after 60 quiet days on a
 #   public repo, and that must not take the gate down with it.
 # There is no workflow_dispatch: it runs the chosen branch's copy.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: [Test]
+    types: [requested, completed]
   check_run:
     types: [completed]
   workflow_call:
 
 permissions:
-  # Required by GET /repos/{owner}/{repo}/collaborators/{username}/permission.
-  # This workflow never checks out or executes PR code.
-  contents: write
+  # Collaborator permission lookup uses the token’s built-in metadata read access.
   pull-requests: read
   checks: read
   statuses: write
@@ -38,7 +39,10 @@ jobs:
   # same name would satisfy the required check regardless of the status.
   post-review-gate:
     name: post-review-gate
-    if: github.event_name != 'check_run' || github.event.check_run.app.slug == 'cursor'
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'check_run' && github.event.check_run.app.slug == 'cursor') ||
+      github.event_name == 'schedule'
     runs-on: ubuntu-latest
 
     steps:
@@ -47,18 +51,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          PRS: ${{ github.event.pull_request.number || join(github.event.check_run.pull_requests.*.number, ' ') }}
-          SHA: ${{ github.event.check_run.head_sha }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.event.check_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          prs="$PRS"
-          if [ "$EVENT" = schedule ]; then
-            prs=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[].number')
-          elif [ -z "$prs" ] && [ -n "$SHA" ]; then
-            # check_run lists no PRs for one from a fork; find it by its head commit.
-            prs=$(gh api -X GET search/issues -f q="repo:$REPO is:pr is:open $SHA" --jq '.items[].number')
+          if [ "$EVENT" != schedule ]; then
+            [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          else
+            SHA=""
           fi
+          prs=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" |
+            jq -r --arg sha "$SHA" '.[] | select($sha == "" or .head.sha == $sha) | .number')
           for pr in $prs; do
             read -r sha author < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.head.sha) \(.user.login)"')
 
