@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -155,7 +157,7 @@ func (w Worker) Run(ctx context.Context) error {
 				delete(children, id)
 			}
 		}
-		result, err := agents.Poll(client)
+		result, err := agents.PollWorker(client, slices.Collect(maps.Keys(children)))
 		if err != nil {
 			var e *modkit.Error
 			if errors.As(err, &e) && e.Code == "denied" {

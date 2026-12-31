@@ -37,6 +37,7 @@ type Event struct {
 type Bridge struct {
 	Client
 	provider Provider
+	inflight sync.Map
 	mu       sync.Mutex // serialize installation changes and rotating token refresh
 }
 
@@ -233,13 +234,21 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(204)
 		return
 	}
-	rows, err := storage.Query[bool](ctx, "claim", key)
-	if err != nil {
+	// Only completed deliveries survive a restart. A concurrent retry must
+	// not acknowledge a callback that can still fail or be cancelled.
+	if _, busy := b.inflight.LoadOrStore(key["digest"], struct{}{}); busy {
 		w.WriteHeader(503)
 		return
 	}
-	if len(rows) > 0 && b.Config.Deliver(ctx, ev.Incoming) != nil {
-		storage.Query[bool](ctx, "release", key)
+	defer b.inflight.Delete(key["digest"])
+	rows, err := storage.Query[bool](ctx, "delivered", key)
+	if err == nil && len(rows) == 0 {
+		err = b.Config.Deliver(ctx, ev.Incoming)
+		if err == nil {
+			_, err = storage.Query[bool](ctx, "complete", key)
+		}
+	}
+	if err != nil {
 		w.WriteHeader(503)
 		return
 	}
@@ -259,6 +268,11 @@ func (b *Bridge) reply(ctx modkit.Context, in api.ReplyInput) (api.Receipt, erro
 		return api.Receipt{}, ErrProvider
 	}
 	e := rows[0]
+	// Older inboxes can contain events without a usable thread. Never
+	// silently turn a reply into a top-level post.
+	if (e.Provider == "slack" || e.Provider == "linear") && strings.TrimSpace(e.Thread) == "" {
+		return api.Receipt{}, ErrProvider
+	}
 	g, err := b.grant(ctx)
 	if err != nil {
 		return api.Receipt{}, err

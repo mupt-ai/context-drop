@@ -5,9 +5,12 @@ import _ "embed"
 //go:embed migrations/001_agents.sql
 var initial string
 
-func Migrations() []string { return []string{initial} }
+//go:embed migrations/002_managed.sql
+var managed string
 
-const public = "to_jsonb(a) - 'launch' - 'credential_id' - 'output'"
+func Migrations() []string { return []string{initial, managed} }
+
+const public = "to_jsonb(a) - 'launch' - 'credential_id' - 'output' - 'managed'"
 const record = "jsonb_build_object('agent'," + public + ",'credential_id',a.credential_id)"
 const target = "a.id=$1::jsonb->>'id'"
 const machine = "a.machine_id=$1::jsonb->>'machine_id' AND a.person_id=$1::jsonb->>'person_id'"
@@ -25,10 +28,20 @@ func Statements() map[string]string {
  AND (NOT ($1::jsonb ? 'after') OR id>$1::jsonb->>'after') ORDER BY id LIMIT 100`,
 		"read": "SELECT jsonb_build_object('agent'," + public + ",'output',output) FROM agents a WHERE " + target +
 			" AND (person_id=$1::jsonb->>'caller' OR id=$1::jsonb->>'caller' OR machine_id=$1::jsonb->>'caller')",
-		"claim": `UPDATE agents a SET state='starting',` + changed + `
+		"claim": `UPDATE agents a SET managed=true,state='starting',` + changed + `
  WHERE id=(SELECT id FROM agents a WHERE ` + machine + ` AND state='queued'
  ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
  RETURNING ` + record + ` || jsonb_build_object('launch',a.launch)`,
+		// Keep the credential ID until revocation succeeds. A lost response
+		// or failed revoke is recoverable on the next worker inventory.
+		"abandoned": `UPDATE agents a SET state=CASE WHEN state='stopping' THEN 'stopped'
+ WHEN state IN ('starting','running') THEN 'failed' ELSE state END,launch='{}',` + changed + `
+ WHERE id IN (SELECT id FROM agents a WHERE ` + machine + ` AND managed
+ AND (state IN ('starting','running','stopping') OR credential_id IS NOT NULL)
+ AND NOT (($1::jsonb->'active') ? a.id)
+ ORDER BY id LIMIT 16 FOR UPDATE)
+ RETURNING ` + record,
+		"released": "UPDATE agents a SET credential_id=NULL WHERE " + target + " AND credential_id=$1::jsonb->>'credential_id' RETURNING " + public,
 		"bind": `UPDATE agents a SET credential_id=$1::jsonb->>'credential_id',state='running',launch='{}',` + changed +
 			" WHERE " + target + " AND state='starting' RETURNING " + public,
 		"fail": "UPDATE agents a SET state='failed',launch='{}'," + changed + " WHERE " + target + " AND state='starting' RETURNING " + public,

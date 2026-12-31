@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -85,6 +86,15 @@ func TestOwnerSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
+	sockets := make(chan net.Conn, 8)
+	ts.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateHijacked {
+			select {
+			case sockets <- c:
+			default:
+			}
+		}
+	}
 	ts.Config.Handler = app
 	ts.Start()
 	defer ts.Close()
@@ -187,6 +197,7 @@ func TestOwnerSession(t *testing.T) {
 	ownerCall("hires.create", hires.CreateInput{Name: "Fixture", Model: "synthetic"}, &hire)
 	var token string
 	ownerCall("hires.workerKey", hires.ByID{ID: hire.ID}, &token)
+	t.Run("worker credentials", func(t *testing.T) { testWorkerCredentials(t, db, origin, jar) })
 	var turn hires.Turn
 	ownerCall("hires.send", hires.SendInput{ID: hire.ID, Text: "remember apple"}, &turn)
 	runner, err := sdk.New(origin, token)
@@ -294,11 +305,34 @@ func TestOwnerSession(t *testing.T) {
 		}
 		return ws
 	}
+	watch, cancelWatch := context.WithCancel(run)
+	defer cancelWatch()
+	wake := make(chan struct{}, 1)
+	watchDone := make(chan error, 1)
+	go func() { watchDone <- local.WatchMailbox(watch, origin, work.Token, wake) }()
+	waitWake := func() {
+		t.Helper()
+		select {
+		case <-wake:
+		case err := <-watchDone:
+			t.Fatal("watch stopped", err)
+		case <-run.Done():
+			t.Fatal(run.Err())
+		}
+	}
+	waitWake() // Subscription acknowledged, check for offline mail.
 	recipient := subscribe(work.Token)
 	other := subscribe(second.Token)
 	sent, err := messages.Ask(daemon, messages.AskInput{To: work.Agent.ID, Body: "ready?"})
 	if err != nil || len(sent) != 1 {
 		t.Fatal(err)
+	}
+	waitWake() // The live notification also wakes this agent's consumer.
+	cancelWatch()
+	select {
+	case <-watchDone:
+	case <-run.Done():
+		t.Fatal(run.Err())
 	}
 	var event core.Response
 	if err := wsjson.Read(run, recipient, &event); err != nil || event.Op != "event" || string(event.Input) != fmt.Sprintf("%q", sent[0].ID) {
@@ -322,33 +356,80 @@ func TestOwnerSession(t *testing.T) {
 
 	stop()
 	<-done
+	for len(sockets) > 0 {
+		<-sockets
+	}
+	t.Run("WorkerReconnect", func(t *testing.T) {
+		workerReconnect(t, store, profile, dir, sockets, request)
+	})
+	if _, err := store.Logout(origin); err != nil {
+		t.Fatal(err)
+	}
+	again, err := store.Login(t.Context(), origin, "laptop", func(link, code string) {
+		request("POST", "/auth/device/approve", fmt.Sprintf(`{"code":%q}`, code), origin, 200)
+	})
+	if err != nil || again.Machine == profile.Machine {
+		t.Fatal("re-enroll", err)
+	}
+	id := strings.TrimPrefix(profile.Machine, "machine:")
+	for _, name := range []string{"auth.revoke", "machines.get"} {
+		body := fmt.Sprintf(`{"name":%q,"input":{"id":%q}}`, name, id)
+		var frame core.Response
+		if err := json.NewDecoder(request("POST", "/invoke", body, origin, 200).Body).Decode(&frame); err != nil || frame.Error != nil {
+			t.Fatal(name, err, frame.Error)
+		}
+		if name == "machines.get" {
+			var m machines.Machine
+			if json.Unmarshal(frame.Result, &m) != nil || m.ID != id || m.Online {
+				t.Fatal("revoked device online", m)
+			}
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	headers := http.Header{"Origin": {origin}}
-	for _, cookie := range jar.Cookies(res.Request.URL) {
-		headers.Add("Cookie", cookie.String())
+	connect := func() *websocket.Conn {
+		t.Helper()
+		next, err := request("GET", "/auth/google/start", "", "", 302).Location()
+		if err != nil {
+			t.Fatal(err)
+		}
+		request("GET", "/auth/google/callback?code=fake&state="+next.Query().Get("state"), "", "", 302)
+		request("POST", "/invoke", "{}", "https://other.example", 403)
+		res := request("GET", "/discover", "", origin, 200)
+		data, _ := io.ReadAll(res.Body)
+		if !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
+			t.Fatalf("unexpected owner discovery %.200s", data)
+		}
+		headers := http.Header{"Origin": {origin}}
+		for _, cookie := range jar.Cookies(res.Request.URL) {
+			headers.Add("Cookie", cookie.String())
+		}
+		ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: headers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		var hello core.Response
+		if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Op != "connected" {
+			t.Fatal(err, hello.Op)
+		}
+		return ws
 	}
-	ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: headers})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	var hello core.Response
-	if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Op != "connected" {
-		t.Fatal(err, hello.Op)
-	}
-	q := core.Request{ID: "1", Op: "invoke", Name: "people.list", Input: json.RawMessage("{}")}
-	if err := wsjson.Write(ctx, ws, q); err != nil {
-		t.Fatal(err)
-	}
-	var out core.Response
-	if err := wsjson.Read(ctx, ws, &out); err != nil || !bytes.Contains(out.Result, []byte("Test Owner")) {
-		t.Fatal(err, out.Error)
-	}
+	survivor := connect()
+	ws := connect()
 	request("POST", "/auth/logout", "", origin, 204)
 	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatal("logout did not disconnect socket", err)
 	}
 	request("GET", "/discover", "", origin, 401)
+	// No reauthentication should be necessary on the first session.
+	q := core.Request{ID: "1", Op: "invoke", Name: "people.list", Input: json.RawMessage("{}")}
+	if err := wsjson.Write(ctx, survivor, q); err != nil {
+		t.Fatal(err)
+	}
+	var out core.Response
+	if err := wsjson.Read(ctx, survivor, &out); err != nil || !bytes.Contains(out.Result, []byte("Test Owner")) {
+		t.Fatal(err, out.Error)
+	}
 }

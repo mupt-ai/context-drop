@@ -14,9 +14,9 @@ import (
 // A lease spans the upgrade and the socket. Its context remains cancelable
 // even between authentication and registration of the relay peer.
 type lease struct {
-	cancel   context.CancelFunc
-	timer    *time.Timer
-	identity string
+	cancel       context.CancelFunc
+	timer        *time.Timer
+	credentialID string
 }
 type leaseKey struct{}
 type sockets struct {
@@ -48,11 +48,23 @@ func (s *sockets) revoke(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for l := range s.active {
-		// Pending upgrades must authenticate again if revocation raced inspection.
-		if l.identity == id || l.identity == "" {
+		// Authentication holds credentials.RLock from inspection through binding.
+		// Unbound upgrades will inspect the already revoked credential.
+		if l.credentialID == id {
 			l.cancel()
 		}
 	}
+}
+
+func (s *sockets) bind(ctx context.Context, l *lease, c auth.Credential) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil || !time.Now().Before(c.ExpiresAt) {
+		return errors.New("expired")
+	}
+	l.credentialID = c.ID
+	l.timer = time.AfterFunc(time.Until(c.ExpiresAt), l.cancel)
+	return nil
 }
 
 func (s *Server) authenticate(ctx context.Context, token string) (core.Identity, error) {
@@ -66,13 +78,9 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 		return core.Identity{}, err
 	}
 	if l, ok := ctx.Value(leaseKey{}).(*lease); ok {
-		s.sockets.mu.Lock()
-		defer s.sockets.mu.Unlock()
-		if ctx.Err() != nil || !time.Now().Before(c.ExpiresAt) {
-			return core.Identity{}, errors.New("expired")
+		if err := s.sockets.bind(ctx, l, c); err != nil {
+			return core.Identity{}, err
 		}
-		l.identity = c.IdentityID
-		l.timer = time.AfterFunc(time.Until(c.ExpiresAt), l.cancel)
 	}
 	return core.Identity{Namespace: namespace, ID: c.IdentityID}, nil
 }

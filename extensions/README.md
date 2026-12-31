@@ -20,7 +20,7 @@ EXT_GITHUB_, EXT_SLACK_ or EXT_LINEAR_.
 Use HTTPS endpoints. Register /PROVIDER/oauth and /PROVIDER/webhook under
 the server origin, replacing PROVIDER with the lowercase name. Keep these
 credentials and the encryption key out of source control. Losing the key
-requires reconnecting the provider.
+requires disconnecting and reconnecting the provider.
 
 As the signed-in owner, invoke PROVIDER.connect and open the returned URL.
 Use status to check the account. Grant read and send separately. Target a

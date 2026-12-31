@@ -72,7 +72,9 @@ func native(ctx context.Context, args []string) (bool, error) {
 			if err != nil {
 				return true, err
 			}
-			state = "stopped"
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			state, err = runRegistered(ctx, cmd, store, v, work.Agent.ID)
+			return true, err
 		}
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -84,4 +86,47 @@ func exitCode(err error) int {
 		return e.ExitCode()
 	}
 	return 1
+}
+
+// Keep the controlling terminal and process group untouched. Only signal the
+// process we launched. No terminal bytes go into a status report.
+func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v profiles.Profile, id string) (string, error) {
+	if err := cmd.Start(); err != nil {
+		return "failed", err
+	}
+	watch, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopped := make(chan bool, 1)
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watch.Done():
+				stopped <- false
+				return
+			case <-ticker.C:
+				request, end := context.WithTimeout(watch, 4*time.Second)
+				l, err := store.Local(request, v)
+				if err == nil {
+					a, err := agents.Report(l, agents.ReportInput{ID: id, State: "running"})
+					if err == nil && a.State == "stopping" {
+						end()
+						stopped <- cmd.Process.Kill() == nil
+						return
+					}
+				}
+				end()
+			}
+		}
+	}()
+	err := cmd.Wait()
+	cancel()
+	if <-stopped {
+		return "stopped", nil
+	}
+	if err != nil {
+		return "failed", err
+	}
+	return "stopped", nil
 }
