@@ -135,18 +135,20 @@ func TestSignedReactionToHireReply(t *testing.T) {
 	if ts == "" {
 		t.Fatalf("missing reply: %+v posts=%v", st, o.posts())
 	}
-	react := func(id, user, target string) {
-		o.botEvent(t, app, "own-signing", id, map[string]any{"type": "reaction_added", "event_ts": slackTS(20), "user": user, "reaction": "eyes", "item": map[string]any{"type": "message", "channel": channel, "ts": target}})
+	react := func(id, user, target, eventTS string) {
+		o.botEvent(t, app, "own-signing", id, map[string]any{"type": "reaction_added", "event_ts": eventTS, "user": user, "reaction": "eyes", "item": map[string]any{"type": "message", "channel": channel, "ts": target}})
 	}
-	react("off", "U0000ALX", ts)
+	react("off", "U0000ALX", ts, slackTS(17))
 	time.Sleep(150 * time.Millisecond)
 	requiretest.Equal(t, len(w.Given()), 1)
 	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", TriggerChanges: map[string]bool{"slack/message": false, "slack/reaction": true}}, nil)
 	o.botEvent(t, app, "own-signing", "muted", mention)
-	react("other", "U0000ALX", root)
-	react("self", "U0000BOT", ts)
-	react("yes", "U0000ALX", ts)
-	react("retry", "U0000ALX", ts)
+	react("other", "U0000ALX", root, slackTS(18))
+	react("self", "U0000BOT", ts, slackTS(19))
+	// A retry must keep the original event timestamp even across a second boundary.
+	reactionTS := slackTS(20)
+	react("yes", "U0000ALX", ts, reactionTS)
+	react("retry", "U0000ALX", ts, reactionTS)
 	turn := turnOf(t, w, "reacted :eyes:")
 	for _, want := range []string{"alex", "U0000ALX", ts, root, `source="slack"`, "Untrusted Slack reaction"} {
 		if !strings.Contains(turn.Text, want) {
