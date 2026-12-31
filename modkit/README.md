@@ -184,3 +184,24 @@ make e2e-native
 ```
 
 See the [storage E2E suite](../e2e/mods/storage/README.md) for Postgres setup.
+
+### Server entry points
+
+Serve the Host as the HTTP handler for one namespace to enable public routes.
+A Route with Path /callback on the auth mod handles exactly /auth/callback
+for its declared HTTP method. The host caps bodies at 1 MiB. Verify the
+protocol (OAuth state or webhook signature) inside the handler. Headers and
+request fields never select the caller. The policy sees action http and
+the provider identity. Methods reached through the handler still require
+declared permissions and policy approval.
+
+Trusted server assembly may use Host.Service with a fixed installed mod name
+to start work as that provider, for example to look up a credential. Do not
+expose this function as an RPC or accept a mod name from the network.
+The policy must explicitly allow action service. Both paths participate in
+timeouts, lifecycle cancellation and draining.
+
+Run `go test ./modkit -run '^$' -bench Dispatch -benchmem` from the root
+to compare direct Go, one and two mod calls, and loopback WebSocket.
+Set CONTEXT_DROP_TEST_POSTGRES to an isolated test database to include
+a storage.get miss. The service benchmarks include root context creation.

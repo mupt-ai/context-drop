@@ -23,7 +23,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-func relay(t *testing.T, policy func(context.Context, core.Identity, core.Access) bool) (*core.Runtime, string) {
+func relay(t testing.TB, policy func(context.Context, core.Identity, core.Access) bool) (*core.Runtime, string) {
 	t.Helper()
 	if policy == nil {
 		policy = func(context.Context, core.Identity, core.Access) bool { return true }
@@ -40,7 +40,7 @@ func relay(t *testing.T, policy func(context.Context, core.Identity, core.Access
 	return r, srv.URL
 }
 
-func install(t *testing.T, r *core.Runtime, ns string, mods ...modkit.Definition) *modkit.Host {
+func install(t testing.TB, r *core.Runtime, ns string, mods ...modkit.Definition) *modkit.Host {
 	t.Helper()
 	h := modkit.NewHost(r, ns)
 	t.Cleanup(func() {
