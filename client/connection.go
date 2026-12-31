@@ -197,7 +197,10 @@ func connect(ctx context.Context, server string, l login, ready chan<- *session,
 	}()
 	select {
 	case <-registered:
-		go s.runWorker(server)
+		workerDone := make(chan struct{})
+		go func() { defer close(workerDone); s.runWorker(server) }()
+		// Reap the previous children before a new worker reconciles its inventory.
+		defer func() { <-workerDone }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}

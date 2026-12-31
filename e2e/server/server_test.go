@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -48,6 +49,15 @@ func TestOwnerSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
+	sockets := make(chan net.Conn, 8)
+	ts.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateHijacked {
+			select {
+			case sockets <- c:
+			default:
+			}
+		}
+	}
 	ts.Config.Handler = app
 	ts.Start()
 	defer ts.Close()
@@ -150,6 +160,12 @@ func TestOwnerSession(t *testing.T) {
 
 	stop()
 	<-done
+	for len(sockets) > 0 {
+		<-sockets
+	}
+	t.Run("WorkerReconnect", func(t *testing.T) {
+		workerReconnect(t, store, profile, dir, sockets, request)
+	})
 	if _, err := store.Logout(origin); err != nil {
 		t.Fatal(err)
 	}
