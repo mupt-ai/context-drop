@@ -117,7 +117,7 @@ func originOf(c Caller, machine string) *agentapi.Origin {
 	o := &agentapi.Origin{Machine: c.hire()}
 	if agentapi.IsAgentMachine(machine) {
 		// A hire binds whoever the caller acts for to the turn the message starts.
-		o.Requester = c.Requester
+		o.Requester, o.Org = c.Requester, !c.Outside
 	}
 	return o
 }
@@ -484,6 +484,9 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	if in.To == "" {
 		return "", errors.New("name who or where the message is for")
 	}
+	if c.Several && strings.EqualFold(in.To, "me") {
+		return "", errors.New("you are working on messages from more than one sender: name the person you mean")
+	}
 	var result string
 	base := mods.Base{Deliver: func(ctx context.Context, d mods.Delivery) (agentapi.SendResponse, error) {
 		var err error
@@ -521,16 +524,17 @@ func (s *Server) deliverHire(ctx context.Context, c Caller, in hireSend, d mods.
 			if c.Keyed {
 				return "", errors.New("this turn cannot answer a web message")
 			}
-			if err := s.webReply(c.Org, c.ReplyTo, c.Requester, id); err != nil {
-				return "", err
+			// The answer goes to whoever sent that message, which need not be the one the turn began with.
+			user, perr := s.webReplyUser(c.Org, c.ReplyTo, id)
+			if perr != nil {
+				return "", perr
 			}
-			var perr *agentapi.Error
 			m, perr = webMessage(in.Text, in.Files)
 			if perr != nil {
 				return "", perr
 			}
 			m.ReplyTo = id
-			in.To, in.Text = c.Requester, m.Text
+			in.To, in.Text = user, m.Text
 		} else if app == sendAppConsole {
 			var perr *agentapi.Error
 			m, perr = webMessage(in.Text, in.Files)
@@ -668,6 +672,10 @@ func (s *Server) deliverHire(ctx context.Context, c Caller, in hireSend, d mods.
 	from.Name = c.from()
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
+	// Extensions may relay this post to other hires, including when posting with the hire's own bot.
+	if c.Outside {
+		ctx = context.WithValue(ctx, outsidePost{}, true)
+	}
 	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, recipients: recipients, via: viaTools,
 		origin: func(machine string) *agentapi.Origin { return originOf(c, machine) }}
 	var said []string

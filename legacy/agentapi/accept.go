@@ -69,6 +69,9 @@ type Origin struct {
 	MemberSince string `json:"member_since,omitempty"`
 	// Sender names the machine or outside conversation it came from. It grants nothing.
 	Sender string `json:"sender,omitempty"`
+	// Org is set for what is the org's own though no person or machine sent it: a mod's message, a notice of the
+	// server's, or what a hire passes on from the org.
+	Org bool `json:"org,omitempty"`
 	// APIKey is the ID of the API key it came with, never its secret. App is set when that key reaches one hire
 	// alone: a program of someone's sent it, which speaks for nobody.
 	APIKey string `json:"api_key,omitempty"`

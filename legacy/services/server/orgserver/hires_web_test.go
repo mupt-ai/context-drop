@@ -436,3 +436,19 @@ func TestHireChannelsStayWithTheirMessagingSource(t *testing.T) {
 	check(a, "same", false)
 	check(b, "same", true)
 }
+
+func TestRemovingARepoReplacesTheComputerNotTheMemory(t *testing.T) {
+	agents := newAgents(t, "")
+	w := fakeWorkerOf(t, agents)
+	ext := &followExt{newFakeExt("demo", "Demo")}
+	ext.connected["lab"] = true
+	l := newLab(t, ext, agents)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops", Key: "sk-ant-right", E2BKey: "e2b-test-key", Repos: []string{"org/docs"}}, nil, 201)
+	consoleSend(t, l.ada, "ops", "remember this")
+	before := waitTurnCount(t, w, 1)
+	labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Repos: []string{"none"}}, nil, 200)
+	consoleSend(t, l.ada, "ops", "recall")
+	after := waitTurnCount(t, w, 2)
+	requiretest.Contains(t, after.Said, "remember this")
+	requiretest.That(t, before.Computer != nil && after.Computer != nil && before.Computer.ID != after.Computer.ID, "computer not replaced")
+}

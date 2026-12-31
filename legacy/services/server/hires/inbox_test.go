@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -99,6 +100,7 @@ type inboxWorker struct {
 	url  string
 	done chan error
 	wake chan struct{}
+	ext  *Ext
 	*websocket.Conn
 }
 
@@ -106,11 +108,11 @@ func newInboxWorker(t *testing.T, jobs ...job) *inboxWorker {
 	const token = "fake-lease"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
-	h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), Pending: jobs}}
+	h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), BroughtIn: true, Pending: jobs}}
 	e := &Ext{host: h, Key: "fake-key", API: "http://synthetic.invalid", Default: hireapi.Model{Provider: "custom", Model: "fake"}, TurnTimeout: 300 * time.Millisecond}
 	e.bindPolicy(orgState{}, &h.agent)
 	r := &runner{e: e, org: "test", name: "team", session: "session", token: token}
-	w := &inboxWorker{inboxHost: h, t: t, ctx: ctx, done: make(chan error, 1), wake: make(chan struct{}, 1)}
+	w := &inboxWorker{inboxHost: h, t: t, ctx: ctx, done: make(chan error, 1), wake: make(chan struct{}, 1), ext: e}
 	srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 		c, err := websocket.Accept(res, req, nil)
 		if err == nil {
@@ -166,13 +168,12 @@ func (w *inboxWorker) receipt(id string, status int, joined ...string) {
 
 func TestInboxDeliveryAndRecovery(t *testing.T) {
 	t.Run("reconnects keep replay without retry budget", func(t *testing.T) {
-		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "alpha"}, job{ID: "next", Sender: "beta"})
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"}, job{ID: "offer", Sender: "machine/beta"}, job{ID: "next", Sender: "extension/x"})
 		for i := range 8 {
 			w.dial()
 			in := w.read("input", "primary")
 			requiretest.That(t, !(i > 0 && !slices.Equal(in.Replay, []string{"offer"})), "lost replay: %v", in.Replay)
 			w.read("input", "offer")
-			w.read("handoff", "primary")
 			if i == 7 {
 				break
 			}
@@ -190,8 +191,25 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		requiretest.That(t, len(w.agent.Pending) == 0 && w.agent.Turn == "", "receipt did not settle inputs")
 	})
 
-	t.Run("reconnect after mid-turn machine grant resumes original scope", func(t *testing.T) {
-		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "follow", Sender: "alpha"})
+	t.Run("a message that joins has its full time", func(t *testing.T) {
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"})
+		w.ext.TurnTimeout = 600 * time.Millisecond
+		w.dial()
+		w.read("input", "primary")
+		time.Sleep(200 * time.Millisecond)
+		w.mu.Lock()
+		w.agent.Pending = append(w.agent.Pending, job{ID: "offer", Sender: "machine/beta"})
+		w.mu.Unlock()
+		w.wake <- struct{}{}
+		w.read("input", "offer")
+		time.Sleep(500 * time.Millisecond)
+		w.receipt("primary", 200, "offer")
+		requiretest.NoError(t, w.wait())
+		requiretest.Equal(t, len(w.agent.Pending), 0)
+	})
+
+	t.Run("reconnect after mid-turn machine grant resumes the turn", func(t *testing.T) {
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"}, job{ID: "follow", Sender: "machine/alpha"})
 		w.mu.Lock()
 		w.agent.Machines = []string{"mini"}
 		w.mu.Unlock()
@@ -209,38 +227,31 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		w.CloseNow()
 		requiretest.That(t, w.wait() != nil, "expected disconnect error")
 
-		// Reconnecting resumes primary in its original pre-grant scope without expanding its permissions,
-		// and requests handoff because follow now belongs to the post-grant scope.
+		// The turn starts again in the same log, with what it had been offered.
 		w.dial()
 		resumed := w.read("input", "primary")
 		requiretest.Equal(t, resumed.Scope, first.Scope)
-		w.read("handoff", "primary")
-		w.receipt("primary", 200)
-
-		// The follow-up message was not accepted by primary and now starts its own turn in the new post-grant scope.
-		next := w.read("input", "follow")
-		requiretest.That(t, next.Scope != first.Scope, "post-grant follow-up reused pre-grant scope")
-		w.receipt("follow", 200)
+		requiretest.That(t, slices.Equal(resumed.Replay, []string{"follow"}), "lost replay: %v", resumed.Replay)
+		w.read("input", "follow")
+		w.receipt("primary", 200, "follow")
 		requiretest.NoError(t, w.wait())
 		requiretest.That(t, len(w.agent.Pending) == 0 && w.agent.Turn == "", "turns did not settle cleanly: %+v", w.agent.Pending)
 	})
 
-	t.Run("locked receipt fails offers and releases queued followups", func(t *testing.T) {
-		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "alpha"}, job{ID: "other", Sender: "beta"}, job{ID: "later", Sender: "alpha"})
+	t.Run("locked receipt fails its message and the log goes on", func(t *testing.T) {
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"}, job{ID: "offer", Sender: "machine/beta"}, job{ID: "outside", Sender: "extension/x"})
 		w.dial()
 		in := w.read("input", "primary")
 		w.read("input", "offer")
-		w.read("handoff", "primary")
 		w.receipt("primary", 423)
-		other := w.read("input", "other")
-		requiretest.That(t, other.Scope != in.Scope && len(other.Replay) <= 0, "crossed scopes")
-		w.read("handoff", "other")
-		w.receipt("other", 200)
-		later := w.read("input", "later")
-		requiretest.That(t, later.Scope != "" && later.Scope != in.Scope && len(later.Replay) == 0, "reopened uncertain journal")
-		w.receipt("later", 200)
+		offer := w.read("input", "offer")
+		requiretest.That(t, offer.Scope == in.Scope && len(offer.Replay) == 0, "the org's log did not go on: %+v", offer)
+		w.receipt("offer", 200)
+		outside := w.read("input", "outside")
+		requiretest.That(t, outside.Scope != in.Scope, "crossed scopes")
+		w.receipt("outside", 200)
 		requiretest.NoError(t, w.wait())
-		requiretest.That(t, len(w.agent.Pending) == 0 && len(w.agent.Recent) == 3 && w.agent.Recent[2].Failed && w.agent.Recent[2].Messages == 2, "lost failure or queued work: %+v", w.agent.Recent)
+		requiretest.That(t, len(w.agent.Pending) == 0 && len(w.agent.Recent) == 3 && w.agent.Recent[2].Failed && w.agent.Recent[2].Messages == 1, "lost failure or queued work: %+v", w.agent.Recent)
 	})
 
 	for _, kind := range []string{"member", "app"} {
@@ -249,7 +260,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 			if kind == "app" {
 				j = job{ID: "private", OrgKey: "key", MemberSince: "epoch", App: &agentapi.App{Thread: "private", Message: "m"}}
 			}
-			w := newInboxWorker(t, j, job{ID: "next", Sender: "other"})
+			w := newInboxWorker(t, j, job{ID: "next", Sender: "extension/x"})
 			w.dial()
 			w.read("input", "private")
 			w.mu.Lock()
@@ -311,7 +322,7 @@ func TestSenderRecovery(t *testing.T) {
 		t.Run("reconcile/"+http.StatusText(status), func(t *testing.T) {
 			const token = "fake-lease"
 			j := job{ID: "alpha", Tries: 1, Scope: "alpha-scope", Grant: &senderGrant{}}
-			h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, UnsettledScope: j.Scope, Pending: []job{j, {ID: "beta"}}}}
+			h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, UnsettledScope: j.Scope, Pending: []job{j, {ID: "beta", Org: true}}}}
 			var calls int
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				calls++
@@ -334,11 +345,11 @@ func TestSenderRecovery(t *testing.T) {
 				requiretest.That(t, ok && len(h.agent.Pending) == 1 && h.agent.Pending[0].ID == "beta" && h.agent.Unsettled == "" && h.agent.Turn == "", "not reconciled: %+v", h.agent)
 				h.agent.Unsettled, h.agent.UnsettledScope = j.ID, j.Scope
 				beta, _ := r.claim()
-				prevScope := beta.turnJob().Scope
+				prevPolicy := beta.turnJob().Policy
 				h.agent.Model = hireapi.Model{Provider: "custom", Model: "changed"}
 				requiretest.That(t, r.reconcileSender(t.Context(), beta, *beta.turnJob(), token) && h.agent.Unsettled == "", "orphan not cleared")
 				fresh, err := r.claim()
-				requiretest.That(t, err == nil && fresh.turnJob().Tries == 1 && fresh.turnJob().Scope != prevScope, "orphan recovery must keep try 1 and rebind policy")
+				requiretest.That(t, err == nil && fresh.turnJob().Tries == 1 && fresh.turnJob().Policy != prevPolicy, "orphan recovery must keep try 1 and rebind policy")
 			} else if ok || len(h.agent.Pending) != 2 || h.agent.Unsettled != "alpha" || h.agent.Turn != "alpha" {
 				t.Fatalf("denied probe released payer: %+v", h.agent)
 			}
@@ -346,44 +357,88 @@ func TestSenderRecovery(t *testing.T) {
 	}
 }
 
-func TestSteerHandoff(t *testing.T) {
+func TestWhatJoinsATurn(t *testing.T) {
 	app := &agentapi.App{Thread: "c1"}
-	for _, tc := range [][2]job{
-		{{ID: "a", App: app}, {ID: "b", App: app}}, {{ID: "a", Grant: &senderGrant{}}, {ID: "b", Steer: "a"}},
-		{{ID: "a"}, {ID: "b", Grant: &senderGrant{}, Steer: "a"}}, {{ID: "a", MemberSince: "now"}, {ID: "b", MemberSince: "then", Steer: "a"}},
-		{{ID: "a", MemberSince: "now"}, {ID: "b"}}, {{ID: "a"}, {ID: "b"}},
-		{{ID: "a", Sender: "extension/x/a"}, {ID: "b", Sender: "extension/x/b"}},
-		{{ID: "a", Sender: "machine/a"}, {ID: "b", Sender: "machine/b"}},
-		{{ID: "a", Sender: "machine/a"}, {ID: "b", Sender: "machine/a", Tries: 1}},
+	ada := job{ID: "a", Requester: "ada", MemberSince: "1", Sender: "website"}
+	for _, tc := range []struct {
+		name  string
+		turn  job
+		wait  job
+		joins bool
+	}{
+		{"the same chat", ada, job{Requester: "ada", MemberSince: "1", Sender: "website"}, true},
+		{"another person", ada, job{Requester: "bob", MemberSince: "1", Sender: "extension/slack/D1"}, true},
+		{"another agent", job{ID: "a", Sender: "machine/a"}, job{Sender: "machine/b"}, true},
+		{"an older hire without an org mark", ada, job{Sender: "isolated/b", Requester: "ada", MemberSince: "1"}, false},
+		{"the org itself", ada, job{Org: true}, true},
+		{"nobody the server knows of", ada, job{}, false},
+		{"someone unknown", ada, job{Sender: "extension/slack/C1"}, false},
+		{"an API key", ada, job{Requester: "ada", MemberSince: "1", OrgKey: "key", KeyOwner: "ada"}, false},
+		{"an app", ada, job{OrgKey: "key", App: app}, false},
+		{"an app's own thread", job{ID: "a", OrgKey: "key", App: app}, job{OrgKey: "key", App: app}, false},
+		{"one its sender pays for", ada, job{Requester: "ada", MemberSince: "1", Grant: &senderGrant{}}, false},
+		{"one started before", ada, job{Requester: "ada", MemberSince: "1", Tries: 1}, false},
+		{"the same outsider", job{ID: "a", Sender: "extension/x"}, job{Sender: "extension/x"}, true},
+		{"another outsider", job{ID: "a", Sender: "extension/x"}, job{Sender: "extension/y"}, false},
 	} {
-		h := hire{Turn: "a", Pending: []job{tc[0], tc[1]}}
-		h.Pending[0].Scope = h.inputScope(tc[0])
-		if got, ch := h.steer("a", nil, maxPending); ch || len(got) != 0 || h.Pending[1].Steer != tc[1].Steer {
-			t.Errorf("incompatible pair steered: %+v", tc)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			tc.wait.ID = "b"
+			h := hire{Turn: "a", Pending: []job{tc.turn, tc.wait}}
+			h.Pending[0].Scope, h.Pending[0].Policy = h.inputScope(tc.turn), h.baseInputScope(tc.turn)
+			got, changed, err := h.steer("a", nil, maxPending, nil)
+			requiretest.NoError(t, err)
+			requiretest.That(t, changed == tc.joins && len(got) == len(h.Pending[1].Steer), "joined: %v, marked %q", got, h.Pending[1].Steer)
+		})
 	}
 
-	active := job{ID: "active", Sender: "same"}
-	active.Scope = (&hire{}).inputScope(active)
-	wait := job{ID: "waiting", Sender: "same", Tries: 1}
-	if st := (hire{Pending: []job{active, wait, {ID: "other", Sender: "different"}}}); handoffNeeded(st, active, nil) || !handoffNeeded(st, active, []string{wait.ID}) {
-		t.Fatal("handoffNeeded queue-head rule failed")
-	}
-	appJob := job{ID: "app", App: app}
-	appJob.Scope = (&hire{}).inputScope(appJob)
-	wait.App = app
-	requiretest.That(t, !handoffNeeded(hire{Pending: []job{appJob, wait}}, appJob, nil), "same app conversation triggered handoff")
-	for _, invalid := range [][]string{{"a", "a"}, {"b", "a"}, {"unknown"}} {
+	// After a while a turn takes in only more from the chats it is on, so that it ends.
+	h := hire{Turn: "a", Pending: []job{ada, {ID: "b", Requester: "bob", MemberSince: "1"}, {ID: "c", Requester: "ada", MemberSince: "1", Sender: "website"}}}
+	t0 := &h.Pending[0]
+	t0.Scope, t0.Policy, t0.OpenUntil = orgScope, h.baseInputScope(ada), time.Now().Add(-time.Second)
+	got, _, err := h.steer("a", nil, maxPending, nil)
+	requiretest.NoError(t, err)
+	requiretest.That(t, len(got) == 1 && got[0].ID == "c", "joined a turn that takes no one else: %+v", got)
+
+	// Only an answer to a chat with something newer waits for it.
+	h.Pending[1].Steer = "a"
+	requiretest.Equal(t, strings.Join(h.unseenSteers([]string{}), " "), "c")
+	requiretest.Equal(t, len(h.unseenSteers([]string{"c"})), 0)
+
+	for _, invalid := range [][]string{{"a", "a"}, {"unknown"}} {
 		requiretest.That(t, !validReceipt([]string{"a"}, []string{"a", "b"}, invalid), "accepted invalid receipt %v", invalid)
 	}
 }
 
+// Even small images can grow when re-encoded. A full round still lets a stop through,
+// and files waiting for the next turn do not hold up the answer.
+func TestImagesThatJoinATurnAreBounded(t *testing.T) {
+	ada := func(id string, count int) job {
+		files := make([]agentapi.Attachment, count)
+		for i := range files {
+			files[i].Size = 700 << 10
+		}
+		return job{ID: id, Requester: "ada", MemberSince: "1", Sender: "website", Files: files}
+	}
+	h := hire{Turn: "a", Pending: []job{ada("a", 4), ada("b", 4), ada("c", 4), ada("d", 1), ada("stop", 0)}}
+	t0 := &h.Pending[0]
+	t0.Scope, t0.Policy = orgScope, h.baseInputScope(*t0)
+	got, _, err := h.steer("a", nil, maxPending, nil)
+	requiretest.NoError(t, err)
+	var ids []string
+	for _, j := range got {
+		ids = append(ids, j.ID)
+	}
+	requiretest.Slice(t, ids, []string{"b", "c", "stop"})
+	requiretest.Slice(t, h.unseenSteers([]string{"b"}), []string{"c", "stop"})
+	requiretest.Equal(t, len(h.unseenSteers(ids)), 0)
+}
+
 func TestLegacyParkedRestart(t *testing.T) {
 	w := newInboxWorker(t)
-	first := job{ID: "first", Sender: "alpha", LegacyParked: true, Tries: 1}
-	first.Scope = w.agent.inputScope(first)
-	other := w.agent.inputScope(job{Sender: "beta"})
-	w.agent.Pending = []job{first, {ID: "offer", Steer: first.ID, Scope: first.Scope}, {ID: "legacy", LegacyParked: true}, {ID: "next", Sender: "alpha"}}
+	first := job{ID: "first", Sender: "machine/alpha", LegacyParked: true, Tries: 1}
+	first.Scope = w.agent.ownScope(first)
+	other := w.agent.inputScope(job{Sender: "machine/beta"})
+	w.agent.Pending = []job{first, {ID: "offer", Steer: first.ID, Scope: first.Scope}, {ID: "legacy", LegacyParked: true}, {ID: "next", Sender: "machine/alpha"}}
 	w.agent.Unsettled, w.agent.UnsettledScope = first.ID, first.Scope
 	for range 2 {
 		data, err := json.Marshal(orgState{Agents: map[string]*hire{"team": &w.agent}})
@@ -394,11 +449,11 @@ func TestLegacyParkedRestart(t *testing.T) {
 		w.agent = *state.Agents["team"]
 		w.agent.scopePolicy = policy
 		requiretest.That(t, len(w.agent.Pending) == 1 && w.agent.Pending[0].ID == "next" && w.agent.Unsettled == "" && w.agent.Failed == uncertainFailure && len(w.agent.Recent) == 2, "restart lost or replayed work: %+v", w.agent.Pending)
-		requiretest.Equal(t, w.agent.inputScope(job{Sender: "beta"}), other)
+		requiretest.Equal(t, w.agent.inputScope(job{Sender: "machine/beta"}), other)
 	}
 	w.dial()
 	next := w.read("input", "next")
-	requiretest.That(t, next.Scope != first.Scope && len(next.Replay) == 0, "reopened retired scope")
+	requiretest.That(t, next.Scope == orgScope && len(next.Replay) == 0, "reopened retired scope")
 	w.receipt("next", 200)
 	requiretest.NoError(t, w.wait())
 }
@@ -460,7 +515,7 @@ func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
 	}
 	claimed := func(base hire) (hire, job) {
 		j := job{ID: "turn-1", Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", Tries: 1}
-		j.Scope = base.inputScope(j)
+		j.Scope, j.Policy = base.inputScope(j), base.baseInputScope(j)
 		j.TurnAccess = base.snapshotMachineAccess()
 		// Round-trip through JSON to match storage persistence.
 		raw, err := json.Marshal(j)
@@ -488,7 +543,7 @@ func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
 	// 1. Adding a new machine grant alongside an existing legacy machine stays valid, while capping the new machine.
 	h, j := claimed(hire{Machines: []string{"legacy-mini"}})
 	h.MachineAccess = map[string]machineAccessPolicy{"desk": policy(deskTarget, "g1", grant(true, true, false, false, "/work"))}
-	requiretest.That(t, h.inputScope(j) != j.Scope, "grant should advance live scope")
+	requiretest.That(t, h.inputScope(j) == j.Scope && !h.unchanged(j), "a grant should close the turn to others and keep the log")
 	requiretest.That(t, h.turnScopeValid(j), "additive grant should not fence in-flight turn")
 	capped := h.turnMachineAccessFor(j.TurnAccess, deskTarget)
 	requiretest.That(t, capped.ID != "" && !capped.Read && capped.Start == nil, "in-flight turn must not gain new machine: %+v", capped)
@@ -597,13 +652,6 @@ func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
 			},
 		},
 		{
-			name:  "archive rotation on scope",
-			start: hire{Machines: []string{}},
-			mutate: func(c *hire, j *job) {
-				c.ScopeGeneration = map[string]string{j.Scope: "archived-1"}
-			},
-		},
-		{
 			name:  "legacy job without TurnAccess snapshot",
 			start: hire{Machines: []string{}},
 			mutate: func(c *hire, j *job) {
@@ -619,63 +667,4 @@ func TestTurnScopeMachineAccessBoundaries(t *testing.T) {
 			requiretest.That(t, !c.turnScopeValid(turn), "expected fence for %s", tc.name)
 		})
 	}
-}
-
-func TestDelegationCallbackSurvivesAdditiveMachineGrantButDetachesOnRevocation(t *testing.T) {
-	const (
-		child  = "mini/cc-child"
-		source = "machine/mini/2026-01-01T00:00:00Z"
-	)
-	deskTarget := corehost.MachineAccessTarget{
-		ID: "m-desk", Name: "desk", Owner: "u_bob", OwnerSince: "2026-01-01T00:00:00Z",
-	}
-
-	e := &Ext{}
-	h := hire{Name: "team", Session: "session", Machines: []string{"mini"}}
-	e.bindPolicy(orgState{}, &h)
-	parent := job{ID: "parent-1", Direct: true, Address: "console", Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"}
-	parent.Scope = h.inputScope(parent)
-	parent.TurnAccess = h.snapshotMachineAccess()
-	h.delegate(parent, child, source)
-
-	// 1. Additive machine grant before child reports: resume binds callback into the live direct scope.
-	h.MachineAccess = map[string]machineAccessPolicy{
-		"desk": {Target: deskTarget.ID, Generation: "g1", Owner: deskTarget.Owner, OwnerSince: deskTarget.OwnerSince, Grant: &machineScope{Read: true}},
-	}
-	report := job{ID: "rep-1", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
-	h.resume(&report, child)
-	liveScope := h.inputScope(job{Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"})
-	requiretest.That(t, report.Direct && report.Callback == child && report.Address == "console" && report.CallbackScope == liveScope,
-		"child callback detached after additive grant: %+v", report)
-
-	// 2. A second additive machine grant while the report is already queued and bound: claim re-binds to the newest scope.
-	h.MachineAccess["desk"] = machineAccessPolicy{
-		Target: deskTarget.ID, Generation: "g2", Owner: deskTarget.Owner, OwnerSince: deskTarget.OwnerSince,
-		Grant: &machineScope{Read: true, Start: true, HireStartScope: agentapi.HireStartScope{AllFolders: true}},
-	}
-	h.Pending = []job{report}
-	host := &inboxHost{agent: h}
-	const token = "fake-lease"
-	host.agent.Host = hostOf(token)
-	e.host = host
-	r := &runner{e: e, org: "test", name: "team", session: "session", token: token}
-	claimed, err := r.claim()
-	requiretest.NoError(t, err)
-	got := claimed.turnJob()
-	newestScope := claimed.inputScope(job{Direct: true, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z"})
-	requiretest.That(t, got != nil && got.Direct && got.Callback == child && got.CallbackScope == newestScope && got.Scope == newestScope,
-		"queued callback detached on second additive grant: %+v", got)
-
-	// 3. Revoking the pre-grant legacy machine detaches the callback on resume and claim.
-	host.agent.Machines = []string{}
-	host.agent.MachineAccess["mini"] = machineAccessPolicy{Target: "m-mini", Generation: "rev-mini"}
-	revokedReport := job{ID: "rep-2", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
-	host.agent.resume(&revokedReport, child)
-	requiretest.That(t, !revokedReport.Direct && revokedReport.Callback == "", "callback stayed bound after revocation: %+v", revokedReport)
-
-	// 4. Archiving the originating scope detaches the callback even when machine access only expanded.
-	h.ScopeGeneration = map[string]string{parent.Scope: "archived-1"}
-	archivedReport := job{ID: "rep-3", Sender: source, Requester: "u_ada", MemberSince: "2026-01-01T00:00:00Z", ReplyAgent: child}
-	h.resume(&archivedReport, child)
-	requiretest.That(t, !archivedReport.Direct && archivedReport.Callback == "", "callback stayed bound across archive rotation: %+v", archivedReport)
 }

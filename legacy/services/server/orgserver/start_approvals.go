@@ -303,8 +303,11 @@ func (s *Server) startApproval(c Caller, req agentapi.StartRequest, generation s
 	}
 	ownerName := s.store.nameOf(owner)
 	whose := "nobody Context Drop knows asked for it"
-	if requester != "" {
+	switch {
+	case requester != "":
 		whose = s.store.nameOf(requester) + " asked for it"
+	case c.Several:
+		whose = "you are working on messages from more than one sender"
 	}
 	binding := startBinding(requester, req)
 	if generation != "" {
@@ -505,7 +508,7 @@ func (s *Server) notifyStartAgent(base context.Context, org string, run pendingS
 		s.log.Warn("start approval notice not delivered", "org", org, "agent", run.ReplyTo, "err", err)
 		return
 	}
-	msg := agentapi.LocalSend{ID: session, Text: text, From: from, Origin: &agentapi.Origin{Requester: run.Requester}}
+	msg := agentapi.LocalSend{ID: session, Text: text, From: from, Origin: &agentapi.Origin{Requester: run.Requester, Org: true}}
 	if _, perr := s.call(ctx, org, machine, "send", msg); perr != nil {
 		s.log.Warn("start approval notice not delivered", "org", org, "agent", run.ReplyTo, "err", perr)
 	}

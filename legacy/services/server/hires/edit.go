@@ -77,21 +77,25 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		if !planStands(in, st, mind) {
 			return errChanged
 		}
-		if (hireapi.IsSub(ch.Provider) || hireapi.IsSub(mind.model.Provider)) && ch.thinking() != mind &&
+		if (hireapi.IsSub(ch.Provider) || hireapi.IsSub(mind.Model.Provider)) && ch.thinking() != mind &&
 			(len(ch.Pending) != 0 || ch.Turn != "" || ch.Unsettled != "") {
 			return errBusy
 		}
 		if in.Front != nil && *in.Front {
 			st.clearFront()
 		}
-		drop = ch.Sandbox && moved
 		if err := ch.applyTools(tools, in, false); err != nil {
 			return err
 		}
 		if err := ch.changeTriggers(in, triggers, st); err != nil {
 			return err
 		}
+		had := *ch
 		ch.take(in, draft)
+		if losesRepo(had.Repos, ch.Repos) {
+			ch.Computer = newID()
+		}
+		drop = had.Sandbox && (moved || ch.Computer != had.Computer)
 		// The last failure was of the model or key it had. A new one was tried just now, and has not failed yet.
 		if ch.thinking() != mind || strings.TrimSpace(in.Key) != "" {
 			ch.Failed = ""
@@ -135,10 +139,18 @@ func (c *hire) take(in hireapi.Settings, draft hire) {
 	}
 }
 
+// losesRepo reports whether next leaves out a repository that old allows.
+func losesRepo(old, next []string) bool {
+	if slices.Contains(next, hireapi.All) {
+		return false
+	}
+	return slices.ContainsFunc(old, func(repo string) bool { return !slices.Contains(next, repo) })
+}
+
 // planStands reports whether the sign-in the settings put a hire on is still the one that was confirmed.
 func planStands(in hireapi.Settings, st *orgState, mind thinking) bool {
 	chosen := in.Model != (hireapi.Model{}) || in.KeySaved
-	return !chosen || !hireapi.IsSub(mind.model.Provider) || planUnchanged(st, mind)
+	return !chosen || !hireapi.IsSub(mind.Model.Provider) || planUnchanged(st, mind)
 }
 
 // computerMoves reports whether draft is on another E2B account than cur. The computer cur has does not move with it,

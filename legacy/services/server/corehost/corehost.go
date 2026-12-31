@@ -126,6 +126,8 @@ type CoreHost interface {
 	// when, which a person who left and joined again has a new one of. An error is it not being known: nobody
 	// is taken to have left the org because the store could not be asked.
 	Member(org, userID string) (name, since string, ok bool, err error)
+	// Members are the people in the org now, by user ID, with since when each is (see Member).
+	Members(org string) (map[string]string, error)
 	// KeySince is since when an API key has spoken for userID, or with no userID, for the program of its own that
 	// holds it. It is empty for a key that does not, or may not message agents.
 	KeySince(org, userID, keyID string) (since string, err error)

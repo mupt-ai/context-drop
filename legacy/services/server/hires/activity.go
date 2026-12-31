@@ -2,35 +2,15 @@ package hires
 
 import "slices"
 
-// maxActivityScopes is how many recent human conversation scopes a hire indexes per member.
-const maxActivityScopes = 30
-
-// activityHistory holds the recent scopes started by one membership's verified human deliveries.
+// activityHistory holds the recent scopes one membership's verified human deliveries started, before what the org sends a
+// hire went to one.
 type activityHistory struct {
 	Since  string   `json:"since"`
 	Scopes []string `json:"scopes"`
 }
 
-// recordActivity binds a verified human delivery's journal scope to the sender's current membership.
-// A requester on a tool call, a machine, an API key, or an app is never evidence that the person sent it.
-func (c *hire) recordActivity(j job) {
-	if !j.Human || j.Requester == "" || j.MemberSince == "" || j.Scope == "" || j.Grant != nil || j.App != nil || j.OrgKey != "" {
-		return
-	}
-	if c.Activity == nil {
-		c.Activity = map[string]activityHistory{}
-	}
-	h := c.Activity[j.Requester]
-	if h.Since != j.MemberSince {
-		h = activityHistory{Since: j.MemberSince}
-	}
-	h.Scopes = slices.DeleteFunc(h.Scopes, func(scope string) bool { return scope == j.Scope })
-	h.Scopes = append(h.Scopes, j.Scope)
-	h.Scopes = h.Scopes[max(0, len(h.Scopes)-maxActivityScopes):]
-	c.Activity[j.Requester] = h
-}
-
-// activityScopes returns the scopes belonging to reader's current membership that the Activity view may read.
+// activityScopes returns the scopes of their own that reader's current membership had before the org's shared memory, which
+// the Activity view reads too.
 func (c hire) activityScopes(reader job) []string {
 	if reader.Requester == "" || reader.MemberSince == "" {
 		return nil

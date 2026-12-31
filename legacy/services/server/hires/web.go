@@ -360,8 +360,7 @@ func (e *Ext) handleWebMachines(w http.ResponseWriter, r *http.Request, c sdk.We
 	sdk.WriteJSON(w, http.StatusOK, e.host.AgentMachines(r.Context(), c.Org, e.liveToolCaller(c.Org, cur)))
 }
 
-// handleWebMessage gives a hire a message from the person in the console. Its answer is in
-// its conversation, which the console shows beside the box it was typed in.
+// handleWebMessage gives a hire a message from the person in the console.
 func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.WebCaller) {
 	cur, ok := e.webNamed(w, r, c)
 	if !ok {
@@ -404,7 +403,7 @@ func (e *Ext) handleWebMessage(w http.ResponseWriter, r *http.Request, c sdk.Web
 		return
 	}
 	ctx := context.WithValue(sdk.WithRequester(r.Context(), c.UserID), corehost.ConsoleMembership{}, since)
-	if perr := e.host.Deliver(ctx, c.Org, cur.id(c.Org), in.Text, c.Name+", in the console, where your answer here is shown to them"); perr != nil {
+	if perr := e.host.Deliver(ctx, c.Org, cur.id(c.Org), in.Text, c.Name+", in the console"); perr != nil {
 		sdk.WriteError(w, http.StatusBadGateway, perr.Code, perr.Message)
 		return
 	}

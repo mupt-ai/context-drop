@@ -225,7 +225,7 @@ func (e *Ext) MachineAccess(org, id, turn string, t corehost.MachineAccessTarget
 		if j == nil || j.ID != turn || !c.turnScopeValid(*j) {
 			return corehost.MachineAccess{ID: "turn-ended"}, nil
 		}
-		if j.TurnAccess != nil && c.inputScope(*j) != j.Scope {
+		if j.TurnAccess != nil && !c.unchanged(*j) {
 			return c.turnMachineAccessFor(j.TurnAccess, t), nil
 		}
 	}
@@ -445,8 +445,7 @@ func (e *Ext) stageMachineAccess(ctx context.Context, org string, cur hire, t co
 			return errAccessForbidden
 		}
 		if turn != "" {
-			j := c.turnJob()
-			if j == nil || j.ID != turn || j.App != nil || j.Requester != actor || j.MemberSince != since || !c.has(requestMachineAccess) {
+			if !c.has(requestMachineAccess) || c.machineAsker(turn, nil) != (asker{actor, since}) {
 				return errAccessForbidden
 			}
 		}
@@ -756,9 +755,22 @@ func withoutMachine(machines []string, name string) []string {
 	return next
 }
 
-func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool) (string, error) {
+// A tool may act only for the same membership across its entire input.
+func (c hire) machineAsker(turn string, seen []string) asker {
 	j := c.turnJob()
-	if j == nil || j.App != nil || j.ID != in.Turn || j.MemberSince == "" || j.Requester == "" {
+	if j == nil || j.App != nil || j.ID != turn {
+		return asker{}
+	}
+	who := j.actsFor()
+	if who.Person == "" || who.Since == "" || slices.ContainsFunc(c.inTurn(*j, seen), func(p job) bool { return p.App != nil || p.actsFor() != who }) {
+		return asker{}
+	}
+	return who
+}
+
+func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool) (string, error) {
+	who := c.machineAsker(in.Turn, in.Seen)
+	if who.Person == "" {
 		return "", errors.New("a signed-in person's current message is required to request access; use the hire's Settings in the console")
 	}
 	var input machineAccessInput
@@ -767,17 +779,17 @@ func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool
 	}
 	// With no explicit target, return candidates to ask about, never select one (even if there's only one).
 	if input.Machine == "" {
-		_, since, ok, err := e.host.Member(org, j.Requester)
-		if err != nil || !ok || since != j.MemberSince {
-			return "", errAccessForbidden
-		}
 		targets, err := e.host.MachineAccessTargets(org)
 		if err != nil {
 			return "", err
 		}
 		var names []string
+		_, since, ok, err := e.host.Member(org, who.Person)
+		if err != nil || !ok || since != who.Since {
+			return "", errAccessForbidden
+		}
 		for _, t := range targets {
-			if t.Owner == j.Requester {
+			if t.Owner == who.Person {
 				names = append(names, t.Name)
 			}
 		}
@@ -790,7 +802,7 @@ func (e *Ext) toolMachineAccess(ctx context.Context, org string, c hire, in tool
 	if err != nil {
 		return "", err
 	}
-	req, err := e.stageMachineAccess(ctx, org, c, t, j.Requester, j.MemberSince, j.ID, input.Scope)
+	req, err := e.stageMachineAccess(ctx, org, c, t, who.Person, who.Since, in.Turn, input.Scope)
 	if err != nil {
 		return "", err
 	}

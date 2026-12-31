@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ type transcriptEntry struct {
 	Input             string    `json:"input"`
 	Result            string    `json:"result"`
 	Failed            bool      `json:"failed"`
+	// Own is set by the worker on what belongs to the reader it was asked for.
+	Own bool `json:"own"`
 }
 
 // entriesOf is a hire's conversation as a read returns it. Source and message ID metadata are included only for
@@ -57,14 +60,15 @@ func entriesOf(log []transcriptEntry, activity bool) []agentapi.Entry {
 }
 
 // transcriptFor is what origin may read of the hire's conversations: the one from before scopes, which everyone who
-// may read the hire reads, their own, and, for a person in the console, the messages their subscription paid for
-// (and, in activity mode, their other verified human conversations in this membership).
+// may read the hire reads; their own part of the org's; a conversation of their own, if they have one; and, for a person in the
+// console, the messages their subscription paid for (and, in activity mode, the conversations they had before the
+// org's shared memory).
 func (r *runner) transcriptFor(ctx context.Context, token string, origin *agentapi.Origin, activity bool) ([]transcriptEntry, error) {
 	st, err := r.get()
 	if err != nil {
 		return nil, err
 	}
-	shared, err := r.transcriptOf(ctx, st, token, job{}, "", false, transcriptEntries)
+	shared, err := r.transcriptOf(ctx, st, token, job{}, "", transcriptEntries)
 	if err != nil {
 		return nil, err
 	}
@@ -72,51 +76,34 @@ func (r *runner) transcriptFor(ctx context.Context, token string, origin *agenta
 	if err != nil || !known {
 		return shared, err
 	}
-	out := slices.Clone(shared)
-	seen := map[string]bool{}
-	if scope := st.inputScope(reader); slices.Contains(st.Scopes, scope) {
+	person := origin.Human && origin.APIKey == "" && origin.Machine == ""
+	if person && !activity {
+		reader.Address = "console" // of the org's memory, only what was said there
+	}
+	scopes := []string{st.inputScope(reader), st.ownScope(reader)}
+	if person && activity {
+		scopes = append(scopes, st.activityScopes(reader)...)
+	}
+	out, seen := slices.Clone(shared), map[string]bool{}
+	read := func(scope string, limit int) error {
+		if seen[scope] || !slices.Contains(st.Scopes, scope) {
+			return nil
+		}
 		seen[scope] = true
-		own, err := r.transcriptOf(ctx, st, token, reader, scope, false, transcriptEntries)
-		if err != nil {
+		more, err := r.transcriptOf(ctx, st, token, reader, scope, limit)
+		out = append(out, more...)
+		return err
+	}
+	for _, scope := range scopes {
+		if err := read(scope, transcriptEntries); err != nil {
 			return nil, err
 		}
-		out = append(out, own...)
 	}
-	consoleHuman := origin.Human && origin.APIKey == "" && origin.Machine == ""
-	if consoleHuman {
-		if activity {
-			for _, scope := range st.activityScopes(reader) {
-				if seen[scope] {
-					continue
-				}
-				seen[scope] = true
-				more, err := r.transcriptOf(ctx, st, token, reader, scope, true, transcriptEntries)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, more...)
-			}
-		} else {
-			direct := job{Direct: true, Requester: reader.Requester, MemberSince: reader.MemberSince}
-			if scope := st.inputScope(direct); reader.Requester != "" && !seen[scope] && slices.Contains(st.Scopes, scope) {
-				seen[scope] = true
-				own, err := r.transcriptOf(ctx, st, token, direct, scope, false, transcriptEntries)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, own...)
-			}
-		}
+	if person {
 		for _, scope := range st.paidScopes(reader.Requester, reader.MemberSince) {
-			if seen[scope] {
-				continue
-			}
-			seen[scope] = true
-			paid, err := r.transcriptOf(ctx, st, token, reader, scope, true, paidEntries)
-			if err != nil {
+			if err := read(scope, paidEntries); err != nil {
 				return nil, err
 			}
-			out = append(out, paid...)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b transcriptEntry) int { return a.Time.Compare(b.Time) })
@@ -165,12 +152,12 @@ type heard struct {
 	msgs []transcriptEntry
 }
 
-// transcriptOf is one of the hire's conversations: scope's, as reader, or with no scope the one from before scopes, which
-// is empty for a hire that was one person's (see wasPersonal).
+// transcriptOf is one of the hire's conversations as reader may read it: scope's, or with no scope the one from before
+// scopes, which is empty for a hire that was one person's (see wasPersonal).
 // A worker with no copy of the log, as after it scaled to nothing, is sent the whole log and runs it, which takes
-// seconds for a long conversation. So the runner keeps the last transcript of each scope with the log's place it was
+// seconds for a long conversation. So the runner keeps what each reader last read of a scope with the log's place it was
 // read at, and asks the worker again only once the log has moved on; reads that come at once wait for one and share it.
-func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader job, scope string, explicitScope bool, limit int) ([]transcriptEntry, error) {
+func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader job, scope string, limit int) ([]transcriptEntry, error) {
 	if scope == "" && st.Was.PrivateHistory {
 		return nil, nil
 	}
@@ -183,9 +170,8 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 	name := st.scopedLog(scope)
 	key := fmt.Sprintf("%s/%s/%d", name, hostOf(token), limit)
 	cacheKey := scope
-	if reader.Direct {
-		key += "/direct"
-		cacheKey += "/direct"
+	if scope == orgScope {
+		cacheKey = strings.Join([]string{scope, reader.Requester, reader.MemberSince, reader.Sender, reader.Address}, "\x00")
 	}
 	// The place is taken before the worker reads: it reads at least that far, so a transcript is never kept as
 	// newer than it is. A place that could not be taken keeps nothing, and the worker is asked.
@@ -199,11 +185,7 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 	if headErr == nil && cached != nil && cached.key == key && cached.seq == head {
 		return cached.msgs, nil
 	}
-	reqScope := ""
-	if explicitScope {
-		reqScope = scope
-	}
-	msgs, err := r.readLog(ctx, st, token, reader, reqScope, limit)
+	msgs, err := r.readLog(ctx, st, token, reader, scope, limit)
 	if err == nil && headErr == nil {
 		h := &heard{key: key, seq: head, msgs: msgs}
 		if scope == "" {
@@ -218,7 +200,7 @@ func (r *runner) transcriptOf(ctx context.Context, st hire, token string, reader
 	return msgs, err
 }
 
-// warm reads a conversation ahead of whoever opens the hire next: the one of reader's scope, or, for no reader, the
+// warm reads a conversation ahead of whoever opens the hire next: reader's scope as reader, or, for no reader, the
 // one from before scopes, with the hire as it is now.
 func (r *runner) warm(ctx context.Context, st hire, reader job) {
 	var err error
@@ -226,28 +208,71 @@ func (r *runner) warm(ctx context.Context, st hire, reader job) {
 		st, err = r.get()
 	}
 	if err == nil {
-		_, err = r.transcriptOf(ctx, st, r.curToken(), reader, reader.Scope, false, transcriptEntries)
+		_, err = r.transcriptOf(ctx, st, r.curToken(), reader, reader.Scope, transcriptEntries)
 	}
 	if err != nil && ctx.Err() == nil {
 		r.log().Debug("hire: its conversation was not read ahead", "err", err)
 	}
 }
 
-// readLog is what the worker reads of a conversation, from its log: reader's own, or an explicitly authorized scope.
-func (r *runner) readLog(ctx context.Context, st hire, token string, reader job, explicitScope string, limit int) ([]transcriptEntry, error) {
+// readLog is what the worker reads of a conversation, from its log: all of it, or of the org's, which holds everyone's,
+// only what is reader's own.
+func (r *runner) readLog(ctx context.Context, st hire, token string, reader job, scope string, limit int) ([]transcriptEntry, error) {
+	ask := map[string]any{"limit": limit}
+	if scope == orgScope {
+		ask["own"] = sentBy{Person: reader.Requester, Since: reader.MemberSince, Sender: reader.Sender, To: reader.Address}
+	}
+	entries, err := r.askLog(ctx, st, token, reader, scope, ask)
+	if err != nil {
+		return nil, err
+	}
+	if scope == orgScope {
+		// A worker that does not know whose is whose marks nothing.
+		entries = slices.DeleteFunc(entries, func(m transcriptEntry) bool { return !m.Own })
+	}
+	// The provider or callback envelope belongs to model input, never the activity log or live events.
+	source := ""
+	for i, m := range entries {
+		if m.Role == "user" {
+			source = ""
+			if head, body, ok := strings.Cut(m.Text, "</message>\n"); ok && strings.HasPrefix(m.Text, "<message ") {
+				var d sdk.MessageDetails
+				if xml.Unmarshal([]byte(head+"</message>"), &d) == nil {
+					source = d.Source
+					if d.Source == "web" && d.ReplyTo == "web:"+d.ID && d.ID != "" {
+						entries[i].messageID = d.ID
+					}
+				}
+				entries[i].Text = body
+			} else {
+				entries[i].Text = stripEnvelope(m.Text)
+			}
+		}
+		entries[i].source = source
+	}
+	// A compaction comes with no time. It takes that of what came before it, to keep its place among other conversations.
+	for i := 1; i < len(entries); i++ {
+		if entries[i].Time.IsZero() {
+			entries[i].Time = entries[i-1].Time
+		}
+	}
+	return entries, nil
+}
+
+// askLog has the worker read one of the hire's logs as reader, with what ask says to give of it.
+func (r *runner) askLog(ctx context.Context, st hire, token string, reader job, scope string, ask map[string]any) ([]transcriptEntry, error) {
 	model, err := r.e.modelOf(st)
 	if err != nil {
 		return nil, agentapi.Errorf("failed", "%v", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, workerTimeout)
 	defer cancel()
-	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model), "limit": limit}
-	if explicitScope != "" {
-		req["scope"] = explicitScope
+	req := map[string]any{"org": r.org, "agent": st.workerKey(), "api": r.e.api(), "token": token, "model": workerModel(model)}
+	maps.Copy(req, ask)
+	if scope != "" {
+		req["scope"] = scope
 	}
-	if reader.Direct {
-		req["reader"], req["reader_since"], req["reader_source"], req["console_only"] = reader.Requester, reader.MemberSince, "direct", true
-	} else if reader.OrgKey != "" {
+	if reader.OrgKey != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.KeyOwner, reader.MemberSince, orgKeySource+reader.OrgKey
 	} else if reader.Requester != "" || reader.Sender != "" {
 		req["reader"], req["reader_since"], req["reader_source"] = reader.Requester, reader.MemberSince, reader.Sender
@@ -258,34 +283,20 @@ func (r *runner) readLog(ctx context.Context, st hire, token string, reader job,
 	if err := r.e.worker(ctx, "read", req, &res); err != nil {
 		return nil, err
 	}
-	if reader.Direct {
-		res.Entries = consoleOnly(res.Entries)
-	}
-	// The provider or callback envelope belongs to model input, never the activity log or live events.
-	source := ""
-	for i, m := range res.Entries {
-		if m.Role == "user" {
-			source = ""
-			if head, body, ok := strings.Cut(m.Text, "</message>\n"); ok && strings.HasPrefix(m.Text, "<message ") {
-				var d sdk.MessageDetails
-				if xml.Unmarshal([]byte(head+"</message>"), &d) == nil {
-					source = d.Source
-					if d.Source == "web" && d.ReplyTo == "web:"+d.ID && d.ID != "" {
-						res.Entries[i].messageID = d.ID
-					}
-				}
-				res.Entries[i].Text = body
-			} else {
-				res.Entries[i].Text = stripEnvelope(m.Text)
-			}
-		}
-		res.Entries[i].source = source
-	}
-	// A compaction comes with no time. It takes that of what came before it, to keep its place among other conversations.
-	for i := 1; i < len(res.Entries); i++ {
-		if res.Entries[i].Time.IsZero() {
-			res.Entries[i].Time = res.Entries[i-1].Time
-		}
-	}
 	return res.Entries, nil
+}
+
+// stripEnvelope removes a leading server-generated <message> or <agent_report> envelope from user entries.
+func stripEnvelope(text string) string {
+	switch {
+	case strings.HasPrefix(text, "<message "):
+		if _, body, ok := strings.Cut(text, "</message>\n"); ok {
+			return body
+		}
+	case strings.HasPrefix(text, "<agent_report "):
+		if _, body, ok := strings.Cut(text, "</agent_report>\n"); ok {
+			return body
+		}
+	}
+	return text
 }

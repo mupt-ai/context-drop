@@ -32,6 +32,8 @@ func TestAHireOnAModsMessageActsForNobody(t *testing.T) {
 	requiretest.That(t, sent.Code == http.StatusOK, "the mod's message: %d %s", sent.Code, sent.Body)
 	requiretest.Contains(t, toolSaid(t, o, ops, "start_agent", 1), "mini is Ada's machine and nobody Context Drop knows asked for it, so Ada approves this start first")
 	requiretest.Equal(t, mini.starts(), 0)
+	entries := scopedEntries(t, o.org, "acme", ops)
+	requiretest.That(t, len(entries) > 0 && entries[0].Scope == "org", "a mod is the org's own, and its message joins the org's memory: %+v", entries)
 }
 
 // A hire that was one person's alone goes on as the org's, on their machines by name. Nothing it said before is shown to
@@ -66,11 +68,11 @@ func TestAHireThatWasAPersonsStartsAfreshForTheOrg(t *testing.T) {
 		return fixtureHandledOnce(t, l.org, "lab", sam, "what do you know?") && fixtureHandledOnce(t, l.org, "lab", sam, "what did I tell you?")
 	})
 
-	// Its model is given a conversation of the reader's own, which holds nothing from before.
+	// Its model is given the org's conversation, which holds nothing from before.
 	turns := w.Given()
-	requiretest.That(t, len(turns) == 2 && turns[0].Scope != turns[1].Scope, "turns: %+v", turns)
+	requiretest.Equal(t, len(turns), 2)
 	for _, turn := range turns {
-		requiretest.That(t, turn.Scope != "" && turn.Scope != "old", "a turn in an old conversation: %+v", turn)
+		requiretest.Equal(t, turn.Scope, "org")
 	}
 	for _, e := range scopedEntries(t, l.org, "lab", sam) {
 		requiretest.That(t, e.Scope == "old" || !strings.Contains(e.Text, "plum"), "carried over: %+v", e)

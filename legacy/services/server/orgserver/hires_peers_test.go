@@ -1,8 +1,10 @@
 package orgserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -108,4 +110,54 @@ func TestAHireGivenSomeMachinesMessagesTheOrgsHires(t *testing.T) {
 		t.Fatal("an agent in another org messaged ops")
 	}
 	requiretest.That(t, !holds(t, o.c, ops, "from another org"), "a message from another org reached ops")
+}
+
+// What a hire passes on for someone the server cannot name, or for a program, stays out of the other hire's memory for the
+// org, as it did out of its own. So does what an extension repeats of someone nobody linked.
+func TestWhatIsPassedOnFromOutsideStaysOutOfTheOrgsMemory(t *testing.T) {
+	agents := newAgents(t, "")
+	w := fakeWorkerOf(t, agents)
+	l := newLab(t, newFakeExt("chat", "TeamChat"), agents)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+	help := makeHire(t, l.ada, hireapi.Settings{Name: "help", Key: "sk-ant-right"}).Agent
+	scope := func(text string) (scope string) {
+		t.Helper()
+		waitFor(t, text, func() bool {
+			for _, turn := range w.Given() {
+				if turn.Said != "" && strings.HasSuffix(turn.Text, "\n\n"+text) {
+					scope = turn.Scope
+				}
+			}
+			return scope != ""
+		})
+		return scope
+	}
+	deliver := func(ctx context.Context, text string) {
+		t.Helper()
+		if perr := (host{s: l.server, ext: "chat"}).Deliver(ctx, "lab", ops, text, "someone on Chat"); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+
+	consoleSend(t, l.ada, "ops", "tell "+help+": from ada")
+	requiretest.Equal(t, scope("from ada"), "org")
+	deliver(sdk.WithSender(t.Context(), "T1/U_NEW/C1"), "tell "+help+": from a stranger")
+	requiretest.That(t, scope("from a stranger") != "org", "a stranger's message is in the other hire's memory for the org")
+	key := l.makeKeyTo(l.ada, "ci", canStart).Key
+	body, _ := json.Marshal(map[string]string{"to": ops, "text": "tell " + help + ": from a key"})
+	req, err := http.NewRequest(http.MethodPost, l.srv.URL+"/v1/messages", bytes.NewReader(body))
+	requiretest.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	requiretest.NoError(t, err)
+	res.Body.Close()
+	requiretest.That(t, scope("from a key") != "org", "a key's message is in the other hire's memory for the org")
+
+	deliver(sdk.WithRelay(t.Context()), "an agent's post")
+	requiretest.Equal(t, scope("an agent's post"), "org")
+	deliver(sdk.WithRelay(sdk.WithSender(t.Context(), "T1/U_NEW/C1")), "a stranger's, repeated")
+	requiretest.That(t, scope("a stranger's, repeated") != "org", "a stranger's message came in with a relay")
+	deliver(sdk.WithRelay(sdk.WithMessageDetails(t.Context(), sdk.MessageDetails{Sender: "U_NEW", Channel: "C1", ReplyTo: "chat:C1"})), "an answer to a stranger")
+	requiretest.That(t, scope("an answer to a stranger") != "org", "a stranger's question came in with its answer")
 }

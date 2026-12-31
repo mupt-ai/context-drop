@@ -30,7 +30,7 @@ func (e *Ext) chooseModel(ctx context.Context, org string, in hireapi.Settings, 
 	case in.SenderPlan && (!fresh || !e.SenderPlans || in.KeySaved || key != "" || named):
 		return thinking{}, refuse("sender subscriptions require a new hire, an enabled server and no fixed model or key")
 	case in.SenderPlan:
-		return thinking{fromWho: senderPlan}, nil
+		return thinking{From: senderPlan}, nil
 	case was.ModelFrom == senderPlan && (named || key != "" || in.KeySaved):
 		return thinking{}, refuse("a sender-funded hire cannot switch payment modes")
 	case key != "" && (in.KeySaved || model.Credential != ""):
@@ -163,7 +163,7 @@ func onSubscription(in hireapi.Settings, was hire, got candidate) (thinking, err
 	case !slices.Contains(sub.Sub.Models, model.Model):
 		return thinking{}, refuse("that %s subscription does not serve %s; it serves %s", sub.Sub.Name, cmp.Or(model.Model, "a model"), cmp.Or(strings.Join(sub.Sub.Models, ", "), "none: sign in to it again"))
 	}
-	return thinking{model: model, fromWho: got.from, planAt: sub.At}, nil
+	return thinking{Model: model, From: got.from, PlanAt: sub.At}, nil
 }
 
 // tried is a choice whose model answered with its key. A key of the hire's own is sealed, unless sealed is that
@@ -187,5 +187,5 @@ func (e *Ext) tried(ctx context.Context, got candidate, sealed string) (thinking
 			return thinking{}, err
 		}
 	}
-	return thinking{model: model, sealed: sealed, fromWho: got.from}, nil
+	return thinking{Model: model, Sealed: sealed, From: got.from}, nil
 }

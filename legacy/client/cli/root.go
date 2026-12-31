@@ -39,7 +39,6 @@ type options struct {
 var version string
 
 func NewRootCommand(build BuildInfo) *cobra.Command {
-	// Written only when it changes: a daemon a test runs reads it while the test builds more commands.
 	if version != build.Version {
 		version = build.Version
 	}

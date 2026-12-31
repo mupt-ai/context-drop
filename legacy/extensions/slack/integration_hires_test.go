@@ -106,6 +106,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil)
 	o.sendTo(t, ops, "post in C0000DEP: now it is out")
 	waitFor(t, "granted channel post", func() bool { return len(o.posts()) == 1 })
+	said(t, o.c, ops, "tool send: Posted") // it is done with the message before its settings change
 	if got := o.posts()[0]; got["channel"] != "C0000DEP" || got["text"] != "now it is out" {
 		t.Fatalf("posted %v", got)
 	}
@@ -121,7 +122,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	waitFor(t, "DM answer without send_to_agents", func() bool { return len(o.posts()) == 2 })
 	requiretest.Equal(t, o.laptop.SentCount(), 0)
 
-	// Linked Slack accounts attribute turns to their machine owner in separate private journals.
+	// Linked Slack accounts attribute turns to their machine owner, in the org's one conversation.
 	o.slackEvent(t, "E3", msgEvent("U0000ALX", "D0000ALX", "call list_machines {}", "1700000950.000000"))
 	adaScope, got := o.slackTool(t, ops, "1700000950.000000", "list_machines")
 	if !strings.Contains(got, "laptop: owned by Ada, who you are working for now") || strings.Contains(got, "desk: owned by Bob, who you are working for now") {
@@ -129,7 +130,7 @@ func TestHirePermissionsScopingAndCallerIdentity(t *testing.T) {
 	}
 	o.slackEvent(t, "E4", msgEvent("U0000BOB", "D0000BOB", "call list_machines {}", "1700000951.000000"))
 	bobScope, got := o.slackTool(t, ops, "1700000951.000000", "list_machines")
-	if !strings.Contains(got, "desk: owned by Bob, who you are working for now") || strings.Contains(got, "laptop: owned by Ada, who you are working for now") || adaScope == bobScope {
+	if !strings.Contains(got, "desk: owned by Bob, who you are working for now") || strings.Contains(got, "laptop: owned by Ada, who you are working for now") || adaScope != bobScope {
 		t.Fatalf("Bob list_machines: %q (shared=%v)", got, adaScope == bobScope)
 	}
 
@@ -311,7 +312,7 @@ func TestHireThreadParentWithoutSlackHistory(t *testing.T) {
 	}
 }
 
-func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
+func TestAHireRemembersAcrossDMsChannelsAndConsole(t *testing.T) {
 	fs := &fakeSlack{}
 	ext := &slack.Ext{API: newFakeSlackServer(t, fs)}
 	agents := newAgents(t, "")
@@ -335,7 +336,7 @@ func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
 	priorRoute(t, l.Server.Store(), "lab", id, "D0000ALX", "")
 	priorRoute(t, l.Server.Store(), "lab", id, "D0000NEW", "")
 	priorRoute(t, l.Server.Store(), "lab", id, "C0000DEP", "1700000100.000001")
-	// Linked Slack DM -> Console "hello from console" -> Slack DM recall shares one direct scope.
+	// A linked Slack DM, the console and the DM again share one conversation.
 	sendSlack("C1", msgEvent("U0000ALX", "D0000ALX", "hello from slack dm", "1700000100.000000"))
 	dmTurn := turnOf(t, w, "ts: 1700000100.000000")
 
@@ -352,17 +353,18 @@ func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
 	requiretest.Contains(t, dmRecall["text"].(string), "hello from slack dm")
 	requiretest.Contains(t, dmRecall["text"].(string), "hello from console")
 
-	// Public channel mention from the same linked user stays out of the private direct scope.
+	// So does a mention in a channel.
 	before = len(fs.called("chat.postMessage"))
-	sendSlack("C3", threadEvent("U0000ALX", "C0000DEP", "1700000100.000001", "<@U0000BOT> recall", "1700000102.000000"))
+	sendSlack("C3", threadEvent("U0000ALX", "C0000DEP", "1700000100.000001", "<@U0000BOT>\nrecall", "1700000102.000000"))
 	waitFor(t, "Slack channel recall post", func() bool { return len(fs.called("chat.postMessage")) > before })
 	chanTurn := turnOf(t, w, "ts: 1700000102.000000")
 	posts = fs.called("chat.postMessage")
 	chanReply := posts[len(posts)-1]["text"].(string)
-	requiretest.That(t, chanTurn.Scope != dmTurn.Scope, "channel mention shared direct scope")
-	requiretest.That(t, !strings.Contains(chanReply, "hello from console") && !strings.Contains(chanReply, "hello from slack dm"), "direct history leaked to channel: %s", chanReply)
+	requiretest.Equal(t, chanTurn.Scope, dmTurn.Scope)
+	requiretest.Contains(t, chanReply, "hello from console")
+	requiretest.Contains(t, chanReply, "hello from slack dm")
 
-	// Unlinked Slack user DM stays isolated from every linked member's direct scope.
+	// Someone the org does not know has a conversation of their own.
 	sendSlack("C4", msgEvent("U0000NEW", "D0000NEW", "recall", "1700000103.000000"))
 	unlinkedTurn := turnOf(t, w, "ts: 1700000103.000000")
 	requiretest.That(t, unlinkedTurn.Scope != dmTurn.Scope && !strings.Contains(unlinkedTurn.Said, "hello from"), "unlinked DM leaked direct history: %+v", unlinkedTurn)

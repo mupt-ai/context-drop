@@ -40,6 +40,8 @@ type FakeWorker struct {
 	turnGate             chan struct{}
 	Steers, RefuseSteers atomic.Bool
 	TookSteer            chan string
+	OldWorker            atomic.Bool  // brings in no old chats, as a worker from before did not
+	BreakReads           atomic.Int32 // how many reads of old chats fail
 	Subscriptions        func(string, string, string, json.RawMessage) (int, any)
 }
 
@@ -78,6 +80,7 @@ type WorkerTurn struct {
 	Images           []WorkerImage
 	Token            string
 	Tools            []string
+	By               By
 	Said             string
 }
 
@@ -100,7 +103,7 @@ func (f *FakeWorker) Given() []WorkerTurn {
 }
 
 type computer struct {
-	Key, Template, Error string
+	ID, Key, Template, Error string
 }
 
 var (
@@ -126,6 +129,40 @@ type Entry struct {
 	Failed bool      `json:"failed,omitempty"`
 
 	Images []WorkerImage `json:"images,omitempty"`
+
+	By    By   `json:"by,omitzero"`
+	First bool `json:"first,omitempty"` // the message its turn began with
+
+	Older *Older `json:"older,omitempty"`
+}
+
+// ownEntries is reader's part of a log that holds everyone's, as services/hires/src/transcript.ts gives it.
+func ownEntries(entries []Entry, reader By) (out []Entry) {
+	alone := false
+	for _, e := range entries {
+		if e.Role == "user" {
+			person, since := e.By.Person, e.By.Since
+			if e.By.For != nil && reader.Sender == "" {
+				person, since = e.By.For.Person, e.By.For.Since
+			}
+			mine := person == reader.Person && since == reader.Since
+			switch {
+			case reader.Sender != "":
+				mine = mine && e.By.Sender == reader.Sender
+			case reader.To != "":
+				mine = mine && e.By.To == reader.To
+			default:
+				mine = mine && e.By.To != ""
+			}
+			alone = mine && (alone || e.First)
+			if mine {
+				out = append(out, e)
+			}
+		} else if alone {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func NewFakeWorker(t *testing.T, read string) *FakeWorker {
@@ -265,6 +302,10 @@ func (f *FakeWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusOK, map[string]string{"status": status})
 	case "/v1/read":
 		log.Reader, log.ReaderSince, log.ReaderSource = in.Reader, in.ReaderSince, in.ReaderSource
+		if in.Said > 0 && f.BreakReads.Add(-1) >= 0 {
+			send(http.StatusInternalServerError, map[string]string{"error": "the log cannot be read"})
+			return
+		}
 		f.Reads.Add(1)
 		f.Mu.Lock()
 		gate := f.held
@@ -284,11 +325,19 @@ func (f *FakeWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Input  string    `json:"input,omitempty"`
 			Result string    `json:"result,omitempty"`
 			Failed bool      `json:"failed,omitempty"`
+			Own    bool      `json:"own,omitempty"`
+		}
+		entries := log.entries
+		if in.Own != nil {
+			entries = ownEntries(entries, *in.Own)
 		}
 		var out []readEntry
-		for _, e := range log.entries {
+		for _, e := range entries {
+			if in.Said > 0 && e.Role != "user" && e.Role != "assistant" && (e.Name != "send" || e.Failed) {
+				continue
+			}
 			if e.Role == "user" || e.Role == "assistant" || e.Role == "tool" || e.Role == "compacted" || e.Role == "error" {
-				out = append(out, readEntry{Time: e.At, Role: e.Role, Text: e.Text, Name: e.Name, Input: e.Input, Result: e.Result, Failed: e.Failed})
+				out = append(out, readEntry{Time: e.At, Role: e.Role, Text: e.Text, Name: e.Name, Input: e.Input, Result: e.Result, Failed: e.Failed, Own: in.Own != nil})
 			}
 		}
 		send(http.StatusOK, map[string]any{"entries": out})
@@ -304,6 +353,8 @@ type workerInput struct {
 	ReaderSince                                          string `json:"reader_since"`
 	ReaderSource                                         string `json:"reader_source"`
 
+	By     By
+	Own    *By
 	Unless string
 
 	Provider, State string
@@ -313,6 +364,15 @@ type workerInput struct {
 	Computer        *computer
 	Images          []WorkerImage
 	Replay          []string `json:"replay"`
+	Older           []Older  `json:"older"`
+	Said            int      `json:"said"`
+}
+
+// Older is something said in an old chat, which the worker brings into the org's memory.
+type Older struct {
+	At           time.Time
+	In, To, Text string
+	You          bool
 }
 
 func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan Offer) (int, any) {
@@ -321,7 +381,7 @@ func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan
 	if f.Down.Add(-1) >= 0 {
 		return http.StatusServiceUnavailable, map[string]string{"error": "the worker is starting"}
 	}
-	turn := WorkerTurn{ID: in.ID, Scope: in.Scope, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token}
+	turn := WorkerTurn{ID: in.ID, Scope: in.Scope, Computer: in.Computer, Agent: in.Agent, Text: in.Text, Key: in.Key, Model: in.Model, Images: in.Images, Token: in.Token, By: in.By}
 	for _, tool := range in.Tools {
 		turn.Tools = append(turn.Tools, tool.Name)
 	}
@@ -341,7 +401,20 @@ func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan
 	if f.Steers.Load() {
 		steering = f.steer(ctx, offers, len(in.Replay))
 	}
-	failed, code, err := f.turn(ctx, log, in.ID, in.Text, in.Tools, in.Computer, in.Images)
+	broughtIn := len(in.Older) > 0 && !f.OldWorker.Load()
+	if broughtIn {
+		if err := log.load(); err != nil {
+			return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+		}
+		if !slices.ContainsFunc(log.entries, func(e Entry) bool { return e.Role == "older" }) {
+			for _, l := range in.Older {
+				if code, err := log.add(Entry{Role: "older", Text: l.Text, Older: &l}); err != nil {
+					return code, map[string]string{"error": err.Error()}
+				}
+			}
+		}
+	}
+	failed, code, err := f.turn(ctx, log, in.ID, in.Text, in.Tools, in.Computer, in.Images, in.By)
 	if n := len(log.entries); n > 0 && log.entries[n-1].Role == "assistant" {
 		f.Mu.Lock()
 		f.Turns[index].Said = log.entries[n-1].Text
@@ -359,7 +432,7 @@ func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan
 	case err != nil:
 		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
 	default:
-		return http.StatusOK, map[string]any{"failed": failed, "accepted": steered}
+		return http.StatusOK, map[string]any{"failed": failed, "accepted": steered, "brought_in": broughtIn}
 	}
 }
 
@@ -419,7 +492,7 @@ func (s *steering) finish(log *Log) ([]string, int, error) {
 		if slices.ContainsFunc(log.entries, func(e Entry) bool { return e.Role == "user" && e.Job == m.ID }) {
 			continue // the conversation took it before
 		}
-		if code, err := log.add(Entry{Role: "user", Job: m.ID, Text: m.Text}); err != nil {
+		if code, err := log.add(Entry{Role: "user", Job: m.ID, Text: m.Text, By: m.By}); err != nil {
 			return nil, code, err
 		}
 		if code, err := log.add(Entry{Role: "assistant", Text: "handled: " + m.Text[strings.LastIndex(m.Text, "\n")+1:]}); err != nil {
@@ -430,14 +503,14 @@ func (s *steering) finish(log *Log) ([]string, int, error) {
 }
 
 // "force" bypasses the offered tool list to exercise server-side denial.
-func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools []struct{ Name string }, box *computer, images []WorkerImage) (failed string, code int, err error) {
+func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools []struct{ Name string }, box *computer, images []WorkerImage, by By) (failed string, code int, err error) {
 	if err := log.load(); err != nil {
 		return "", 0, err
 	}
 
 	at := slices.IndexFunc(log.entries, func(e Entry) bool { return e.Role == "user" && e.Job == id })
 	if at < 0 {
-		if code, err := log.add(Entry{Role: "user", Job: id, Text: text, Images: images}); err != nil {
+		if code, err := log.add(Entry{Role: "user", Job: id, Text: text, Images: images, By: by, First: true}); err != nil {
 			return "", code, err
 		}
 		at = len(log.entries) - 1
@@ -507,7 +580,7 @@ func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools 
 	case said == "recall":
 		var prior []string
 		for _, e := range log.entries[:at] {
-			if e.Role == "user" {
+			if e.Role == "user" || e.Role == "older" {
 				prior = append(prior, e.Text)
 			}
 		}

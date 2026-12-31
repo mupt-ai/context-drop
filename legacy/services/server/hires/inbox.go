@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,14 +26,27 @@ type inputSpec struct {
 	ID     string      `json:"id"`
 	Text   string      `json:"text"`
 	Images []imageSpec `json:"images,omitempty"`
+	By     sentBy      `json:"by"`
+}
+
+// sentBy is whose message it is, which the worker keeps with it in the log, for the model never to see: it tells whose
+// reading of the log it belongs in (see transcript.go).
+type sentBy struct {
+	Person string `json:"person,omitempty"`
+	Since  string `json:"since,omitempty"`
+	Sender string `json:"sender,omitempty"`
+	// To is the chat it was sent in, or answers.
+	To string `json:"to,omitempty"`
+	// For is whom a report is for, where Person is who the agent is of.
+	For *asker `json:"for,omitempty"`
 }
 
 // inputAttempt is one start of a turn on a message.
 type inputAttempt struct {
-	job      job
-	request  turnRequest
-	with     thinking // what the hire thinks with for it
-	imported []string // legacy scopes actually imported into request.Text
+	job     job
+	request turnRequest
+	with    thinking // what the hire thinks with for it
+	older   *olderChats
 }
 
 // workerInputFrame is the worker's receipt for a turn.
@@ -43,6 +57,8 @@ type workerInputFrame struct {
 	Result struct {
 		Steered []string `json:"accepted"`
 		Failed  string   `json:"failed"`
+		// BroughtIn confirms that the old chats the turn came with are in the log.
+		BroughtIn bool `json:"brought_in"`
 	} `json:"result"`
 }
 
@@ -51,7 +67,11 @@ func inboxTopic(org, name string) string { return "hires/" + org + "/" + name }
 
 // input is a message with the files it came with.
 func (r *runner) input(ctx context.Context, j job) inputSpec {
-	s := inputSpec{ID: j.ID, Text: j.Prefix + j.Text}
+	name := ""
+	if j.For != nil && j.Address == "console" {
+		name, _, _, _ = r.e.host.Member(r.org, j.For.Person)
+	}
+	s := inputSpec{ID: j.ID, Text: j.reportHeader(name) + j.Prefix + j.Text, By: sentBy{Person: j.Requester, Since: j.MemberSince, Sender: j.Sender, To: j.Address, For: j.For}}
 	if len(j.Files) > 0 {
 		var notes []string
 		s.Images, notes = r.e.attached(ctx, r.org, r.id(), j)
@@ -157,11 +177,16 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 
 // deliver gives the worker a turn, offers it the messages that may join, and finishes it by the worker's receipt.
 func (r *runner) deliver(parent context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt) error {
-	ctx, cancel := context.WithTimeout(parent, r.e.turnTimeout())
+	// A message that joins has as long from then as it would on a turn of its own, up to twice the time in all.
+	limit := r.e.turnTimeout()
+	ctx, cancel := context.WithDeadline(parent, time.Now().Add(2*limit))
 	defer cancel()
-	receipt, sent, err := r.runTurn(ctx, token, conn, wake, a)
+	ctx, cutOff := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(limit, func() { cutOff(context.DeadlineExceeded) })
+	defer timer.Stop()
+	receipt, sent, err := r.runTurn(ctx, token, conn, wake, a, func() { timer.Reset(limit) })
 	if err != nil {
-		return err
+		return cmp.Or(context.Cause(ctx), err)
 	}
 	j := a.job
 	switch {
@@ -176,15 +201,15 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 	if a.request.SenderPlan && failed != "" {
 		failed = senderTurnFailed
 	}
-	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered, imported: a.imported})
+	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered, older: a.older, broughtIn: receipt.Result.BroughtIn})
 	r.busyNow(true)
 	return nil
 }
 
 // runTurn sends the worker a turn and then, each time the hire is signalled, the messages that may join it, until the
-// worker answers: with its receipt, and the messages it was offered. It stops when the hire is no longer this server's, or no longer
-// on the turn.
-func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt) (workerInputFrame, []string, error) {
+// worker answers: with its receipt, and the messages it was offered. It calls joined when it offers any, and stops when
+// the hire is no longer this server's, or no longer on the turn.
+func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt, joined func()) (workerInputFrame, []string, error) {
 	write := func(frame any) error {
 		ctx, stop := context.WithTimeout(ctx, 15*time.Second)
 		defer stop()
@@ -200,7 +225,7 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 
 	j := a.job
 	var sent []string
-	for handoff := false; ; {
+	for {
 		st, err := r.get()
 		switch {
 		case err != nil:
@@ -222,11 +247,8 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 			}
 			sent = append(sent, offer.ID)
 		}
-		if !handoff && handoffNeeded(st, j, sent) {
-			if err := write(map[string]string{"type": "handoff", "id": j.ID}); err != nil {
-				return none, nil, err
-			}
-			handoff = true
+		if len(offers) > 0 {
+			joined()
 		}
 		select {
 		case <-ctx.Done():
@@ -238,28 +260,15 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 	}
 }
 
-// handoffNeeded reports whether the next message waiting cannot join the active turn (another scope, or another
-// source/callback in the same shared scope): the turn is then to end after its current tools, rather than keep that
-// one waiting.
-func handoffNeeded(st hire, active job, offered []string) bool {
-	for _, next := range st.Pending {
-		if next.ID == active.ID || slices.Contains(offered, next.ID) {
-			continue
-		}
-		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope) ||
-			(active.Direct && next.Direct && !sameSource(active, next))
-	}
-	return false
-}
-
 // validReceipt reports whether joined, the messages the worker says joined a turn, are among those it was told of,
-// in their order.
+// each once.
 func validReceipt(replay, sent, joined []string) bool {
-	allowed := slices.Clone(replay)
-	for _, id := range sent {
-		if !slices.Contains(allowed, id) {
-			allowed = append(allowed, id)
+	seen := map[string]bool{}
+	for _, id := range joined {
+		if seen[id] || !slices.Contains(replay, id) && !slices.Contains(sent, id) {
+			return false
 		}
+		seen[id] = true
 	}
-	return slices.Equal(joined, slices.DeleteFunc(allowed, func(id string) bool { return !slices.Contains(joined, id) }))
+	return true
 }

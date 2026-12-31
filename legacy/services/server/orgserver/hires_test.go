@@ -175,7 +175,8 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 		t.Helper()
 		var want []string
 		for _, key := range keys {
-			want = append(want, "ops/"+session+" in "+key)
+			// The one it works on for the org, and the one a hire from before it had one memory may still have.
+			want = append(want, "ops/"+session+"/scope/org in "+key, "ops/"+session+" in "+key)
 		}
 		worker.Mu.Lock()
 		defer worker.Mu.Unlock()

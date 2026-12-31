@@ -4,50 +4,59 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"contextdrop.dev/context-drop/legacy/services/server/corehost"
 )
 
-// A message that comes while the hire works on another may join that turn rather than wait for it to
-// end: pi-durable steers it into the running work after the current tool round. The server that has the hire offers
-// such messages to the worker on the connection the turn runs on (see deliver).
+// A message that comes while the hire works on another joins that turn rather than wait for it to end: pi-durable
+// steers it into the running work after the current tool round. The server that has the hire offers such messages to the
+// worker on the connection the turn runs on (see deliver).
 //
-// A message joins a turn only when the turn would give it exactly what its own turn would: the same sender in the
-// same scope, and no app or sender-paid message on either side. Messages join in the order they came: the first one
-// that may not stops the rest behind it, which wait for turns of their own.
+// Every message of the turn's own log may join it, whoever sent it and from wherever: the org's all go to one (see
+// scope.go). The others wait for turns of their own, as does an app's or a sender-paid one. Messages join in the order
+// they came.
 //
 // Nothing is lost or answered twice when the turn and a steer race. A message offered to a turn is marked with it
 // (job.Steer) and stays on the record until the worker's receipt for the turn says the conversation took it; one it
 // did not take goes back to waiting when the turn is finished, for a turn of its own. The worker submits a message
 // under its ID either way, and pi-durable takes a request ID once.
 
-// Web messages in one conversation each carry a new reply ID. Reports,
-// even from the same child, must keep their exact destination.
-func sameSource(a, b job) bool {
-	return a.Sender == b.Sender && a.Callback == b.Callback &&
-		(a.Address == b.Address || a.Callback == "" && (a.Sender == "website" || a.Sender == ""))
+// joins reports whether the waiting message w may join turn t.
+func (c hire) joins(t, w job) bool {
+	return w.ID != t.ID && w.Tries == 0 && w.Grant == nil && w.App == nil &&
+		c.inputScope(w) == t.Scope && (w.Scope == "" || w.Scope == t.Scope)
 }
 
-// A web follow-up may have joined the model's input since the turn began.
-// An offer still in flight cannot change the destination of an earlier call.
-func (c hire) delegationInput(turn job, seen []string) job {
-	if turn.Direct && turn.Sender == "website" && turn.Callback == "" {
-		for _, j := range c.Pending {
-			if c.steered(j) && j.Scope == turn.Scope && j.Address != "" && slices.Contains(seen, j.ID) {
-				turn.Address = j.Address
-			}
+// takesIn reports whether turn t still takes in w. A turn that everyone's messages kept joining would run into the time
+// limit, so after a while it takes only those of the chats it is already on: more of what it works on, or word to stop.
+func (c hire) takesIn(t, w job) bool {
+	return t.OpenUntil.IsZero() || time.Now().Before(t.OpenUntil) || c.inChat(t, w, nil)
+}
+
+// fits reports whether the files of w may join the turn too. A message that doesn't fit waits for its own turn.
+// The worker may re-encode images larger than they arrived. At its IMAGE_CAP (1.5 MiB in base64),
+// eight files take at most 12 MiB in the one log entry for a round (maxLogEntry is 16 MiB).
+func (c hire) fits(w job) bool {
+	if c.steered(w) || len(w.Files) == 0 {
+		return true
+	}
+	files := len(w.Files)
+	for _, j := range c.Pending {
+		if c.steered(j) {
+			files += len(j.Files)
 		}
 	}
-	return turn
+	return files <= 2*maxAttachments
 }
 
-// steerable reports whether waiting may join the turn the hire is on, for all that is known of who sent the two.
-func steerable(turn, waiting job) bool {
-	return turn.Grant == nil && waiting.Grant == nil && turn.App == nil && waiting.App == nil &&
-		waiting.OrgKey == turn.OrgKey && waiting.KeyOwner == turn.KeyOwner &&
-		waiting.Requester == turn.Requester && waiting.MemberSince == turn.MemberSince &&
-		sameSource(turn, waiting) && waiting.Direct == turn.Direct && waiting.Tries == 0 &&
-		(turn.OrgKey != "" || turn.Requester != "" || turn.Sender != "")
+// sameChat reports whether two messages are from one conversation with the hire: the same person in the same place, or
+// the same agent.
+func sameChat(a, b job) bool {
+	if a.Requester != b.Requester || a.MemberSince != b.MemberSince || a.ReplyAgent != b.ReplyAgent {
+		return false
+	}
+	return a.ReplyAgent != "" || a.Sender == b.Sender && (a.Requester != "" || a.Sender != "")
 }
 
 // steered reports whether j was offered to the turn the hire is on now.
@@ -57,17 +66,46 @@ func (c hire) steered(j job) bool { return j.Steer != "" && j.Steer == c.Turn }
 // it is on.
 func (c hire) taken(j job) bool { return j.Tries > 0 || c.steered(j) }
 
-// opensSteering reports whether messages may join turn: the hire is still on it, in the scope it began in.
-func (c *hire) opensSteering(turn string) bool {
-	t := c.turnJob()
-	return t != nil && t.Scope != "" && c.inputScope(*t) == t.Scope && turn == c.Turn &&
-		c.ModelFrom != senderPlan && t.Grant == nil && t.App == nil
+// inTurn returns the messages of turn t the model has: its own, and those that joined it and are in seen, or all that
+// were offered when seen is nil (a worker that does not report placed offers).
+func (c hire) inTurn(t job, seen []string) []job {
+	out := []job{t}
+	for _, j := range c.Pending {
+		if j.ID != t.ID && c.steered(j) && (seen == nil || slices.Contains(seen, j.ID)) {
+			out = append(out, j)
+		}
+	}
+	return out
 }
 
-// unseenSteers returns the IDs of steerable messages waiting ahead of any
-// non-steerable message for the active turn that the model has not yet seen.
-// When seen is nil (a worker that does not report placed offers), only messages
-// not yet offered to the worker count as unseen.
+// senders returns one message of each sender of turn t, its own first. The turn works for them all, and nothing tells
+// what it does for one from the rest, so it stops when any of them may no longer have it done.
+func (c hire) senders(t job) []job {
+	var out []job
+	for _, j := range c.inTurn(t, nil) {
+		if !slices.ContainsFunc(out, func(o job) bool {
+			return o.Requester == j.Requester && o.MemberSince == j.MemberSince && o.OrgKey == j.OrgKey
+		}) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// inChat reports whether w is from a chat the turn already has a message of.
+func (c hire) inChat(t, w job, seen []string) bool {
+	return slices.ContainsFunc(c.inTurn(t, seen), func(j job) bool { return sameChat(j, w) })
+}
+
+// opensSteering reports whether messages may join turn: the hire is still on it, set up as it was when it began.
+func (c *hire) opensSteering(turn string) bool {
+	t := c.turnJob()
+	return t != nil && turn == c.Turn && c.unchanged(*t) && c.ModelFrom != senderPlan && t.Grant == nil && t.App == nil
+}
+
+// unseenSteers returns the IDs of the messages the model has not seen that come from a chat it is answering in the
+// active turn: what it sends now could be out of date there. Those from elsewhere wait for the next boundary.
+// When seen is nil (a worker that does not report placed offers), only messages not yet offered to the worker count.
 func (c hire) unseenSteers(seen []string) []string {
 	if !c.opensSteering(c.Turn) {
 		return nil
@@ -75,49 +113,61 @@ func (c hire) unseenSteers(seen []string) []string {
 	t := c.turnJob()
 	var out []string
 	for _, j := range c.Pending {
-		if j.ID == t.ID {
-			continue
-		}
-		if !steerable(*t, j) || c.inputScope(j) != t.Scope || (j.Scope != "" && j.Scope != t.Scope) {
-			break
-		}
-		if seen == nil {
-			if j.Steer == "" {
-				out = append(out, j.ID)
-			}
-		} else if !slices.Contains(seen, j.ID) {
+		if c.joins(*t, j) && c.fits(j) && (seen == nil && j.Steer == "" || seen != nil && !slices.Contains(seen, j.ID)) && c.inChat(*t, j, seen) {
 			out = append(out, j.ID)
 		}
 	}
 	return out
 }
 
-// steer offers the turn the messages that may join it, marking them, and returns up to limit of those the worker
-// does not have yet. changed is set when it marked any.
-func (c *hire) steer(turn string, have []string, limit int) (out []job, changed bool) {
-	if !c.opensSteering(turn) {
-		return nil, false
+// askedFrom is the chat what the model does now is for: the one place all it has in the turn came from, or empty when that
+// is several. A website message has an address of its own, so there the latest of the same person stands for the chat.
+func (c hire) askedFrom(t job, seen []string) chat {
+	at, last := t.chat(), t
+	for _, j := range c.inTurn(t, seen)[1:] {
+		switch asked := j.chat(); {
+		case asked.same(at):
+			if asked.asker != at.asker {
+				at.asker = asker{} // several people in one place
+			}
+		case j.Sender == "website" && sameChat(j, last):
+			at, last = asked, j
+		default:
+			return chat{}
+		}
 	}
-	t := c.turnJob()
+	return at
+}
+
+// steer offers the turn the messages that may join it, marking them, and returns up to limit of those the worker
+// does not have yet. may, if set, has the last word on each. changed is set when it marked any. Those offered already
+// are offered again to a worker that starts over, also once the hire was given another model and takes no more in.
+func (c *hire) steer(turn string, have []string, limit int, may func(job) (bool, error)) (out []job, changed bool, err error) {
+	now := c.turnJob()
+	if now == nil || turn != c.Turn || !c.turnScopeValid(*now) {
+		return nil, false, nil
+	}
+	t, open := *now, c.opensSteering(turn)
 	for i := range c.Pending {
 		j := &c.Pending[i]
-		if j.ID == t.ID {
+		if j.ID == t.ID || slices.Contains(have, j.ID) || !c.steered(*j) && !(open && c.joins(t, *j) && c.takesIn(t, *j) && c.fits(*j)) {
 			continue
 		}
-		if !steerable(*t, *j) || c.inputScope(*j) != t.Scope || (j.Scope != "" && j.Scope != t.Scope) {
-			break
+		if may != nil {
+			if ok, err := may(*j); err != nil {
+				return nil, false, err
+			} else if !ok {
+				continue
+			}
 		}
 		if !c.steered(*j) {
 			j.Steer, j.Scope, changed = t.ID, t.Scope, true
 		}
-		if !slices.Contains(have, j.ID) {
-			out = append(out, *j)
-			if len(out) == limit {
-				break
-			}
+		if out = append(out, *j); len(out) == limit {
+			break
 		}
 	}
-	return out, changed
+	return out, changed, nil
 }
 
 // settle applies how a turn ended to the messages offered to it: those the worker says the conversation took are
@@ -132,51 +182,71 @@ func (c *hire) settle(turn string, steered []string) {
 }
 
 // steerOffers marks the messages that may join turn on the hire's record, and returns them as the worker takes them,
-// without those it has. It fails with errNoAgent once the turn, its worker, or its requester's membership is over.
+// without those it has. It fails with errNoAgent once the turn, its worker, or its requester's membership is over. A
+// message whose sender's own membership is over does not join: it is refused on its own turn.
 func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, have []string) ([]inputSpec, error) {
 	preview := ch
 	preview.Pending = slices.Clone(ch.Pending)
-	given, _ := preview.steer(turn, have, maxPending)
-	if len(given) == 0 {
-		return nil, nil
+	given, _, err := preview.steer(turn, have, maxPending, nil)
+	if err != nil || len(given) == 0 {
+		return nil, err
 	}
-	fenced := func(mark bool) error {
-		return r.updateHosted(ctx, token, false, func(p *hire, held corehost.Held) error {
+	// fenced returns those of given that may join now, and with mark keeps them on the record as offered.
+	fenced := func(mark bool) (ok []job, err error) {
+		err = r.updateHosted(ctx, token, false, func(p *hire, held corehost.Held) error {
 			t := p.turnJob()
-			if !p.opensSteering(turn) || t.Scope != given[0].Scope {
+			if t == nil || t.ID != turn {
 				return errNoAgent
 			}
-			// All that join share the turn's sender and epoch: this locks that membership until the marks are kept.
-			if t.MemberSince != "" {
-				if ok, err := held.Current(cmp.Or(t.KeyOwner, t.Requester), t.MemberSince, t.OrgKey); err != nil {
+			// This locks the membership each goes by until the marks are kept.
+			current := func(j job) (bool, error) {
+				if j.MemberSince == "" {
+					return true, nil
+				}
+				return held.Current(cmp.Or(j.KeyOwner, j.Requester), j.MemberSince, j.OrgKey)
+			}
+			for _, j := range p.senders(*t) {
+				if member, err := current(j); err != nil {
 					return err
-				} else if !ok {
+				} else if !member {
 					return errNoAgent
 				}
 			}
-			if !mark {
-				return errNoChange
+			var changed bool
+			ok, changed, err = p.steer(turn, have, maxPending, func(j job) (bool, error) {
+				if !slices.ContainsFunc(given, func(g job) bool { return g.ID == j.ID }) {
+					return false, nil
+				}
+				return current(j)
+			})
+			if err != nil {
+				return err
 			}
-			marked, changed := p.steer(turn, have, len(given))
-			if !slices.EqualFunc(marked, given, func(a, b job) bool { return a.ID == b.ID }) {
-				return errNoAgent
-			}
-			if !changed {
+			if !mark || !changed {
 				return errNoChange
 			}
 			return nil
 		})
+		return ok, err
 	}
 	// Files are fetched only for a sender who is still a member, and fetching them can take a while, so the
 	// membership is checked before it and again after.
 	if slices.ContainsFunc(given, func(j job) bool { return len(j.Files) > 0 }) {
-		if err := fenced(false); err != nil {
+		if given, err = fenced(false); err != nil {
 			return nil, err
 		}
 	}
-	out := make([]inputSpec, len(given))
-	for i, j := range given {
-		out[i] = r.input(ctx, j)
+	inputs := map[string]inputSpec{}
+	for _, j := range given {
+		inputs[j.ID] = r.input(ctx, j)
 	}
-	return out, fenced(true)
+	marked, err := fenced(true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]inputSpec, 0, len(marked))
+	for _, j := range marked {
+		out = append(out, inputs[j.ID])
+	}
+	return out, nil
 }

@@ -98,10 +98,11 @@ func setAgentState(t *testing.T, l lab, name string, fn func(map[string]any)) {
 	changeAgentsState(t, l, func(st map[string]any) { fn(st["agents"].(map[string]any)[name].(map[string]any)) })
 }
 
+// workerKilled is the org computers w was told to throw away.
 func workerKilled(w *fakeWorker) []string {
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
-	return slices.Clone(w.Killed)
+	return slices.DeleteFunc(slices.Clone(w.Killed), func(k string) bool { return !strings.Contains(k, "/scope/org in ") })
 }
 
 func wantWorkerTurn(t *testing.T, w *fakeWorker, idx int) workerTurn {
@@ -435,6 +436,8 @@ func TestCustomCredentialAllowlistAndRotation(t *testing.T) {
 			turn := wantWorkerTurn(t, w, turnIdx)
 			turnIdx++
 			requiretest.That(t, turn.Model.Model == name+"-model" && turn.Model.BaseURL == endpoint && turn.Key == key, "%s turn: %q %+v", name, turn.Key, turn.Model)
+			// A key that changes while a message is still being finished has it worked on again.
+			waitFor(t, name+" done", func() bool { return hireOf(t, l.ada, name).Waiting == 0 })
 		}
 	}
 	checkTurns("first")
@@ -443,6 +446,12 @@ func TestCustomCredentialAllowlistAndRotation(t *testing.T) {
 	checkTurns("first")
 	saveDefault("replacement", endpoint, 200)
 	checkTurns("replacement")
+}
+
+// The worker records its answer before the hire finishes the turn.
+func waitForHireIdle(t *testing.T, b *browser, name string) {
+	t.Helper()
+	waitFor(t, name+" done", func() bool { return hireOf(t, b, name).Waiting == 0 })
 }
 
 func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
@@ -476,6 +485,7 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	)
 	say(t, l, "first use")
 	requiretest.That(t, wantWorkerTurn(t, w, 0).Key == secondary, "hire did not use selected slot")
+	waitForHireIdle(t, l.ada, "ops")
 
 	rotate := map[string]any{"org": true, "id": other.ID, "at": other.At, "provider": "anthropic", "key": replacement}
 	runCalls(t,
@@ -486,6 +496,7 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	say(t, l, "after rotation")
 	turn := wantWorkerTurn(t, w, 1)
 	requiretest.That(t, turn.Key == replacement && turn.Model.Model == in.Model.Model, "rotation lost model or slot")
+	waitForHireIdle(t, l.ada, "ops")
 
 	rows := credentials(t, l.ada).Org
 	n := slices.IndexFunc(rows, func(i hireapi.SavedItem) bool { return i.ID == other.ID })

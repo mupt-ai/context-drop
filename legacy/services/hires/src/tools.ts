@@ -9,10 +9,8 @@ import type { TurnRequest } from "./types.ts";
 const COMPUTER_TOOLS = { bash: createBashTool(), read: createReadTool(), write: createWriteTool(), edit: createEditTool() };
 const onComputer = (name: string): name is keyof typeof COMPUTER_TOOLS => Object.hasOwn(COMPUTER_TOOLS, name);
 
-const DEFER_SEND_MESSAGE = "A newer message from this conversation arrived before this send ran. Nothing was sent. Read the follow-up message next and send one consolidated reply.";
-
 export interface ToolBridge {
-	drainInputs: () => Promise<boolean>;
+	drainInputs: () => Promise<void>;
 	seenOffers: (queued: ReadonlySet<durable.SubmissionId>) => string[];
 	waitForOffers: (ids: readonly string[]) => Promise<void>;
 }
@@ -29,16 +27,10 @@ async function callTool(
 	api: durable.ToolExecutionApi,
 	context: Context,
 ) {
-	const body: Record<string, unknown> = { tool, args: args ?? {}, turn: req.id, scope: req.scope };
-	if (tool === "send" || tool === "start_agent") {
-		if (tool === "send") await bridge.drainInputs();
-		const inbox = await api.snapshot(durable.InboxDoc, api.conversationId, context);
-		const items = inbox?.items ?? [];
-		if (tool === "send" && items.some((item) => item.mode === "steer")) {
-			return { output: [{ type: "text" as const, text: DEFER_SEND_MESSAGE }], isError: true };
-		}
-		body.seen = bridge.seenOffers(new Set(items.map((item) => item.id)));
-	}
+	// The server judges a call by whose messages the model has read, and holds back an answer a newer one makes out of date.
+	const inbox = await api.snapshot(durable.InboxDoc, api.conversationId, context);
+	const seen = bridge.seenOffers(new Set(inbox?.items.map((item) => item.id)));
+	const body = { tool, args: args ?? {}, turn: req.id, scope: req.scope, seen };
 	const { res, raw } = await postServer(req, "tool", body, signal);
 	let data: { text?: string; deferred?: boolean; pending?: string[]; error?: { message?: string } } = {};
 	try {
@@ -47,50 +39,22 @@ async function callTool(
 	if (!res.ok) throw new Error(data.error?.message ?? `the server answered ${res.status}: ${raw.slice(0, 300)}`);
 	if (data.deferred) {
 		await bridge.waitForOffers(Array.isArray(data.pending) ? data.pending : []);
-		return { output: [{ type: "text" as const, text: data.text ?? DEFER_SEND_MESSAGE }], isError: true };
+		return { output: [{ type: "text" as const, text: data.text ?? "" }], isError: true };
 	}
 	return { output: [{ type: "text" as const, text: data.text ?? "" }] };
 }
 
-// FinishAtBoundary ends the turn after its current tools, before another model request, when a message of another
-// scope waits.
-const FinishAtBoundary = durable.defineTask<null, { phase: "finish" }, { terminate: true }>({
-	name: "context-drop/handoff",
-	version: 1,
-	initial: () => ({ phase: "finish" }),
-	phases: {
-		finish: async (_task, runtime, context) => {
-			await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: { terminate: true } } }), context);
-		},
-	},
-	abort: async (_task, runtime, context) => {
-		await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
-	},
-});
-
-// Wait for received inputs to reach the durable inbox before outbound sends and before pi selects steers at either
-// boundary. Only a tool round needs an explicit handoff. A final answer already ends the run.
+// Wait for received inputs to reach the durable inbox before pi selects steers at either boundary.
 export function registryFor(req: TurnRequest, signal: AbortSignal, bridge: ToolBridge) {
 	const tools = req.tools ?? [];
 	const registry = durable.createRegistry();
 	registry.install(
 		durable.defineExtension({
 			name: "agent",
-			tasks: [FinishAtBoundary],
 			hooks: [
-				durable.hook(durable.ToolTask, {
-					async beforeTool(call, api, context) {
-						if (call.name !== "send") return;
-						await bridge.drainInputs();
-						const inbox = await api.snapshot(durable.InboxDoc, api.conversationId, context);
-						if (inbox?.items.some((item) => item.mode === "steer")) {
-							return { block: DEFER_SEND_MESSAGE };
-						}
-					},
-				}),
 				durable.hook(durable.GenerationTask, {
 					async afterTools() {
-						if (await bridge.drainInputs()) return { tasks: [durable.hookTask(FinishAtBoundary, null)] };
+						await bridge.drainInputs();
 					},
 					async onYield() {
 						await bridge.drainInputs();

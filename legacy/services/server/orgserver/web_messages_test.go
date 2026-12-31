@@ -82,7 +82,7 @@ func TestWebHireThread(t *testing.T) {
 		return err
 	}
 	people := []string{hireapi.SendPeople}
-	for _, err := range []error{call(ada, ops, id, nil), call(ada, ops, hidden, people), call(l.bob.me().User.ID, ops, id, people), call(ada, hireOf(t, l.ada, "robbie").Agent, id, people)} {
+	for _, err := range []error{call(ada, ops, id, nil), call(ada, ops, hidden, people), call(ada, hireOf(t, l.ada, "robbie").Agent, id, people)} {
 		requiretest.That(t, err != nil, "unauthorized web reply")
 	}
 	// Drive a second turn through the worker's authenticated tool endpoint.
@@ -293,13 +293,7 @@ func TestWebDMTypingIndicators(t *testing.T) {
 	adaHireConv := conversationID(l.ada.me().User.ID, ops)
 	bobHireConv := conversationID(l.bob.me().User.ID, ops)
 	labCall(t, l.bob, "POST", "messages", map[string]string{"to": ops, "text": "bob earlier"}, nil, 200)
-	waitFor(t, "bob turn settled", func() bool {
-		var p struct {
-			Typing map[string]bool `json:"typing"`
-		}
-		labCall(t, l.bob, "GET", "conversations", nil, &p, 200)
-		return !p.Typing[bobHireConv]
-	})
+	waitForHireIdle(t, l.ada, "ops") // Ada's message must start its own turn.
 	stalledOn(t, w, func() {
 		labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "stall once"}, nil, 200)
 	})

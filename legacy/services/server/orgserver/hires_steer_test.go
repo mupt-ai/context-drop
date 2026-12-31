@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/client/local"
 	"contextdrop.dev/context-drop/legacy/hireapi"
 	"contextdrop.dev/context-drop/legacy/services/server/hires"
 	"contextdrop.dev/context-drop/legacy/services/server/orgserver/workertest"
@@ -124,30 +126,47 @@ func TestDMBurstJoinsRunningTurnInOrder(t *testing.T) {
 	}
 }
 
-// A message from someone else than the one the running turn works for never joins it: the turn's tools act for its
-// requester, so the message waits, untaken, for a turn that works for its own sender.
-func TestAMessageFromAnotherRequesterWaitsForItsOwnTurn(t *testing.T) {
+// Anyone's message joins the running turn, which then works for nobody in particular: an agent Bob asks for on Ada's
+// machine needs Ada's word, though the turn began with a message of hers.
+func TestAMessageFromAnotherPersonJoinsTheTurnWithoutItsRights(t *testing.T) {
 	ext, w := steeringAgents(t)
 	o := staffedOrg(t, ext)
 	o.people(t)
 	agent := o.ops(t)
+	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
+	o.joinAs("mini", local.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{agent}, StartIn: func(string) []string { return []string{"/work"} }})
+	requiretest.NoError(t, o.server.store.exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', 'mini', 'u_ada')`))
+	waitFor(t, "mini to connect", func() bool {
+		list, err := o.server.store.Machines("acme")
+		return err == nil && slices.ContainsFunc(list, func(m agentapi.MachineInfo) bool { return m.Name == "mini" && m.Online })
+	})
+
 	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
-	sent := time.Now().UnixMilli()
-	o.personDM(t, "u_bob", "bob's question")
-	tookNoSteer(t, w)
-	requiretest.That(t, !seenNow(t, o.org, agent, "bob's question", sent), "another requester's message is taken in by a turn it may not join")
-	// Ada's own next message joins; Bob's, which came before it, keeps it waiting behind him, in order.
+	turn := w.Given()[0]
+	start := func() string {
+		t.Helper()
+		var out struct{ Text string }
+		log := &workertest.Log{API: o.srv.URL, Org: "acme", Token: turn.Token}
+		_, err := log.Call("tool", map[string]any{"tool": "start_agent", "turn": turn.ID, "scope": turn.Scope,
+			"args": map[string]any{"harness": "claude", "machine": "mini", "prompt": "look around", "name": "A Job"}}, &out)
+		return out.Text + fmt.Sprint(err)
+	}
+	requiretest.Contains(t, start(), "Started mini/")
+
+	o.personDM(t, "u_bob", "start one on mini for me")
+	tookSteer(t, w, "start one on mini for me")
 	o.personDM(t, "u_ada", "ada again")
-	tookNoSteer(t, w)
+	tookSteer(t, w, "ada again")
+	requiretest.Contains(t, start(), "Ada approves this start first")
+	requiretest.Equal(t, mini.starts(), 1)
+
 	close(w.Resume)
 	waitFor(t, "each message to be answered once", func() bool {
-		return !slices.ContainsFunc([]string{"stall once", "bob's question", "ada again"}, func(text string) bool {
+		return !slices.ContainsFunc([]string{"stall once", "start one on mini for me", "ada again"}, func(text string) bool {
 			return !fixtureHandledOnce(t, o.org, "acme", agent, text)
 		}) && waiting(o.c) == 0
 	})
-	if turns := w.Given(); len(turns) < 2 || !strings.HasSuffix(turns[1].Text, "\n\nbob's question") {
-		t.Fatalf("bob's message did not have a turn of its own: %+v", turns)
-	}
+	requiretest.Equal(t, len(w.Given()), 1)
 }
 
 // A server that stops in the middle of a turn leaves it on the record, with the messages that joined it: the next
@@ -208,9 +227,133 @@ func TestSteeringRechecksMembership(t *testing.T) {
 	requiretest.Equal(t, len(w.Given()), 1)
 }
 
+// asTurn calls a tool, or commits to the log, as the worker does in the middle of turn.
+func asTurn(t *testing.T, l lab, turn workerTurn, tool string, args any) (code int, text string) {
+	t.Helper()
+	log := &workertest.Log{API: l.srv.URL, Org: "lab", Token: turn.Token}
+	var out struct{ Text string }
+	code, err := log.Call("tool", map[string]any{"tool": tool, "args": args, "turn": turn.ID, "scope": turn.Scope}, &out)
+	if err != nil {
+		return code, err.Error()
+	}
+	return code, out.Text
+}
+
+// A hire given another model in the middle of a turn ends the turn on the one it began with, tools and all. What comes
+// after the change waits for the next turn, which is on the new model. Its key was not taken away, nor was anything else.
+func TestATurnEndsOnTheModelItBeganWith(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	sonnet := hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}
+	opus := hireapi.Model{Provider: "anthropic", Model: "claude-opus-5-5"}
+	labCall(t, l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right", Model: hireapi.Model{Provider: "anthropic"}}, nil, 200)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", KeySaved: true, Model: sonnet}).Agent
+	stalledOn(t, w, func() { consoleSend(t, l.ada, "ops", "stall once") })
+	consoleSend(t, l.bob, "ops", "before the change")
+	tookSteer(t, w, "before the change")
+
+	labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", Key: "sk-ant-right-too", Model: opus}, nil, 200)
+	consoleSend(t, l.ada, "ops", "after the change")
+	tookNoSteer(t, w)
+	code, text := asTurn(t, l, w.Given()[0], "members", map[string]any{})
+	requiretest.That(t, code == http.StatusOK, "the turn lost its tools: %d %s", code, text)
+
+	close(w.Resume)
+	waitFor(t, "every message to be answered", func() bool { return consoleAgents(t, l.ada)["ops"].Waiting == 0 })
+	for _, text := range []string{"stall once", "before the change", "after the change"} {
+		requiretest.That(t, fixtureHandledOnce(t, l.org, "lab", ops, text), "expected one answer to %q", text)
+	}
+	turns := w.Given()
+	requiretest.Equal(t, len(turns), 2)
+	requiretest.That(t, turns[0].Model.Model == sonnet.Model && turns[0].Key == "sk-ant-right", "first turn: %+v", turns[0])
+	requiretest.That(t, turns[1].Model.Model == opus.Model && turns[1].Key == "sk-ant-right-too", "second turn: %+v", turns[1])
+	requiretest.Equal(t, consoleAgents(t, l.ada)["ops"].Failed, "")
+}
+
+// Taking something away stops the turn at once, also after the hire was given another model: a tool, or the saved key
+// the turn began with, which the hire itself is no longer on.
+func TestTakingAwayStopsTheTurnAfterAChangeOfModel(t *testing.T) {
+	for what, take := range map[string]func(l lab){
+		"tool": func(l lab) {
+			labCall(t, l.ada, "PUT", "agents/ops", map[string][]string{"deny": {"bash"}}, nil, 200)
+		},
+		"saved key": func(l lab) {
+			labCall(t, l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right-again", Model: hireapi.Model{Provider: "anthropic"}}, nil, 200)
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			ext, w := steeringAgents(t)
+			l := newLab(t, ext)
+			labCall(t, l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right", Model: hireapi.Model{Provider: "anthropic"}}, nil, 200)
+			makeHire(t, l.ada, hireapi.Settings{Name: "ops", KeySaved: true, Model: hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}})
+			stalledOn(t, w, func() { consoleSend(t, l.ada, "ops", "stall once") })
+			defer close(w.Resume)
+			labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", Key: "sk-ant-right-too", Model: hireapi.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil, 200)
+			turn := w.Given()[0]
+			code, text := asTurn(t, l, turn, "members", map[string]any{})
+			requiretest.That(t, code == http.StatusOK, "the change of model stopped the turn: %d %s", code, text)
+			take(l)
+			code, _ = asTurn(t, l, turn, "members", map[string]any{})
+			requiretest.Equal(t, code, http.StatusForbidden)
+		})
+	}
+}
+
+// Someone removed from the org has no more done for them by a turn their message joined. The turn stops, their message
+// is refused, and the hire goes on with what comes next.
+func TestATurnStopsWhenSomeoneWhoseMessageJoinedLeaves(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+	stalledOn(t, w, func() { consoleSend(t, l.ada, "ops", "stall once") })
+	consoleSend(t, l.bob, "ops", "do this")
+	tookSteer(t, w, "do this")
+	turn := w.Given()[0]
+	code, text := asTurn(t, l, turn, "members", map[string]any{})
+	requiretest.That(t, code == http.StatusOK, "the turn has no tools: %d %s", code, text)
+
+	labCall(t, l.ada, "DELETE", "people/"+l.bob.me().User.ID, nil, nil, http.StatusNoContent)
+	code, _ = asTurn(t, l, turn, "members", map[string]any{})
+	requiretest.Equal(t, code, http.StatusForbidden)
+	log := &workertest.Log{API: l.srv.URL, Org: "lab", Token: turn.Token}
+	code, _ = log.Call("log/open", map[string]any{"turn": turn.ID, "scope": turn.Scope}, nil)
+	requiretest.Equal(t, code, http.StatusConflict)
+
+	close(w.Resume)
+	waitFor(t, "the turn to be given up", func() bool { return consoleAgents(t, l.ada)["ops"].Waiting == 0 })
+	requiretest.That(t, !fixtureHandledOnce(t, l.org, "lab", ops, "do this"), "a removed person's message was answered")
+	consoleSend(t, l.ada, "ops", "what comes next")
+	waitFor(t, "the next message to be answered", func() bool { return fixtureHandledOnce(t, l.org, "lab", ops, "what comes next") })
+}
+
+// A website message its sender pays for is answered where it was sent, and at no other website address.
+func TestAPaidWebsiteMessageIsAnsweredThere(t *testing.T) {
+	ext, w := steeringAgents(t)
+	ext.SenderPlans = true
+	s := newFakeSubs()
+	w.subs = s
+	l := newLab(t, ext)
+	made := makeHire(t, l.ada, hireapi.Settings{Name: "team", SenderPlan: true})
+	signIn(t, l.ada, s)
+	plan := agentapi.WebPlan{Agent: made.Agent, Provider: subChatGPT, Model: subAstra, At: item(*credentials(t, l.ada).Mine, subChatGPT).At}
+	ask := func(text string) string {
+		var sent agentapi.SendResponse
+		labCall(t, l.ada, "POST", "messages", map[string]any{"to": made.Agent, "plan": &plan, "text": text}, &sent, 200)
+		return sent.Results[0].Message
+	}
+	var paid string
+	stalledOn(t, w, func() { paid = ask("stall once") })
+	defer close(w.Resume)
+	other := ask("another one")
+	code, text := asTurn(t, l, w.Given()[0], "send", map[string]any{"to": webPrefix + other, "text": "misplaced"})
+	requiretest.That(t, code == http.StatusUnprocessableEntity, "answered at another address: %d %s", code, text)
+	code, text = asTurn(t, l, w.Given()[0], "send", map[string]any{"to": webPrefix + paid, "text": "the answer"})
+	requiretest.That(t, code == http.StatusOK, "not answered where it was sent: %d %s", code, text)
+}
+
 // An outbound send tool call checks committed pending messages directly from the store before delivering:
 // a newer same-conversation follow-up defers the send with its ID until the worker reports it as seen,
-// while another requester's message (and anything queued behind it) never blocks the active turn's send.
+// while a message from elsewhere never blocks the active turn's send.
 func TestSendDefersWhenUnseenSameConversationFollowUpCommitted(t *testing.T) {
 	ext, w := steeringAgents(t)
 	o := staffedOrg(t, ext)
@@ -255,10 +398,10 @@ func TestSendDefersWhenUnseenSameConversationFollowUpCommitted(t *testing.T) {
 	requiretest.Equal(t, len(deferred.Pending), 1)
 	requiretest.Equal(t, o.laptop.sentCount(), 0)
 
-	// Another requester's message (and an Ada follow-up queued behind it) cannot steer into this turn,
-	// so once the first follow-up is reported as seen, the consolidated send executes cleanly.
+	// What Bob asks changes nothing in the answer to Ada, so once her follow-up is reported as seen, the consolidated
+	// send executes cleanly.
 	o.personDM(t, "u_bob", "unrelated bob message")
-	o.personDM(t, "u_ada", "ada behind bob")
+	tookSteer(t, w, "unrelated bob message")
 	code, sent := callSend("consolidated reply", deferred.Pending)
 	requiretest.Equal(t, code, 200)
 	requiretest.That(t, !sent.Deferred, "expected consolidated send not to defer once steerable follow-up is seen")

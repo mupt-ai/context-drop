@@ -10,7 +10,22 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-type Offer struct{ ID, Text string }
+type Offer struct {
+	ID, Text string
+	By       By
+}
+
+// By is whose message it is, as the server tells the worker.
+type By struct {
+	Person string `json:"person,omitempty"`
+	Since  string `json:"since,omitempty"`
+	Sender string `json:"sender,omitempty"`
+	To     string `json:"to,omitempty"`
+	For    *struct {
+		Person string `json:"person,omitempty"`
+		Since  string `json:"since,omitempty"`
+	} `json:"for,omitempty"`
+}
 
 // WorkerSession delivers real socket frames directly to the test model.
 func WorkerSession[T any](w http.ResponseWriter, r *http.Request, secret string, model func(context.Context, T, <-chan Offer) (int, any)) {

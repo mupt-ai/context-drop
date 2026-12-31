@@ -393,12 +393,12 @@ func newDaemonCommand() *cobra.Command {
 			var answering atomic.Int64
 			var updated <-chan update.Update
 			// An automatic update restarts the daemon, so this is where its skill arrives.
-			if version != "dev" {
+			if cmd.Root().Version != "dev" {
 				if err := refreshSkills(); err != nil {
 					log.Warn("refreshing the cdrop skill", "err", err)
 				}
 			}
-			if auto, err := daemonAutoUpdate(root, log); err != nil {
+			if auto, err := daemonAutoUpdate(root, cmd.Root().Version, log); err != nil {
 				log.Info("automatic updates are off", "err", err)
 			} else {
 				updated = watchForUpdate(run, restart, auto, &answering, log)

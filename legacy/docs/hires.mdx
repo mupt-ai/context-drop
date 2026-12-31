@@ -27,8 +27,8 @@ ops    laptop/cc-1b09be6d (Sam's laptop, ~/code/app) is: it has a failing test i
 
 - A new hire has **no machine access**. Run `cdrop hire permissions` on a joined machine, open **Machines → Hire Permissions** in the console, or ask the hire in chat. The machine owner approves the exact scope.
 - A hire belongs to the org. Its owners make, change and remove hires, in the console or by approving the request of a machine that runs `cdrop hire`. Everyone in the org, and every agent, may message any hire.
-- A hire acts as itself, for whoever sent the message it is on. On a message from a mod, a Slack account nobody linked, or an agent nobody started, it acts for nobody. Messaging access never grants machine access.
-- You read your own conversation with a hire, not other people's. It reads a Slack DM only for the person the DM is with.
+- A hire acts as itself, for whoever sent the messages it is on. On a message from a mod, a Slack account nobody linked, or an agent nobody started, and while it works on messages from more than one sender at once, it acts for nobody. Messaging access never grants machine access.
+- A hire has [one memory for the whole org](#one-memory). You read your own part of it, not other people's, but the hire may use what it was told anywhere. It reads a Slack DM only for the person the DM is with, while it works for them alone.
 
 ```sh
 cdrop hire create releases --machines ci-runner,build-box --channels '#deploys,#releases' --deny send_to_agents
@@ -47,7 +47,7 @@ cdrop hire edit ops --channels all        # it posts in and reads every channel 
 
 The server, not the model, enforces these on every tool call.
 
-**Upgrading:** a hire that was one person's becomes the org's. It keeps its model, that person's subscription, tools and prompt, and their machines by name. Everyone starts a fresh conversation and computer with it, and nobody can read what it said before. It needs [start access](#starting-agents) on that person's machine like any hire, and a machine set to `--accept mine` takes no messages from it. Drain active legacy work before updating the server and worker together. Do not roll back to a shared-journal server with scoped inputs pending.
+**Upgrading:** a hire that was one person's becomes the org's. It keeps its model, that person's subscription, tools and prompt, and their machines by name. It starts with an empty memory and a new computer, and nobody can read what it said before. It needs [start access](#starting-agents) on that person's machine like any hire, and a machine set to `--accept mine` takes no messages from it. Drain active legacy work before updating the server and worker together. Do not roll back to a shared-journal server with scoped inputs pending.
 
 ## Saved Credentials
 
@@ -221,7 +221,7 @@ Existing CLI grants continue working unless explicitly replaced or revoked for t
 
 ## Starting Agents
 
-When a hire reuses a coding agent across private conversations, the agent should use the exact `cdrop send` command in the heading of the request it is answering. A `report:` address sends progress and final results back to the hire for that request. The hire’s bare ID still refers to the conversation that started the agent.
+When a hire gives a coding agent work for more than one chat, the agent should use the exact `cdrop send` command in the heading of the request it is answering. A `report:` address tells the hire which chat that request came from, so the result goes back there. The hire’s bare ID stands for the chat the agent was started for.
 
 `start_agent` starts a coding agent (`claude`, `codex`, …) with a short Title Case name and a prompt; it reports back to the hire. It works only on machines that allow it, in allowed folders. Nothing is allowed by default.
 
@@ -242,12 +242,12 @@ cdrop hire create ops --machines laptop --start-here
 - Old `agent-NAME` entries cover only the hire that had the name then.
 - An `org` grant allows every hire. A `mine` grant covers none. Removing a hire takes it off the list of the machine it is removed from.
 
-**Follow-ups while it works.** An eligible message is pushed to the active worker. pi-durable takes arrived follow-ups in arrival order after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts fresh. A different requester, membership epoch, conversation, policy, or payer starts in its own authorized context after a safe handoff. Each thread of an [app](/agent-api) and sender-funded inputs keep their own history.
+**Follow-ups while it works.** Any message from the org joins the work in progress, whoever sent it and wherever: another person's, another thread's, an agent's report. pi-durable takes the ones that arrived, in order, after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts a new one in the same memory. A run stops taking in new chats after ten minutes, so that it ends; more from the same person in the same place, or from the same agent, can still join. Someone else in the same thread counts as a new chat. A run ends 20 minutes after the last message joined it, and after 40 at the latest; what it was given then counts as failed. If someone whose message is in the run leaves the org, the run stops: what it had read counts as failed, since some of the work may be done, and the rest goes to the next run. Before it sends an answer, the hire reads newer messages that can join from the same person in the same place or from the same agent, not the whole thread. Messages that join a run can bring up to eight files in total. A message that would exceed that limit waits for another run. So do messages that are [not from the org](#one-memory).
 
 **Whose request it is.** The server binds each turn to the sender from how they reached it (console account, linked Slack account, API key that can Start, or the calling agent's starter or machine owner), never from message text.
 
 - On a machine that person owns, the agent starts at once.
-- On another's machine, or when the requester is unknown (Linear, app, mod, unowned machine), the **machine's owner** must approve that one start. The hire sends them a console link showing requester, harness, folder and prompt; other org owners cannot approve. The server then starts it and tells the hire the outcome.
+- On another's machine, when the requester is unknown (Linear, app, mod, unowned machine), or while the hire has messages from more than one sender in the same run, the **machine's owner** must approve that one start. The hire sends them a console link showing requester, harness, folder and prompt; other org owners cannot approve. The server then starts it and tells the hire the outcome.
 - An unowned machine in an org without sign-in starts agents without approval.
 
 **Where.** Only in allowed folders or below; symlinks leading out are refused. With no `cwd`, the first folder. A hire allowed with no folders (`org` or setup) uses the machine's shared folders (`cdrop share DIR`), or none.
@@ -334,15 +334,41 @@ An owner's upload also updates the hire's own installed Slack bots (never the or
 
 ## What It Keeps
 
-Hires run on pi-durable, Pi's durable agent harness. The server stores separate logs for each hire and authorization scope (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
+Hires run on pi-durable, Pi's durable agent harness. The server stores each hire's log (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
+
+### One Memory
+
+A hire has one memory for its whole org: DMs, channels, website chats, other hires, and reports from coding agents all go into it. A coding agent's report, a mod's message and the server's notice about an agent start always go into the org's memory, even when an outsider's message or a trigger led to the work. What you tell it in one place, it knows in the others and can use when it works for someone else, so tell it only what the org may know. In the console you see only your own chats and the work done for them.
+
+**Older chats.** A hire from before it had one memory brings its older chats into it, once, with its next message from the org: DMs, channels and console chats of everyone who is in the org now, and what everyone in the org could read before. It takes what people wrote and what the hire answered, with the time and place, not what its tools returned, up to 1 MB with the latest kept. Chats of people who left, of people the server cannot name, and those started by API keys or triggers stay out. If an old chat cannot be read, the hire answers without them and tries again with later messages; after five tries it goes on without that one.
+
+The memory stays when you change the hire's model, prompt, tools, machines or repositories. Two things follow:
+
+- A new model's provider is sent all of it, DMs included.
+- Taking away a machine or repository stops the hire from opening it, but not from remembering what it read there. When a repository is taken away, its computer is replaced too, since it may hold a clone.
+
+To make a hire forget, [remove it](#commands) and make a new one.
+
+These never go into it, and never join a run for the org. Each keeps a history of its own:
+
+- Messages whose author the server cannot verify, such as one from a Slack account not linked to someone in the org, or a Linear comment.
+- Events from triggers, such as GitHub activity, by repository.
+- Messages sent with an [API key](/agent-api): a person's, by key, and an app's, by thread.
+- Messages the sender pays for with their own subscription, each on its own.
+- What another hire passes on while it works on any of these, and an answer in a Slack thread that is handed on together with the question of someone the server cannot verify.
+
+### What Else It Keeps
 
 - **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
-- **Interrupted work** resumes from the last commit. If the outcome of a model call is unknown, the message and any follow-ups already offered to the worker fail together. Queued and new messages continue in a fresh conversation. Check for completed actions before resending. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
+- **Refused messages.** If the AI provider refuses a message, an image or a tool result, or one is too long for the model, the hire leaves it out and goes on with its other work. It tells the sender of a new message, in the chat they wrote in. Activity shows the provider's reason only for a refusal of new content in work you can see. If the hire left out any earlier content, the reason stays in the journal because it may quote someone else's words.
+- **Long memories.** When the memory gets too long for the model, the hire sums up the older part. If that is too long for one request, or the summary fails, it does so in parts, for three minutes at most; of what is left then, the end is kept as it was. A part that still cannot be summed up is left out of what the model sees, and the model is told.
+- **A change of model** takes effect with the next run. The one under way ends on the model it began with, and messages sent meanwhile wait for the next. Taking something away, such as a tool, a machine, a key or a plan, stops the run at once.
+- **Interrupted work** resumes from the last commit. If the outcome of a model call is unknown, the message fails, with the follow-ups the model had read by then. The next message goes on in the same memory. Check for completed actions before resending. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
 
 ## The Worker
 
-The server pushes inputs to `hires`, a Node service running pi-durable, over an authenticated WebSocket. Compatible messages join the current conversation after the active tool batch. A different requester, app or payer gets a separate conversation and sandbox. The server authorizes tool calls and stores the journal. The worker uses an optional adapter for computer tools.
+The server pushes inputs to `hires`, a Node service running pi-durable, over an authenticated WebSocket. Messages from the org join the current run after the active tool batch. An app, a payer, or someone the server cannot name gets a separate history and sandbox. The server authorizes tool calls and stores the journal. The worker uses an optional adapter for computer tools.
 
 Run as many workers as you like. Only the server may call them.
 

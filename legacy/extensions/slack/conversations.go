@@ -512,6 +512,14 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 	sdk.WriteJSON(w, http.StatusOK, out)
 }
 
+// notYourDM is why a hire may not read a DM now.
+func notYourDM(c sdk.Caller) *agentapi.Error {
+	if c.Several {
+		return agentapi.Errorf("forbidden", "a hire reads a DM only while the messages it works on are all from the person it is with, and you have others' too: ask them for what you need")
+	}
+	return agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+}
+
 // read reads a conversation with cl, or, for a channel or hire DM owned by the caller's agent's
 // own bot, with bot: the bot finds private channels it was invited to, reads its own DMs with the
 // requesting org person, and reads where the org's app is not.
@@ -526,7 +534,7 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 	)
 	if isHire && strings.HasPrefix(target, "@") {
 		if c.Requester == "" {
-			return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+			return ReadResult{}, notYourDM(c)
 		}
 		dmCl, dmApp, dmBotUser := cl, "", inst.BotUserID
 		if bot != nil {
@@ -537,14 +545,14 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 			return ReadResult{}, uerr
 		}
 		if e.host.LinkedPerson(org, "@"+uid) != c.Requester {
-			return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+			return ReadResult{}, notYourDM(c)
 		}
 		conv, err = e.resolveFor(ctx, dmCl, org, "@"+uid, dmApp)
 		if err != nil {
 			return ReadResult{}, err
 		}
 		if !e.dmWith(ctx, dmCl, org, conv.channel, c.Requester) {
-			return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+			return ReadResult{}, notYourDM(c)
 		}
 		cl, inst.BotUserID = dmCl, dmBotUser
 	} else {
@@ -564,7 +572,7 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 				cl, inst.BotUserID = bot.cl, bot.botUserID
 			case (bot == nil || cl.Token != bot.cl.Token) && e.dmWith(ctx, cl, org, conv.channel, c.Requester):
 			default:
-				return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+				return ReadResult{}, notYourDM(c)
 			}
 		}
 	}

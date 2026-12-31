@@ -406,7 +406,7 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	requiretest.That(t, slices.ContainsFunc(liveMachines, func(m corehost.AgentMachine) bool { return m.Name == "fixture-desk" && m.Given }),
 		"console machines missing live grant: %+v", liveMachines)
 
-	// A follow-up message from the same user must NOT steer into the pre-grant turn; instead it runs in a new scope with desk access.
+	// A follow-up must NOT steer into the pre-grant turn; it gets a turn of its own, with desk access and the same memory.
 	consoleSend(t, l.ada, "scout", `call members {"machine":"fixture-desk"}`)
 	tookNoSteer(t, w)
 	// Releasing turn 1 has FakeWorker commit its journal entries on turn1.Scope; it must finish cleanly.
@@ -417,7 +417,7 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 		return len(w.Given()) == 2 && a.Waiting == 0 && a.Failed == ""
 	})
 	turn2 := w.Given()[1]
-	requiretest.That(t, turn2.Scope != turn1.Scope, "post-grant turn reused pre-grant scope %q", turn1.Scope)
+	requiretest.Equal(t, turn2.Scope, turn1.Scope)
 	requiretest.Contains(t, turn2.Text, "fixture-desk")
 	// Verify the second turn ran with the expanded desk permission (tool result recorded in journal).
 	var readOut struct {
@@ -430,8 +430,7 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 		return e.Type == "tool" && e.Name == "members" && strings.Contains(e.Result, "fixture-desk/cc-00000001")
 	}), "post-grant turn did not gain desk access: %+v", readOut.Entries)
 
-	// 2. Mid-turn revocation: revoking fixture-desk fences the active turn immediately (403 tool, 409 log commit),
-	// fails the uncertain turn on retry, and keeps unaffected conversations running.
+	// 2. Mid-turn revocation: revoking fixture-desk fences the active turn immediately (403 tool, 409 log commit).
 	release3 := w.HoldTurns()
 	defer release3()
 	consoleSend(t, l.ada, "scout", "check before revoke")
@@ -449,17 +448,16 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	}, nil)
 	requiretest.Equal(t, commitCode, http.StatusConflict)
 
-	// Releasing turn 3 lets FakeWorker hit the real 409 conflict on its journal, retry, and fail the uncertain turn.
+	// Releasing turn 3 has its worker refused the log. Its message is then worked on again, without the machine.
 	release3()
-	waitFor(t, "revoked turn failed", func() bool {
+	waitFor(t, "the message to be answered without the machine", func() bool {
 		a := consoleAgents(t, l.ada)["scout"]
-		return a.Waiting == 0 && strings.Contains(a.Failed, "could not confirm")
+		return len(w.Given()) == 4 && a.Waiting == 0 && a.Failed == ""
 	})
-
-	consoleSend(t, l.bob, "scout", "unaffected conversation check")
-	waitFor(t, "next conversation runs", func() bool {
-		return len(w.Given()) == 4 && consoleAgents(t, l.ada)["scout"].Waiting == 0
-	})
+	turn4 := w.Given()[3]
+	requiretest.That(t, turn4.ID == turn3.ID && turn4.Scope == turn3.Scope, "another message or memory: %+v", turn4)
+	requiretest.Equal(t, turn4.Said, "handled: check before revoke")
+	requiretest.That(t, !strings.Contains(turn4.Text, "fixture-desk"), "the turn is told of a machine it lost: %s", turn4.Text)
 }
 
 type accessMachine struct{ *startingMachine }

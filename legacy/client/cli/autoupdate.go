@@ -60,7 +60,7 @@ func autoUpdateOff(target string) string {
 }
 
 // daemonAutoUpdate is the updater for the binary the daemon runs, keeping its schedule in root.
-func daemonAutoUpdate(root string, log *slog.Logger) (update.Auto, error) {
+func daemonAutoUpdate(root, version string, log *slog.Logger) (update.Auto, error) {
 	exe, err := daemonExe()
 	if err != nil {
 		return update.Auto{}, err
