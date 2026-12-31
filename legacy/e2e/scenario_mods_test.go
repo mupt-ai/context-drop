@@ -127,7 +127,7 @@ export default mod({
 	})
 
 	// 3. Deploy the real examples/lock.ts mod and exercise concurrent KV CAS claims across machines!
-	lockPath, err := filepath.Abs(filepath.Join("..", "legacy", "modsserver", "examples", "lock.ts"))
+	lockPath, err := filepath.Abs(filepath.Join("..", "modsserver", "examples", "lock.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

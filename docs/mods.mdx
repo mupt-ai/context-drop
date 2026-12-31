@@ -31,7 +31,7 @@ To answer another agent, send to the return address it supplied. For a web messa
 
 A deployed mod can use `await cd.call("base:ask", { id, question })` with `can: ["call", "read"]`. Each named call counts toward the four-level limit. A helper needs its own grants and inherits the caller's restrictions on communication and owner-gated extension access. If an existing helper relies on a capability its caller lacks, grant that capability to the caller before using it. Each mod keeps its own key-value store.
 
-See the [review and triage apps](https://github.com/mupt-ai/context-drop/tree/main/examples/communication) for complete CLI and HTTP consumers.
+See the [review and triage apps](https://github.com/mupt-ai/context-drop/tree/main/legacy/examples/communication) for complete CLI and HTTP consumers.
 
 ## Org mods
 

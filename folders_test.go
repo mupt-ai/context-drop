@@ -29,6 +29,7 @@ var mayUse = map[string][]string{
 	"shared":            {},
 	"client":            {"shared", "legacy/agentapi", "legacy/hireapi", "legacy/mods", "legacy/bundled", "extensions/sdk"},
 	"services/server":   {"shared", "legacy/agentapi", "legacy/hireapi", "legacy/mods", "legacy/modsserver", "extensions/sdk", "web", "."},
+	"legacy/e2e":        {}, // product stack tests only
 	"legacy/mods":       {"shared", "legacy/agentapi", "legacy/hireapi"},
 	"legacy/agentapi":   {"extensions/sdk"},
 	"legacy/hireapi":    {"legacy/agentapi"},

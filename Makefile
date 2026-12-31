@@ -37,10 +37,10 @@ e2e:
 # Runs the server, mods service and cdrop together on loopback with temporary databases. Skipped
 # without deno.
 e2e-stack:
-	go test -count=1 -v ./e2e
+	go test -count=1 -v ./legacy/e2e
 
 e2e-native:
-	go test -count=1 -v ./e2e/core ./e2e/mods/...
+	go test -count=1 -v ./e2e/...
 
 race:
 	cd core && go test -race ./...

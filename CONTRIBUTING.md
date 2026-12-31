@@ -24,6 +24,7 @@ See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness set
 ```sh
 make test        # product and standalone relay modules
 make test-modkit # native Go host and example mods under the race detector
+make e2e-stack   # legacy product and communication apps (requires Deno)
 make e2e-native  # standalone relay and native mod suites
 make race        # both modules under the race detector
 make coverage    # coverage run used in CI

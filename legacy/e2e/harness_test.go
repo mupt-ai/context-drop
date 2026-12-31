@@ -86,8 +86,7 @@ func requireDenoAndBinaries(t *testing.T) builtBinaries {
 			return
 		}
 
-		// The repository root is the folder above e2e.
-		cliDir, err := filepath.Abs(filepath.Join(".."))
+		cliDir, err := filepath.Abs(filepath.Join("..", ".."))
 		if err != nil {
 			binErr = err
 			return
