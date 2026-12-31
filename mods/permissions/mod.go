@@ -126,7 +126,7 @@ func (p *Policy) grant(c modkit.Context, in api.GrantInput) (api.Assignment, err
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.caller(c)
-	if s == nil || s.Directory.Owner != c.Caller().ID || !p.active(in.Principal) {
+	if s == nil || s.Directory.Owner != c.Caller().ID || !p.registered(c, in.Principal) {
 		return api.Assignment{}, denied()
 	}
 	return p.add(c, s.record, api.Assignment{Principal: in.Principal, Role: in.Role, Delegable: in.Delegable})
@@ -135,7 +135,7 @@ func (p *Policy) delegate(c modkit.Context, in api.DelegateInput) (api.Assignmen
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.caller(c)
-	if s == nil || !p.active(in.Principal) {
+	if s == nil || !p.registered(c, in.Principal) {
 		return api.Assignment{}, denied()
 	}
 	parent := s.grants[in.Parent]

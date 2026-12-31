@@ -15,6 +15,10 @@ func (s *Server) agents() modkit.Definition {
 	return agents.Mod(agents.Config{
 		MachineOwner: func(ctx modkit.Context, id string) (string, error) {
 			m, err := machines.Get(ctx, id)
+			var failure *modkit.Error
+			if err != nil && !(errors.As(err, &failure) && (failure.Code == "denied" || failure.Code == "not_found")) {
+				return "", &modkit.Error{Code: "unavailable", Message: "machine lookup unavailable"}
+			}
 			if err != nil || m.RevokedAt != nil {
 				return "", errors.New("machine unavailable")
 			}
