@@ -24,7 +24,7 @@ type GrantRevision func(ctx context.Context, owner, worker, method string) (stri
 
 // WithFeeds requires a host policy check and a guarded ClaimEventSQL
 // statement registered separately for each installed provider.
-func WithFeeds(d modkit.Definition, revision GrantRevision, providers ...modkit.Definition) modkit.Definition {
+func WithFeeds(d modkit.Definition, revision GrantRevision, credential func(context.Context) string, providers ...modkit.Definition) modkit.Definition {
 	installed := map[string]bool{}
 	for _, def := range providers {
 		if _, ok := def.Methods["feed"]; ok {
@@ -34,7 +34,7 @@ func WithFeeds(d modkit.Definition, revision GrantRevision, providers ...modkit.
 	d.Methods["subscribe"] = modkit.Handle("Follow one exact provider event stream from now on", subscribe(installed))
 	d.Methods["unsubscribe"] = modkit.Handle("Stop future event delivery", unsubscribe)
 	d.Methods["subscription"] = modkit.Handle("Inspect your hire subscription", byID[api.Subscription]("subscription"))
-	d.Methods["claim"] = modkit.Handle("Lease the next queued turn or verified event", func(c modkit.Context, in api.ByID) (api.Work, error) { return claim(c, in, revision) })
+	d.Methods["claim"] = modkit.Handle("Lease the next queued turn or verified event", func(c modkit.Context, in api.ByID) (api.Work, error) { return claim(c, in, revision, credential(c)) })
 	return d
 }
 
@@ -71,22 +71,25 @@ func unsubscribe(c modkit.Context, in api.ByID) (bool, error) {
 
 // Existing workers already poll claim. Only poll a feed on an empty queue.
 // A provider failure never prevents a normal turn from being claimed.
-func claim(c modkit.Context, in api.ByID, revision GrantRevision) (api.Work, error) {
-	work, err := byID[api.Work]("claim")(c, in)
+func claim(c modkit.Context, in api.ByID, revision GrantRevision, credential string) (api.Work, error) {
+	if !uuid.MatchString(credential) {
+		return api.Work{}, &modkit.Error{Code: "denied", Message: "worker credential required"}
+	}
+	work, err := one[api.Work](c, "claim", args{"id": in.ID, "credential": credential})
 	if err == nil || c.Invoker() != c.Caller() {
 		return work, err
 	}
 	row, e := one[struct {
 		Owner        string           `json:"owner"`
 		Subscription api.Subscription `json:"subscription"`
-	}](c, "idleFeed", args{"id": in.ID})
+	}](c, "idleFeed", args{"id": in.ID, "credential": credential})
 	sub := row.Subscription
 	if e != nil || revision == nil || !FeedMethod(sub.Provider+".feed") {
 		return work, err
 	}
 	status := func(value string) {
 		if sub.Status != value {
-			_, _ = one[bool](c, "feedStatus", args{"id": in.ID, "subscription": sub, "status": value})
+			_, _ = one[bool](c, "feedStatus", args{"id": in.ID, "credential": credential, "subscription": sub, "status": value})
 		}
 	}
 	policy, members := revision(c, row.Owner, c.Caller().ID, sub.Provider+".feed")
@@ -111,7 +114,7 @@ func claim(c modkit.Context, in api.ByID, revision GrantRevision) (api.Work, err
 		return work, err
 	}
 	lease := func(text string) (api.Work, error) {
-		return one[api.Work](c, "claimEvent_"+sub.Provider, args{"policy": policy, "members": members, "id": in.ID, "subscription": sub, "cursor": feed.Cursor, "text": text})
+		return one[api.Work](c, "claimEvent_"+sub.Provider, args{"credential": credential, "policy": policy, "members": members, "id": in.ID, "subscription": sub, "cursor": feed.Cursor, "text": text})
 	}
 	// Preserve event framing and avoid splitting UTF-8 or sending a partial JSON document.
 	for {
@@ -134,13 +137,15 @@ func claim(c modkit.Context, in api.ByID, revision GrantRevision) (api.Work, err
 	}
 }
 
+const boundWorker = worker + " AND h.worker_credential=($1::jsonb->>'credential')::uuid"
+
 var subscriptionStatements = map[string]string{
 	"subscribe":    `UPDATE hires h SET subscription=($1::jsonb->'subscription') || jsonb_build_object('revision',gen_random_uuid()) WHERE ` + owned + ` AND state<>'fired' RETURNING subscription`,
 	"unsubscribe":  `UPDATE hires h SET subscription=NULL WHERE ` + owned + ` RETURNING to_jsonb(true)`,
 	"subscription": `SELECT coalesce(subscription,'{}') FROM hires h WHERE ` + owned,
-	"idleFeed":     `SELECT jsonb_build_object('owner',owner,'subscription',subscription) FROM hires h WHERE ` + worker + ` AND subscription IS NOT NULL AND finished=submitted`,
+	"idleFeed":     `SELECT jsonb_build_object('owner',owner,'subscription',subscription) FROM hires h WHERE ` + boundWorker + ` AND subscription IS NOT NULL AND finished=submitted`,
 	"feedStatus": `UPDATE hires h SET subscription=jsonb_set(subscription,'{status}',$1::jsonb->'status')
- WHERE ` + worker + ` AND subscription=$1::jsonb->'subscription' RETURNING to_jsonb(true)`,
+ WHERE ` + boundWorker + ` AND subscription=$1::jsonb->'subscription' RETURNING to_jsonb(true)`,
 }
 
 // ClaimEventSQL takes a trusted host SQL predicate, never a request value.
@@ -150,7 +155,7 @@ func ClaimEventSQL(guard string) string {
  UPDATE hires h SET submitted=submitted+1,attempts=1,lease=gen_random_uuid(),
  expires_at=clock_timestamp()+interval '2 minutes',lease_limit=clock_timestamp()+interval '12 minutes',
  subscription=subscription||jsonb_build_object('cursor',$1::jsonb->'cursor','status','ready')
- WHERE ` + worker + ` AND finished=submitted AND subscription=$1::jsonb->'subscription' AND (` + guard + `)
+ WHERE ` + boundWorker + ` AND finished=submitted AND subscription=$1::jsonb->'subscription' AND (` + guard + `)
  RETURNING id,submitted,lease,expires_at,model,instructions,subscription
  ), added AS (
  INSERT INTO turns(id,sequence,sender,text)

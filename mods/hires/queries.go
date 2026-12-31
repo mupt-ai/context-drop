@@ -79,6 +79,7 @@ func Statements() map[string]string {
 		// attempts, fail it atomically and let the next poll claim its successor.
 		"claim": `WITH head AS (
  SELECT h.id,h.finished,h.attempts FROM hires h WHERE ` + worker + `
+ AND (NOT ($1::jsonb ? 'credential') OR h.worker_credential=($1::jsonb->>'credential')::uuid)
  AND h.finished<h.submitted AND (h.lease IS NULL OR h.expires_at <= clock_timestamp())
  FOR UPDATE
  ), ready AS (

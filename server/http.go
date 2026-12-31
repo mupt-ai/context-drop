@@ -85,6 +85,17 @@ func authenticationFailure(err error) error {
 	return &core.Error{Code: "unavailable", Message: "authentication unavailable"}
 }
 
+// Set once during authentication, before dispatch. A principal may later
+// receive a different credential while this request is still running.
+type requestCredential struct{ id string }
+
+func credentialID(ctx context.Context) string {
+	if c, ok := ctx.Value(requestCredential{}).(*requestCredential); ok {
+		return c.id
+	}
+	return ""
+}
+
 func (s *Server) authenticate(ctx context.Context, token string) (core.Identity, error) {
 	s.credentials.RLock()
 	defer s.credentials.RUnlock()
@@ -110,6 +121,9 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 			return core.Identity{}, err
 		}
 	}
+	if binding, ok := ctx.Value(requestCredential{}).(*requestCredential); ok {
+		binding.id = c.ID
+	}
 	return core.Identity{Namespace: namespace, ID: c.IdentityID}, nil
 }
 
@@ -119,6 +133,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console/", http.StatusFound)
 		return
 	case "/ws", "/invoke", "/discover":
+		r = r.WithContext(context.WithValue(r.Context(), requestCredential{}, &requestCredential{}))
 		if r.Header.Get("Authorization") == "" {
 			if c, err := r.Cookie(auth.SessionCookie); err == nil {
 				if r.Header.Get("Origin") != s.origin && !(r.Method == "GET" && r.URL.Path == "/discover" && r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Origin") == "") {

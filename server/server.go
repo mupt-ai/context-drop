@@ -118,7 +118,7 @@ func New(c Config) (*Server, error) {
 	}
 	managed := agents.WithHires(agentConfig, s.hireMachine)
 	installed = append(installed, managed)
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.policy.GrantRevision, installed...), console.ForProviders(providers...)}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.policy.GrantRevision, credentialID, installed...), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.settingsDefinition())
 	}

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/e2e/internal/harness"
 	"contextdrop.dev/context-drop/extensions"
 	ext "contextdrop.dev/context-drop/extensions/api"
@@ -26,6 +27,8 @@ import (
 	store "contextdrop.dev/context-drop/mods/storage/api"
 	"contextdrop.dev/context-drop/sdk"
 	"contextdrop.dev/context-drop/server"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -187,6 +190,24 @@ func TestFeedConsent(t *testing.T) {
 	ownerSource, access := parent("sender", h.Owner)
 	workerSource, _ := parent("manager", h.Agent)
 	claimDone := make(chan error, 1)
+	binding := func() string {
+		credentials, err := authapi.ListCredentials(person, authapi.ListInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workerID string
+		for _, cred := range credentials {
+			if cred.IdentityID == h.Agent {
+				workerID = cred.ID
+			}
+		}
+		if workerID == "" {
+			t.Fatal("missing worker binding")
+		}
+		return workerID
+	}
+	// Replace the worker while the original claim is waiting for the feed.
+	// Both credentials use the same principal and only the new one may claim.
 	go func() { _, err := hires.Claim(worker, h.ID); claimDone <- err }()
 	select {
 	case <-entered:
@@ -195,12 +216,50 @@ func TestFeedConsent(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	if _, err := authapi.Revoke(person, binding()); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := modkit.Invoke[string](person, "hires.workerKey", hires.ByID{ID: h.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err = sdk.New(origin, replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Discover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	release <- struct{}{}
+	if err := <-claimDone; err == nil {
+		t.Fatal("old claim used replacement credential")
+	}
+	// A socket claim must carry the replacement's own binding through dispatch.
+	ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + replacement}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	var connected core.Response
+	if err := wsjson.Read(ctx, ws, &connected); err != nil || connected.Op != "connected" {
+		t.Fatal(connected, err)
+	}
+	input, _ := json.Marshal(hires.ByID{ID: h.ID})
+	if err := wsjson.Write(ctx, ws, core.Request{ID: "claim", Op: "invoke", Name: "hires.claim", Input: input}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	if _, err := modkit.Invoke[bool](admin, "slack.disconnect", struct{}{}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
-	if err := <-claimDone; err == nil {
-		t.Fatal("stale generation leased after disconnect")
+	var reply core.Response
+	if err := wsjson.Read(ctx, ws, &reply); err != nil || reply.ID != "claim" || reply.Error == nil {
+		t.Fatal("stale generation leased after disconnect", reply, err)
 	}
 	if turns, err := hires.History(person, hires.HistoryInput{ID: h.ID}); err != nil || len(turns) != 1 {
 		t.Fatal("stale event stored", err)
@@ -256,19 +315,7 @@ func TestFeedConsent(t *testing.T) {
 	}
 	// All independent mutations must wait on the unresolved transaction,
 	// even though the worker has already disconnected.
-	credentials, err := authapi.ListCredentials(person, authapi.ListInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workerID string
-	for _, cred := range credentials {
-		if cred.IdentityID == h.Agent {
-			workerID = cred.ID
-		}
-	}
-	if workerID == "" {
-		t.Fatal("missing worker binding")
-	}
+	workerID := binding()
 	const writers = 6
 	mutations := make(chan error, writers)
 	go func() { _, err := authapi.Revoke(person, workerID); mutations <- err }()
