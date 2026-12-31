@@ -137,13 +137,37 @@ func (p *Policy) Authorize(ctx context.Context, subject core.Identity, a core.Ac
 	return p.has(ctx, s, id, api.Scope{Action: a.Action, Name: a.Name}) || (p.cfg.Allow != nil && p.cfg.Allow(a.Caller, a))
 }
 
-// GrantRevision checks two principals against one immutable directory.
-// The host must compare this revision inside the operation's transaction.
-func (p *Policy) GrantRevision(ctx context.Context, owner, worker, method string) string {
+// GrantRevision identifies the exact policy and people that authorize a
+// background invocation. A direct assignment needs no delegator. Only
+// person-backed delegations have a durable membership row the host can lock.
+// Foreground authorization continues to use has for all principal kinds.
+func (p *Policy) GrantRevision(ctx context.Context, owner, worker, method string) (string, []string) {
 	scope := api.Scope{Action: "invoke", Name: method}
 	s := p.current.Load()
-	if s == nil || !validScope(scope) || !isPerson(owner) || !p.registered(ctx, owner) || !p.active(worker) || !p.has(ctx, s, owner, scope) || !p.has(ctx, s, worker, scope) {
-		return ""
+	if s == nil || !validScope(scope) || !isPerson(owner) || !p.registered(ctx, owner) || !p.active(worker) {
+		return "", nil
 	}
-	return s.Revision
+	members := []string{strings.TrimPrefix(owner, "person:")}
+	for _, principal := range []string{owner, worker} {
+		sources := s.sources[principal][scope]
+		if principal == s.Directory.Owner || slices.Contains(sources, "") {
+			continue
+		}
+		found := false
+		for _, source := range sources {
+			if !isPerson(source) || !p.registered(ctx, source) {
+				continue
+			}
+			id := strings.TrimPrefix(source, "person:")
+			if !slices.Contains(members, id) {
+				members = append(members, id)
+			}
+			found = true
+			break
+		}
+		if !found {
+			return "", nil
+		}
+	}
+	return s.Revision, members
 }

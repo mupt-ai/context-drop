@@ -20,7 +20,7 @@ func FeedMethod(method string) bool {
 }
 
 // GrantRevision returns an empty string when either principal lacks access.
-type GrantRevision func(ctx context.Context, owner, worker, method string) string
+type GrantRevision func(ctx context.Context, owner, worker, method string) (string, []string)
 
 // WithFeeds requires a host policy check and a guarded ClaimEventSQL
 // statement registered separately for each installed provider.
@@ -89,8 +89,8 @@ func claim(c modkit.Context, in api.ByID, revision GrantRevision) (api.Work, err
 			_, _ = one[bool](c, "feedStatus", args{"id": in.ID, "subscription": sub, "status": value})
 		}
 	}
-	policy := revision(c, row.Owner, c.Caller().ID, sub.Provider+".feed")
-	if policy == "" {
+	policy, members := revision(c, row.Owner, c.Caller().ID, sub.Provider+".feed")
+	if policy == "" || len(members) == 0 {
 		status("unavailable")
 		return work, err
 	}
@@ -111,7 +111,7 @@ func claim(c modkit.Context, in api.ByID, revision GrantRevision) (api.Work, err
 		return work, err
 	}
 	lease := func(text string) (api.Work, error) {
-		return one[api.Work](c, "claimEvent_"+sub.Provider, args{"policy": policy, "id": in.ID, "subscription": sub, "cursor": feed.Cursor, "text": text})
+		return one[api.Work](c, "claimEvent_"+sub.Provider, args{"policy": policy, "members": members, "id": in.ID, "subscription": sub, "cursor": feed.Cursor, "text": text})
 	}
 	// Preserve event framing and avoid splitting UTF-8 or sending a partial JSON document.
 	for {

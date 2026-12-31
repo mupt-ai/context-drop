@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"contextdrop.dev/context-drop/modkit"
 	agents "contextdrop.dev/context-drop/mods/agents/api"
 	"contextdrop.dev/context-drop/mods/auth"
+	authapi "contextdrop.dev/context-drop/mods/auth/api"
 	hires "contextdrop.dev/context-drop/mods/hires/api"
 	people "contextdrop.dev/context-drop/mods/people/api"
 	perms "contextdrop.dev/context-drop/mods/permissions/api"
@@ -71,7 +73,16 @@ func TestFeedConsent(t *testing.T) {
  INSERT INTO installation VALUES ('00000000-0000-4000-8000-000000000111')`},
 		Statements: map[string]string{"disconnect": `DELETE FROM installation WHERE $1::jsonb IS NOT NULL`},
 		Definition: modkit.Definition{Name: "slack", Version: "1.0.0", Requires: map[string]string{"storage": "1.1.0"}, Permissions: []string{store.QueryMethod}, Methods: map[string]modkit.Method{"feed": feed, "disconnect": disconnect}}}
-	app, err := server.New(server.Config{PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}, AllowSignup: true, Bundles: []server.Bundle{bundle}})
+	// Every concurrent writer needs its own connection to reach the
+	// database lock, including on small CI machines.
+	poolURL, err := url.Parse(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := poolURL.Query()
+	q.Set("pool_max_conns", "12")
+	poolURL.RawQuery = q.Encode()
+	app, err := server.New(server.Config{PublicURL: origin, DatabaseURL: poolURL.String(), OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}, AllowSignup: true, Bundles: []server.Bundle{bundle}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +145,7 @@ func TestFeedConsent(t *testing.T) {
 		}
 		return a.ID
 	}
-	grant(h.Agent)
+	workerAccess := grant(h.Agent)
 	testOtherMachine(t, origin, browser, admin, person, worker, h)
 	access := grant(h.Owner)
 	if _, err := hires.Subscribe(person, hires.SubscribeInput{ID: h.ID, Provider: "slack", Target: "T/C", Kind: "message"}); err != nil {
@@ -153,7 +164,28 @@ func TestFeedConsent(t *testing.T) {
 	if err != nil || state.Status != "unavailable" {
 		t.Fatal(state, err)
 	}
-	access = grant(h.Owner)
+	if _, err := perms.Revoke(admin, workerAccess); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise independent parent grants on both sides of this subscription.
+	parent := func(name, target string) (string, string) {
+		delegator, _ := signin(name)
+		identity, err := hires.Create(delegator, hires.CreateInput{Name: name, Model: "offline"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := perms.Grant(admin, perms.GrantInput{Principal: identity.Owner, Role: "feed_reader", Delegable: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := perms.Delegate(delegator, perms.DelegateInput{Principal: target, Parent: g.ID, Scopes: []perms.Scope{{Action: "invoke", Name: "slack.feed"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimPrefix(identity.Owner, "person:"), d.ID
+	}
+	ownerSource, access := parent("sender", h.Owner)
+	workerSource, _ := parent("manager", h.Agent)
 	claimDone := make(chan error, 1)
 	go func() { _, err := hires.Claim(worker, h.ID); claimDone <- err }()
 	select {
@@ -222,9 +254,26 @@ func TestFeedConsent(t *testing.T) {
 	if err := <-claimDone; err == nil {
 		t.Fatal("cancelled call returned work")
 	}
-	// All three independent mutations must wait on the unresolved transaction,
+	// All independent mutations must wait on the unresolved transaction,
 	// even though the worker has already disconnected.
-	mutations := make(chan error, 3)
+	credentials, err := authapi.ListCredentials(person, authapi.ListInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workerID string
+	for _, cred := range credentials {
+		if cred.IdentityID == h.Agent {
+			workerID = cred.ID
+		}
+	}
+	if workerID == "" {
+		t.Fatal("missing worker binding")
+	}
+	const writers = 6
+	mutations := make(chan error, writers)
+	go func() { _, err := authapi.Revoke(person, workerID); mutations <- err }()
+	go func() { _, err := people.Delete(admin, ownerSource); mutations <- err }()
+	go func() { _, err := people.Delete(admin, workerSource); mutations <- err }()
 	go func() { _, err := people.Delete(admin, strings.TrimPrefix(h.Owner, "person:")); mutations <- err }()
 	go func() { _, err := modkit.Invoke[bool](admin, "slack.disconnect", struct{}{}); mutations <- err }()
 	go func() { _, err := perms.Revoke(admin, access); mutations <- err }()
@@ -233,7 +282,7 @@ func TestFeedConsent(t *testing.T) {
 		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))`, committing).Scan(&blocked); err != nil {
 			t.Fatal(err)
 		}
-		if blocked >= 3 {
+		if blocked >= writers {
 			break
 		}
 		select {
@@ -245,7 +294,7 @@ func TestFeedConsent(t *testing.T) {
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_unlock(761215)"); err != nil {
 		t.Fatal(err)
 	}
-	for range 3 {
+	for range writers {
 		if err := <-mutations; err != nil {
 			t.Fatal(err)
 		}

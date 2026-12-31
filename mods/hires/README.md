@@ -233,8 +233,11 @@ and spend limits before enabling one.
    A disconnect or new OAuth installation invalidates its generation even
    for the same account. Routine token refresh preserves the generation.
    Every event claim requires the owner and worker to retain feed access.
-   The host checks owner membership, policy revision and installation generation
-   under database row locks held through the lease commit. If an unrelated
+   Feed grants may be direct or delegated by a registered person. A machine,
+   key or agent as the sole delegator cannot authorize background delivery.
+   The host checks owner and delegator membership, the worker credential,
+   policy revision and installation generation under database row locks
+   held through the lease commit. If an unrelated
    role edit changes the revision first, the next poll checks both grants again.
 4. Read the result in owner history or activity. The trigger sender is
    `event:<subscription revision>:<cursor>`. Event turns get hire instructions,

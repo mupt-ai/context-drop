@@ -77,8 +77,15 @@ func hireStatements(bundles []Bundle) map[string]string {
  WHERE revision=($1::jsonb->>'policy')::uuid FOR SHARE)
  AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, name) + `.installation
  WHERE generation=($1::jsonb#>>'{subscription,generation}')::uuid FOR SHARE)
- AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "people") + `.people p
- WHERE p.id=substring(h.owner FROM 8)::uuid FOR KEY SHARE)`
+ AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "auth") + `.credentials c
+ WHERE c.id=h.worker_credential AND c.kind='agent' AND c.label=h.id::text
+ AND c.person_id=substring(h.owner FROM 8)::uuid AND c.revoked_at IS NULL
+ AND c.expires_at>clock_timestamp() FOR SHARE)
+ AND ($1::jsonb->'members') ? substring(h.owner FROM 8)
+ AND jsonb_array_length($1::jsonb->'members')=(SELECT count(*) FROM (
+ SELECT p.id FROM ` + storage.SchemaName(namespace, "people") + `.people p
+ WHERE p.id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb->'members'))
+ ORDER BY p.id FOR KEY SHARE OF p) AS locked_people)`
 		statements["claimEvent_"+name] = hires.ClaimEventSQL(guard)
 	}
 	return statements
