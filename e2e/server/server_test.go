@@ -129,6 +129,7 @@ func TestOwnerSession(t *testing.T) {
 	ownerCall("hires.create", hires.CreateInput{Name: "Fixture", Model: "synthetic"}, &hire)
 	var token string
 	ownerCall("hires.workerKey", hires.ByID{ID: hire.ID}, &token)
+	t.Run("worker credentials", func(t *testing.T) { testWorkerCredentials(t, db, origin, jar) })
 	var turn hires.Turn
 	ownerCall("hires.send", hires.SendInput{ID: hire.ID, Text: "remember apple"}, &turn)
 	runner, err := sdk.New(origin, token)
