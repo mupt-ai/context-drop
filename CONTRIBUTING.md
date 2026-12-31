@@ -19,8 +19,8 @@ See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness set
 ### Go CLI and Server
 
 ```sh
-make test        # go test ./...
-make race        # go test -race ./...
+make test        # product and standalone relay modules
+make race        # both modules under the race detector
 make coverage    # coverage run used in CI
 ```
 

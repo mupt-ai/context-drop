@@ -6,6 +6,7 @@ COVERAGE_PROFILE ?= coverage.out
 .PHONY: lint-labels build install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
 
 build:
+	cd core && go build -o ../bin/context-drop-relay ./cmd/context-drop-relay
 	go build -o bin/ $(PROGRAMS:%=./cmd/%)
 
 install:
@@ -25,6 +26,7 @@ run-mods:
 	go run ./cmd/context-drop-mods
 
 test:
+	cd core && go test ./...
 	go test ./...
 
 # Drives the real tmux, herdr and rex, each on a server the test starts and kills. A multiplexer that
@@ -38,6 +40,7 @@ e2e-stack:
 	go test -count=1 -v ./e2e
 
 race:
+	cd core && go test -race ./...
 	go test -race ./...
 
 lint-labels:
@@ -46,13 +49,15 @@ lint-labels:
 validate: lint-labels fmt test race
 
 coverage:
+	cd core && go test -race -cover ./...
 	go test ./... -covermode=atomic -coverprofile=$(COVERAGE_PROFILE)
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w client cmd core e2e extensions mods services/mods services/server web
+	gofmt -s -w client cmd core shared e2e extensions mods services/mods services/server web
 
 tidy:
+	cd core && go mod tidy
 	go mod tidy
 
 clean:
