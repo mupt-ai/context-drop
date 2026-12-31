@@ -72,9 +72,10 @@ func (s Store) serve(ctx context.Context, v Profile, interval time.Duration) err
 		return err
 	}
 	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	ready := make(chan *session)
-	go reconnect(ctx, v.Server, l, ready, interval)
+	joined := make(chan struct{})
+	go func() { defer close(joined); reconnect(ctx, v.Server, l, ready, interval) }()
+	defer func() { stop(); <-joined }()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.credential(v); err != nil {
 			stop()

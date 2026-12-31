@@ -10,7 +10,7 @@ const sections = {
   Messages: ['messages.list', 'messages'],
   Machines: ['machines.list', 'machines'],
   Hires: ['hires.list', 'hires', 'agents', 'harnesses'],
-  'Admin settings': ['permissions.list', 'permissions', 'settings', 'admin', 'auth', 'extensions'],
+  'Admin settings': ['permissions.list', 'permissions', 'settings', 'admin', 'auth', 'extensions', 'github', 'slack', 'linear'],
   Methods: [],
 }
 let section = 'Members'
