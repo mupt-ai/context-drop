@@ -63,3 +63,15 @@ func TestLaunchBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestTransientOwnerFailure(t *testing.T) {
+	for _, tc := range []struct{ err, want error }{
+		{&modkit.Error{Code: "unavailable"}, unavailable},
+		{errors.New("unknown"), denied},
+	} {
+		c := Config{MachineOwner: func(modkit.Context, string) (string, error) { return "", tc.err }}
+		if _, err := c.owner(nil, "machine:test"); err != tc.want {
+			t.Fatal(err)
+		}
+	}
+}
