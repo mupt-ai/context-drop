@@ -1,0 +1,202 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"contextdrop.dev/context-drop/core"
+	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/auth/api"
+	people "contextdrop.dev/context-drop/mods/people/api"
+	storage "contextdrop.dev/context-drop/mods/storage/api"
+)
+
+type Credential = api.Credential
+type Issued = api.Issued
+type args map[string]any
+
+var (
+	denied     = &modkit.Error{Code: "denied", Message: "invalid or unavailable credential"}
+	invalid    = &modkit.Error{Code: "invalid_input", Message: "invalid credential parameters"}
+	uuid       = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+)
+
+func secret() string {
+	var b [32]byte
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+func hash(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+func one[T any](ctx modkit.Context, name string, in args) (T, error) {
+	var zero T
+	rows, err := storage.Query[T](ctx, name, in)
+	if err != nil {
+		return zero, err
+	}
+	if len(rows) != 1 {
+		return zero, denied
+	}
+	return rows[0], nil
+}
+
+func inspect(ctx modkit.Context, token string) (Credential, error) {
+	if len(token) != 47 {
+		return Credential{}, denied
+	}
+	c, err := one[Credential](ctx, "inspect", args{"digest": hash(token)})
+	if err != nil {
+		return Credential{}, err
+	}
+	if _, err := people.Get(ctx, c.PersonID); err != nil {
+		return Credential{}, err
+	}
+	return c, nil
+}
+
+// Inspect resolves a live bearer without exposing its digest.
+func Inspect(ctx context.Context, h *modkit.Host, token string) (Credential, error) {
+	var c Credential
+	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
+		var err error
+		c, err = inspect(call, token)
+		return err
+	})
+	return c, err
+}
+
+// Authenticate is the host-bound core.Config.Authenticate adapter.
+func Authenticate(ctx context.Context, h *modkit.Host, token string) (core.Identity, error) {
+	var id core.Identity
+	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
+		c, err := inspect(call, token)
+		if err == nil {
+			id = core.Identity{Namespace: call.Self().Namespace, ID: c.IdentityID}
+		}
+		return err
+	})
+	return id, err
+}
+
+func issue(ctx modkit.Context, person, kind, label, prefix string, seconds int64) (Issued, error) {
+	token := prefix + secret()
+	_, err := one[string](ctx, "issue", args{"person": person, "kind": kind, "label": label, "digest": hash(token), "ttl": seconds})
+	if err != nil {
+		return Issued{}, err
+	}
+	c, err := inspect(ctx, token)
+	if err != nil {
+		return Issued{}, err
+	}
+	return Issued{Token: token, Credential: c}, nil
+}
+
+// IssueAgent is trusted assembly only. The server assigns agent IDs.
+func IssueAgent(ctx context.Context, h *modkit.Host, personID, agentID string, ttl time.Duration) (Issued, error) {
+	if !uuid.MatchString(personID) || !identifier.MatchString(agentID) || ttl < time.Second {
+		return Issued{}, invalid
+	}
+	var out Issued
+	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
+		var err error
+		out, err = issue(call, personID, "agent", agentID, "cda_", int64(ttl/time.Second))
+		return err
+	})
+	return out, err
+}
+
+// Revoke invalidates any credential in this host by credential UUID.
+func Revoke(ctx context.Context, h *modkit.Host, id string) error {
+	if !uuid.MatchString(id) {
+		return invalid
+	}
+	return h.Service(ctx, api.Name, func(call modkit.Context) error {
+		_, err := api.Revoke(call, id)
+		return err
+	})
+}
+
+func personal(ctx modkit.Context) (string, error) {
+	caller := ctx.Caller()
+	id, ok := strings.CutPrefix(caller.ID, "person:")
+	if !ok || !uuid.MatchString(id) || caller.Provider || ctx.Invoker() != caller {
+		return "", denied
+	}
+	return id, nil
+}
+
+func createKey(ctx modkit.Context, in api.CreateKeyInput) (Issued, error) {
+	person, err := personal(ctx)
+	if err != nil {
+		return Issued{}, err
+	}
+	in.Label = strings.TrimSpace(in.Label)
+	if in.TTLSeconds == 0 {
+		in.TTLSeconds = 90 * 86400
+	}
+	if in.TTLSeconds < 1 || in.TTLSeconds > 365*86400 || in.Label == "" || len(in.Label) > 128 || strings.ContainsFunc(in.Label, unicode.IsControl) {
+		return Issued{}, invalid
+	}
+	return issue(ctx, person, "key", in.Label, "cdk_", in.TTLSeconds)
+}
+
+func list(ctx modkit.Context, in api.ListInput) ([]Credential, error) {
+	person, err := personal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a := args{"person": person}
+	if in.After != "" {
+		if !uuid.MatchString(in.After) {
+			return nil, invalid
+		}
+		a["after"] = in.After
+	}
+	return storage.Query[Credential](ctx, "list", a)
+}
+
+func (cfg Config) revoke(ctx modkit.Context, in api.RevokeInput) (bool, error) {
+	if !uuid.MatchString(in.ID) {
+		return false, invalid
+	}
+	a := args{"id": in.ID}
+	if ctx.Caller() != ctx.Self() || ctx.Invoker() != ctx.Self() {
+		person, err := personal(ctx)
+		if err != nil {
+			return false, err
+		}
+		a["person"] = person
+	}
+	identity, err := one[string](ctx, "revoke", a)
+	if err == nil && cfg.OnRevoke != nil {
+		cfg.OnRevoke(identity)
+	}
+	return err == nil, err
+}
+
+// ByIdentity resolves non-session principals to their active credential.
+func ByIdentity(ctx context.Context, h *modkit.Host, identityID string) (Credential, error) {
+	var c Credential
+	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
+		found, err := one[Credential](call, "identity", args{"identity": identityID})
+		if err != nil {
+			return err
+		}
+		if _, err := people.Get(call, found.PersonID); err != nil {
+			return err
+		}
+		c = found
+		return nil
+	})
+	return c, err
+}

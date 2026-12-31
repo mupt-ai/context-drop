@@ -1,0 +1,60 @@
+package auth
+
+import _ "embed"
+
+//go:embed migrations/001_auth.sql
+var initial string
+
+func Migrations() []string { return []string{initial} }
+
+func Statements() map[string]string {
+	return map[string]string{
+		"begin": `WITH cleanup AS (DELETE FROM oauth WHERE expires_at <= now())
+ INSERT INTO oauth(proof,next) VALUES ($1::jsonb->>'proof',$1::jsonb->>'next')`,
+		"finish": `DELETE FROM oauth WHERE proof=$1::jsonb->>'proof' AND expires_at > now() RETURNING to_jsonb(next)`,
+		// Prefer the immutable provider subject. Only link a second provider
+		// when that slot is empty and the verified address matches.
+		"lookup": `SELECT to_jsonb(a) FROM accounts a
+ WHERE to_jsonb(a)->>($1::jsonb->>'provider')=$1::jsonb->>'subject'
+ OR (email=$1::jsonb->>'email' AND to_jsonb(a)->>($1::jsonb->>'provider') IS NULL)
+ ORDER BY (to_jsonb(a)->>($1::jsonb->>'provider')) IS NULL LIMIT 1`,
+		"initialized": `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,
+		"signup": `INSERT INTO accounts(person_id,email,github,google,owner)
+ VALUES (($1::jsonb->>'person')::uuid,$1::jsonb->>'email',$1::jsonb->>'github',$1::jsonb->>'google',($1::jsonb->>'owner')::bool)
+ RETURNING to_jsonb(person_id)`,
+		"link": `UPDATE accounts SET email=$1::jsonb->>'email',
+ github=coalesce($1::jsonb->>'github',github),google=coalesce($1::jsonb->>'google',google)
+ WHERE person_id=($1::jsonb->>'person')::uuid
+ AND (github IS NULL OR NOT ($1::jsonb ? 'github') OR github=$1::jsonb->>'github')
+ AND (google IS NULL OR NOT ($1::jsonb ? 'google') OR google=$1::jsonb->>'google')
+ AND (email=$1::jsonb->>'email' OR github=$1::jsonb->>'github' OR google=$1::jsonb->>'google')
+ RETURNING to_jsonb(person_id)`,
+		"issue": `INSERT INTO credentials(person_id,kind,label,digest,expires_at)
+ VALUES (($1::jsonb->>'person')::uuid,$1::jsonb->>'kind',$1::jsonb->>'label',$1::jsonb->>'digest',
+ now()+($1::jsonb->>'ttl')::bigint * interval '1 second') RETURNING to_jsonb(id)`,
+		"inspect": `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(id)
+ WHERE c.digest=$1::jsonb->>'digest' AND c.revoked_at IS NULL AND c.expires_at > now()`,
+		"identity": `SELECT to_jsonb(m) FROM metadata m WHERE identity_id=$1::jsonb->>'identity'
+ AND kind IN ('machine','agent','key') AND revoked_at IS NULL AND expires_at>now()`,
+		"list": `SELECT to_jsonb(m) FROM metadata m WHERE person_id=($1::jsonb->>'person')::uuid
+ AND revoked_at IS NULL AND expires_at>now() AND id>coalesce(($1::jsonb->>'after')::uuid,'00000000-0000-0000-0000-000000000000')
+ ORDER BY id LIMIT 100`,
+		"revoke": `UPDATE credentials SET revoked_at=now() WHERE id=($1::jsonb->>'id')::uuid
+ AND revoked_at IS NULL AND (NOT ($1::jsonb ? 'person') OR person_id=($1::jsonb->>'person')::uuid)
+ RETURNING (SELECT to_jsonb(m.identity_id) FROM metadata m WHERE m.id=credentials.id)`,
+		"start": `WITH cleanup AS (DELETE FROM devices WHERE expires_at<=now())
+ INSERT INTO devices(code,poll,machine) VALUES ($1::jsonb->>'code',$1::jsonb->>'poll',$1::jsonb->>'machine')`,
+		"approve": `UPDATE devices SET person_id=($1::jsonb->>'person')::uuid,expires_at=now()+interval '10 minutes'
+ WHERE code=$1::jsonb->>'code' AND expires_at>now() AND person_id IS NULL RETURNING to_jsonb(machine)`,
+		// Delete and mint in one statement so simultaneous polls cannot both win.
+		"poll": `WITH claimed AS (
+ DELETE FROM devices WHERE poll=$1::jsonb->>'poll' AND expires_at>now() AND person_id IS NOT NULL RETURNING *
+ ), minted AS (
+ INSERT INTO credentials(person_id,kind,label,digest,expires_at)
+ SELECT person_id,'machine',machine,$1::jsonb->>'digest',now()+interval '365 days' FROM claimed
+ RETURNING id,label)
+ SELECT jsonb_build_object('approved',true,'machine_id',id,'machine',label) FROM minted
+ UNION ALL SELECT '{"approved":false}'::jsonb FROM devices
+ WHERE poll=$1::jsonb->>'poll' AND expires_at>now() AND person_id IS NULL`,
+	}
+}
