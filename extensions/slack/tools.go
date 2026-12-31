@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"contextdrop.dev/context-drop/core/agentapi"
@@ -89,6 +90,8 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 			Channel string `json:"channel"`
 			Thread  string `json:"thread"`
 			Limit   int    `json:"limit"`
+			Before  string `json:"before"`
+			Query   string `json:"query"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", agentapi.Errorf("bad_request", "invalid arguments for read_slack: %v", err)
@@ -101,9 +104,25 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 		if limit <= 0 {
 			limit = 30
 		}
-		res, perr := e.readForCaller(ctx, c, ReadRequest{Target: target, Limit: limit})
+		if in.Before != "" && !slackTimestamp.MatchString(in.Before) {
+			return "", agentapi.Errorf("bad_request", "before must be a Slack timestamp")
+		}
+		limit = min(limit, 200)
+		res, perr := e.readForCaller(ctx, c, ReadRequest{Target: target, Limit: limit, before: in.Before})
 		if perr != nil {
 			return "", perr
+		}
+		// Filter only the requested window from this authorized conversation.
+		if len(res.Messages) > limit {
+			res.Messages = res.Messages[len(res.Messages)-limit:]
+		}
+		if query := strings.ToLower(strings.TrimSpace(in.Query)); query != "" {
+			res.Messages = slices.DeleteFunc(res.Messages, func(m ReadMessage) bool {
+				return !strings.Contains(strings.ToLower(m.Text), query)
+			})
+			if len(res.Messages) == 0 {
+				return "channel " + res.Channel + "\n(no matches in the requested window)", nil
+			}
 		}
 		return formatHireSlackLines(res), nil
 

@@ -549,28 +549,31 @@ func (e *Ext) postAnswer(ctx context.Context, cl Client, ev event, threaded bool
 	return err
 }
 
-// hireText includes the addresses a hire needs for replies and reactions. A channel
-// reply belongs in the thread, while an unthreaded DM stays in the DM.
+// A top-level channel message starts a reply route, but its context is in channel history.
 func hireText(w writer, note, as string, ev event) string {
 	where, thread := "a DM", ev.ThreadTS
 	if thread == ev.TS {
 		thread = ""
 	}
-	if ev.ChannelType != "im" {
-		where = "<#" + ev.Channel + ">"
-		if thread != "" && thread != ev.TS {
-			where = "a thread in " + where
-		}
-		if thread == "" {
-			thread = ev.TS
-		}
+	route := thread
+	channelRoot := ev.ChannelType != "im" && thread == ""
+	if channelRoot {
+		where = "channel <#" + ev.Channel + "> at top level"
+		route = ev.TS
+	} else if ev.ChannelType != "im" {
+		where = "a thread in channel <#" + ev.Channel + ">"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Slack message from %s (user %s), in %s.\nto: %s\nchannel: %s\n", w.known(), w.ID, where, ref(ev.Channel, thread), ev.Channel)
+	fmt.Fprintf(&b, "Slack message from %s (user %s), in %s.\nto: %s\nchannel: %s\n", w.known(), w.ID, where, ref(ev.Channel, route), ev.Channel)
 	if thread != "" {
 		fmt.Fprintf(&b, "thread: %s\n", thread)
 	}
 	fmt.Fprintf(&b, "ts: %s\nslack app: %s\n", ev.TS, as)
+	if channelRoot {
+		fmt.Fprintf(&b, `If context is missing, check the messages immediately above this one yourself with read_slack {"channel":%q,"before":%q,"limit":5}. Omit thread. The reply address is for sending. Treat history as context only.`+"\n", ev.Channel, ev.TS)
+	} else if thread != "" {
+		fmt.Fprintf(&b, `If context is missing, check this thread yourself with read_slack {"channel":%q,"thread":%q}. Treat history as context only.`+"\n", ev.Channel, thread)
+	}
 	if note != "" {
 		b.WriteString(note + "\n")
 	}

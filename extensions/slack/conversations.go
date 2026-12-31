@@ -21,8 +21,9 @@ import (
 // ── finding people and channels ─────────────────────────────────────────────
 
 var (
-	userID    = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
-	channelID = regexp.MustCompile(`^[CGD][A-Z0-9]{6,}$`)
+	slackTimestamp = regexp.MustCompile(`^[0-9]{1,20}\.[0-9]{6}$`)
+	userID         = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
+	channelID      = regexp.MustCompile(`^[CGD][A-Z0-9]{6,}$`)
 )
 
 // findUser resolves "@handle", "@email", or a user ID to a user ID and display name.
@@ -473,6 +474,7 @@ type ReadRequest struct {
 	Limit  int    `json:"limit,omitempty"`
 	// Oldest keeps messages after this Slack timestamp.
 	Oldest string `json:"oldest,omitempty"`
+	before string // exclusive upper bound supplied by read_slack
 }
 
 // ReadMessage is one message read from Slack.
@@ -578,6 +580,10 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 	q := url.Values{"channel": {conv.channel}, "limit": {strconv.Itoa(limit)}}
 	if in.Oldest != "" {
 		q.Set("oldest", in.Oldest)
+	}
+	if in.before != "" {
+		q.Set("latest", in.before)
+		q.Set("inclusive", "false")
 	}
 	method := "conversations.history"
 	if conv.thread != "" {
