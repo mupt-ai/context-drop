@@ -28,14 +28,30 @@ function halves(text: string): [string, string] {
  * Sums up what was said in parts, folding each into the summary so far. ask gives an empty string for a summary that is no
  * use. With waits, once a part is summed up and paid for, it may give undefined to be asked again in a while.
  */
-export async function sumUpInParts({ said, rest }: { said: string; rest: string }, contextWindow: number, signal: AbortSignal, ask: (prompt: string, waits: boolean) => Promise<string | undefined>): Promise<string> {
+export async function sumUpInParts({ said, rest }: { said: string; rest: string }, contextWindow: number, signal: AbortSignal, ask: (prompt: string, waits: boolean, signal: AbortSignal) => Promise<string | undefined>): Promise<string> {
 	const until = Date.now() + PARTS_MS;
 	const kept = Math.min(KEPT_CHARS, Math.floor(contextWindow / 2));
 	let summary = "", skipped = 0, late = "";
 	const add = async (part: string, halvings: number): Promise<void> => {
 		let text: string | undefined;
 		while (text === undefined && Date.now() < until) {
-			text = await ask(`${OPEN}${summary && `[Summary so far]: ${summary}\n\n`}${part.toWellFormed()}${rest}`, !!summary);
+			signal.throwIfAborted();
+			const deadline = new AbortController();
+			const partSignal = AbortSignal.any([signal, deadline.signal]);
+			const timer = setTimeout(() => deadline.abort(), Math.max(0, until - Date.now()));
+			const interrupted = Promise.withResolvers<undefined>();
+			const stop = () => interrupted.resolve(undefined);
+			partSignal.addEventListener("abort", stop, { once: true });
+			try {
+				text = await Promise.race([ask(`${OPEN}${summary && `[Summary so far]: ${summary}\n\n`}${part.toWellFormed()}${rest}`, !!summary, partSignal), interrupted.promise]);
+			} catch (error) {
+				if (!partSignal.aborted) throw error;
+			} finally {
+				clearTimeout(timer);
+				partSignal.removeEventListener("abort", stop);
+			}
+			signal.throwIfAborted();
+			if (deadline.signal.aborted) break;
 			if (text === undefined) await timers.setTimeout(Math.min(LIMITED_MS, Math.max(0, until - Date.now())), undefined, { signal }).catch(() => signal.throwIfAborted());
 		}
 		if (text) summary = text;

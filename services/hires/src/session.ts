@@ -114,10 +114,12 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 		async completeSimple(model, context, options) {
 			await begin("pi.compaction", "summarize", options?.signal);
 			const signal = options?.signal ? AbortSignal.any([stopped, options.signal]) : stopped;
-			const ask = async (request: typeof context) => {
-				signal.throwIfAborted();
+			const ask = async (request: typeof context, requestSignal = signal) => {
+				requestSignal.throwIfAborted();
 				status = 0;
-				return read(await models.completeSimple(model, request, { ...options, onResponse: observe }));
+				const response = await models.completeSimple(model, request, { ...options, signal: requestSignal, onResponse: observe });
+				requestSignal.throwIfAborted();
+				return read(response);
 			};
 			const first = await ask(context);
 			const user = context.messages.at(-1), asked = user?.role === "user" && conversationIn(textIn(user.content));
@@ -126,19 +128,19 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 			if (!asked || summaryIn(first.message) || elsewhere(first)) return outcome(first);
 			let failed: typeof first | undefined, answers = false;
 			// A provider can refuse everything, as some do with a wrong key. That is about no message, so nothing is cut for it.
-			const checked = async (answer: typeof first) => {
+			const checked = async (answer: typeof first, requestSignal = signal) => {
 				if (!answer.refused || answers) return;
-				const plain = await ask({ messages: [{ role: "user", content: "Say OK", timestamp: Date.now() }] });
+				const plain = await ask({ messages: [{ role: "user", content: "Say OK", timestamp: Date.now() }] }, requestSignal);
 				answers = plain.ok;
 				if (!answers) failed = elsewhere(plain) ? plain : answer;
 			};
 			await checked(first);
-			const text = failed ? "" : await sumUpInParts(asked, model.contextWindow, signal, async (prompt, waits) => {
+			const text = failed ? "" : await sumUpInParts(asked, model.contextWindow, signal, async (prompt, waits, partSignal) => {
 				if (failed) return "";
-				const part = await ask({ ...context, messages: [...context.messages.slice(0, -1), { ...user, content: prompt }] });
+				const part = await ask({ ...context, messages: [...context.messages.slice(0, -1), { ...user, content: prompt }] }, partSignal);
 				if (waits && part.limited) return undefined;
 				if (elsewhere(part)) failed = part;
-				else await checked(part);
+				else await checked(part, partSignal);
 				return summaryIn(part.message);
 			});
 			if (failed) return outcome(failed);
