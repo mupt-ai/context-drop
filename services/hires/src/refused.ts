@@ -117,7 +117,7 @@ export function canCompact(messages: readonly Message[]): boolean {
 export async function askShorter<T extends Answer>(messages: readonly Message[], ask: Ask<T>): Promise<Found<T>> {
 	const last = lastAnswer(messages);
 	const longest = messages.map((m, i) => ({ m, isNew: i > last && !isOlder(m), size: estimateMessageTokens(m) }))
-		.filter((x): x is typeof x & { m: Given } => isGiven(x.m) && !isSummary(x.m)).sort((a, b) => b.size - a.size);
+		.filter((x): x is typeof x & { m: Said } => x.m.role !== "system" && !isSummary(x.m)).sort((a, b) => b.size - a.size);
 	const until = Date.now() + LOOK_MS;
 	const left: Swap[] = [];
 	for (const [i, { m, isNew }] of longest.entries()) {

@@ -37,7 +37,7 @@ type tool struct {
 // maxToolBody fits a hire's send tool call carrying up to 10 MB of base64-encoded web attachments (~13.33 MB).
 const maxToolBody = 16 << 20
 
-const deferSendText = "A newer message arrived from a chat you are answering, before this send ran. Nothing was sent. Read it next, then answer both in one message."
+const deferSendText = "A newer message arrived from a chat you are answering, before this send ran. Nothing was sent. Read it next. If it is from the same chat, answer both there in one message. If it is from another chat, send this answer again and answer that one where it came from."
 
 // agentOf is the hire a call by its worker is made as; when it is none's, it has answered.
 func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c sdk.Caller) (hire, bool) {
@@ -224,13 +224,15 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 
 // toolCaller is a hire as the org's tools know it: the machines it was given, and whom it acts for, as the server bound
 // them to the turn: whoever sent all the model has in it (seen, see inTurn). Once it has messages from more than one, it
-// acts for nobody, since any of them may be what asked. The same goes for a message from nobody the server knows.
+// acts for nobody, since any of them may be what asked. The same goes for a message from nobody the server knows, and for
+// a report that answers someone else than the person its agent is of.
 func (e *Ext) toolCaller(org string, ch hire, seen []string) sdk.ToolCaller {
 	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), ByName: ch.Session == ""}
 	machines := ch.Machines
 	if j := ch.turnJob(); j != nil {
-		tc.Requester, tc.Keyed, tc.Turn = j.Requester, j.OrgKey != "", j.ID
-		if slices.ContainsFunc(ch.inTurn(*j, seen), func(p job) bool { return p.Requester != j.Requester || p.MemberSince != j.MemberSince }) {
+		who := j.actsFor()
+		tc.Requester, tc.Keyed, tc.Turn, tc.Outside = who.Person, j.OrgKey != "", j.ID, !j.ofOrg()
+		if slices.ContainsFunc(ch.inTurn(*j, seen), func(p job) bool { return p.actsFor() != who }) {
 			tc.Requester, tc.Several = "", true
 		}
 		if j.TurnAccess != nil {

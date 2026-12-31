@@ -116,7 +116,7 @@ func originOf(c Caller, machine string) *agentapi.Origin {
 	o := &agentapi.Origin{Machine: c.hire()}
 	if agentapi.IsAgentMachine(machine) {
 		// A hire binds whoever the caller acts for to the turn the message starts.
-		o.Requester = c.Requester
+		o.Requester, o.Outside = c.Requester, c.Outside
 	}
 	return o
 }

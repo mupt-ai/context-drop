@@ -76,3 +76,19 @@ func TestAskedFrom(t *testing.T) {
 		requiretest.Equal(t, c.askedFrom(first, []string{"other"}), want)
 	}
 }
+
+// A run acts for nobody once a report that answers someone else joined it, though its agent is of the one who asked first.
+func TestARunActsForNobodyOnceAReportForAnotherJoins(t *testing.T) {
+	ada, bob := asker{"ada", "1"}, asker{"bob", "1"}
+	for _, tc := range []struct {
+		answers *asker
+		acts    string
+	}{{&ada, "ada"}, {&bob, ""}, {nil, "ada"}} {
+		h := hire{Turn: "a", Pending: []job{
+			{ID: "a", Requester: "ada", MemberSince: "1"},
+			{ID: "b", Requester: "ada", MemberSince: "1", ReplyAgent: "mini/cx-12345678", For: tc.answers, Steer: "a"},
+		}}
+		got := (&Ext{}).toolCaller("test", h, nil)
+		requiretest.That(t, got.Requester == tc.acts && got.Several == (tc.acts == ""), "a report for %+v joined: %+v", tc.answers, got)
+	}
+}

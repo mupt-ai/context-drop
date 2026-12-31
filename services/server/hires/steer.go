@@ -34,6 +34,27 @@ func (c hire) takesIn(t, w job) bool {
 	return c.steered(w) || t.OpenUntil.IsZero() || time.Now().Before(t.OpenUntil) || c.inChat(t, w, nil)
 }
 
+// fits reports whether the files of w may join the turn too. The worker writes what joins in one round to the log at once,
+// and an entry of it takes no more than one message's worth (see maxLogEntry). One that does not fit waits for its own turn.
+func (c hire) fits(w job) bool {
+	size := func(j job) (n int64) {
+		for _, f := range j.Files {
+			n += cmp.Or(f.Size, maxAttachmentBytes)
+		}
+		return min(n, maxAttachedBytes)
+	}
+	total := size(w)
+	if c.steered(w) || total == 0 {
+		return true
+	}
+	for _, j := range c.Pending {
+		if c.steered(j) {
+			total += size(j)
+		}
+	}
+	return total <= maxAttachedBytes
+}
+
 // sameChat reports whether two messages are from one conversation with the hire: the same person in the same place, or
 // the same agent.
 func sameChat(a, b job) bool {
@@ -97,7 +118,7 @@ func (c hire) unseenSteers(seen []string) []string {
 	t := c.turnJob()
 	var out []string
 	for _, j := range c.Pending {
-		if c.joins(*t, j) && (seen == nil && j.Steer == "" || seen != nil && !slices.Contains(seen, j.ID)) && c.inChat(*t, j, seen) {
+		if c.joins(*t, j) && c.fits(j) && (seen == nil && j.Steer == "" || seen != nil && !slices.Contains(seen, j.ID)) && c.inChat(*t, j, seen) {
 			out = append(out, j.ID)
 		}
 	}
@@ -134,7 +155,7 @@ func (c *hire) steer(turn string, have []string, limit int, may func(job) (bool,
 	t, open := *now, c.opensSteering(turn)
 	for i := range c.Pending {
 		j := &c.Pending[i]
-		if j.ID == t.ID || slices.Contains(have, j.ID) || !c.steered(*j) && !(open && c.joins(t, *j) && c.takesIn(t, *j)) {
+		if j.ID == t.ID || slices.Contains(have, j.ID) || !c.steered(*j) && !(open && c.joins(t, *j) && c.takesIn(t, *j) && c.fits(*j)) {
 			continue
 		}
 		if may != nil {

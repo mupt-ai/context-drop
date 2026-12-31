@@ -328,7 +328,8 @@ func TestReportsNameTheChatThatAsked(t *testing.T) {
 	mini2.mu.Unlock()
 	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{To: bobs, Text: "bob's numbers", Agent: child2Sess})
 	requiretest.NoError(t, err)
-	requiretest.Contains(t, waitTurnCount(t, w, 8).Text, `report_to="console" asked_by="Bob"`)
+	bob := l.bob.me().User.ID
+	requiretest.Contains(t, waitTurnCount(t, w, 8).Text, `report_to="console" asked_by="Bob" asked_by_id="`+bob+`"`)
 	shownTo := func(b *browser) string { raw, _ := json.Marshal(consoleReadHire(t, b, ops)); return string(raw) }
 	requiretest.Contains(t, shownTo(l.bob), "bob's numbers")
 	requiretest.That(t, !strings.Contains(shownTo(l.ada), "bob's numbers"), "Ada is shown Bob's report")
@@ -336,7 +337,7 @@ func TestReportsNameTheChatThatAsked(t *testing.T) {
 	// 4. A report on what the website asked for can be answered there.
 	var webOrigin agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "start claude on mini2 as Web Task: web task"}, &webOrigin, http.StatusOK)
-	_ = waitTurnCount(t, w, 9)
+	requiretest.Contains(t, waitTurnCount(t, w, 9).Text, `(or app: "console", to `+ada+`, for follow-ups)`)
 	_, child3Sess, _ := agentapi.SplitID(mini2.ids[2])
 	webArgs, _ := json.Marshal(map[string]any{"to": webPrefix + webOrigin.Results[0].Message, "text": "web task done"})
 	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "call send " + string(webArgs), Agent: child3Sess})
@@ -396,6 +397,47 @@ func TestReportsNameTheChatThatAsked(t *testing.T) {
 	// 5. A change of settings before the report comes changes nothing in where it belongs.
 	labCall(t, l.ada, "PUT", "agents/ops", map[string][]string{"deny": {"bash"}}, nil, http.StatusOK)
 	report(17, consoleRoute, "after the change", "console")
+}
+
+// A report that answers someone else than the person its agent is of has nothing done with that person's rights. One of an
+// agent that Bob asked for still acts for Bob. The ID in its header is one that send takes.
+func TestAReportActsOnlyForWhoItAnswers(t *testing.T) {
+	l, w, ops, mini2, mini2Client := delegationLab(t)
+	bob := l.bob.me().User.ID
+	start := func(n int, b *browser, name string) (session string) {
+		t.Helper()
+		consoleSend(t, b, "ops", "start claude on mini2 as "+name+": "+name)
+		requiretest.Contains(t, waitTurnCount(t, w, n).Said, "Started mini2/")
+		mini2.mu.Lock()
+		defer mini2.mu.Unlock()
+		id := mini2.ids[len(mini2.ids)-1]
+		mini2.agents = append(mini2.agents, agentapi.Agent{ID: id, Role: agentapi.RoleMain})
+		_, session, _ = agentapi.SplitID(id)
+		return session
+	}
+	report := func(n int, to, session, text string) workerTurn {
+		t.Helper()
+		sent, err := mini2Client.Send(t.Context(), agentapi.SendRequest{To: to, Text: text, Agent: session})
+		requiretest.That(t, err == nil && sent.Results[0].Delivered, "report: %v %+v", err, sent)
+		return waitTurnCount(t, w, n)
+	}
+	adas := start(1, l.ada, "Adas")
+	consoleSend(t, l.bob, "ops", `call send {"to":"mini2/`+adas+`","text":"for bob"}`)
+	requiretest.Contains(t, waitTurnCount(t, w, 2).Said, "Delivered to")
+	mini2.mu.Lock()
+	bobs := mini2.sent[len(mini2.sent)-1].ReplyTo
+	mini2.mu.Unlock()
+
+	requiretest.Contains(t, report(3, bobs, adas, "start claude on mini2 as Mine: x").Said, "nobody Context Drop knows asked for it, so Ada Lovelace approves this start first")
+	requiretest.Contains(t, report(4, ops, adas, "start claude on mini2 as Hers: x").Said, "Started mini2/")
+
+	_, err := l.server.store.db.Exec(`UPDATE machine_owners SET user_id = ? WHERE org = 'lab' AND machine = 'mini2'`, bob)
+	requiretest.NoError(t, err)
+	his := start(5, l.bob, "Bobs")
+	requiretest.Contains(t, report(6, ops, his, "start claude on mini2 as Another: x").Said, "Started mini2/")
+	said := report(7, ops, his, `call send {"to":"`+bob+`","app":"console","text":"done"}`)
+	requiretest.Contains(t, said.Text, `asked_by_id="`+bob+`"`)
+	requiretest.Contains(t, said.Said, "Delivered to")
 }
 
 // Messages from everywhere join the turn that is running, each headed with where its answer goes.

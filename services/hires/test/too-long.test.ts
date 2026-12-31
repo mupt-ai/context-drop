@@ -12,12 +12,13 @@ const isSummary = (b: Body) => /context summarization assistant/.test(JSON.strin
 const words = (thousands: number) => "word ".repeat(thousands * 800);
 
 /** A provider that takes no more than its model can read, and a hire on it. */
-async function hire(t: TestContext, name: string, o: { limit?: () => number; sum?: (b: Body, n: number) => Reply; answer?: (b: Body) => Reply; tool?: () => string | Promise<string> } = {}) {
+async function hire(t: TestContext, name: string, o: { limit?: () => number; sum?: (b: Body, n: number) => Reply; answer?: (b: Body) => Reply; tool?: () => string | Promise<string>; every?: () => Reply | undefined } = {}) {
 	t.after(() => w.forget(name, "ops"));
 	const org = await orgServer(t, { list_agents: () => o.tool?.() ?? "none" }, { pageSize: 1000 });
 	let sums = 0;
 	const model = await scriptedModel(t, [(b: Body) => {
-		const prompt = Math.ceil(said(b).length / 4);
+		const prompt = Math.ceil(said(b).length / 4), every = o.every?.();
+		if (every) return every;
 		if (prompt > (o.limit?.() ?? LIMIT)) return TOO_LONG;
 		if (isSummary(b)) return o.sum?.(b, ++sums) ?? { say: "the summary" };
 		return { prompt, ...(o.answer?.(b) ?? { say: "ok" }) };
@@ -86,6 +87,20 @@ test("a rate limit, an unpaid bill and an unknown outcome while summing up are n
 	assert.match(h.last(), /the summary of all/, "pi waits and asks again");
 });
 
+test("a provider that refuses everything while older messages are summed up leaves them as they were", async (t) => {
+	let wrong = false;
+	const h = await hire(t, "sum-wrong-key", { every: () => (wrong ? refuse("Incorrect API key provided") : undefined) });
+	await h.fill();
+	wrong = true;
+	const first = await h.say("a", long);
+	assert.match(String(first.failed), /Incorrect API key/);
+	assert.equal(first.asked, 2, "it is asked once more, for something harmless");
+	wrong = false;
+	await fine(h, "hello");
+	assert.match(h.last(), /<summary>\\nthe summary/);
+	assert.doesNotMatch(h.last(), /could not be summed up/);
+});
+
 test("a message too long for the model is left out, and its sender told", async (t) => {
 	for (const [name, before] of [["first", []], ["later", ["hi"]]] as const) {
 		const h = await hire(t, `giant-${name}`);
@@ -135,4 +150,14 @@ test("a long older message does not block a smaller model", async (t) => {
 	limit = 100_000;
 	await fine(h, "hello", "and now?");
 	assert.match(h.last(), /This message is not shown: it is too long for the AI model\.\].*hello/);
+});
+
+test("the hire's own long answer is left out when a smaller model cannot read it", async (t) => {
+	let limit = LIMIT;
+	const h = await hire(t, "own-answer", { limit: () => limit, answer: (b) => ({ say: /write a lot/.test(said(b)) && limit === LIMIT ? `my essay ${words(60)}` : "ok" }) });
+	await fine(h, "write a lot");
+	limit = 40_000;
+	await fine(h, "hello", "and now?");
+	assert.doesNotMatch(h.last(), /my essay/);
+	assert.match(h.last(), /What you said here is not shown: it is too long.*hello.*and now/);
 });

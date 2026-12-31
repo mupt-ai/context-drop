@@ -34,6 +34,15 @@ func (j job) chat() chat {
 	return chat{j.Address, asker{j.Requester, j.MemberSince}}
 }
 
+// actsFor is the person j may have things done as: whoever it is from, but nobody for a report that answers someone else.
+func (j job) actsFor() asker {
+	from := asker{j.Requester, j.MemberSince}
+	if j.For != nil && *j.For != from {
+		return asker{}
+	}
+	return from
+}
+
 // delegation is where what an agent on a machine reports belongs: the chat its work was asked for in. A machine can speak
 // for any session on it, so it is matched by the agent and the machine as it joined. It says only where an answer goes: a
 // machine's words are never a person's.
@@ -101,16 +110,21 @@ func (c hire) report(j *job) bool {
 }
 
 // reportHeader tells the model whose report a message is, and where the answer belongs: in the console, that is with
-// whoever asked, called name.
+// whoever asked, called name, whom send reaches by their ID.
 func (j job) reportHeader(name string) string {
 	if j.ReplyAgent == "" || j.Address == "" || j.Prefix != "" {
 		return ""
+	}
+	var id string
+	if name != "" {
+		id = j.For.Person
 	}
 	data, _ := xml.Marshal(struct {
 		XMLName xml.Name `xml:"agent_report"`
 		Agent   string   `xml:"agent,attr"`
 		Address string   `xml:"report_to,attr"`
 		For     string   `xml:"asked_by,attr,omitempty"`
-	}{Agent: j.ReplyAgent, Address: j.Address, For: name})
+		ID      string   `xml:"asked_by_id,attr,omitempty"`
+	}{Agent: j.ReplyAgent, Address: j.Address, For: name, ID: id})
 	return string(data) + "\n"
 }

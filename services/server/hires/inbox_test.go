@@ -408,6 +408,27 @@ func TestWhatJoinsATurn(t *testing.T) {
 	}
 }
 
+// What joins a turn brings no more than one message's worth of images, which is what an entry of the log has room for. The
+// rest waits, and keeps no answer in its chat waiting with it.
+func TestImagesThatJoinATurnAreBounded(t *testing.T) {
+	image := func(size int64) []agentapi.Attachment { return []agentapi.Attachment{{Size: size}} }
+	ada := func(id string, files []agentapi.Attachment) job {
+		return job{ID: id, Requester: "ada", MemberSince: "1", Sender: "website", Files: files}
+	}
+	h := hire{Turn: "a", Pending: []job{ada("a", image(maxAttachedBytes)), ada("b", image(6<<20)), ada("c", image(5<<20)), ada("d", nil), ada("e", image(4<<20)), ada("f", image(1))}}
+	t0 := &h.Pending[0]
+	t0.Scope, t0.Policy = orgScope, h.baseInputScope(*t0)
+	got, _, err := h.steer("a", nil, maxPending, nil)
+	requiretest.NoError(t, err)
+	var ids []string
+	for _, j := range got {
+		ids = append(ids, j.ID)
+	}
+	requiretest.Slice(t, ids, []string{"b", "d", "e"})
+	requiretest.Slice(t, h.unseenSteers([]string{"b"}), []string{"d", "e"})
+	requiretest.Equal(t, len(h.unseenSteers(ids)), 0)
+}
+
 func TestLegacyParkedRestart(t *testing.T) {
 	w := newInboxWorker(t)
 	first := job{ID: "first", Sender: "machine/alpha", LegacyParked: true, Tries: 1}

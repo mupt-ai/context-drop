@@ -71,6 +71,46 @@ func TestAgentsInAThreadHearEachOtherAndAutoCopies(t *testing.T) {
 	}
 }
 
+// A copy of an agent answers a question in a thread a hire is in too, and the hire is handed the answer with the question.
+// That is the org's only when the one who asked is: here the first is nobody the org linked, the second Ada.
+func TestAnAnswerIsHandedOnWithWhoAsked(t *testing.T) {
+	agents := newAgents(t, "")
+	o := staffedOrg(t, agents)
+	o.people(t)
+	ops, w := o.ops(t), fakeWorkerOf(t, agents)
+	out, err := o.c.Send(t.Context(), agentapi.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	requiretest.NoError(t, err)
+	thread := out.Results[0].ID
+	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", Channels: []string{"C0000DEP"}}, nil)
+	o.sendTo(t, ops, "post in "+thread+": I am here too")
+	waitFor(t, "the hire in the thread", func() bool {
+		var st struct{ Routes []slack.Route }
+		_, _ = o.Server.Store().GetExtension("slack", "acme", &st)
+		return slices.ContainsFunc(st.Routes, func(r slack.Route) bool { return r.TS == ts && len(r.Agents) == 2 })
+	})
+	o.ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
+	slackMode(t, o.c, slack.ModeAuto)
+	for _, tc := range []struct {
+		user, at string
+		org      bool
+	}{{"U0000XYZ", "1700000060.000000", false}, {"U0000ALX", "1700000061.000000", true}} {
+		user, at, org := tc.user, tc.at, tc.org
+		question := "what does " + user + " get to know?"
+		o.slackEvent(t, "E"+user, threadEvent(user, "C0000DEP", ts, question, at))
+		scope := ""
+		waitFor(t, "the answer to "+user, func() bool {
+			for _, turn := range w.Given() {
+				if strings.Contains(turn.Text, "a copy of") && strings.Contains(turn.Text, question) {
+					scope = turn.Scope
+				}
+			}
+			return scope != ""
+		})
+		requiretest.That(t, (scope == "org") == org, "the answer to %s went to %q", user, scope)
+	}
+}
+
 func TestOverheardChannelReplyChoices(t *testing.T) {
 	agents := newAgents(t, "")
 	o := newStaffed(t, false, agents)

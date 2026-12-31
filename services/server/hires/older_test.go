@@ -66,7 +66,7 @@ func TestOldChatsAreReadAsOneTimeline(t *testing.T) {
 	logs := map[string][]transcriptEntry{
 		"": {{Role: "user", Text: "before scopes", Time: at(1)}},
 		"ada-channel": {
-			{Role: "user", Text: "<message source=\"chat\" reply_to=\"chat:C1\"></message>\nin a channel", Time: at(2)},
+			{Role: "user", Text: "<message source=\"chat\" reply_to=\"chat:C1\"></message>\n[2026-01-01 00:00 UTC] From a person in the org: Ada on Chat.\n\nin a channel", Time: at(2)},
 			{Role: "tool", Name: "send", Input: `{"to":"chat:C1","text":"on it"}`, Time: at(4)},
 			{Role: "tool", Name: "send", Input: `{"to":"chat:C1","text":"never sent"}`, Failed: true, Time: at(4)},
 			{Role: "tool", Name: "members", Result: "a long list", Time: at(5)},
@@ -84,7 +84,7 @@ func TestOldChatsAreReadAsOneTimeline(t *testing.T) {
 	requiretest.That(t, len(last) <= olderTextBytes+3 && strings.HasSuffix(last, "é…"), "cut to %d bytes", len(last))
 	requiretest.Slice(t, got.lines[:6], []olderLine{
 		{At: at(1), Text: "before scopes"},
-		{At: at(2), In: "chat:C1", Text: "in a channel"},
+		{At: at(2), In: "chat:C1", Text: "[2026-01-01 00:00 UTC] From a person in the org: Ada on Chat.\n\nin a channel"},
 		{At: at(3), Text: "a DM"},
 		{At: at(4), In: "chat:C1", You: true, To: "chat:C1", Text: "on it"},
 		{At: at(6), In: "chat:C1", Text: "done"},

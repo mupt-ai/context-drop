@@ -72,6 +72,9 @@ type Origin struct {
 	// Org is set for what is the org's own though no person or machine sent it: a mod's message, a notice of the
 	// server's, or a hire's post that an extension hands on.
 	Org bool `json:"org,omitempty"`
+	// Outside is set for what a hire sends while it works on something that is not from the org, such as a stranger's
+	// message or a program's: nor is what it passes on.
+	Outside bool `json:"outside,omitempty"`
 	// APIKey is the ID of the API key it came with, never its secret. App is set when that key reaches one hire
 	// alone: a program of someone's sent it, which speaks for nobody.
 	APIKey string `json:"api_key,omitempty"`

@@ -20,9 +20,10 @@ import (
 const orgScope = "org"
 
 // ofOrg reports whether j belongs in the org's memory: the server knows whom in the org it is from, a person, a machine
-// there, or the org itself (agentapi.Origin.Org). A message of which it knows nothing is taken to be from outside.
+// there, or the org itself (agentapi.Origin.Org). A message of which it knows nothing is taken to be from outside, and so
+// is what another hire passes on from there.
 func (j job) ofOrg() bool {
-	return j.Grant == nil && j.App == nil && j.OrgKey == "" &&
+	return j.Grant == nil && j.App == nil && j.OrgKey == "" && !j.Outside &&
 		(j.Requester != "" || j.Org || strings.HasPrefix(j.Sender, "machine/") || strings.HasPrefix(j.Sender, "isolated/"))
 }
 

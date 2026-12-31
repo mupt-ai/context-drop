@@ -444,6 +444,8 @@ type ToolCaller struct {
 	// Keyed is set when that message came with an API key: Requester is then who may start agents with it, and
 	// nobody when the key may not.
 	Keyed bool
+	// Outside is set when what it works on is not from the org (see agentapi.Origin.Outside).
+	Outside bool
 	// Turn is the active hire turn ID when calling tools on behalf of an in-flight turn;
 	// empty for console queries and deferred approvals that read live policy.
 	Turn string

@@ -29,6 +29,9 @@ const REFUSALS = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
 // The reasons providers give for ending an answer over its content.
 const STOPPED = /content_filter|refusal|sensitive|safety|blocklist|prohibited_content|spii|recitation|model_armor/i;
 
+// How providers say that they refuse what they were given, when the status does not: with a 403, or in an answer that began.
+const ABOUT_CONTENT = /^Google prompt blocked:|invalid[_ ]prompt|\b(?:prompt|input|content)\b[^.]{0,40}\b(?:flagged|violat)/i;
+
 // Some providers say with a 400 that the account cannot pay. That is about no message.
 const UNPAID = /credit balance|billing[\w ]* limit|current quota|insufficient[_ ](funds|balance|credit|quota)|payment required/i;
 
@@ -44,16 +47,18 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 	const read = (message: AssistantMessage) => {
 		const error = message.errorMessage ?? "";
 		const refusal = REFUSALS.has(status) && !message.content.length &&
-			(error.startsWith(`${status}:`) || error.startsWith(`${status} `) || /^[\w.-]+ API error \((\d+)\):/.exec(error)?.[1] === String(status));
+			(error.startsWith(`${status}:`) || error.startsWith(`${status} `) || /^(?:[\w.-]+ API error \(|\{"error":\{"code":)(\d+)/.exec(error)?.[1] === String(status));
 		const why = message.stopReason === "error" ? STOPPED.exec(message.rawStopReason ?? "")?.[0] : undefined;
+		const aboutContent = message.stopReason === "error" && ABOUT_CONTENT.test(error);
 		// A provider that limits how many tokens it takes a minute can say it in words like those for a long request.
 		const tooLong = status !== 429 && !message.content.length && isContextOverflow(message);
 		return {
 			message: why ? { ...message, errorMessage: `The provider stopped this answer: ${why.replaceAll("_", " ").toLowerCase()}` } : message,
-			known: message.stopReason !== "deferred" && message.stopReason !== "aborted" && (message.stopReason !== "error" || refusal || tooLong || !!why),
+			known: message.stopReason !== "deferred" && message.stopReason !== "aborted" && (message.stopReason !== "error" || refusal || tooLong || aboutContent || !!why),
 			ok: message.stopReason !== "error",
-			refused: !!why || (refusal && (status === 400 || status === 422) && !tooLong && !UNPAID.test(error)),
+			refused: !!why || (!tooLong && !UNPAID.test(error) && (aboutContent || (refusal && (status === 400 || status === 422)))),
 			tooLong,
+			limited: refusal && status === 429 && !UNPAID.test(error),
 		};
 	};
 	const outcome = ({ message, known }: ReturnType<typeof read>) => {
@@ -108,22 +113,32 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 		},
 		async completeSimple(model, context, options) {
 			await begin("pi.compaction", "summarize", options?.signal);
-			const ask = async (messages: typeof context.messages) => {
-				stopped.throwIfAborted();
-				options?.signal?.throwIfAborted();
+			const signal = options?.signal ? AbortSignal.any([stopped, options.signal]) : stopped;
+			const ask = async (request: typeof context) => {
+				signal.throwIfAborted();
 				status = 0;
-				return read(await models.completeSimple(model, { ...context, messages }, { ...options, onResponse: observe }));
+				return read(await models.completeSimple(model, request, { ...options, onResponse: observe }));
 			};
-			const first = await ask(context.messages);
+			const first = await ask(context);
 			const user = context.messages.at(-1), asked = user?.role === "user" && conversationIn(textIn(user.content));
 			// An error that is not about what was said, such as a rate limit, is pi's to handle, as is an unknown outcome.
 			const elsewhere = (answer: typeof first) => !answer.known || (!answer.ok && !answer.refused && !answer.tooLong);
 			if (!asked || summaryIn(first.message) || elsewhere(first)) return outcome(first);
-			let failed: typeof first | undefined;
-			const text = await sumUpInParts(asked, model.contextWindow, async (prompt) => {
+			let failed: typeof first | undefined, answers = false;
+			// A provider can refuse everything, as some do with a wrong key. That is about no message, so nothing is cut for it.
+			const checked = async (answer: typeof first) => {
+				if (!answer.refused || answers) return;
+				const plain = await ask({ messages: [{ role: "user", content: "Say OK", timestamp: Date.now() }] });
+				answers = plain.ok;
+				if (!answers) failed = elsewhere(plain) ? plain : answer;
+			};
+			await checked(first);
+			const text = failed ? "" : await sumUpInParts(asked, model.contextWindow, signal, async (prompt, waits) => {
 				if (failed) return "";
-				const part = await ask([...context.messages.slice(0, -1), { ...user, content: prompt }]);
+				const part = await ask({ ...context, messages: [...context.messages.slice(0, -1), { ...user, content: prompt }] });
+				if (waits && part.limited) return undefined;
 				if (elsewhere(part)) failed = part;
+				else await checked(part);
 				return summaryIn(part.message);
 			});
 			if (failed) return outcome(failed);

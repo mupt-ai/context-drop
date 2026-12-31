@@ -182,11 +182,13 @@ type job struct {
 	// For is whom a report is for: whoever asked for the work, nobody in particular when that was several.
 	For *asker `json:"for,omitempty"`
 	// Org is set for the org's own word, which no person or machine sent (see agentapi.Origin).
-	Org   bool         `json:"org,omitempty"`
-	Grant *senderGrant `json:"sender_grant,omitempty"`
-	ID    string       `json:"id"`
-	Text  string       `json:"text"`
-	At    time.Time    `json:"at"`
+	Org bool `json:"org,omitempty"`
+	// Outside is set for what another hire passed on from outside the org (see agentapi.Origin).
+	Outside bool         `json:"outside,omitempty"`
+	Grant   *senderGrant `json:"sender_grant,omitempty"`
+	ID      string       `json:"id"`
+	Text    string       `json:"text"`
+	At      time.Time    `json:"at"`
 	// Direct marks a person's own log, which their direct messages went to before the org's shared memory.
 	Direct bool `json:"direct,omitempty"`
 	// Steer names the turn this message was offered to, until it settles.
