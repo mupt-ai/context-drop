@@ -20,10 +20,10 @@ func TestBrowserCredentialExpiry(t *testing.T) {
 			t.Cleanup(done)
 			ctx := r.Context()
 			c := auth.Credential{IdentityID: person, ID: id, Kind: "session", ExpiresAt: time.Now().Add(ttl)}
-			if err := s.initialize(ctx, c); err != nil {
+			if err := s.initialize(ctx, c, ""); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.sockets.bind(ctx, ctx.Value(leaseKey{}).(*lease), c); err != nil {
+			if err := s.sockets.bind(ctx, ctx.Value(leaseKey{}).(*lease), c, ""); err != nil {
 				t.Fatal(err)
 			}
 			return ctx

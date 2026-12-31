@@ -252,7 +252,8 @@ func TestOwnerSession(t *testing.T) {
 	t.Run("WorkerReconnect", func(t *testing.T) {
 		workerReconnect(t, store, profile, dir, sockets, request)
 	})
-	t.Run("MachineRevocation", func(t *testing.T) { machineRevocation(t, origin, request) })
+	var afterRestart map[string]int
+	t.Run("MachineRevocation", func(t *testing.T) { afterRestart = machineRevocation(t, origin, db, request) })
 	if _, err := store.Logout(origin); err != nil {
 		t.Fatal(err)
 	}
@@ -355,6 +356,15 @@ func TestOwnerSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restarted.Close()
+	for token, want := range afterRestart {
+		req := httptest.NewRequest("GET", "/discover", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		restarted.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Errorf("after restart got %d want %d", res.Code, want)
+		}
+	}
 	r := httptest.NewRequest("POST", "/invoke", strings.NewReader(`{"name":"people.list","input":{}}`))
 	r.Header.Set("Authorization", "Bearer "+key.Token)
 	w := httptest.NewRecorder()
