@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 	"github.com/spf13/cobra"
 )
 

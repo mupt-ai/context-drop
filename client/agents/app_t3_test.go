@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 const t3Thread = "mcp:thread-1"

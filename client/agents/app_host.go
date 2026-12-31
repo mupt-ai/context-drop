@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // knownHosts are the host apps named wherever they appear among a session's

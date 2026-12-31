@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Approvals are the permission prompts agents wait at (docs/api.mdx). A key answers them only when it was

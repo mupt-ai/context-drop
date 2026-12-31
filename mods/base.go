@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Base names cannot collide with deployed names. The same definitions supply

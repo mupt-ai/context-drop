@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // reactSlack is the hire tool that adds a reaction. Nothing else has a hire react.

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // BotConfig is the configuration token the server makes and deletes bots' apps with, sealed. Slack

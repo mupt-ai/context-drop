@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Every bot's events come to one route, keyed by its app ID.

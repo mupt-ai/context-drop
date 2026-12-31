@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // What an org tells a hire comes after what it is given, and says who told it.

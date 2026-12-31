@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
 )
 

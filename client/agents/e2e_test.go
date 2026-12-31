@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // These tests drive the real tmux, herdr, and rex, which the rest of the package only scripts. They run

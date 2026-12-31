@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/services/server/orgserver"
 	"contextdrop.dev/context-drop/services/server/storage"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 type serverExitPanic int

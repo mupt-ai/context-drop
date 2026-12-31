@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	"contextdrop.dev/context-drop/core/files"
+	"contextdrop.dev/context-drop/shared/files"
 )
 
 var ErrNotFound = errors.New("not found")

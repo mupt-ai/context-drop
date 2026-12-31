@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // modelOf is the model a hire runs with: the org's own, or else the server's.

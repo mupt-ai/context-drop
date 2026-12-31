@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 func TestFollowUpRoutesStayWithTheirChildAndThread(t *testing.T) {

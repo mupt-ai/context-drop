@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // A hire's one send tool reaches each destination only with leave for it, and within what holds there: the machines it

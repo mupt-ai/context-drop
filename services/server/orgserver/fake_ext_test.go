@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // fakeExt is a small in-process test extension implementing the full extension contract

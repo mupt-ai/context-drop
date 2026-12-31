@@ -5,7 +5,7 @@ import (
 	"context"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Shared limits what the org can see and do on this machine. Only the agents

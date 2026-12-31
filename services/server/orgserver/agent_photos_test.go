@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // A hire has a picture of its own, which whoever changes the agent puts up and takes down in

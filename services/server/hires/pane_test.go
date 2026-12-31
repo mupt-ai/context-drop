@@ -3,7 +3,7 @@ package hires
 import (
 	"testing"
 
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 func TestPaneToolsHaveIndependentGrantsAndReplay(t *testing.T) {

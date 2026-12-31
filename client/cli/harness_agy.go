@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"contextdrop.dev/context-drop/core/localhome"
+	"contextdrop.dev/context-drop/shared/localhome"
 )
 
 // agyRules let Antigravity use Context Drop's tools and commands without asking, auto mode included

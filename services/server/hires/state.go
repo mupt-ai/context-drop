@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/services/server/telemetry/telemetrytest"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 // The environment turns telemetry on: unset, the server makes no client and logs as it always has;

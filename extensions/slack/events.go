@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 type reactionItem struct{ Type, Channel, TS string }

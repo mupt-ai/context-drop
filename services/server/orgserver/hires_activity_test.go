@@ -12,12 +12,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 	"contextdrop.dev/context-drop/services/server/hires"
 	"contextdrop.dev/context-drop/services/server/orgserver/workertest"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // A hire's conversation is read by its worker, which, once it has scaled to nothing, is sent the whole

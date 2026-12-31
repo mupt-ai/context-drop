@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // claudeProvider reads Claude Code's live-session registry

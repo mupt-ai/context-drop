@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // senderPlan names a policy, never a credential owner. It is fixed for the life

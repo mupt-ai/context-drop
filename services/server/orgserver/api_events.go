@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // GET /v1/members/{id}/events is what an agent has said and done: a page of it as JSON, or as a stream that

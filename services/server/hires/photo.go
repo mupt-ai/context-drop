@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // A hire's picture: the one face it shows people wherever it is, the console's list and page

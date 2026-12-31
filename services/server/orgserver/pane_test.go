@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 type paneMachine struct {

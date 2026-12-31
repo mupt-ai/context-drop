@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // savedWord is what --key and --e2b-key take in place of a key, on `hire edit`, to put an agent on the saved

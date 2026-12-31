@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 func TestSelfFindsTheNearestAgentAncestor(t *testing.T) {

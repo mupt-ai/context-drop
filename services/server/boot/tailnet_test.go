@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 	"contextdrop.dev/context-drop/services/server/tailnet/tailnettest"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 // With CONTEXT_DROP_TAILSCALE the server joins the tailnet and is reached there: over HTTPS under the

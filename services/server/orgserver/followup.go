@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Separate authenticated encryption domain: ordinary extension state cannot

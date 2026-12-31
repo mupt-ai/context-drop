@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // An owner gives the org's own Slack app, and an agent's bot, a new icon from the console: the picture goes

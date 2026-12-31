@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 func (h Host) askTool(ctx context.Context, client agentapi.Client, args json.RawMessage) (any, error) {

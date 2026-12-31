@@ -43,10 +43,10 @@ is in `testkit_test.go`. A new file keeps to these names.
 
 ## Who uses whom
 
-`core/` is what both sides share, above all what goes over the wire: `core/agentapi` for agents and
-`core/hireapi` for hires. `client/` runs on a person's machine (`client/local` is the daemon's side of
-`core/agentapi`) and `services/server/` on the server. Both use `core/`, `mods` and `extensions/sdk`, and never each
-other; an extension uses only `core/` and `extensions/sdk`. That is for code: a test may drive a real
+`core/` is the independent relay module. Shared product helpers live in `shared/`. The product wire contracts are `mods/agents/agentapi` for agents and
+`mods/hires/hireapi` for hires. `client/` runs on a person's machine (`client/local` is the daemon's side of
+`mods/agents/agentapi`) and `services/server/` on the server. Both use `shared/`, `mods` and `extensions/sdk`, and never each
+other; an extension uses only `shared/`, the product wire contracts and `extensions/sdk`. That is for code: a test may drive a real
 client against a real server. `cdrop` is built with nothing of the server's, and with SQLite only for
 `client/agents` to read Antigravity CLI's files. `folders_test.go` at the root holds all of it, and
 `mayUse` there is the list to change when a folder is added.
@@ -69,7 +69,7 @@ keeps a person's messages theirs.
 
 ## Core is extension-free
 
-The core (`client/...`, `core/...`, `mods/...`, `services/server/...`, `services/mods/...`, `cmd/cdrop`, `cmd/context-drop-server`,
+The core (`client/...`, `core/...`, `shared/...`, `mods/...`, `services/server/...`, `services/mods/...`, `cmd/cdrop`, `cmd/context-drop-server`,
 `cmd/context-drop-mods`) must contain no Slack, Linear, or GitHub extension code, and of
 `contextdrop.dev/context-drop/extensions/...` may import only `extensions/sdk`
 (enforced by `TestCoreIsBuiltWithoutExtensions` in `folders_test.go`).

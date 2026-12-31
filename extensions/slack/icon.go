@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Slack takes an app icon from IconMinSide to IconMaxSide pixels a side.

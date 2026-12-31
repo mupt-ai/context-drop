@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // botFor is the installed, active bot an agent speaks through, with its token.

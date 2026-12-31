@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 func TestRevokeRemovedAgentByAlias(t *testing.T) {

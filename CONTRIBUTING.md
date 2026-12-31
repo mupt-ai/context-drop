@@ -4,7 +4,7 @@ Thanks for contributing to Context Drop!
 
 ## Repository Layout
 
-- `cmd/` — the programs; `client/` — `cdrop` and the agents it finds; `services/server/` — the org server; `web/` — the dashboard; `core/` — what the client and server share
+- `cmd/` — the programs; `client/` — `cdrop` and the agents it finds; `services/server/` — the org server; `web/` — the dashboard; `shared/` — common product helpers; [`core/`](core/README.md) — independent relay module
 - `extensions/` — Slack, Linear and GitHub, and the SDK they are written with
 - `services/hires/` — Node/TypeScript worker service for hires, with the E2B computers it may give them in `services/hires/src/sandbox/`
 - `docs/` — Mintlify documentation site

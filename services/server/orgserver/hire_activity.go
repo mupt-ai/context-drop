@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 const (

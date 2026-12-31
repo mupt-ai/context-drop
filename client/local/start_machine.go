@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Start starts an agent in a multiplexer, adds it to the agents this machine shares so whoever started

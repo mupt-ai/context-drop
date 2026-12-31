@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // What a machine or a mod does with the org's agents: list, read, ask, start, stop and message them.

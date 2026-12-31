@@ -11,8 +11,8 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/services/server/orgserver"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 // Setup with nobody to ask: every answer is a flag, and it never waits for a key.

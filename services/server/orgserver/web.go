@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // The dashboard is a page over an org. On a server with sign-in (see login.go), people sign in and see

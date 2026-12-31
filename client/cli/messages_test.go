@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // memberServer is an org's server that knows a person, ben, a group, devs, and a hire, ops. calls are what it was asked.

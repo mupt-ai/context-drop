@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // ErrNoSelf means the calling process does not run under any live session.

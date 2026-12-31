@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // A hire thinks on pi-durable, Pi's durable agent harness, which runs in the hires' worker (the

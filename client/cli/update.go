@@ -13,7 +13,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/update"
-	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/shared/config"
 	"github.com/spf13/cobra"
 )
 

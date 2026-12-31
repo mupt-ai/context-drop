@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Placement says where to open a new pane, in each multiplexer's own terms:

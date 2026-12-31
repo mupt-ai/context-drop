@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 type checkout struct {

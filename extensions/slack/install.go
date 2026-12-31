@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // state seals what an OAuth round trip is for ("install" a workspace, or "bot"),

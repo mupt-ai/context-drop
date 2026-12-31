@@ -5,8 +5,8 @@ import (
 	"encoding/xml"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // messagePrefix is built only from the server's origin, never by parsing a

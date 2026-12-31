@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // startDir is the folder a hire's agent starts in: the one it named, which has to be one of

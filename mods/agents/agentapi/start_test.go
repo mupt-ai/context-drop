@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 func TestHireScopeResolvesApprovedFolderButRejectsEscapingSymlinks(t *testing.T) {

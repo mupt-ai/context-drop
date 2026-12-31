@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 var triggerLogin = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}(\[bot\])?$`)

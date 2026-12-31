@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/files"
 	"contextdrop.dev/context-drop/services/server/db"
+	"contextdrop.dev/context-drop/shared/files"
 )
 
 // Keep the persisted name so old and new revisions read and write the same

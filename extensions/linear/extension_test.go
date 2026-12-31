@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // fakeLinearAPI simulates Linear's GraphQL and OAuth token endpoints for unit tests.

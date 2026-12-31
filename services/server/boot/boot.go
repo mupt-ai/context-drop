@@ -18,10 +18,9 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 	modsserver "contextdrop.dev/context-drop/services/mods"
 	"contextdrop.dev/context-drop/services/server/db"
 	"contextdrop.dev/context-drop/services/server/files"
@@ -32,6 +31,7 @@ import (
 	"contextdrop.dev/context-drop/services/server/storage"
 	"contextdrop.dev/context-drop/services/server/tailnet/tsnode"
 	"contextdrop.dev/context-drop/services/server/telemetry"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 var exit = os.Exit

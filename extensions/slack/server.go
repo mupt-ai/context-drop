@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Name is the extension's name and the capability a mod needs to use it.

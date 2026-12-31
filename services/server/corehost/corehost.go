@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // ConsoleMembership keys the membership epoch the console verified for a hire

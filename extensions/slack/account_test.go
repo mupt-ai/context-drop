@@ -3,8 +3,8 @@ package slack
 import (
 	"testing"
 
-	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 func TestChannelReplyAddress(t *testing.T) {

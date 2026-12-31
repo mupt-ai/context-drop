@@ -8,7 +8,7 @@ import (
 	"time"
 
 	gcs "cloud.google.com/go/storage"
-	"contextdrop.dev/context-drop/core/files"
+	"contextdrop.dev/context-drop/shared/files"
 	"google.golang.org/api/googleapi"
 )
 

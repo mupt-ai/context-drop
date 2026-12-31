@@ -3,8 +3,8 @@ package hires
 import (
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 func TestInterruptedWebAuthority(t *testing.T) {

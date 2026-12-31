@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // orphanHost has an agent (pid 10, session cc-helper) in tmux pane %3, which `start` opened for it at

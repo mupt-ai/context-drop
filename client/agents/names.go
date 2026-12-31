@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Context Drop names each agent for what it is doing, so a list of them reads like a team: "Message read

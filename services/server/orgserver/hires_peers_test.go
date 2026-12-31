@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // One hire messages another with send. These run on the stand-in worker, which answers every message

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // Front implements sdk.Fronter: what people say to the app goes to the org's front hire.

@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/files"
 	"contextdrop.dev/context-drop/services/server/storage"
+	"contextdrop.dev/context-drop/shared/files"
 )
 
 type Server struct {

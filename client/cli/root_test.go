@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 func executeRoot(t *testing.T, args ...string) (string, string, error) {

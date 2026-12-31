@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 // Setup at a terminal, driven by what a person presses on each page. The tests look at what the machine

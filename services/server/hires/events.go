@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // A hire's events are its conversation as the API tells any agent's (agentapi.EventReader).

@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // The original machine routes and named calls enter the same dispatcher.

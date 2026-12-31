@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // cdrop lists an org's people and groups beside its agents, each by the name people type, and says whose each agent is.

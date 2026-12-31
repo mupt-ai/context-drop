@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 	"contextdrop.dev/context-drop/services/server/hires"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // must calls an org endpoint as c, and fails the test when it is refused.

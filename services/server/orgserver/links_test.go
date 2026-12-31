@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // accountExt reaches people's accounts at NAME:ACCOUNT, and keeps what was sent where. One it is told is

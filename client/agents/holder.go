@@ -3,7 +3,7 @@ package agents
 import (
 	"context"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // Holder is the process to follow for a session a person shared: the agent's own process, when it

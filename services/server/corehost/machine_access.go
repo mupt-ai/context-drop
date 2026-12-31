@@ -3,7 +3,7 @@ package corehost
 import (
 	"context"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // MachineAccessTarget identifies a joined instance of a machine, not just its name.

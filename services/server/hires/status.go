@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"sort"
 
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // status is a hire as it is shown.

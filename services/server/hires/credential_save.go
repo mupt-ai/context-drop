@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // saveKeys tries the keys given and saves them as the org's. console limits the endpoints a key may be sent to.

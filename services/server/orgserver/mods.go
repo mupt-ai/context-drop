@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // The org's mods run in the mods service (services/mods); the server deploys, lists and calls them, and

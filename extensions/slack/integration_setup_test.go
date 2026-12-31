@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 func TestAnOrgBringsItsOwnAppThroughTheSameSetup(t *testing.T) {

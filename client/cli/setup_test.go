@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 // The launcher wizard's pages, by their titles.

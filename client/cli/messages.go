@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 	"github.com/spf13/cobra"
 )
 

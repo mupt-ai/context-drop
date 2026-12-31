@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 func TestDesktopURL(t *testing.T) {

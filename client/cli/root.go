@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/clipboard"
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/files"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/shared/config"
+	"contextdrop.dev/context-drop/shared/files"
 	"github.com/spf13/cobra"
 )
 

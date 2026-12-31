@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/files"
+	"contextdrop.dev/context-drop/shared/files"
 )
 
 func TestLocalStorePutAndGet(t *testing.T) {

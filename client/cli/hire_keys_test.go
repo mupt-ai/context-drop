@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // `hire app` says what each place did with the hire's app, and opens only the links that still need a person.

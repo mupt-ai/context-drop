@@ -6,7 +6,7 @@ import (
 
 	"contextdrop.dev/context-drop/services/server/db"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // An agent started from another machine with `cdrop start` belongs to whoever asked for it: the person

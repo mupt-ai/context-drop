@@ -27,8 +27,8 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // subWorker is the provider the worker serves a subscription's model as: the key that goes with it is what the

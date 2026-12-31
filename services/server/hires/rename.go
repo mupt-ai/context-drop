@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 )
 
 // Name is the immutable machine and storage key. Only user input goes through

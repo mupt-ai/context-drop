@@ -14,9 +14,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 	"contextdrop.dev/context-drop/services/server/llm"
 	"contextdrop.dev/context-drop/services/server/mcpremote"
 )

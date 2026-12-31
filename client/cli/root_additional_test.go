@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/shared/config"
 	"github.com/spf13/cobra"
 )
 

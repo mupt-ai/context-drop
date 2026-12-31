@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/requiretest"
+	"contextdrop.dev/context-drop/shared/requiretest"
 )
 
 // apiCalls are the API's own calls, as registerAPI names them.

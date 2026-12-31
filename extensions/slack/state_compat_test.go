@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/slack"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 

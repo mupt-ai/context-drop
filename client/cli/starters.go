@@ -5,8 +5,8 @@ import (
 	"slices"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/core/agentapi"
-	"contextdrop.dev/context-drop/core/localhome"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/shared/localhome"
 )
 
 // A machine's list of who may start agents on it is one of its daemon's flags, which setup chooses. These

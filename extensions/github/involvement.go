@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // A watch is consumed after one alert. Keep attribution separately, bound

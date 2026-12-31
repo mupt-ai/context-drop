@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // A machine's daemon names its agents for what they are doing (see agents.Namer). On a server with a

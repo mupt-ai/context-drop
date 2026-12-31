@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/mods/agents/agentapi"
 )
 
 // A daemon scans every few seconds, and a machine running many Codex threads would otherwise search

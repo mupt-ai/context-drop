@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/update"
-	"contextdrop.dev/context-drop/core/config"
+	"contextdrop.dev/context-drop/shared/config"
 )
 
 func TestAutoUpdateIsOnUntilTheConfigOrTheEnvironmentSaysOff(t *testing.T) {

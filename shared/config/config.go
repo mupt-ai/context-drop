@@ -12,7 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"contextdrop.dev/context-drop/core/localhome"
+	"contextdrop.dev/context-drop/shared/localhome"
 )
 
 const AppName = "context-drop"

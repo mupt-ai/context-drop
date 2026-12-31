@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"fmt"
 
-	"contextdrop.dev/context-drop/core/hireapi"
+	"contextdrop.dev/context-drop/mods/hires/hireapi"
 	"github.com/spf13/cobra"
 )
 
