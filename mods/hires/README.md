@@ -55,6 +55,15 @@ The owner retains history and memory. Finished counts completed and failed
 turns. List returns up to 50 profiles after a UUID. History returns up to
 eight turns after a sequence number. Both cursors are exclusive.
 
+### Replacing a worker credential
+
+In the single-server distribution, the owner calls `hires.workerKey` again
+after expiry. The old bearer stays invalid. To replace a live bearer early,
+find the agent credential whose `identity_id` matches `Hire.Agent` in
+`auth.listCredentials` and pass its credential ID to `auth.revoke` first.
+Issuing a second live bearer for the same hire is refused. Firing the hire
+waits for pending issuance and revokes the worker before returning success.
+
 ## Worker protocol
 
 1. Send a nonblank message of up to 8 KiB. The turn key is the hire ID

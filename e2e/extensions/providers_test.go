@@ -36,10 +36,11 @@ import (
 )
 
 type mock struct {
-	t       *testing.T
-	name    string
-	admin   bool
-	refresh int
+	t         *testing.T
+	name      string
+	admin     bool
+	refresh   int
+	otherTeam bool
 }
 
 func (m *mock) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -67,6 +68,9 @@ func (m *mock) RoundTrip(r *http.Request) (*http.Response, error) {
 		case "linear":
 			return reply(`{"access_token":"fixture-token","refresh_token":"fixture-refresh","expires_in":1}`)
 		case "slack":
+			if m.otherTeam {
+				return reply(`{"ok":true,"access_token":"fixture-token","team":{"id":"43"},"bot_user_id":"B"}`)
+			}
 			return reply(`{"ok":true,"access_token":"fixture-token","team":{"id":"42"},"bot_user_id":"B"}`)
 		default:
 			return reply(`{"access_token":"fixture-token"}`)
@@ -195,6 +199,8 @@ func TestProviders(t *testing.T) {
 			org := fmt.Sprintf("test-%d", time.Now().UnixNano())
 			upstream := &mock{t: t, name: name}
 			attempts := 0
+			interrupted, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			var got extensions.Incoming
 			cfg := extensions.Config{APIURL: "https://mock.invalid/api", AuthorizeURL: "https://mock.invalid/start", TokenURL: "https://mock.invalid/token", RedirectURL: "https://mock.invalid/" + name + "/oauth", ClientID: "client", ClientSecret: "fixture-secret", WebhookSecret: "fixture-hook", Key: []byte(strings.Repeat("x", 32)), Transport: upstream,
 				Deliver: func(ctx modkit.Context, in extensions.Incoming) error {
@@ -203,6 +209,7 @@ func TestProviders(t *testing.T) {
 					}
 					attempts++
 					if attempts == 1 {
+						cancel()
 						return errors.New("retry")
 					}
 					got = in
@@ -295,7 +302,11 @@ func TestProviders(t *testing.T) {
 			if name != "github" {
 				request(signed(name, now.Add(-time.Hour), "42"), 403)
 			}
-			request(signed(name, now, "42"), 503)
+			request(signed(name, now, "42").WithContext(interrupted), 503)
+			if err := s.host.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s = start(org)
 			request(signed(name, now, "42"), 204)
 			request(signed(name, now, "42"), 204)
 			if attempts != 2 || got.Target != target || got.Provider != name || got.Text != "hello" || got.Sender != "user" || got.Delivery == "" {
@@ -340,6 +351,13 @@ func TestProviders(t *testing.T) {
 			if out := run("cdrop", name, "reply", "--id", fmt.Sprint(events[0].ID), "--text", "hello", "--print-json"); !strings.Contains(out, "123") {
 				t.Fatal(out)
 			}
+			if name == "slack" {
+				upstream.otherTeam = true
+				callback(connect(), 409)
+				if st, err := client.Status(s); err != nil || st.Account != "42" {
+					t.Fatal("account changed without disconnect", st, err)
+				}
+			}
 			pending := connect()
 			if st, err := client.Disconnect(s); err != nil || st.Connected {
 				t.Fatal(st, err)
@@ -348,6 +366,13 @@ func TestProviders(t *testing.T) {
 			request(signed(name, now, "42"), 403)
 			if _, err := client.Send(s, api.Message{Target: target, Text: "hello"}); err == nil {
 				t.Fatal("sent after disconnect")
+			}
+			if name == "slack" {
+				callback(connect(), 204)
+				if rows, err := client.Incoming(s, 0); err != nil || len(rows) != 0 {
+					t.Fatal("previous inbox visible", rows, err)
+				}
+				request(signed(name, now, "42"), 403)
 			}
 		})
 	}

@@ -53,9 +53,15 @@ stopping until the machine reports stopped or failed. Repeat Stop or the
 same terminal Report after a revocation failure. A racing stop prevents
 binding and triggers cleanup of the newly issued credential.
 
-Claims are single delivery. A lost poll response or daemon crash can leave
-stale state. There is no automatic relaunch or credential renewal. Stop
-orphaned grants and reconcile local processes before starting replacements.
+Claims are single delivery. Run one supervising worker per machine.
+Its PollWorker calls include all child IDs (an empty inventory on reconnect).
+Missing managed claims become failed, or stopped if a stop was requested.
+Revocation retries on subsequent polls. This also covers a lost poll response.
+Plain Poll omits the inventory and cannot reconcile claims. Local registrations
+and claims already running before migration 002 are outside reconciliation.
+Recovery requires the machine to reconnect with polling enabled. After a
+daemon crash inspect surviving local processes before launching replacements.
+There is no automatic relaunch or credential renewal.
 Treat prompts, arguments and output as sensitive. Never log Work.
 
 ## Checks
