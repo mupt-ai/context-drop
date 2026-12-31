@@ -215,6 +215,19 @@ func TestOwnerSession(t *testing.T) {
 	if err := wsjson.Read(run, recipient, &event); err != nil || event.Op != "event" || string(event.Input) != fmt.Sprintf("%q", sent[0].ID) {
 		t.Fatal(err, event)
 	}
+	// A bundle forwarding mail must preserve the same private wakeup.
+	body, err := json.Marshal(map[string]any{"name": "mailing.forward", "input": messages.SendInput{To: work.Agent.ID, Body: "via bundle"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Result []messages.Message }
+	if err := json.NewDecoder(request("POST", "/invoke", string(body), origin, 200).Body).Decode(&result); err != nil || len(result.Result) != 1 {
+		t.Fatal(err, result)
+	}
+	var wakeup core.Response
+	if err := wsjson.Read(run, recipient, &wakeup); err != nil || wakeup.Op != "event" || string(wakeup.Input) != fmt.Sprintf("%q", result.Result[0].ID) {
+		t.Fatal("missing private bundle wakeup", err, wakeup)
+	}
 	if err := wsjson.Write(run, other, core.Request{ID: "before", Op: "invoke", Name: "messages.inbox", Input: []byte("{}")}); err != nil {
 		t.Fatal(err)
 	}

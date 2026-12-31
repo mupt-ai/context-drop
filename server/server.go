@@ -51,6 +51,11 @@ func New(c Config) (*Server, error) {
 					if a.Action == "http" {
 						return true
 					}
+					// Only messages can emit this recipient-filtered event. The
+					// bundle already passed authorization on the sending call.
+					if a.Action == "publish" && a.Name == "messages.available" && len(a.Via) > 1 && a.Via[len(a.Via)-1] == a.Owner && slices.Contains(a.Via, id) {
+						return true
+					}
 					// Application methods must be declared by every bundle in
 					// the path. Storage is scoped to its immediate caller.
 					if a.Action == "invoke" && slices.Contains(a.Via, id) {
