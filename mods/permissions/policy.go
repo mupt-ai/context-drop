@@ -18,6 +18,9 @@ type Config struct {
 	// Active must be a concurrent, local lookup by full principal ID.
 	// Return false for unknown, disabled or unavailable principals.
 	Active func(string) bool
+	// Registered checks grant targets and delegators independently of the
+	// current caller's session. Hosts without a directory use Active.
+	Registered func(context.Context, string) bool
 	// Allow supplies trusted provider rules and optional default user scopes.
 	// It cannot grant permissions administration or direct storage access.
 	Allow func(core.Identity, core.Access) bool
@@ -36,12 +39,18 @@ func (p *Policy) active(id string) bool {
 	return p.cfg.Active != nil && principal.MatchString(id) && p.cfg.Active(id)
 }
 
-func (p *Policy) has(s *snapshot, id string, scope api.Scope) bool {
+func (p *Policy) registered(ctx context.Context, id string) bool {
+	if p.cfg.Registered == nil {
+		return p.active(id)
+	}
+	return principal.MatchString(id) && p.cfg.Registered(ctx, id)
+}
+func (p *Policy) has(ctx context.Context, s *snapshot, id string, scope api.Scope) bool {
 	if id == s.Directory.Owner {
 		return true
 	}
 	for _, source := range s.sources[id][scope] {
-		if source == "" || p.active(source) {
+		if source == "" || p.registered(ctx, source) {
 			return true
 		}
 	}
@@ -122,5 +131,5 @@ func (p *Policy) Authorize(ctx context.Context, subject core.Identity, a core.Ac
 		// above must have approved this specific nested storage call.
 		return true
 	}
-	return p.has(s, id, api.Scope{Action: a.Action, Name: a.Name}) || (p.cfg.Allow != nil && p.cfg.Allow(a.Caller, a))
+	return p.has(ctx, s, id, api.Scope{Action: a.Action, Name: a.Name}) || (p.cfg.Allow != nil && p.cfg.Allow(a.Caller, a))
 }

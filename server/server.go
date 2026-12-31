@@ -44,7 +44,7 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{origin: c.PublicURL}
-	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Allow: func(id core.Identity, a core.Access) bool {
+	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Registered: s.registered, Allow: func(id core.Identity, a core.Access) bool {
 		if id.Provider {
 			for _, b := range c.Bundles {
 				if b.Definition.Name == id.ID {
@@ -240,4 +240,7 @@ func (s *Server) authorize(ctx context.Context, id core.Identity, a core.Access)
 		}
 	}
 	return s.policy.Authorize(ctx, id, a)
+}
+func (s *Server) registered(ctx context.Context, id string) bool {
+	return auth.Registered(ctx, s.host, id)
 }

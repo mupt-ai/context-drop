@@ -28,6 +28,7 @@ set -e
 echo private-output
 case "$1" in
  managed) echo $$ > managed-pid; printf %s "$CDROP_RELAY_TOKEN" > managed-token ;;
+ term) echo ready > term-ready ;;
  fail) exit 7 ;;
  *) printf %s "$CDROP_AGENT_ID" > local-id ;;
 esac
@@ -79,6 +80,17 @@ exec /bin/sleep 40
 		}
 		return r.Result
 	}
+	wrapped := command("codex", "term")
+	if err := wrapped.Start(); err != nil {
+		t.Fatal(err)
+	}
+	wait("wrapped child", func() bool { _, err := os.Stat(filepath.Join(dir, "term-ready")); return err == nil })
+	if err := wrapped.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := wrapped.Wait(); err == nil || ctx.Err() != nil {
+		t.Fatal("SIGTERM did not terminate child", err)
+	}
 	managed := owner("agents.start", agents.StartInput{MachineID: profile.Machine, Launch: agents.Launch{Kind: "codex", Dir: dir, Args: []string{"managed"}}})
 	wait("managed launch", func() bool {
 		s, err := agents.Read(daemon, managed.ID)
@@ -109,6 +121,9 @@ exec /bin/sleep 40
 	defer child.Process.Kill()
 	var id string
 	wait("local registration", func() bool { b, _ := os.ReadFile(filepath.Join(dir, "local-id")); id = string(b); return id != "" })
+	if err := child.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
 	if err := socket.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +165,28 @@ exec /bin/sleep 40
 	}
 	for _, a := range rows {
 		if a.ID != managed.ID && a.State == "failed" && a.Kind == "codex" {
+			next := owner("agents.start", agents.StartInput{MachineID: profile.Machine, Launch: agents.Launch{Kind: "codex", Dir: dir, Args: []string{"managed"}}})
+			wait("second managed launch", func() bool {
+				m, err := agents.Read(daemon, next.ID)
+				return err == nil && m.Agent.State == "running" && strings.Contains(m.Output, "private-output")
+			})
+			text, err := os.ReadFile(filepath.Join(dir, "managed-pid"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(text)))
+			if err != nil || pid <= 0 {
+				t.Fatal("invalid second pid")
+			}
+			if err := server.Process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			if err := server.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+				t.Fatal("managed child survived daemon exit")
+			}
 			return
 		}
 	}

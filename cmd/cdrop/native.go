@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 	"time"
 
 	profiles "contextdrop.dev/context-drop/client"
@@ -78,7 +80,10 @@ func native(ctx context.Context, args []string) (bool, error) {
 		}
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return true, cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return true, err
+	}
+	return true, waitNative(cmd)
 }
 func exitCode(err error) int {
 	var e *exec.ExitError
@@ -94,7 +99,8 @@ func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v p
 	if err := cmd.Start(); err != nil {
 		return "failed", err
 	}
-	watch, cancel := context.WithCancel(ctx)
+	// An interactive Ctrl-C can cancel a turn without ending the harness.
+	watch, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	stopped := make(chan bool, 1)
 	go func() {
@@ -120,7 +126,7 @@ func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v p
 			}
 		}
 	}()
-	err := cmd.Wait()
+	err := waitNative(cmd)
 	cancel()
 	if <-stopped {
 		return "stopped", nil
@@ -129,4 +135,25 @@ func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v p
 		return "failed", err
 	}
 	return "stopped", nil
+}
+
+// The wrapper catches SIGTERM in main. Forward it to the child without
+// signaling the controlling terminal group or duplicating terminal Ctrl-C.
+func waitNative(cmd *exec.Cmd) error {
+	terms := make(chan os.Signal, 1)
+	signal.Notify(terms, syscall.SIGTERM)
+	defer signal.Stop(terms)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case sig := <-terms:
+				_ = cmd.Process.Signal(sig)
+			}
+		}
+	}()
+	return cmd.Wait()
 }
