@@ -60,7 +60,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/...
+        run: go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/... ./e2e/native
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 

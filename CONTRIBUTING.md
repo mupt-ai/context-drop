@@ -24,6 +24,7 @@ See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness set
 ```sh
 make test        # product and standalone relay modules
 make test-modkit # native Go host and example mods under the race detector
+make e2e-native  # real CLI and native host, with Postgres when configured
 make race        # both modules under the race detector
 make coverage    # coverage run used in CI
 ```
@@ -32,7 +33,7 @@ To also run the Postgres integration tests:
 
 ```sh
 CONTEXT_DROP_TEST_POSTGRES="postgres://postgres:pw@localhost:5432/postgres?sslmode=disable" \
-  go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/...
+  go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/... ./e2e/native
 ```
 
 To drive the real tmux, herdr, and Rex as well (the rest of the tests script them):

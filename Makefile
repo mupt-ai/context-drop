@@ -3,7 +3,7 @@ PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
 
-.PHONY: test-modkit lint-labels build install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
+.PHONY: test-modkit lint-labels build install run run-server run-managed run-mods test e2e e2e-stack e2e-native race validate coverage fmt tidy clean
 
 build:
 	cd core && go build -o ../bin/context-drop-relay ./cmd/context-drop-relay
@@ -38,6 +38,9 @@ e2e:
 # without deno.
 e2e-stack:
 	go test -count=1 -v ./e2e
+
+e2e-native:
+	go test -count=1 -v ./e2e/native
 
 race:
 	cd core && go test -race ./...

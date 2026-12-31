@@ -143,6 +143,8 @@ hooks. Go handlers must cooperate with cancellation for draining to finish.
 
 ```sh
 make test-modkit
-go test -count=1 -run TestNativeMods -v ./e2e
+make e2e-native
 (cd core && go test -race ./...)
 ```
+
+See the [native E2E suite](../e2e/native/README.md) for Postgres setup.
