@@ -99,6 +99,9 @@ func (i Invoker) Invoke(name string, input json.RawMessage) (json.RawMessage, er
 	return i.client.Invoke(i.ctx, name, input)
 }
 
+// ErrUnauthorized indicates the relay rejected the bearer credential.
+var ErrUnauthorized = errors.New("sdk: relay HTTP 401")
+
 const maxResponse = 4 << 20
 
 func (c *Client) request(ctx context.Context, verb, path string, body []byte) (json.RawMessage, error) {
@@ -117,6 +120,9 @@ func (c *Client) request(ctx context.Context, verb, path string, body []byte) (j
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrUnauthorized
+	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return nil, err

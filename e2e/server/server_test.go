@@ -182,6 +182,7 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(receipt)
 		}
 	}
+	testHireWorker(t, origin, ownerCall)
 	var hire hires.Hire
 	ownerCall("hires.create", hires.CreateInput{Name: "Fixture", Model: "synthetic"}, &hire)
 	var token string

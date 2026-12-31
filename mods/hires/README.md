@@ -90,9 +90,38 @@ From the repository root, run `go test -race -count=1 ./mods/hires/...`
 for input validation and mock relay tests. See [the integration suite](../../e2e/mods/hires/README.md)
 for relay, storage and mock worker coverage.
 
-In the native distribution the owner can call hires.workerKey with the
-hire ID to obtain a one-hour bearer for an active hire. Pass it directly
-to the worker through private configuration. Revoke any existing worker
-credential before replacing it. Firing the hire revokes its worker.
-The worker library accepts a runner supplied by the operator. The tests
-use a deterministic runner and do not provision external compute.
+## Bundled worker
+
+Run one `bin/cdrop-hire-worker` from the native archive per hire. As the
+owner, call `hires.workerKey` with the active hire ID. Supply the returned
+one-hour bearer as `HIRE_WORKER_KEY` through private process configuration.
+Revoke the existing credential before replacing it. The process exits
+on credential expiry or revocation, including when the owner fires the hire.
+It never mints or renews credentials.
+
+Set these additional environment variables before starting the executable.
+
+| Variable | Value |
+| --- | --- |
+| SERVER_URL | Organization relay origin |
+| HIRE_ID | UUID of the hire assigned to this worker |
+| HIRE_MODEL | Exact model label chosen at creation |
+| HIRE_MODEL_URL | Full Chat Completions endpoint supporting JSON object mode |
+| HIRE_MODEL_KEY | Optional provider bearer, separate from the worker credential |
+
+Use HTTPS or HTTP on a loopback IP. The worker sends instructions, shared
+memory and the current message to the configured endpoint. Every authorized
+sender can cause calls billed to that provider account. Only configure a
+provider authorized for this data and spend. There is no shell or tool access.
+
+The worker polls idle or paused hires once a second, drains queued turns
+in order and backs off on transport errors. Read replies with `hires.history`.
+A model mismatch, provider error, 90-second request timeout or invalid
+JSON result marks the turn failed without writing memory. Pause and fire
+fence commits but cannot undo an already dispatched provider call.
+SIGINT or SIGTERM cancels work and leaves an unfinished lease to expire.
+A retry can incur another provider charge.
+
+With a disposable `CONTEXT_DROP_TEST_POSTGRES` set, run
+`go test -race -count=1 ./cmd/cdrop-hire-worker ./e2e/server` to exercise
+the bundled executable with a loopback provider and synthetic credentials.
