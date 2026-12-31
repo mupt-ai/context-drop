@@ -301,7 +301,7 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	run(true, "provenance conflict")
 	m.Domains.Hires[0].Aliases[0] = "ops"
 	// Add reviewed scopes to an already imported snapshot.
-	j := migration.Journal{Org: "fixture", Session: "pi-1234abcd", SourceName: "ops", Scope: strings.Repeat("a", 64), Principal: m.Domains.People[0].ID,
+	j := migration.Journal{Org: "fixture", Session: "pi-c78ee7fd", SourceName: "ops", Scope: strings.Repeat("a", 64), Principal: m.Domains.People[0].ID,
 		Entries: []migration.JournalEntry{{Seq: 2, ID: "12345678-1234-4234-8234-123456789abc", Text: "reviewed A"}}}
 	m.Domains.Journals = []migration.Journal{j, j}
 	run(true, "require explicit")
@@ -322,7 +322,7 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	setSchema("hires")
 	check("SELECT memory='reviewed' AND delegate_memory='' AND state='paused' FROM hires")
 	setSchema("journals")
-	check(`SELECT count(*)=2 AND count(DISTINCT hire_id)=1 AND bool_and(org='fixture' AND source_name='ops' AND session='pi-1234abcd') FROM journals`)
+	check(`SELECT count(*)=2 AND count(DISTINCT hire_id)=1 AND bool_and(org='fixture' AND source_name='ops' AND session='pi-c78ee7fd') FROM journals`)
 	check(`SELECT person=$1 AND principal=$2 AND entries->0->>'text'='reviewed A' AND entries->0->>'seq'='2' FROM journals WHERE scope=repeat('a',64)`, ada, j.Principal)
 	check(`SELECT person=$1 AND entries->0->>'text'='reviewed B' FROM journals WHERE scope=repeat('b',64)`, grace)
 	second.Principal = j.Principal

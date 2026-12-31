@@ -14,7 +14,9 @@ WITH members AS (
     WHERE n.org=:'org' AND left(n.member,6)='group_'
     GROUP BY n.org,n.member,n.name
 ), workers AS (
-    SELECT e.org, h->>'name' AS source_name, h->>'session' AS session, coalesce(h->'names'->>0,h->>'name') AS name,
+    SELECT e.org, h->>'name' AS source_name, CASE WHEN coalesce(h->>'session','')='' AND h->>'name'=k AND k<>''
+            THEN 'pi-' || left(encode(sha256(convert_to('pi:agents/' || e.org || '/' || k, 'UTF8')), 'hex'),8)
+            ELSE h->>'session' END AS session, coalesce(h->'names'->>0,h->>'name') AS name,
            CASE WHEN jsonb_typeof(h->'names')='array' THEN (h->'names')-0 ELSE '[]'::jsonb END AS aliases,
            '' AS owner, coalesce(h->>'model','') AS model,
            coalesce(h->>'prompt','') AS instructions, '' AS memory

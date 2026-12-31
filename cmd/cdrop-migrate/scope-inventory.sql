@@ -13,6 +13,8 @@ WITH journals AS (
   SELECT n, CASE
     WHEN name COLLATE "C" ~ '^agents-log/[^/]+/pi-[0-9a-f]{8}/scope/org$' THEN 'shared'
     WHEN name COLLATE "C" ~ '^agents-log/[^/]+/pi-[0-9a-f]{8}/scope/[0-9a-f]{64}$' THEN 'isolated'
+    WHEN name COLLATE "C" ~ '^agents-log/[^/]+/scope/[0-9a-f]{64}$' THEN 'isolated'
+    WHEN name COLLATE "C" ~ '^agents-log/[^/]+/scope/org$' THEN 'shared'
     ELSE 'unclassified' -- includes pre-scope logs and malformed paths
   END AS kind
   FROM journals

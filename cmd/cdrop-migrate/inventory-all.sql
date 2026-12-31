@@ -10,7 +10,9 @@ WITH people AS (
   WHERE left(n.member,6)='group_'
   GROUP BY n.org,n.member
 ), hires AS (
-  SELECT e.org, (h->>'session') ~ '^pi-[a-f0-9]{8}$' AS candidate,
+  SELECT e.org, (CASE WHEN coalesce(h->>'session','')='' AND h->>'name'=k AND k<>''
+            THEN 'pi-' || left(encode(sha256(convert_to('pi:agents/' || e.org || '/' || k, 'UTF8')), 'hex'),8)
+            ELSE h->>'session' END) ~ '^pi-[a-f0-9]{8}$' AS candidate,
          nullif(trim(h->>'model'),'') IS NULL AS missing_model,
          octet_length(h->>'prompt')>16384 AS oversized
   FROM extension_state e

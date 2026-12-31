@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 [[ $1 == /tmp/cdrop-rehearse.* && -S $1/.s.PGSQL.5432 ]]
 psql_local=(env -i PATH="$PATH" psql -XqAtw -v ON_ERROR_STOP=1 -h "$1" -p 5432 -U postgres -d postgres)
 scopes=$("${psql_local[@]}" -f scope-inventory-fixture.sql)
-[[ $scopes == $'0|0|0|0|0|0|0|0\n9|2|1|6|11|3|2|6' ]] || exit 1
+[[ $scopes == $'0|0|0|0|0|0|0|0\n10|2|2|6|12|3|3|6' ]] || exit 1
 python3 measure.py >"$1/measure.sql"
 results=$("${psql_local[@]}" -v snapshot="$1/original.json" -v org=fixture -v measure="$1/measure.sql" <<'SQL'
 SET search_path = pg_temp, pg_catalog;

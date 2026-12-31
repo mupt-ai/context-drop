@@ -9,10 +9,10 @@ INSERT INTO names VALUES ('fixture','group_00112233445566778899aabb','review'),(
 CREATE TEMP TABLE group_members AS SELECT n.org,n.member AS group_id,m.user_id AS member FROM names n JOIN org_members m USING(org);
 INSERT INTO group_members VALUES ('fixture','group_111111111111111111111111','agent-excluded');
 CREATE TEMP TABLE extension_state(org text,name text,data text);
-INSERT INTO extension_state VALUES ('fixture','agents','{"agents":{"ops":{"name":"ops","names":["deployer","ops"],"session":"pi-1234abcd","model":"demo","prompt":"review","key_sealed":"excluded"},"old":{"name":"excluded"}},"creds":{"excluded":true}}'),
+INSERT INTO extension_state VALUES ('fixture','agents','{"agents":{"ops":{"name":"ops","names":["deployer","ops"],"model":"demo","prompt":"review","key_sealed":"excluded"},"old":{"name":"excluded"}},"creds":{"excluded":true}}'),
  ('other','agents','{"agents":{"ops":{"name":"excluded","session":"pi-1234abcd"}}}');
 CREATE TEMP TABLE extension_log(org text,name text,data text);
-INSERT INTO extension_log VALUES ('fixture','agents-log/ops/pi-1234abcd','excluded');
+INSERT INTO extension_log VALUES ('fixture','agents-log/ops','excluded');
 CREATE TEMP TABLE messages AS
  SELECT repeat(i::text,40) AS id,'fixture' AS org,'send' AS kind,true AS human,
  'person' AS sender_kind,'person' AS recipient_kind,

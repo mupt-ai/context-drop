@@ -4,7 +4,9 @@
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '60s';
 WITH hires AS (
-  SELECT h->>'session' AS session, h->>'model' AS model,
+  SELECT CASE WHEN coalesce(h->>'session','')='' AND h->>'name'=k AND k<>''
+            THEN 'pi-' || left(encode(sha256(convert_to('pi:agents/' || e.org || '/' || k, 'UTF8')), 'hex'),8)
+            ELSE h->>'session' END AS session, h->>'model' AS model,
          octet_length(coalesce(h->>'prompt','')) AS prompt_bytes
   FROM extension_state e
   CROSS JOIN LATERAL jsonb_each(nullif(e.data::jsonb->'agents','null'::jsonb)) a(k,h)
