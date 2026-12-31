@@ -327,8 +327,14 @@ func TestWebDMTypingIndicators(t *testing.T) {
 	}
 	deskClient := l.add(l.invite(l.ada), desk, agentapi.AcceptOrg)
 	waitFor(t, "coder online", func() bool {
-		a, _ := deskClient.List(t.Context(), agentapi.Selector{})
-		return len(a) >= 1
+		// The hire is already listed before desk connects.
+		list, _ := deskClient.List(t.Context(), agentapi.Selector{})
+		for _, a := range list {
+			if a.ID == "desk/cc-00000001" && a.Status == agentapi.StatusIdle && !a.HereOnly {
+				return true
+			}
+		}
+		return false
 	})
 	adaCodeConv := conversationID(l.ada.me().User.ID, "desk/cc-00000001")
 	bobCodeConv := conversationID(l.bob.me().User.ID, "desk/cc-00000001")
