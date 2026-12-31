@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/client/local"
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/core/requiretest"
@@ -124,30 +125,47 @@ func TestDMBurstJoinsRunningTurnInOrder(t *testing.T) {
 	}
 }
 
-// A message from someone else than the one the running turn works for never joins it: the turn's tools act for its
-// requester, so the message waits, untaken, for a turn that works for its own sender.
-func TestAMessageFromAnotherRequesterWaitsForItsOwnTurn(t *testing.T) {
+// Anyone's message joins the running turn, which then works for nobody in particular: an agent Bob asks for on Ada's
+// machine needs Ada's word, though the turn began with a message of hers.
+func TestAMessageFromAnotherPersonJoinsTheTurnWithoutItsRights(t *testing.T) {
 	ext, w := steeringAgents(t)
 	o := staffedOrg(t, ext)
 	o.people(t)
 	agent := o.ops(t)
+	mini := &startingMachine{fakeMachine: &fakeMachine{name: "mini"}}
+	o.joinAs("mini", local.Shared{Local: mini, All: true, Machine: "mini", AllowStart: []string{agent}, StartIn: func(string) []string { return []string{"/work"} }})
+	requiretest.NoError(t, o.server.store.exec(`INSERT INTO machine_owners (org, machine, user_id) VALUES ('acme', 'mini', 'u_ada')`))
+	waitFor(t, "mini to connect", func() bool {
+		list, err := o.server.store.Machines("acme")
+		return err == nil && slices.ContainsFunc(list, func(m agentapi.MachineInfo) bool { return m.Name == "mini" && m.Online })
+	})
+
 	stalledOn(t, w, func() { o.personDM(t, "u_ada", "stall once") })
-	sent := time.Now().UnixMilli()
-	o.personDM(t, "u_bob", "bob's question")
-	tookNoSteer(t, w)
-	requiretest.That(t, !seenNow(t, o.org, agent, "bob's question", sent), "another requester's message is taken in by a turn it may not join")
-	// Ada's own next message joins; Bob's, which came before it, keeps it waiting behind him, in order.
+	turn := w.Given()[0]
+	start := func() string {
+		t.Helper()
+		var out struct{ Text string }
+		log := &workertest.Log{API: o.srv.URL, Org: "acme", Token: turn.Token}
+		_, err := log.Call("tool", map[string]any{"tool": "start_agent", "turn": turn.ID, "scope": turn.Scope,
+			"args": map[string]any{"harness": "claude", "machine": "mini", "prompt": "look around", "name": "A Job"}}, &out)
+		return out.Text + fmt.Sprint(err)
+	}
+	requiretest.Contains(t, start(), "Started mini/")
+
+	o.personDM(t, "u_bob", "start one on mini for me")
+	tookSteer(t, w, "start one on mini for me")
 	o.personDM(t, "u_ada", "ada again")
-	tookNoSteer(t, w)
+	tookSteer(t, w, "ada again")
+	requiretest.Contains(t, start(), "Ada approves this start first")
+	requiretest.Equal(t, mini.starts(), 1)
+
 	close(w.Resume)
 	waitFor(t, "each message to be answered once", func() bool {
-		return !slices.ContainsFunc([]string{"stall once", "bob's question", "ada again"}, func(text string) bool {
+		return !slices.ContainsFunc([]string{"stall once", "start one on mini for me", "ada again"}, func(text string) bool {
 			return !fixtureHandledOnce(t, o.org, "acme", agent, text)
 		}) && waiting(o.c) == 0
 	})
-	if turns := w.Given(); len(turns) < 2 || !strings.HasSuffix(turns[1].Text, "\n\nbob's question") {
-		t.Fatalf("bob's message did not have a turn of its own: %+v", turns)
-	}
+	requiretest.Equal(t, len(w.Given()), 1)
 }
 
 // A server that stops in the middle of a turn leaves it on the record, with the messages that joined it: the next
@@ -210,7 +228,7 @@ func TestSteeringRechecksMembership(t *testing.T) {
 
 // An outbound send tool call checks committed pending messages directly from the store before delivering:
 // a newer same-conversation follow-up defers the send with its ID until the worker reports it as seen,
-// while another requester's message (and anything queued behind it) never blocks the active turn's send.
+// while a message from elsewhere never blocks the active turn's send.
 func TestSendDefersWhenUnseenSameConversationFollowUpCommitted(t *testing.T) {
 	ext, w := steeringAgents(t)
 	o := staffedOrg(t, ext)
@@ -255,10 +273,10 @@ func TestSendDefersWhenUnseenSameConversationFollowUpCommitted(t *testing.T) {
 	requiretest.Equal(t, len(deferred.Pending), 1)
 	requiretest.Equal(t, o.laptop.sentCount(), 0)
 
-	// Another requester's message (and an Ada follow-up queued behind it) cannot steer into this turn,
-	// so once the first follow-up is reported as seen, the consolidated send executes cleanly.
+	// What Bob asks changes nothing in the answer to Ada, so once her follow-up is reported as seen, the consolidated
+	// send executes cleanly.
 	o.personDM(t, "u_bob", "unrelated bob message")
-	o.personDM(t, "u_ada", "ada behind bob")
+	tookSteer(t, w, "unrelated bob message")
 	code, sent := callSend("consolidated reply", deferred.Pending)
 	requiretest.Equal(t, code, 200)
 	requiretest.That(t, !sent.Deferred, "expected consolidated send not to defer once steerable follow-up is seen")

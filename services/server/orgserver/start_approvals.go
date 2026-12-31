@@ -303,8 +303,11 @@ func (s *Server) startApproval(c Caller, req agentapi.StartRequest, generation s
 	}
 	ownerName := s.store.nameOf(owner)
 	whose := "nobody Context Drop knows asked for it"
-	if requester != "" {
+	switch {
+	case requester != "":
 		whose = s.store.nameOf(requester) + " asked for it"
+	case c.Several:
+		whose = "you are working on messages from more than one sender"
 	}
 	binding := startBinding(requester, req)
 	if generation != "" {

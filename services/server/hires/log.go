@@ -13,7 +13,7 @@ import (
 	"contextdrop.dev/context-drop/services/server/corehost"
 )
 
-// A hire's conversations are the logs pi-durable's storage writes, one for each scope (see hire.inputScope): one
+// A hire's conversations are the logs pi-durable's storage writes, one for each scope (see scope.go): one
 // entry for each transaction that changes it, which the worker sends here before it is committed anywhere else (see
 // services/hires/). They are kept in the server's database, so a worker instance that dies loses nothing, and any instance can
 // open a log and carry on. The worker reaches them as the hire, with the credential of its hosted machine.
@@ -106,22 +106,11 @@ func (e *Ext) withLog(r *http.Request, c sdk.Caller, a logAccess, write bool, pl
 	}, op)
 }
 
-// readerLog is the log someone reads: the one their own messages go to, or that of a message their own
-// subscription paid for.
+// readerLog is the log someone reads: the one their messages go to, the one they went to before the org's shared memory,
+// or, for a person, another conversation of their own from then or that of a message their own subscription paid for. Of
+// the org's, which holds everyone's, the worker gives the reader only their own part (see readLog).
 func (c hire) readerLog(a logAccess, member func(user, since, key string) error) (string, error) {
-	if a.Turn != "" || (a.Reader == "") != (a.ReaderSince == "") {
-		return "", errLogAuthority
-	}
-	if a.Reader != "" && (a.ReaderSource == "direct" || strings.HasPrefix(a.ReaderSource, "previous/")) {
-		if err := member(a.Reader, a.ReaderSince, ""); err != nil {
-			return "", err
-		}
-		if a.ReaderSource == "direct" && a.Scope == "" {
-			return c.scopedLog(c.inputScope(job{Direct: true, Requester: a.Reader, MemberSince: a.ReaderSince})), nil
-		}
-		if j := c.turnJob(); j != nil && j.Requester == a.Reader && j.MemberSince == a.ReaderSince && a.ReaderSource == "previous/"+j.ID && slices.Contains(c.previous(*j), a.Scope) {
-			return c.scopedLog(a.Scope), nil
-		}
+	if a.Scope == "" || a.Turn != "" || (a.Reader == "") != (a.ReaderSince == "") {
 		return "", errLogAuthority
 	}
 	key, byKey := strings.CutPrefix(a.ReaderSource, orgKeySource)
@@ -136,19 +125,18 @@ func (c hire) readerLog(a logAccess, member func(user, since, key string) error)
 			return "", err
 		}
 	}
-	if a.Scope != "" {
-		if a.Reader == "" || a.ReaderSince == "" || a.ReaderSource != "" ||
-			!(slices.Contains(c.paidScopes(a.Reader, a.ReaderSince), a.Scope) ||
-				slices.Contains(c.activityScopes(job{Requester: a.Reader, MemberSince: a.ReaderSince}), a.Scope)) {
-			return "", errLogAuthority
-		}
-		return c.scopedLog(a.Scope), nil
-	}
 	reader := job{Requester: a.Reader, MemberSince: a.ReaderSince, Sender: a.ReaderSource}
 	if byKey {
 		reader = job{OrgKey: key, KeyOwner: a.Reader, MemberSince: a.ReaderSince}
 	}
-	return c.scopedLog(c.inputScope(reader)), nil
+	theirs := a.Scope == c.inputScope(reader) || a.Scope == c.ownScope(reader)
+	if a.Reader != "" && a.ReaderSource == "" {
+		theirs = theirs || slices.Contains(c.paidScopes(a.Reader, a.ReaderSince), a.Scope) || slices.Contains(c.activityScopes(reader), a.Scope)
+	}
+	if !theirs {
+		return "", errLogAuthority
+	}
+	return c.scopedLog(a.Scope), nil
 }
 
 // orgKeySource and the key's ID are the source a reader with an API key of the org's reads as.

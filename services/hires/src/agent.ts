@@ -6,11 +6,12 @@ import * as sandbox from "./sandbox/index.ts";
 import { inputOf } from "./input.ts";
 import { fencedModels } from "./session.ts";
 import { registryFor } from "./tools.ts";
-import { admission, authorize, receipt, type Receipt, withTrace } from "./trace.ts";
+import { admission, authorize, endEarlierTurn, receipt, recoverReceipt, type Receipt, withTrace } from "./trace.ts";
+import { MessageEntry } from "./transcript.ts";
 import type { TurnRequest } from "./types.ts";
 import { messageOf } from "./util.ts";
 
-type Input = Pick<TurnRequest, "id" | "text" | "images">;
+type Input = Pick<TurnRequest, "id" | "text" | "images" | "by">;
 
 const DEFER_OFFER_WAIT_MS = 2000;
 
@@ -18,22 +19,12 @@ export class Conversation {
 	private ready = Promise.withResolvers<((input: Input) => Promise<void>) | undefined>();
 	private pending = Promise.resolve();
 	private closed = false;
-	private _handoff = false;
 	private waiters = new Set<() => void>();
 	private joinedOffers = new Set<string>();
 	// Offers whose server deferral timed out before reaching this socket; reported in `seen`
 	// so a lost WS offer never defers retries repeatedly, while still excluded from `accepted`
 	// so the server runs the follow-up on its own turn when this turn settles.
 	private timedOutOffers = new Set<string>();
-
-	get handoff() {
-		return this._handoff;
-	}
-
-	set handoff(value: boolean) {
-		this._handoff = value;
-		this.notifyWaiters();
-	}
 
 	private notifyWaiters() {
 		for (const wake of [...this.waiters]) wake();
@@ -63,7 +54,6 @@ export class Conversation {
 			batch = this.pending;
 			await batch;
 		} while (batch !== this.pending);
-		return this._handoff;
 	}
 
 	private async waitForOffers(ids: readonly string[], signal: AbortSignal) {
@@ -71,7 +61,7 @@ export class Conversation {
 			await this.drainInputs();
 			return;
 		}
-		const done = () => this.closed || this._handoff || signal.aborted || ids.every((id) => this.joinedOffers.has(id));
+		const done = () => this.closed || signal.aborted || ids.every((id) => this.joinedOffers.has(id));
 		await this.drainInputs();
 		if (done()) {
 			signal.throwIfAborted();
@@ -83,7 +73,7 @@ export class Conversation {
 				cleanup();
 				if (signal.aborted) reject(signal.reason ?? new Error("aborted"));
 				else {
-					if (timedOut && !this.closed && !this._handoff) {
+					if (timedOut && !this.closed) {
 						for (const id of ids) {
 							if (!this.joinedOffers.has(id)) this.timedOutOffers.add(id);
 						}
@@ -111,7 +101,7 @@ export class Conversation {
 	}
 
 	async open(req: TurnRequest, signal: AbortSignal) {
-		const computer = req.computer && { ...req.computer, org: req.org, agent: `${req.agent}/scope/${req.scope}` };
+		const computer = req.computer && { ...req.computer, org: req.org, agent: req.computer.id ?? `${req.agent}/scope/${req.scope}` };
 		const use: sandbox.Use = {};
 		let result: Receipt | undefined;
 		try {
@@ -147,17 +137,25 @@ export class Conversation {
 				signal.addEventListener("abort", pause, { once: true });
 				try {
 					signal.throwIfAborted();
-					const { requestId, joined, admitted: replayed } = await authorize(req, harness, storage);
+					// A run goes on while messages join it, so it may take more rounds than one message would.
+					const agent = { model: selection(req.model), maxTurns: 100 };
+					const root = await harness.root(ctx, { agent });
+					if (!req.sender_plan) {
+						await endEarlierTurn(req, harness, root, storage);
+						const settled = await recoverReceipt(storage, req.id, req.replay ?? []);
+						if (settled) return settled;
+					}
+					const { requestId, joined: replayed } = await authorize(req, harness, storage);
+					const joined = new Set(replayed.values());
 					for (const [subId, offerId] of replayed) admitted.set(subId, offerId);
 					for (const id of joined) this.joinedOffers.add(id);
-					const agent = { model: selection(req.model), maxTurns: 50 };
-					const root = await harness.root(ctx, { agent });
 					await root.configure(agent, ctx);
 					const submit = async (input: Input, id: string) => {
 						const content = await inputOf(input, req.model, models);
 						signal.throwIfAborted();
 						return root.submit({
 							type: "input", content, requestId: id, whenBusy: "steer",
+							entry: { kind: MessageEntry.kind, data: { ...input.by, id: input.id, turn: req.id } },
 							...(input === req ? { onAbort: "keep" as const } : { whenIdle: "reject" as const }),
 						}, ctx);
 					};

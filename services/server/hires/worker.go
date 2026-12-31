@@ -72,6 +72,8 @@ type turnRequest struct {
 // computerSpec is the E2B account a hire's computer is in, and the template it is made from (empty for
 // E2B's base image), or why the server has no key for it.
 type computerSpec struct {
+	// ID is what the worker finds the computer by (see hire.computerName).
+	ID       string      `json:"id,omitempty"`
 	Setup    []sdk.Setup `json:"setup,omitempty"`
 	Key      string      `json:"key,omitempty"`
 	Template string      `json:"template,omitempty"`

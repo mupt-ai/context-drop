@@ -77,15 +77,15 @@ type hire struct {
 	// and no later one. ModelFrom alone never authorizes spending it.
 	PlanAt time.Time `json:"shared_plan_at,omitzero"`
 	// Unsettled is a sender-paid message, and its scope, that the worker was given and has not confirmed the end of.
-	Unsettled      string          `json:"unsettled,omitempty"`
-	UnsettledScope string          `json:"unsettled_scope,omitempty"`
-	Imported       map[string]bool `json:"imported,omitempty"`
-	Scopes         []string        `json:"scopes,omitempty"`
-	// ScopeGeneration points from a retired journal to the input that ended it.
+	Unsettled      string   `json:"unsettled,omitempty"`
+	UnsettledScope string   `json:"unsettled_scope,omitempty"`
+	Scopes         []string `json:"scopes,omitempty"`
+	// ScopeGeneration points from a journal an older server retired to the input that ended it.
 	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
 	// Preserve archives written by older servers.
 	Archived []job `json:"archived_parked,omitempty"`
-	// Activity holds the recent conversations started by verified human deliveries, by membership.
+	// Activity is, by person, the recent conversations of their own they had before the org's shared memory. It is
+	// only read.
 	Activity map[string]activityHistory `json:"activity,omitempty"`
 	// PaidHistory is, by person, the scopes of the messages their subscription paid for lately.
 	PaidHistory map[string]paidHistory `json:"paid_history,omitempty"`
@@ -116,6 +116,9 @@ type hire struct {
 	Sandbox   bool   `json:"sandbox,omitempty"`
 	E2BSealed string `json:"e2b_sealed,omitempty"`
 	E2BFrom   string `json:"e2b_from,omitempty"`
+	// Computer tells the computer it works on for the org from the ones it had there before, empty for the first: once
+	// a repository is taken from it, it starts on another, since what it cloned stays on a computer.
+	Computer string `json:"computer,omitempty"`
 	// Convos are the conversations people reached it in, newest last: it
 	// may answer in them whatever its channels.
 	Convos []string `json:"convos,omitempty"`
@@ -123,7 +126,7 @@ type hire struct {
 	Recent []activitySummary `json:"recent,omitempty"`
 	// Failed is why the last message failed, if it did.
 	Failed string `json:"failed,omitempty"`
-	// Delegates bind confirmed child sessions to the private turn that started them.
+	// Delegates are the sessions it started, and Reports the return addresses it gave them since (see delegation.go).
 	Delegates []delegation `json:"delegates,omitempty"`
 	Reports   []delegation `json:"reports,omitempty"`
 	// Pending are the messages it has not finished with, oldest first, so a server that stops in the
@@ -153,30 +156,34 @@ type turnMachineAccess struct {
 
 // job is one message for a hire.
 type job struct {
-	Human         bool         `json:"human,omitempty"` // verified delivery, never a forwarded requester
-	WebMessage    string       `json:"web_message,omitempty"`
-	Callback      string       `json:"callback,omitempty"`
-	CallbackScope string       `json:"callback_scope,omitempty"`
-	ReportRoute   string       `json:"report_route,omitempty"`
-	ReplyAgent    string       `json:"reply_agent,omitempty"`
-	Direct        bool         `json:"direct,omitempty"`
-	Address       string       `json:"address,omitempty"`
-	Prefix        string       `json:"prefix,omitempty"`
-	Grant         *senderGrant `json:"sender_grant,omitempty"`
-	ID            string       `json:"id"`
-	Text          string       `json:"text"`
-	At            time.Time    `json:"at"`
-	// Only a report bound during a website turn may finish its unattempted replies.
-	InterruptedTurn string   `json:"interrupted_turn,omitempty"`
-	InterruptedWeb  []string `json:"interrupted_web,omitempty"`
-	WebAttempted    bool     `json:"web_attempted,omitempty"`
+	Human      bool   `json:"human,omitempty"` // verified delivery, never a forwarded requester
+	WebMessage string `json:"web_message,omitempty"`
+	// ReplyAgent is the agent on a machine it is from, and ReportRoute the return address that agent answered at.
+	ReplyAgent  string `json:"reply_agent,omitempty"`
+	ReportRoute string `json:"report_route,omitempty"`
+	// Address is the chat its answer belongs in: the one it was sent in, or, for a report, the one the work was
+	// asked for in (see delegation.go).
+	Address string `json:"address,omitempty"`
+	Prefix  string `json:"prefix,omitempty"`
+	// Unknown is set for a message whose author an extension described and the server cannot name.
+	Unknown bool         `json:"unknown,omitempty"`
+	Grant   *senderGrant `json:"sender_grant,omitempty"`
+	ID      string       `json:"id"`
+	Text    string       `json:"text"`
+	At      time.Time    `json:"at"`
+	// Direct marks a person's own log, which their direct messages went to before the org's shared memory.
+	Direct bool `json:"direct,omitempty"`
 	// Steer names the turn this message was offered to, until it settles.
 	Steer string `json:"steer,omitempty"`
 	// Scope is the conversation it is worked on in, once it is started or offered to a turn.
 	Scope string `json:"scope,omitempty"`
+	// Policy is what the hire was set up as when this turn was claimed, in the org's log, whose name does not say.
+	Policy string `json:"policy,omitempty"`
 	// TurnAccess records the machine access active when this turn was claimed (see machine_access.go).
-	TurnAccess   *turnMachineAccess `json:"turn_access,omitempty"`
-	LegacyParked bool               `json:"parked,omitempty"`
+	TurnAccess *turnMachineAccess `json:"turn_access,omitempty"`
+	// OpenUntil is when this turn stops taking in chats it has nothing from yet (see steer.go).
+	OpenUntil    time.Time `json:"open_until,omitzero"`
+	LegacyParked bool      `json:"parked,omitempty"`
 	// Tries counts the times the worker was given it, which tells one attempt from another. It is no limit.
 	Tries int `json:"tries,omitempty"`
 	// App is set for a message an app sent with a key to this hire alone (OrgKey): where its answers go.

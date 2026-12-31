@@ -487,6 +487,9 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	if in.To == "" {
 		return "", errors.New("name who or where the message is for")
 	}
+	if c.Several && strings.EqualFold(in.To, "me") {
+		return "", errors.New("you are working on messages from more than one sender: name the person you mean")
+	}
 
 	m := Message{Text: in.Text}
 	var may, refused []string
@@ -500,16 +503,17 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 			if c.Keyed {
 				return "", errors.New("this turn cannot answer a web message")
 			}
-			if err := s.webReply(c.Org, c.ReplyTo, c.Requester, id); err != nil {
-				return "", err
+			// The answer goes to whoever sent that message, which need not be the one the turn began with.
+			user, perr := s.webReplyUser(c.Org, c.ReplyTo, id)
+			if perr != nil {
+				return "", perr
 			}
-			var perr *agentapi.Error
 			m, perr = webMessage(in.Text, in.Files)
 			if perr != nil {
 				return "", perr
 			}
 			m.ReplyTo = id
-			in.To, in.Text = c.Requester, m.Text
+			in.To, in.Text = user, m.Text
 		} else if app == sendAppConsole {
 			var perr *agentapi.Error
 			m, perr = webMessage(in.Text, in.Files)

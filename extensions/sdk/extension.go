@@ -439,6 +439,8 @@ type ToolCaller struct {
 	// Requester is the person whose message the hire is working on, as the server bound them to
 	// the turn (agentapi.Origin.Requester); empty when it knows of nobody in particular, and then it acts for nobody.
 	Requester string
+	// Several is set when it is working on messages from more than one sender at once, so on nobody's in particular.
+	Several bool
 	// Keyed is set when that message came with an API key: Requester is then who may start agents with it, and
 	// nobody when the key may not.
 	Keyed bool
@@ -574,8 +576,10 @@ type Caller struct {
 	Machine       string // empty for a mod
 	Mod           string // the mod's name, empty for a machine
 	ReplyTo       string // sending agent's org ID, when acting on behalf of an agent
-	// Requester is the ID of the person whose message a hire is working on, for the activity log.
+	// Requester is the ID of the person whose message a hire is working on, for the activity log. It is empty, and
+	// Several set, while the hire works on messages from more than one sender at once.
 	Requester string `json:"-"`
+	Several   bool   `json:"-"`
 	// Recipient is the org person selected by send before resolving the app address.
 	// Empty for an explicit app address. The extension must verify the address belongs to them.
 	Recipient string `json:"-"`

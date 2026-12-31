@@ -226,25 +226,17 @@ func (r *runner) claim() (hire, error) {
 		j := c.turnJob()
 		// One started before, or offered to another turn, keeps its scope: that conversation may have it already.
 		if j.Tries == 0 && j.Steer == "" {
-			if j.Callback == "" && j.ReplyAgent != "" {
-				c.resume(j, j.ReplyAgent)
-			}
-			if j.Callback != "" && c.inputScope(*j) != j.CallbackScope {
-				// Policy or archive generation changed after this callback was bound: re-check the
-				// delegation against the live scope (additive machine grants stay bound; revocations
-				// or other policy changes fall back to the machine's scope).
-				agent := j.Callback
-				j.InterruptedWeb = nil
-				j.Direct, j.Address, j.Callback, j.CallbackScope, j.Prefix = false, "", "", "", ""
-				c.resume(j, agent)
-			}
 			j.Scope = c.inputScope(*j)
 			j.TurnAccess = c.snapshotMachineAccess()
-			c.recordActivity(*j)
 			if !slices.Contains(c.Scopes, j.Scope) {
 				c.Scopes = append(c.Scopes, j.Scope)
 			}
 		}
+		if j.Scope == orgScope {
+			// The org's log goes on whatever the hire is set up as, and so does a message in it.
+			j.Policy, j.TurnAccess = c.baseInputScope(*j), c.snapshotMachineAccess()
+		}
+		j.OpenUntil = time.Now().Add(r.e.turnTimeout() / 2).UTC()
 		j.Steer = ""
 		j.Tries++
 		state = *c
@@ -264,8 +256,6 @@ type turnResult struct {
 	confirmedSender bool
 	// steered are the messages that joined the turn (see steer.go).
 	steered []string
-	// imported are the legacy scopes actually imported into this turn's input (see history.go).
-	imported []string
 }
 
 // finish takes a message off the queue, with those that joined its turn, and notes how the hire's model fared.
@@ -285,7 +275,7 @@ func (r *runner) finish(ctx context.Context, j job, res turnResult) {
 		return
 	}
 	// People and agents on machines read what came of their messages: their conversation is read ahead.
-	if j.Callback == "" && j.App == nil && j.Grant == nil && j.Scope != "" && (j.Sender == "" && j.MemberSince != "" || strings.HasPrefix(j.Sender, "machine/")) {
+	if j.App == nil && j.Grant == nil && j.Scope != "" && (j.Sender == "" && j.MemberSince != "" || strings.HasPrefix(j.Sender, "machine/")) {
 		if st, err := r.get(); err == nil && st.inputScope(j) == j.Scope {
 			go r.warm(context.WithoutCancel(ctx), st, j)
 		}
@@ -300,15 +290,6 @@ func (c *hire) finish(j job, res turnResult) error {
 	}
 	if res.confirmedSender && res.failed == "" {
 		c.recordPaidHistory(*input)
-	}
-	if res.failed == "" {
-		c.carryWebReplies(*input, res.steered)
-		for _, scope := range res.imported {
-			if c.Imported == nil {
-				c.Imported = map[string]bool{}
-			}
-			c.Imported[scope] = true
-		}
 	}
 	before := len(c.Pending)
 	c.settle(j.ID, res.steered)
@@ -440,12 +421,11 @@ func (r *runner) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.Send
 	if err := r.bindSender(&j, in.Origin); err != nil {
 		return agentapi.SendResult{}, err
 	}
-	if o := in.Origin; o != nil && o.Direct && o.Human && o.Machine == "" && o.APIKey == "" && o.Message != nil && j.Requester != "" && j.MemberSince != "" {
+	if o := in.Origin; j.Human && o.Message != nil && j.Requester != "" && j.MemberSince != "" {
 		j.Address = o.Message.ReplyTo
 		if j.Sender == "website" {
 			j.Address = in.ReplyTo
 		}
-		j.Direct = j.Address != "" && (j.Sender != "" || j.Address == "console")
 	}
 	if p := in.WebPlan; p != nil {
 		if p.Agent != r.id() || j.Sender != "website" || in.Origin == nil || !in.Origin.Human || j.OrgKey != "" {
@@ -463,7 +443,6 @@ func (r *runner) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.Send
 		if !p.At.Equal(grant.At) {
 			return agentapi.SendResult{}, agentapi.Errorf("forbidden", "the subscription changed; confirm again")
 		}
-		j.Direct = false
 		j.Grant = &grant
 	}
 	if !r.up() {
@@ -482,13 +461,13 @@ func (r *runner) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.Send
 		if len(c.Pending) >= maxPending {
 			return errQueueFull
 		}
-		if o := in.Origin; o != nil && !o.Human && o.Machine != "" && o.StarterRecorded && j.OrgKey == "" && j.Grant == nil {
-			j.ReportRoute = o.ReportRoute
-			j.ReplyAgent = in.ReplyTo
-			c.resume(&j, in.ReplyTo)
+		if o := in.Origin; o != nil && !o.Human && o.Machine != "" && j.OrgKey == "" && j.Grant == nil {
+			j.ReplyAgent, j.ReportRoute = in.ReplyTo, o.ReportRoute
 		}
-		if o := in.Origin; o != nil && o.ReportRoute != "" && j.Callback == "" {
-			return agentapi.Errorf("forbidden", "invalid or expired report address")
+		if o := in.Origin; o != nil && (o.StarterRecorded || o.ReportRoute != "") {
+			if known := c.report(&j); !known && o.ReportRoute != "" {
+				return agentapi.Errorf("forbidden", "invalid or expired report address")
+			}
 		}
 		c.Pending = append(c.Pending, j)
 		return nil
@@ -536,6 +515,7 @@ func (r *runner) bindSender(j *job, o *agentapi.Origin) error {
 	if o.Machine != "" && j.Sender == "" && j.OrgKey == "" {
 		j.Sender = "isolated/" + j.ID
 	}
+	j.Unknown = o.Message != nil && o.Machine == "" && o.APIKey == "" && j.Requester == ""
 	return nil
 }
 
@@ -599,7 +579,7 @@ func heading(in agentapi.LocalSend, now time.Time) string {
 	return fmt.Sprintf("[%s] Not from a person in the org.", at)
 }
 
-const uncertainFailure = "We could not confirm whether this message or its offered follow-ups ran. Check for completed actions before resending. The next message starts a fresh conversation."
+const uncertainFailure = "We could not confirm whether this message ran to its end. Check for completed actions before resending."
 
 func (r *runner) failUncertain(j job) error {
 	return r.updateHosted(context.Background(), r.curToken(), false, func(c *hire, held corehost.Held) error {
@@ -612,15 +592,10 @@ func (r *runner) failUncertain(j job) error {
 	})
 }
 
-// Offers may already have run. Retire them with their turn and fence its
-// journal, leaving untouched inputs to be claimed under current policy.
+// failUncertain gives up on a turn that may have done some of its work. Its log goes on: the worker puts it in order before
+// the next turn, and says of a message offered to this one what became of it there, without running it again. Only a
+// message whose next turn would be in another log cannot be asked after, and is given up with the turn.
 func (c *hire) failUncertain(j job, at time.Time) {
-	if j.Scope != "" && c.ScopeGeneration[j.Scope] == "" {
-		if c.ScopeGeneration == nil {
-			c.ScopeGeneration = map[string]string{}
-		}
-		c.ScopeGeneration[j.Scope] = j.ID
-	}
 	if c.Turn == j.ID {
 		c.Turn = ""
 	}
@@ -628,7 +603,12 @@ func (c *hire) failUncertain(j job, at time.Time) {
 		c.Unsettled, c.UnsettledScope = "", ""
 	}
 	before := len(c.Pending)
-	c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool { return p.ID == j.ID || j.ID != "" && p.Steer == j.ID })
+	c.Pending = slices.DeleteFunc(c.Pending, func(p job) bool {
+		return p.ID == j.ID || j.ID != "" && p.Steer == j.ID && c.inputScope(p) != j.Scope
+	})
+	if j.ID != "" {
+		c.settle(j.ID, nil)
+	}
 	c.Failed = uncertainFailure
 	summary := activitySummary{At: at, Messages: before - len(c.Pending), Failed: true}
 	c.Recent = append([]activitySummary{summary}, c.Recent[:min(len(c.Recent), 4)]...)

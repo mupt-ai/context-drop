@@ -22,32 +22,24 @@ test("bridge requires auth and sender-funded turns reject steering offers", { ti
 	assert.deepEqual([(await closed)[0], model.seen.length], [1008, 1]);
 });
 
-for (const scenario of ["offer", "handoff", "both"] as const) {
-	test(`parallel tools finish before ${scenario}`, { timeout: 8000 }, async (t) => {
-		const org = await scopedOrg(t), model = await scriptedModel(t, [{ calls: [["held_tool", {}], ["held_tool", {}]] }, { say: "done" }, { say: "beta" }]), c = await w.connect(t);
-		t.after(() => w.forget("scope-test", scenario));
-		const run = async (scope: string) => { org.authorized.set(scope, scope); await c.run(w.req(org, model, { org: "scope-test", agent: scenario, id: scope, scope, key: `fake-${scope}`, text: `${scope} input`, tools: heldTools })); };
-		await run("alpha");
-		await org.toolOpen;
-		const withOffer = scenario !== "handoff", withHandoff = scenario !== "offer";
-		if (withOffer) await offer(c, "b", "same authority push", "alpha", "alpha");
-		if (withHandoff) await c.send({ type: "handoff", id: "alpha" });
-		const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
-		c.socket.ping(); await pong;
-		assert.equal(model.seen.length, 1);
-		org.releaseTool();
-		const first = await c.next();
-		assert.deepEqual([first?.status, first?.result, org.calls.length, model.seen.length], [200, { failed: "", accepted: withOffer ? ["b"] : [] }, 2, withOffer ? 2 : 1]);
-		if (withOffer) assert.ok(model.seen[1].messages.slice(-3).map((m: Body) => m.role).join(",") === "tool,tool,user" && /same authority push/.test(JSON.stringify(model.seen[1].messages.at(-1))));
-		if (withHandoff) {
-			await run("beta");
-			assert.equal((await c.next())?.status, 200);
-			const beta = JSON.stringify(model.seen.at(-1)!.messages);
-			assert.ok(/beta input/.test(beta) && !/alpha input|synthetic tool result|same authority push/.test(beta) && model.headers.at(-1)!.authorization === "Bearer fake-beta");
-		}
-		assert.ok(org.requests.every((r) => r.path.endsWith("/open") || r.path.endsWith("/commit")));
-	});
-}
+test("parallel tools finish before an offer joins, and an older server's handoff ends nothing", { timeout: 8000 }, async (t) => {
+	const org = await scopedOrg(t), model = await scriptedModel(t, [{ calls: [["held_tool", {}], ["held_tool", {}]] }, { say: "done" }]), c = await w.connect(t);
+	t.after(() => w.forget("scope-test", "parallel"));
+	org.authorized.set("alpha", "alpha");
+	await c.run(w.req(org, model, { org: "scope-test", agent: "parallel", id: "alpha", scope: "alpha", tools: heldTools }));
+	await org.toolOpen;
+	await offer(c, "b", "from somebody else", "alpha", "alpha");
+	await c.send({ type: "handoff", id: "alpha" });
+	const pong = once(c.socket, "pong", { signal: AbortSignal.timeout(3000) });
+	c.socket.ping(); await pong;
+	assert.equal(model.seen.length, 1);
+	org.releaseTool();
+	const receipt = await c.next();
+	assert.deepEqual([receipt?.status, receipt?.result, org.calls.length, model.seen.length], [200, { failed: "", accepted: ["b"] }, 2, 2]);
+	assert.equal(model.seen[1].messages.slice(-3).map((m: Body) => m.role).join(","), "tool,tool,user");
+	assert.match(JSON.stringify(model.seen[1].messages.at(-1)), /from somebody else/);
+	assert.ok(org.requests.every((r) => r.path.endsWith("/open") || r.path.endsWith("/commit")));
+});
 
 async function runSteered(t: TestContext, orgName: string, org: Awaited<ReturnType<typeof orgServer>>, model: Awaited<ReturnType<typeof scriptedModel>>, c: Awaited<ReturnType<typeof w.connect>>) {
 	t.after(() => w.forget(orgName, "ops"));
@@ -142,7 +134,7 @@ for (const phase of ["queued", "active"] as const) {
 		const name = `restart-${phase}`, r = await runSteered(t, name, org, first, c);
 		assert.deepEqual([r.res?.result, cold.log.length > 0], [{ failed: "", accepted: ["job-2"] }, true]);
 		const coldReq = (agent: string, extra: Body = {}) => w.req(cold, model, { org: name, scope: "alpha", agent, ...extra });
-		assert.deepEqual([(await w.turn(coldReq("cold-unauth"), t)).status, (await w.turn(coldReq("cold-paid", { sender_plan: true, replay: ["job-2"] }), t)).status, model.seen.length], [500, 500, 0]);
+		assert.deepEqual([(await w.turn(coldReq("cold-paid", { sender_plan: true, replay: ["job-2"] }), t)).status, model.seen.length], [500, 0]);
 		const recovered = await w.turn(coldReq("cold-ok", { replay: ["job-2"] }), t);
 		assert.deepEqual([recovered.status, recovered.body, cold.holds("build green")], [200, { failed: "", accepted: ["job-2"] }, true]);
 		const replay = await w.turn(coldReq("cold-replay", { replay: ["job-2"] }), t);
@@ -223,11 +215,15 @@ test("same-conversation follow-up before send steers into one consolidated send 
 	const sendTool = { name: "send", description: "Send a message.", schema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" } } } };
 	const startTool = { name: "start_agent", description: "Start an agent.", schema: { type: "object", properties: { name: { type: "string" } } } };
 	const stopTool = { name: "stop_agent", description: "Stop an agent.", schema: { type: "object", properties: { id: { type: "string" } } } };
-	const c = await w.connect(t);
+	const c = await w.connect(t), sent: string[] = [];
 	const org = await orgServer(t, {
 		start_agent: () => "started agy-1",
 		stop_agent: () => "stopped old-1",
-		send: () => "sent",
+		send: (args, body) => {
+			if (!body.seen.includes("job-2")) return { deferred: true, pending: ["job-2"], text: "deferred: newer message arrived" };
+			sent.push(args.text);
+			return "sent";
+		},
 	});
 	const model = await scriptedModel(t, [
 		async () => {
@@ -251,8 +247,9 @@ test("same-conversation follow-up before send steers into one consolidated send 
 	const byTool = (name: string) => org.calls.filter((call) => call.tool === name);
 	assert.equal(byTool("start_agent").length, 1);
 	assert.equal(byTool("stop_agent").length, 1);
-	assert.deepEqual(byTool("send").map((call) => call.args.text), ["switched to agy and killed old-1"]);
-	assert.deepEqual(byTool("send")[0].seen, ["job-2"]);
+	assert.deepEqual(sent, ["switched to agy and killed old-1"]);
+	const seen = (name: string) => byTool(name).map((call) => call.seen);
+	assert.deepEqual([seen("start_agent"), seen("stop_agent"), seen("send")], [[[]], [["job-2"]], [[], ["job-2"]]]);
 });
 
 test("deferred send waits for delayed WS offer, bounds lost offer wait, and never replays on reconnect", { timeout: 15000 }, async (t) => {

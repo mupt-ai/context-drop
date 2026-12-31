@@ -17,6 +17,8 @@ export interface ToolSpec {
 }
 
 export interface Computer {
+	/** What the computer is found by. */
+	id?: string;
 	key?: string;
 	template?: string;
 	error?: string;
@@ -41,12 +43,22 @@ export interface Image {
 	name?: string;
 }
 
+/** Whose message it is: kept with it in the log, and never shown to the model. */
+export type By = {
+	person?: string;
+	since?: string;
+	sender?: string;
+	/** The chat it was sent in, or answers. */
+	to?: string;
+};
+
 export interface TurnRequest extends Agent, Server {
 	scope: string;
 	sender_plan?: boolean;
 	id: string;
 	text: string;
 	images?: Image[];
+	by?: By;
 	model: Model;
 	key: string;
 	system?: string;
@@ -60,7 +72,8 @@ export interface ReadRequest extends Agent, Server {
 	reader?: string;
 	reader_source?: string;
 	reader_since?: string;
-	console_only?: boolean;
+	/** Give only this reader's part of a log that holds everyone's, and mark it so. */
+	own?: By;
 	model: Model;
 	limit?: number;
 }
@@ -79,4 +92,5 @@ export interface Line {
 	input?: string;
 	result?: string;
 	failed?: boolean;
+	own?: boolean;
 }

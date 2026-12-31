@@ -9,95 +9,81 @@ import (
 
 const delegationLifetime = 30 * 24 * time.Hour
 
-// A machine can speak for any session on it. Match the joined machine,
-// child ID, recorded starter requester, membership and current policy.
-// Never promote a machine's words to a human message or authorize via
-// machine ownership alone.
+// delegation is where what an agent on a machine reports belongs: Address, the chat its work was asked for in, empty when
+// that was several. A machine can speak for any session on it, so it is matched by the agent and the machine as it
+// joined. It says only where an answer goes: a machine's words are never a person's.
 type delegation struct {
-	Route      string             `json:"route,omitempty"`
-	Agent      string             `json:"agent"`
-	Source     string             `json:"source"`
-	Scope      string             `json:"scope"`
-	TurnAccess *turnMachineAccess `json:"turn_access,omitempty"`
-	Address    string             `json:"address"`
-	At         time.Time          `json:"at"`
+	Route   string    `json:"route,omitempty"`
+	Agent   string    `json:"agent"`
+	Source  string    `json:"source"`
+	Address string    `json:"address"`
+	At      time.Time `json:"at"`
 }
 
-func (c *hire) delegate(j job, agent, source string) {
+// delegate records that the hire started agent for address.
+func (c *hire) delegate(address, agent, source string) {
 	c.Reports = slices.DeleteFunc(c.Reports, func(d delegation) bool { return d.Agent == agent })
 	c.Delegates = slices.DeleteFunc(c.Delegates, func(d delegation) bool { return d.Agent == agent })
-	c.Delegates = append(c.Delegates, delegation{Agent: agent, Source: source, Scope: j.Scope, TurnAccess: j.TurnAccess, Address: j.Address, At: time.Now().UTC()})
+	c.Delegates = append(c.Delegates, delegation{Agent: agent, Source: source, Address: address, At: time.Now().UTC()})
 	c.Delegates = c.Delegates[max(0, len(c.Delegates)-maxPending):]
-	// Bind any unclaimed report from this child that arrived while start_agent was still in flight.
+	// A report from it can come while start_agent is still in flight.
 	for i := range c.Pending {
-		p := &c.Pending[i]
-		if p.Tries == 0 && p.Steer == "" && p.Callback == "" && p.ReplyAgent == agent {
-			c.resume(p, p.ReplyAgent)
+		if p := &c.Pending[i]; p.Tries == 0 && p.Steer == "" && p.Address == "" && p.ReplyAgent == agent {
+			c.report(p)
 		}
 	}
 }
 
-// The bare hire ID remains the return address of the start prompt. Give each
-// different destination its own address so late and repeated replies can arrive
-// in any order. Only a confirmed child can acquire a private return route.
-func (c *hire) followUp(j job, agent string) (string, error) {
+// followUp is the return address for a message to agent on behalf of address. The bare hire ID remains that of the
+// start prompt. Give each different destination its own address so late and repeated replies can arrive in any order.
+func (c *hire) followUp(j job, address, agent string) (string, error) {
 	for _, d := range c.Delegates {
 		// An expired binding grants no return route and cannot restrict ordinary sends.
 		if d.Agent != agent || time.Since(d.At) > delegationLifetime {
 			continue
 		}
-		if !j.Direct || j.Address == "" || !d.matches(*c, j, j.Scope) {
+		if !j.ofOrg() {
 			return "", errors.New("this agent belongs to a different conversation")
 		}
-		if j.Address == d.Address {
+		if address == d.Address {
 			return "", nil
 		}
 		route := newID()
-		c.Reports = append(c.Reports, delegation{
-			Agent: agent, Source: d.Source, Scope: j.Scope, TurnAccess: j.TurnAccess,
-			Address: j.Address, At: time.Now().UTC(), Route: route,
-		})
+		c.Reports = append(c.Reports, delegation{Agent: agent, Source: d.Source, Address: address, At: time.Now().UTC(), Route: route})
 		c.Reports = c.Reports[max(0, len(c.Reports)-maxPending):]
 		return route, nil
 	}
 	return "", nil
 }
 
-func (d delegation) matches(c hire, candidate job, liveScope string) bool {
-	if d.Scope == liveScope {
-		return true
-	}
-	return d.TurnAccess != nil && c.scopeWithAccess(candidate, d.TurnAccess) == d.Scope && c.stillAllowsMachineAccess(d.TurnAccess)
-}
-
-func (c hire) resume(j *job, agent string) {
-	if agent == "" || !machineSource(j.Sender) || j.Requester == "" || j.MemberSince == "" || j.OrgKey != "" || j.Grant != nil {
-		return
+// report gives j, a message from an agent on a machine, the chat it answers, and reports whether it is known: that the
+// hire started the agent, or gave it the address it answers at.
+func (c hire) report(j *job) bool {
+	if j.ReplyAgent == "" || !machineSource(j.Sender) || !j.ofOrg() {
+		return false
 	}
 	routes := c.Delegates
 	if j.ReportRoute != "" {
 		routes = c.Reports
 	}
 	for _, d := range routes {
-		if d.Route != j.ReportRoute || d.Agent != agent || d.Source != j.Sender || time.Since(d.At) > delegationLifetime {
-			continue
+		if d.Route == j.ReportRoute && d.Agent == j.ReplyAgent && d.Source == j.Sender && time.Since(d.At) <= delegationLifetime {
+			j.Address = d.Address
+			return true
 		}
-		candidate := *j
-		candidate.Direct = true
-		liveScope := c.inputScope(candidate)
-		if !d.matches(c, candidate, liveScope) {
-			return
-		}
-		j.Direct, j.Address, j.Callback, j.CallbackScope = true, d.Address, agent, liveScope
-		if turn := c.turnJob(); turn != nil && turn.Sender == "website" && turn.Scope == liveScope {
-			j.InterruptedTurn = turn.ID
-		}
-		data, _ := xml.Marshal(struct {
-			XMLName xml.Name `xml:"agent_report"`
-			Agent   string   `xml:"agent,attr"`
-			Address string   `xml:"report_to,attr"`
-		}{Agent: agent, Address: d.Address})
-		j.Prefix = string(data) + "\n"
-		return
 	}
+	return false
+}
+
+// reportHeader tells the model whose report a message is, and where the answer belongs.
+func (j job) reportHeader() string {
+	if j.ReplyAgent == "" || j.Address == "" || j.Prefix != "" {
+		return ""
+	}
+	data, _ := xml.Marshal(struct {
+		XMLName xml.Name `xml:"agent_report"`
+		Agent   string   `xml:"agent,attr"`
+		Address string   `xml:"report_to,attr"`
+	}{Agent: j.ReplyAgent, Address: j.Address})
+	return string(data) + "\n"
 }

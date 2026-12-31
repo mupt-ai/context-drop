@@ -3,7 +3,7 @@
 Runs [hires](../docs/hires.mdx) on pi-durable. The org server owns the inbox, lease and journal. The worker owns one execution loop (`src/agent.ts`); pi-durable owns model and tool scheduling. Slack and other channels enter through the same inbox.
 
 ```
-GET  /v1/agent   authenticated WebSocket: input, handoff, receipt
+GET  /v1/agent   authenticated WebSocket: input, receipt
 POST /v1/turn/status  read-only sender receipt recovery
 POST /v1/read    a hire's transcript
 POST /v1/check   try a model with one prompt
@@ -25,23 +25,31 @@ Every call but `/health` carries `X-Agents-Token`, which must equal `AGENTS_WORK
 
 ```text
 input committed → server wakes the lease owner → WebSocket → pi-durable → durable receipt
-                                                        ├─ same scope: submit
-                                                        └─ other scope: hand off
 ```
 
-Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in process. Reconnect catches up from durable state. There is no inbox polling, tool-boundary fetch or compatibility fallback. Before an outbound `send` executes, the worker drains received steering inputs and defers the send if a same-conversation follow-up is waiting locally or committed on the server, waiting briefly for delayed WebSocket delivery before continuing. After a tool round or a final answer, the worker waits for all compatible inputs it has received to enter the durable inbox. The next model request sees them together in arrival order. A parallel tool batch is one round; an already-sent model request cannot change.
+Postgres `LISTEN`/`NOTIFY` wakes the owner across replicas; SQLite signals in process. Reconnect catches up from durable state. There is no inbox polling, tool-boundary fetch or compatibility fallback.
 
-Each input is independently authorized. A change in requester, conversation, policy or payer requires a clean context: no shared model history, tools, credentials or sandbox. Slack reads, sends and deliberate reactions are extension tools, not part of this loop. `react_slack` needs the tool grant, the bot's `reactions:write` scope and access to the target; no automatic acknowledgment is sent.
+A hire has one journal for its org, in the scope `org`: people's messages from every place, other hires, and what its coding agents report. All of them steer into the running turn. After a tool round or a final answer, the worker waits for the inputs it has received to enter the durable inbox, and the next model request sees them together in arrival order. A parallel tool batch is one round; an already-sent model request cannot change. After 10 minutes a turn takes only inputs from the chats it already has, so it ends; the rest start the next one.
 
-After disconnect, the inbox keeps the primary input and linked offers. The worker first checks the journal without calling a model. It records a lease-fenced intent before each logical generation or compaction call and resolves it in the same commit as the known outcome. An uncertain call fails the input and all offers that may have joined it. The server retires that journal and continues with untouched messages. This does not prevent SDK-internal retries or make arbitrary tool effects exactly once.
+These have scopes of their own and wait for the running turn: an API key, an app conversation, someone the server cannot name, and each sender-funded input. They share no model history, tools, credentials or sandbox with the org's.
+
+The server decides what a tool call may do, from the inputs the worker says the model has seen (`seen`). With several senders the turn acts for none of them in particular, so a machine owner's own permission does not count. A `send` is deferred when a newer message from the chat being answered is waiting. Slack reads, sends and deliberate reactions are extension tools, not part of this loop. `react_slack` needs the tool grant, the bot's `reactions:write` scope and access to the target; no automatic acknowledgment is sent.
+
+Each input is stored with whose it is (`by`), which the model never sees. A read of the org's journal names its reader (`own`), and the worker returns only that reader's messages, and the answers and tool calls of turns that held nobody else's.
+
+After disconnect, the inbox keeps the primary input and linked offers. The worker first checks the journal without calling a model. It records a lease-fenced intent before each logical generation or compaction call and resolves it in the same commit as the known outcome. An uncertain call fails the input and the offers the model had read; the journal goes on with the next message. This does not prevent SDK-internal retries or make arbitrary tool effects exactly once.
 
 ## Rollout and Existing Data
 
-Drain active legacy turns, then coordinate the server and worker upgrade: the old unary and steering-stream endpoints cannot bridge mixed legacy/current revisions. Verify authenticated WebSocket upgrades and request limits on the deployed path before opening traffic. Do not roll back scoped pending work into the legacy shared journal. No new broker is required.
+Server and worker can be upgraded in either order. An older server's `handoff` frame is ignored. An older worker neither stores whose an input is nor marks what is a reader's own: the hire remembers what it is told meanwhile, but the server shows it to nobody.
 
-Legacy shared journals and sandbox files do not have verified per-input provenance. They are not moved or deleted. Everyone in the org reads a legacy journal, except one of a hire that was a person's own, which nobody reads. **All new execution scopes start with empty model history and no legacy computer files**: console, enrolled machines, Slack conversations, peers, app conversations, and sender-funded inputs. The console adds the reader's own current console scope and up to 30 completed sender-funded journals from the reader's current org membership, even if they disconnected their provider. Reading cannot authorize a model request. An enrolled machine can add its own enrollment's current scope, but cannot read paid receipts on the member's behalf. Neither view adds another requester's history, or an app's or Slack conversation's private entries. An org API key sees only its current key scope. A hire app reads its own replies through its event API; its pending or archived inputs are not transcript grants.
+The org's journal starts empty. Journals and computers from before it, one for each person and place, are neither moved nor deleted, and no model is given them; each person still reads their own in the hire's Activity. Everyone in the org reads a journal from before there were scopes, except one of a hire that was a person's own, which nobody reads.
 
-Check provider activity and tool effects before resending failed work. The next message in that conversation gets a fresh journal and computer files. The server applies the same recovery automatically to unresolved inputs left by older versions.
+A change of model, credentials, tools or access keeps the org's journal. A turn under way when access is taken away is refused, and its messages are worked on again under the new settings. Taking away a repository also replaces the computer.
+
+A person reads their own messages in the console, and up to 30 completed sender-funded journals from their current membership, even if they disconnected their provider. An enrolled machine reads what its own agents sent. An org API key sees only its key's scope. A hire app reads its own replies through its event API. Reading cannot authorize a model request.
+
+Check provider activity and tool effects before resending failed work.
 
 When the server bills the org for a computer on its own account, the message's `computer` is marked `metered`. The worker then pauses the computer when the message ends and answers with `computer_seconds`: how long it ran, from when the message first opened it until the pause.
 

@@ -104,10 +104,7 @@ function runConnection(socket: WebSocket) {
 		if (binary || stopped.signal.aborted) return reject();
 		try {
 			const frame = JSON.parse(raw.toString());
-			if (frame.type === "handoff") {
-				if (active && active.request.id === frame.id) active.conversation.handoff = true;
-				return;
-			}
+			if (frame.type === "handoff") return; // A server from before the org's shared memory; it works without one.
 			if (frame.type !== "input") return reject();
 			if (frame.turn !== undefined) {
 				if (!active || active.request.id !== frame.turn) return;

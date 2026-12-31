@@ -98,10 +98,11 @@ func setAgentState(t *testing.T, l lab, name string, fn func(map[string]any)) {
 	changeAgentsState(t, l, func(st map[string]any) { fn(st["agents"].(map[string]any)[name].(map[string]any)) })
 }
 
+// workerKilled is the org computers w was told to throw away.
 func workerKilled(w *fakeWorker) []string {
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
-	return slices.Clone(w.Killed)
+	return slices.DeleteFunc(slices.Clone(w.Killed), func(k string) bool { return !strings.Contains(k, "/scope/org in ") })
 }
 
 func wantWorkerTurn(t *testing.T, w *fakeWorker, idx int) workerTurn {

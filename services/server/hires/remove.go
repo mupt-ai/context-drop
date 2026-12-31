@@ -83,14 +83,17 @@ func (e *Ext) throwAway(org string, c hire) {
 	e.killComputer(org, c, key, "")
 }
 
-// killComputer kills the computer c has in the E2B account of key, unless the key unless reaches it too: both are
-// then keys to one account. The worker does it, as it is the one that reaches E2B. It is tried once.
+// killComputer kills the computer c has in the E2B account of key, the one it works on for the org and the one it had
+// before there were scopes, unless the key unless reaches it too: both are then keys to one account. The worker does it,
+// as it is the one that reaches E2B. It is tried once.
 func (e *Ext) killComputer(org string, c hire, key, unless string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	in := map[string]string{"org": org, "agent": c.workerKey(), "key": key, "unless": unless}
-	if err := e.worker(ctx, "computer/kill", in, nil); err != nil {
-		e.host.Log().Warn("hire: its computer was not thrown away", "org", org, "agent", c.Name, "err", err)
+	for _, computer := range []string{c.computerName(orgScope), c.workerKey()} {
+		in := map[string]string{"org": org, "agent": computer, "key": key, "unless": unless}
+		if err := e.worker(ctx, "computer/kill", in, nil); err != nil {
+			e.host.Log().Warn("hire: its computer was not thrown away", "org", org, "agent", c.Name, "err", err)
+		}
 	}
 }
 

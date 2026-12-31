@@ -25,15 +25,25 @@ type inputSpec struct {
 	ID     string      `json:"id"`
 	Text   string      `json:"text"`
 	Images []imageSpec `json:"images,omitempty"`
+	By     sentBy      `json:"by"`
+}
+
+// sentBy is whose message it is, which the worker keeps with it in the log, for the model never to see: it tells whose
+// reading of the log it belongs in (see transcript.go).
+type sentBy struct {
+	Person string `json:"person,omitempty"`
+	Since  string `json:"since,omitempty"`
+	Sender string `json:"sender,omitempty"`
+	// To is the chat it was sent in, or answers.
+	To string `json:"to,omitempty"`
 }
 
 // inputAttempt is one start of a turn on a message.
 type inputAttempt struct {
-	job      job
-	request  turnRequest
-	with     thinking // what the hire thinks with for it
-	hold     string   // the hold on its computer's time, where the org is billed for it
-	imported []string // legacy scopes actually imported into request.Text
+	job     job
+	request turnRequest
+	with    thinking // what the hire thinks with for it
+	hold    string   // the hold on its computer's time, where the org is billed for it
 }
 
 // workerInputFrame is the worker's receipt for a turn.
@@ -54,7 +64,7 @@ func inboxTopic(org, name string) string { return "hires/" + org + "/" + name }
 
 // input is a message with the files it came with.
 func (r *runner) input(ctx context.Context, j job) inputSpec {
-	s := inputSpec{ID: j.ID, Text: j.Prefix + j.Text}
+	s := inputSpec{ID: j.ID, Text: j.reportHeader() + j.Prefix + j.Text, By: sentBy{Person: j.Requester, Since: j.MemberSince, Sender: j.Sender, To: j.Address}}
 	if len(j.Files) > 0 {
 		var notes []string
 		s.Images, notes = r.e.attached(ctx, r.org, r.id(), j)
@@ -187,7 +197,7 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 	if a.request.SenderPlan && failed != "" {
 		failed = senderTurnFailed
 	}
-	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered, imported: a.imported})
+	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered})
 	r.busyNow(true)
 	return nil
 }
@@ -211,7 +221,7 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 
 	j := a.job
 	var sent []string
-	for handoff := false; ; {
+	for {
 		st, err := r.get()
 		switch {
 		case err != nil:
@@ -233,12 +243,6 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 			}
 			sent = append(sent, offer.ID)
 		}
-		if !handoff && handoffNeeded(st, j, sent) {
-			if err := write(map[string]string{"type": "handoff", "id": j.ID}); err != nil {
-				return none, nil, err
-			}
-			handoff = true
-		}
 		select {
 		case <-ctx.Done():
 			return none, nil, ctx.Err()
@@ -249,28 +253,15 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 	}
 }
 
-// handoffNeeded reports whether the next message waiting cannot join the active turn (another scope, or another
-// source/callback in the same shared scope): the turn is then to end after its current tools, rather than keep that
-// one waiting.
-func handoffNeeded(st hire, active job, offered []string) bool {
-	for _, next := range st.Pending {
-		if next.ID == active.ID || slices.Contains(offered, next.ID) {
-			continue
-		}
-		return active.Scope != st.inputScope(next) || (next.Scope != "" && next.Scope != active.Scope) ||
-			(active.Direct && next.Direct && !sameSource(active, next))
-	}
-	return false
-}
-
 // validReceipt reports whether joined, the messages the worker says joined a turn, are among those it was told of,
-// in their order.
+// each once.
 func validReceipt(replay, sent, joined []string) bool {
-	allowed := slices.Clone(replay)
-	for _, id := range sent {
-		if !slices.Contains(allowed, id) {
-			allowed = append(allowed, id)
+	seen := map[string]bool{}
+	for _, id := range joined {
+		if seen[id] || !slices.Contains(replay, id) && !slices.Contains(sent, id) {
+			return false
 		}
+		seen[id] = true
 	}
-	return slices.Equal(joined, slices.DeleteFunc(allowed, func(id string) bool { return !slices.Contains(joined, id) }))
+	return true
 }

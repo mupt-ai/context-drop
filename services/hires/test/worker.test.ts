@@ -51,7 +51,7 @@ test("auth refusal, denied org tool, 409 log conflict, turn limit, and model and
 
 	const loopOrg = await orgServer(t, { list_agents: () => "working" }), conflictOrg = await orgServer(t);
 	const limited = await w.turn(w.req(loopOrg, await scriptedModel(t, [{ call: ["list_agents", {}] }]), { org: "acme-err", agent: "loop" }), t);
-	assert.ok(/turn_limit/.test(limited.body.failed) && loopOrg.calls.length < 60);
+	assert.ok(/turn_limit/.test(limited.body.failed) && loopOrg.calls.length < 110);
 	conflictOrg.log.push({ seq: 1, id: "other", data: "[]" });
 	conflictOrg.hideFromOpen();
 	assert.equal((await w.turn(w.req(conflictOrg, await scriptedModel(t, [{ say: "never" }]), { org: "acme-err", agent: "conflict" }), t)).status, 409);
@@ -125,30 +125,32 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 	assert.deepEqual(catalog.providers.flatMap((p) => p.models.filter(({ id }) => !openModels({ provider: p.id, model: id }, "key").getModel(p.id, id)).map(({ id }) => `${p.id}/${id}`)), []);
 });
 
-test("console_only transcript read scans past non-console turns beyond the limit window", async (t) => {
-	const org = await orgServer(t, {}, { pageSize: 1000 });
+test("a reader of the org's log gets their own messages, and the work of turns that were theirs alone", async (t) => {
+	const org = await orgServer(t, { list_agents: () => "working" }, { pageSize: 1000 }), c = await w.connect(t);
 	const model = await scriptedModel(t, [
-		{ say: "console answer" },
-		{ say: "slack answer" },
+		{ say: "for ada" }, { say: "for bob" },
+		async () => { await c.send({ type: "input", turn: "a2", scope: "org", input: { id: "b2", text: "bob joins", by: bob } }); await new Promise((r) => setTimeout(r, 50)); return { call: ["list_agents", {}] }; },
+		{ say: "for both" }, { say: "for the machine" },
 	]);
-	t.after(() => w.forget("acme-console-only", "ops"));
-	const base = { org: "acme-console-only", agent: "ops", scope: "direct", tools: [] };
-	assert.equal((await w.turn(w.req(org, model, {
-		...base, id: "c1", text: '<message source="web" thread="ops" channel="ops" sender="u_ada" id="c1" reply_to="console" reply="false"></message>\nhello from console',
-	}), t)).body.failed, "");
-	for (let i = 0; i < 6; i++) {
-		assert.equal((await w.turn(w.req(org, model, {
-			...base, id: `s${i}`, text: `<message source="slack" thread="D1" channel="D1" sender="U1" id="s${i}" reply_to="slack:D1" reply="false"></message>\nslack msg ${i}`,
-		}), t)).body.failed, "");
-	}
-	const read = await w.post("/v1/read", {
-		org: "acme-console-only", agent: "ops", api: org.url, token: "cdh_test",
-		model: { provider: "custom", model: "fake", base_url: model.url },
-		limit: 4, console_only: true,
-	});
-	assert.equal(read.status, 200);
-	const entries = read.body.entries as { role: string; text: string }[];
-	assert.deepEqual(entries.map((e) => e.role), ["user", "assistant"]);
-	assert.match(entries[0].text, /hello from console/);
-	assert.equal(entries[1].text, "console answer");
+	t.after(() => w.forget("acme-readers", "ops"));
+	const ada = { person: "ada", since: "1", to: "console" }, bob = { person: "bob", since: "1", sender: "website", to: "web:1" }, machine = { sender: "machine/mac/1" };
+	const turn = async (id: string, text: string, by: Body) => {
+		await c.run(w.req(org, model, { org: "acme-readers", scope: "org", id, text, by }));
+		assert.equal((await c.next())?.result?.failed, "");
+	};
+	await turn("a1", "ada asks", ada);
+	await turn("b1", "bob asks", bob);
+	await turn("a2", "ada asks again", ada);
+	await turn("m1", "a report", machine);
+	const read = async (own: Body) => {
+		const res = await w.post("/v1/read", { org: "acme-readers", agent: "ops", scope: "org", api: org.url, token: "cdh_test", model: { provider: "custom", model: "fake", base_url: model.url }, own });
+		assert.ok(res.body.entries.every((e: Body) => e.own === true));
+		return res.body.entries.map((e: Body) => e.text ?? e.name);
+	};
+	assert.deepEqual(await read({ person: "ada", since: "1" }), ["ada asks", "for ada", "ada asks again", "list_agents"]);
+	assert.deepEqual(await read({ person: "ada", since: "1", to: "web:1" }), []);
+	assert.deepEqual(await read({ person: "bob", since: "1" }), ["bob asks", "for bob", "bob joins"]);
+	assert.deepEqual(await read({ person: "bob", since: "2" }), []);
+	assert.deepEqual(await read(machine), ["a report", "for the machine"]);
+	assert.deepEqual(await read({}), []);
 });

@@ -1,7 +1,7 @@
 // An agent's conversation as people read it back.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
-import type { Line } from "./types.ts";
+import type { By, Line } from "./types.ts";
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: unknown };
 const partText = (content: string | Part[] | undefined) =>
@@ -23,23 +23,30 @@ interface Message {
 	isError?: boolean;
 }
 
-function isConsoleEnvelope(text: string): boolean {
-	const msgEnd = text.indexOf("</message>\n");
-	if (msgEnd > 0 && text.startsWith("<message ")) {
-		const openEnd = text.indexOf(">");
-		if (openEnd > 0 && openEnd < msgEnd) {
-			const open = text.slice(0, openEnd + 1);
-			return open.includes(' source="web"') && open.includes(' reply_to="console"');
-		}
-	}
-	const reportEnd = text.indexOf("</agent_report>\n");
-	if (reportEnd > 0 && text.startsWith("<agent_report ")) {
-		const openEnd = text.indexOf(">");
-		if (openEnd > 0 && openEnd < reportEnd) {
-			return text.slice(0, openEnd + 1).includes(' report_to="console"');
-		}
-	}
-	return false;
+/** A message in the log, with whose it is and the turn it is in. */
+type Sent = By & { id: string; turn: string };
+export const MessageEntry = durable.defineEntry<Sent>("context-drop/message");
+
+// How far back a reader's own part of a log that holds everyone's is looked for.
+const OWN_ENTRIES = 4000;
+
+function isBy(sent: Sent, reader: By): boolean {
+	if (sent.person !== reader.person || sent.since !== reader.since) return false;
+	if (reader.sender) return sent.sender === reader.sender;
+	return !!reader.person && (reader.to ? sent.to === reader.to : !!sent.to);
+}
+
+// ownEntries is reader's part of a log that holds everyone's: their messages, and what was done in a turn for as long
+// as it had no one else's.
+function ownEntries(entries: readonly durable.EntryRecord[], reader: By): durable.EntryRecord[] {
+	let alone = false;
+	return entries.filter((e) => {
+		if (e.kind === "pi.reset" || e.kind === "pi.compaction") return false;
+		if (!MessageEntry.is(e)) return alone;
+		const mine = isBy(e.data, reader);
+		alone = mine && (alone || e.data.id === e.data.turn);
+		return mine;
+	});
 }
 
 function toolInput(name: string | undefined, args: unknown): string {
@@ -81,41 +88,13 @@ function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 	return out;
 }
 
-// transcript turns a conversation's latest entries into what `cdrop read` shows.
-// When consoleOnly is set, scans backward across pages by turn boundary so external and web turns in a
-// shared direct journal never push console turns or their answers out of the window.
-export async function transcript(storage: durable.Storage, limit?: number, consoleOnly = false): Promise<Line[]> {
+// transcript turns a conversation's latest entries, or own's part of them, into what `cdrop read` shows.
+export async function transcript(storage: durable.Storage, limit?: number, own?: By): Promise<Line[]> {
 	const conversationId = durable.ROOT_CONVERSATION_ID;
 	if (!(await storage.conversation(conversationId, ctx))) return [];
 	const cap = Math.min(limit ?? 400, 2000);
-	if (!consoleOnly) {
-		const page = await storage.scanEntries({ conversationId }, cap, undefined, ctx);
-		return renderEntries([...page.items].reverse());
-	}
-	const keptTurns: Line[][] = [];
-	let keptLines = 0;
-	let currentReversed: durable.EntryRecord[] = [];
-	let cursor: durable.Cursor | undefined;
-	for (;;) {
-		const page = await storage.scanEntries({ conversationId }, 400, cursor, ctx);
-		for (const e of page.items) {
-			currentReversed.push(e);
-			const user = ((e.model ?? []) as Message[]).find((m) => m.role === "user");
-			if (!user) continue;
-			if (isConsoleEnvelope(partText(user.content))) {
-				const turnLines = renderEntries([...currentReversed].reverse());
-				if (keptTurns.length > 0 && keptLines + turnLines.length > cap) {
-					keptLines = cap;
-					break;
-				}
-				keptTurns.push(turnLines);
-				keptLines += turnLines.length;
-			}
-			currentReversed = [];
-			if (keptLines >= cap) break;
-		}
-		if (keptLines >= cap || !page.next) break;
-		cursor = page.next;
-	}
-	return keptTurns.reverse().flat();
+	const page = await storage.scanEntries({ conversationId }, own ? OWN_ENTRIES : cap, undefined, ctx);
+	const entries = [...page.items].reverse();
+	if (!own) return renderEntries(entries);
+	return renderEntries(ownEntries(entries, own).slice(-cap)).map((line) => ({ ...line, own: true }));
 }

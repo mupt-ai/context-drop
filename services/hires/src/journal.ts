@@ -114,7 +114,8 @@ export class JournalStorage implements Storage {
 	}
 
 	get broken() { return this.#broken !== undefined; }
-	get unresolvedInvocation() { return this.#copy.invocation !== undefined; }
+	/** The turn whose model call has no known outcome. */
+	get unresolvedInvocation() { return this.#copy.invocation?.input; }
 	confirmInvocation() { this.#knownOutcome = true; }
 
 	#usable() {
@@ -196,6 +197,12 @@ export class JournalStorage implements Storage {
 			if (signal?.aborted) await this.#append(log, [], null);
 		}, signal);
 		signal?.throwIfAborted();
+	}
+
+	/** Give up on a model call whose turn is over, so that the next turn may make one. */
+	async clearInvocation() {
+		if (this.unresolvedInvocation === undefined) return;
+		await this.#write("a reader cannot settle a model call", (log) => this.#append(log, [], null));
 	}
 
 	#read<K extends keyof Omit<Storage, "commit" | "close" | "publishing">>(method: K): Storage[K] {

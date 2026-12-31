@@ -272,8 +272,8 @@ func (e *Ext) ConsoleEnabled(org, agent string) bool {
 	return true
 }
 
-// ActiveWebTyping returns convID -> originating web message ID for hires currently running
-// a console web-DM turn for userID on a hosted runner.
+// ActiveWebTyping returns convID -> originating web message ID for hires on a hosted runner currently running
+// a turn that has a console web-DM message of userID's.
 func (e *Ext) ActiveWebTyping(org, userID string) map[string]string {
 	if userID == "" {
 		return nil
@@ -287,14 +287,19 @@ func (e *Ext) ActiveWebTyping(org, userID string) map[string]string {
 		if c.Turn == "" || !e.host.Hosted(org, hireapi.Machine(c.Name)) {
 			continue
 		}
-		j := c.turnJob()
-		if j == nil || j.Sender != "website" || j.WebMessage == "" || j.Requester != userID {
+		t := c.turnJob()
+		if t == nil {
 			continue
 		}
-		if out == nil {
-			out = map[string]string{}
+		for _, j := range c.inTurn(*t, nil) {
+			if j.Sender != "website" || j.WebMessage == "" || j.Requester != userID {
+				continue
+			}
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[agentapi.ConversationID(userID, c.id(org))] = j.WebMessage
 		}
-		out[agentapi.ConversationID(userID, c.id(org))] = j.WebMessage
 	}
 	return out
 }

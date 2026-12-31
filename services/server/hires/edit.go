@@ -80,11 +80,15 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		if in.Front != nil && *in.Front {
 			st.clearFront()
 		}
-		drop = ch.Sandbox && moved
 		if err := ch.applyTools(tools, in, false); err != nil {
 			return err
 		}
+		had := *ch
 		ch.take(in, draft)
+		if losesRepo(had.Repos, ch.Repos) {
+			ch.Computer = newID()
+		}
+		drop = had.Sandbox && (moved || ch.Computer != had.Computer)
 		// The last failure was of the model or key it had. A new one was tried just now, and has not failed yet.
 		if ch.thinking() != mind || strings.TrimSpace(in.Key) != "" {
 			ch.Failed = ""
@@ -126,6 +130,14 @@ func (c *hire) take(in hireapi.Settings, draft hire) {
 	if in.Console != nil {
 		c.ConsoleDisabled = draft.ConsoleDisabled
 	}
+}
+
+// losesRepo reports whether next leaves out a repository that old allows.
+func losesRepo(old, next []string) bool {
+	if slices.Contains(next, hireapi.All) {
+		return false
+	}
+	return slices.ContainsFunc(old, func(repo string) bool { return !slices.Contains(next, repo) })
 }
 
 // planStands reports whether the sign-in the settings put a hire on is still the one that was confirmed.

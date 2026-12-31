@@ -22,7 +22,7 @@ const (
 // last, once all else stands.
 func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string) (a inputAttempt, refused string, err error) {
 	a.job, a.with = j, st.thinking()
-	if j.Scope == "" || !st.turnScopeValid(j) || (j.Callback != "" && j.CallbackScope != j.Scope) {
+	if !st.turnScopeValid(j) {
 		return a, "the input’s authorization context changed", nil
 	}
 	if ok, err := r.e.currentMember(r.org, j); err != nil {
@@ -49,10 +49,6 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 		inputSpec: r.input(ctx, j), Scope: j.Scope, SenderPlan: sender, Org: r.org, Agent: st.workerKey(),
 		API: r.e.api(), Token: token, Model: workerModel(model), Key: key, Tools: r.e.toolsFor(ctx, r.org, tools),
 	}
-	a.request.Text, a.imported, err = r.withHistory(ctx, st, token, j, a.request.Text)
-	if err != nil {
-		return a, "", err
-	}
 	if st.Sandbox {
 		a.request.Computer, a.hold = r.computer(ctx, st, j, tools)
 	}
@@ -65,16 +61,8 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 		a.hold = ""
 		return a, refused, err
 	}
-	if !sender && j.App == nil {
-		for _, p := range st.Pending {
-			if p.ID == j.ID {
-				continue
-			}
-			if !st.steered(p) || !steerable(j, p) {
-				break
-			}
-			a.request.Replay = append(a.request.Replay, p.ID)
-		}
+	for _, p := range st.inTurn(j, nil)[1:] {
+		a.request.Replay = append(a.request.Replay, p.ID)
 	}
 	return a, "", nil
 }
@@ -120,14 +108,14 @@ func (r *runner) computer(ctx context.Context, st hire, j job, tools []string) (
 			return &computerSpec{Error: err.Error()}, ""
 		}
 	}
-	spec = &computerSpec{Key: key, Template: r.e.E2BTemplate, Metered: hold != ""}
+	spec = &computerSpec{ID: st.computerName(j.Scope), Key: key, Template: r.e.E2BTemplate, Metered: hold != ""}
 	usesComputer := slices.ContainsFunc(tools, func(t string) bool { return slices.Contains(sandboxTools, t) })
 	if connected, _ := r.e.host.RepoConnected(r.org); !connected || j.App != nil || len(st.Repos) == 0 || !usesComputer {
 		return spec, hold
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if spec.Setup, err = r.e.host.RepoSetup(ctx, r.org, st.workerKey()+"/scope/"+j.Scope, st.Repos); err != nil {
+	if spec.Setup, err = r.e.host.RepoSetup(ctx, r.org, spec.ID, st.Repos); err != nil {
 		spec.Setup = nil
 		r.log().Warn("repository clone unavailable", "err", err)
 	}

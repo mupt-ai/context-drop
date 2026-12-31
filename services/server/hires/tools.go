@@ -29,7 +29,7 @@ type tool struct {
 	// Turn is the message the call was made for, and Scope the conversation it was made in (see hire.inputScope).
 	Turn  string `json:"turn,omitempty"`
 	Scope string `json:"scope,omitempty"`
-	// Seen lists steered message IDs already placed in the model's context for this turn.
+	// Seen lists the messages that joined the turn and are in the model's context already.
 	// Non-nil (including empty) when reported by the worker.
 	Seen []string `json:"seen,omitempty"`
 }
@@ -37,7 +37,7 @@ type tool struct {
 // maxToolBody fits a hire's send tool call carrying up to 10 MB of base64-encoded web attachments (~13.33 MB).
 const maxToolBody = 16 << 20
 
-const deferSendText = "A newer message from this conversation arrived before this send ran. Nothing was sent. Read the follow-up message next and send one consolidated reply."
+const deferSendText = "A newer message arrived from a chat you are answering, before this send ran. Nothing was sent. Read it next, then answer both in one message."
 
 // agentOf is the hire a call by its worker is made as; when it is none's, it has answered.
 func (e *Ext) agentOf(w http.ResponseWriter, r *http.Request, c sdk.Caller) (hire, bool) {
@@ -89,8 +89,8 @@ func (e *Ext) handleTool(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 		return
 	}
 	if in.Tool == sendTool {
-		// Re-read authoritative state right before CallTool so any runner.Send committed before this read
-		// defers a stale outbound send. A follow-up committed after this read (or during external delivery)
+		// Re-read authoritative state right before CallTool, so that a message committed before this read holds back an
+		// answer to its chat that does not know of it. One committed after this read (or during external delivery)
 		// is not intercepted here and instead steers into the next boundary or runs as its own turn.
 		fresh, err := e.get(c.Org, ch.Name)
 		if err != nil {
@@ -143,7 +143,7 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 			if now == nil || now.ID != j.ID || now.Scope != j.Scope || !c.turnScopeValid(*now) || !c.hosts(auth) {
 				return errNoAgent
 			}
-			return fn(c, c.delegationInput(*now, in.Seen))
+			return fn(c, *now)
 		})
 	}
 
@@ -151,15 +151,15 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	case requestMachineAccess:
 		return e.toolMachineAccess(ctx, org, ch, in)
 	case "members", "read_agent", "peek_pane", "send_keys", "ask_agent", "agent_messages", "start_agent", "stop_agent", "list_sessions", "list_machines":
-		if in.Tool == "start_agent" && j != nil && j.Direct && j.Address != "" {
+		if in.Tool == "start_agent" && j != nil && j.ofOrg() {
 			ctx = context.WithValue(ctx, corehost.StartedAgentKey{}, corehost.StartedAgent(func(agent, source string) error {
 				return updateTurn(context.Background(), func(c *hire, now job) error {
-					c.delegate(now, agent, source)
+					c.delegate(c.askedFrom(now, in.Seen), agent, source)
 					return nil
 				})
 			}))
 		}
-		caller := e.toolCaller(org, ch)
+		caller := e.toolCaller(org, ch, in.Seen)
 		switch in.Tool {
 		case "start_agent", "stop_agent", "send_keys":
 			caller.Starts = ch.has(in.Tool)
@@ -170,22 +170,17 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case sendTool:
-		if to := strings.TrimSpace(a.To); strings.HasPrefix(to, "web:") {
-			if !ch.allowsWebAddress(to) {
-				return "", errors.New("only a website turn can reply to its web address")
-			}
-			if err := e.reserveWebReply(ctx, org, auth, ch, to); err != nil {
-				return "", err
-			}
+		if strings.HasPrefix(strings.TrimSpace(a.To), "web:") && (j == nil || !j.ofOrg()) {
+			return "", errors.New("a web address reaches someone in the org, and this message is not from there")
 		}
-		caller := e.toolCaller(org, ch)
+		caller := e.toolCaller(org, ch, in.Seen)
 		caller.Sends = e.sendsTo(ctx, org, ch)
 		if j != nil {
 			ctx = context.WithValue(ctx, corehost.AgentReplyKey{}, corehost.AgentReply(func(agent string) (string, error) {
 				var route string
 				err := updateTurn(ctx, func(c *hire, now job) error {
 					var err error
-					route, err = c.followUp(now, agent)
+					route, err = c.followUp(now, c.askedFrom(now, in.Seen), agent)
 					if err == nil && route == "" {
 						return errNoChange
 					}
@@ -220,31 +215,22 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 	caller := sdk.NewCaller(org, hireapi.Machine(ch.Name), "", nil)
 	caller.OriginHost = hostOf(auth)
 	caller.ReplyTo = ch.id(org)
-	caller.Requester = e.toolCaller(org, ch).Requester
+	who := e.toolCaller(org, ch, in.Seen)
+	caller.Requester, caller.Several = who.Requester, who.Several
 	return e.host.CallExtensionTool(ctx, org, caller, in.Tool, in.Args)
 }
 
-// allowsWebAddress reports whether the active turn may reply to a web: message address:
-// website turns may reply to web: messages verified by webReply for the requester and hire,
-// callbacks have only their own destination and exact replies interrupted in this scope.
-func (c hire) allowsWebAddress(to string) bool {
-	j := c.turnJob()
-	if j == nil {
-		return false
-	}
-	if j.Callback != "" {
-		return j.Address != "" && to == j.Address || j.Direct && j.Scope != "" && j.Scope == j.CallbackScope && slices.Contains(j.InterruptedWeb, to)
-	}
-	return j.Sender == "website"
-}
-
-// toolCaller is a hire as the org's tools know it: the machines it was given, and whoever sent the message it is on, as the
-// server bound them to the turn. On a message from nobody the server knows, it acts for nobody.
-func (e *Ext) toolCaller(org string, ch hire) sdk.ToolCaller {
+// toolCaller is a hire as the org's tools know it: the machines it was given, and whom it acts for, as the server bound
+// them to the turn: whoever sent all the model has in it (seen, see inTurn). Once it has messages from more than one, it
+// acts for nobody, since any of them may be what asked. The same goes for a message from nobody the server knows.
+func (e *Ext) toolCaller(org string, ch hire, seen []string) sdk.ToolCaller {
 	tc := sdk.ToolCaller{Name: ch.Name, ReplyTo: ch.id(org), ByName: ch.Session == ""}
 	machines := ch.Machines
 	if j := ch.turnJob(); j != nil {
 		tc.Requester, tc.Keyed, tc.Turn = j.Requester, j.OrgKey != "", j.ID
+		if slices.ContainsFunc(ch.inTurn(*j, seen), func(p job) bool { return p.Requester != j.Requester || p.MemberSince != j.MemberSince }) {
+			tc.Requester, tc.Several = "", true
+		}
 		if j.TurnAccess != nil {
 			machines = j.TurnAccess.Machines
 		}

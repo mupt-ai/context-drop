@@ -4,12 +4,27 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 )
 
-// A hire keeps a conversation apart for each scope: whoever a message is from, with what the hire was given when it
-// came. A message is worked on only in its own scope, so one person's words never reach the model along with
-// another's, and nothing carries over once the hire's model or what it was given changes. A scope names a log, the
-// repository access and the computer that go with it.
+// A hire has one memory for its whole org (orgScope): what people there, their agents and the org's own services send
+// it, wherever they send it, is worked on in one log, which goes on when the hire is given another model or other
+// access. What comes from outside never joins it: a program's messages are kept by its key, those of someone the server
+// cannot name by where they came from, and one its sender pays for by itself. Each of those has a scope of its own,
+// which changes with what the hire was given.
+//
+// A scope names a log and the computer that goes with it. What a turn may do rests on the hire's settings, not on its
+// scope (see turnScopeValid).
+
+// orgScope is the scope of everything from the org.
+const orgScope = "org"
+
+// ofOrg reports whether j belongs in the org's memory: the server knows whom in the org it is from, or it has no author
+// outside, as with an agent's report, a mod's message or a notice of the server's.
+func (j job) ofOrg() bool {
+	return j.Grant == nil && j.App == nil && j.OrgKey == "" && !j.Unknown &&
+		(j.Requester != "" || !strings.HasPrefix(j.Sender, "extension/"))
+}
 
 func hashBytes(b []byte) string {
 	h := sha256.Sum256(b)
@@ -21,11 +36,20 @@ func hashJSON(v any) string {
 	return hashBytes(data)
 }
 
-// inputScope is the scope of a message, skipping journals with uncertain outcomes.
+// inputScope is the scope of a message.
 func (c hire) inputScope(j job) string {
+	if j.ofOrg() {
+		return orgScope
+	}
+	return c.ownScope(j)
+}
+
+// ownScope is the scope of a message kept apart. Everyone in the org had one too before their hires had one memory.
+func (c hire) ownScope(j job) string {
 	return c.advanceArchiveScope(c.baseInputScope(j))
 }
 
+// advanceArchiveScope skips the logs older servers retired when they could not tell how a turn ended.
 func (c hire) advanceArchiveScope(scope string) string {
 	for gen := c.ScopeGeneration[scope]; gen != ""; gen = c.ScopeGeneration[scope] {
 		scope = hashBytes([]byte(scope + "/after-archive/" + gen))
@@ -33,24 +57,30 @@ func (c hire) advanceArchiveScope(scope string) string {
 	return scope
 }
 
-func (c hire) scopeWithAccess(j job, access *turnMachineAccess) string {
-	return c.advanceArchiveScope(c.baseInputScopeWith(j, access.Machines, access.MachineAccess))
+// unchanged reports whether the hire is set up as it was when turn j was claimed.
+func (c hire) unchanged(j job) bool {
+	return j.Scope != "" && c.setUpAs(j, c.Machines, c.MachineAccess)
 }
 
-// turnScopeValid reports whether an in-flight turn j may continue in j.Scope.
-// Exact scope match is always valid. If only machine access expanded since j was claimed
-// (every machine permission active when j started is still authorized, and no non-machine
-// policy or archive generation changed), j may finish in j.Scope while its tool calls
-// remain capped to j.TurnAccess. Any revocation, narrowing, legacy-to-scoped replacement,
-// or non-machine change fences immediately.
-func (c hire) turnScopeValid(j job) bool {
-	if j.Scope == "" {
-		return false
+// setUpAs reports whether turn j was claimed with the settings the hire has now, had it this machine access.
+func (c hire) setUpAs(j job, machines []string, access map[string]machineAccessPolicy) bool {
+	now := c.baseInputScopeWith(j, machines, access)
+	if j.Scope == orgScope {
+		return now == j.Policy
 	}
-	if c.inputScope(j) == j.Scope {
+	return c.advanceArchiveScope(now) == j.Scope
+}
+
+// turnScopeValid reports whether an in-flight turn j may go on: the hire is set up as it was when j was claimed. If only
+// machine access expanded since (every machine permission active when j started is still authorized, and no non-machine
+// policy changed), j may finish while its tool calls remain capped to j.TurnAccess. Any revocation, narrowing,
+// legacy-to-scoped replacement, or non-machine change fences immediately. A message in the org's log is then claimed
+// again under the new settings.
+func (c hire) turnScopeValid(j job) bool {
+	if c.unchanged(j) {
 		return true
 	}
-	return j.TurnAccess != nil && c.scopeWithAccess(j, j.TurnAccess) == j.Scope && c.stillAllowsMachineAccess(j.TurnAccess)
+	return j.Scope != "" && j.TurnAccess != nil && c.setUpAs(j, j.TurnAccess.Machines, j.TurnAccess.MachineAccess) && c.stillAllowsMachineAccess(j.TurnAccess)
 }
 
 func (c hire) baseInputScope(j job) string {
@@ -95,6 +125,14 @@ func (c hire) scopedLog(scope string) string {
 		return c.logName()
 	}
 	return c.logName() + "/scope/" + scope
+}
+
+// computerName names the computer that goes with a scope.
+func (c hire) computerName(scope string) string {
+	if scope == orgScope && c.Computer != "" {
+		scope += "-" + c.Computer
+	}
+	return c.workerKey() + "/scope/" + scope
 }
 
 // bindPolicy sets scopePolicy: what the hire's scopes depend on that its own record does not hold, the server's

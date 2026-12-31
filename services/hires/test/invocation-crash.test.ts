@@ -114,3 +114,31 @@ test("unterminated stream reports uncertainty without retrying; definite refusal
 	const after = await s2Next.next();
 	assert.deepEqual([after?.status, after?.result?.failed, model.seen.length], [200, "", 2]);
 });
+
+test("a dropped model call fails only what the model had read, and the log goes on", { timeout: 15000 }, async (t) => {
+	const org = await intentGate(t), model = await scriptedModel(t, [{ say: "never read" }, { say: "answered" }]);
+	let requests = 0;
+	const asked = Promise.withResolvers<void>();
+	const silent = await listen(async (req) => { for await (const _ of req) {} requests++; asked.resolve(); }, t);
+	const first = await startWorker(t), socket = await first.connect();
+	const lost = org.base({ id: "lost", text: "the lost message", key: "fake-key", model: { provider: "custom", model: "fake", base_url: silent.url } });
+	for (const id of ["lost", "waiting", "later"]) org.authorized.set(id, scope);
+	await socket.run(lost);
+	await asked.promise;
+	await socket.send({ type: "input", turn: "lost", scope, input: { id: "waiting", text: "the waiting message" } });
+	while (!(org.logs.get(scope) ?? []).some((e) => e.data.includes("the waiting message"))) await new Promise((r) => setTimeout(r, 5));
+
+	const { worker, conn, receipt } = await respawnAndRun(t, first, { ...lost, replay: ["waiting"] });
+	assert.deepEqual([receipt?.status, requests], [423, 1]);
+	const next = { ...lost, model: { provider: "custom", model: "fake", base_url: model.url } };
+	await conn.run({ ...next, id: "waiting", text: "the waiting message" });
+	assert.deepEqual((await conn.next())?.result, { failed: "", accepted: [] });
+	assert.match(JSON.stringify(model.seen[0].messages), /the lost message.*the waiting message/);
+	// One the model had read is not run again: the server is told what became of it.
+	const again = await worker.connect();
+	await again.run({ ...next, id: "lost" });
+	assert.match((await again.next())?.result?.failed ?? "", /aborted/);
+	await again.run({ ...next, id: "later", text: "a later message" });
+	assert.deepEqual([(await again.next())?.result?.failed, model.seen.length, requests], ["", 2, 1]);
+	assert.equal(JSON.stringify(model.seen[1].messages).split("the waiting message").length, 2);
+});

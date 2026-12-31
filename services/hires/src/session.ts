@@ -63,10 +63,12 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 }
 
 export function read(req: ReadRequest): Promise<Line[]> {
-	const key = `read\0${keyOf(req.org, req.agent)}\0${req.reader ?? ""}\0${req.reader_since ?? ""}\0${req.reader_source ?? ""}\0${req.scope ?? ""}`;
+	// Every read asks the server for the log as its own reader, so readers of one everyone is in share the copy.
+	const reader = req.own ? "" : `${req.reader ?? ""}\0${req.reader_since ?? ""}\0${req.reader_source ?? ""}`;
+	const key = `read\0${keyOf(req.org, req.agent)}\0${reader}\0${req.scope ?? ""}`;
 	return exclusive(key, async () => {
 		const copy = await openCopy(logClient(req), take(key));
-		const lines = await transcript(copy.memory, req.limit, req.console_only);
+		const lines = await transcript(copy.memory, req.limit, req.own);
 		keep(key, copy);
 		return lines;
 	});

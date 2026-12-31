@@ -126,8 +126,19 @@ func TestAHireActsForWhoSentTheMessage(t *testing.T) {
 		{job{ID: "m", OrgKey: "key_2", App: &agentapi.App{Message: "1"}}, ""},
 	} {
 		c.Pending = []job{tc.j}
-		if got := (&Ext{}).toolCaller("acme", c); got.Requester != tc.want || got.Keyed != (tc.j.OrgKey != "") {
+		if got := (&Ext{}).toolCaller("acme", c, nil); got.Requester != tc.want || got.Keyed != (tc.j.OrgKey != "") {
 			t.Errorf("%+v: requester %q, keyed %t", tc.j, got.Requester, got.Keyed)
 		}
+	}
+
+	// With messages from two people it acts for neither, from when the model has read the second.
+	c.Pending = []job{{ID: "m", Requester: "u_ada"}, {ID: "again", Requester: "u_ada", Steer: "m"}, {ID: "bob", Requester: "u_bob", Steer: "m"}}
+	for _, tc := range []struct {
+		seen    []string
+		want    string
+		several bool
+	}{{[]string{}, "u_ada", false}, {[]string{"again"}, "u_ada", false}, {[]string{"again", "bob"}, "", true}, {nil, "", true}} {
+		got := (&Ext{}).toolCaller("acme", c, tc.seen)
+		requiretest.That(t, got.Requester == tc.want && got.Several == tc.several, "seen %v: acts for %q, several %t", tc.seen, got.Requester, got.Several)
 	}
 }

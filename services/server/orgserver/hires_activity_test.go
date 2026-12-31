@@ -356,6 +356,7 @@ func TestHireActivityMergesMixedSourcesAndPreservesBoundaries(t *testing.T) {
 		requiretest.NoError(t, l.server.store.AppendLog(scopeLog, "lab", sdk.Entry{Seq: head, ID: fmt.Sprintf("act%d", head), Data: string(data)}))
 	}
 	appendLogEntry(entry{Role: "compacted", Text: "big summary"})
+	appendLogEntry(entry{Role: "user", Text: "go on", By: w.Given()[0].By, First: true})
 	for i := range agentapi.ToolsShown + 2 {
 		appendLogEntry(entry{Role: "tool", Name: "bash", Input: fmt.Sprintf("cmd-%d", i), Result: "ok"})
 	}
@@ -405,7 +406,7 @@ func TestActivityLogOpenRequiresCurrentConsoleReader(t *testing.T) {
 		return id, since
 	}
 	adaID, adaEpoch := member("Ada Lovelace")
-	bobID, bobEpoch := member("Bob")
+	bobID, _ := member("Bob")
 	key := l.makeKeyTo(l.ada, "synthetic key", canMessage)
 
 	own := workertest.Log{API: l.srv.URL, Org: "lab", Token: turn.Token, Scope: turn.Scope, Reader: adaID, ReaderSince: adaEpoch}
@@ -420,9 +421,9 @@ func TestActivityLogOpenRequiresCurrentConsoleReader(t *testing.T) {
 	requiretest.That(t, strings.Contains(string(got), "ada-indexed-web"), "own activity scope missing entry")
 
 	for name, edit := range map[string]func(*workertest.Log){
-		"wrong reader":      func(a *workertest.Log) { a.Reader, a.ReaderSince = bobID, bobEpoch },
+		"former member":     func(a *workertest.Log) { a.Reader, a.ReaderSince = bobID, "2000-01-01T00:00:00Z" },
 		"no reader":         func(a *workertest.Log) { a.Reader, a.ReaderSince = "", "" },
-		"machine source":    func(a *workertest.Log) { a.ReaderSource = "machine/laptop/2026-01-01" },
+		"other source":      func(a *workertest.Log) { a.ReaderSource = "extension/chat/U_ADA" },
 		"own messaging key": func(a *workertest.Log) { a.ReaderSource = "org-api/" + key.ID },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -433,6 +434,7 @@ func TestActivityLogOpenRequiresCurrentConsoleReader(t *testing.T) {
 	}
 	rejoined(t, l, "Ada Lovelace", "2099-01-01T00:00:00Z")
 	open(own, http.StatusConflict)
+	// She reads the org's log again as who she is now; the worker gives her only what she says from then on.
 	own.ReaderSince = "2099-01-01T00:00:00Z"
-	open(own, http.StatusConflict)
+	open(own, http.StatusOK)
 }

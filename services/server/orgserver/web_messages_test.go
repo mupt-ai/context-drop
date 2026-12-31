@@ -82,7 +82,7 @@ func TestWebHireThread(t *testing.T) {
 		return err
 	}
 	people := []string{hireapi.SendPeople}
-	for _, err := range []error{call(ada, ops, id, nil), call(ada, ops, hidden, people), call(l.bob.me().User.ID, ops, id, people), call(ada, hireOf(t, l.ada, "robbie").Agent, id, people)} {
+	for _, err := range []error{call(ada, ops, id, nil), call(ada, ops, hidden, people), call(ada, hireOf(t, l.ada, "robbie").Agent, id, people)} {
 		requiretest.That(t, err != nil, "unauthorized web reply")
 	}
 	// Drive a second turn through the worker's authenticated tool endpoint.

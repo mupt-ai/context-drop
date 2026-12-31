@@ -66,11 +66,11 @@ func TestAHireThatWasAPersonsStartsAfreshForTheOrg(t *testing.T) {
 		return fixtureHandledOnce(t, l.org, "lab", sam, "what do you know?") && fixtureHandledOnce(t, l.org, "lab", sam, "what did I tell you?")
 	})
 
-	// Its model is given a conversation of the reader's own, which holds nothing from before.
+	// Its model is given the org's conversation, which holds nothing from before.
 	turns := w.Given()
-	requiretest.That(t, len(turns) == 2 && turns[0].Scope != turns[1].Scope, "turns: %+v", turns)
+	requiretest.Equal(t, len(turns), 2)
 	for _, turn := range turns {
-		requiretest.That(t, turn.Scope != "" && turn.Scope != "old", "a turn in an old conversation: %+v", turn)
+		requiretest.Equal(t, turn.Scope, "org")
 	}
 	for _, e := range scopedEntries(t, l.org, "lab", sam) {
 		requiretest.That(t, e.Scope == "old" || !strings.Contains(e.Text, "plum"), "carried over: %+v", e)
