@@ -5,17 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"contextdrop.dev/context-drop/mods/hires/api"
 )
 
 type mockRelay struct {
-	t                   *testing.T
-	work                api.Work
-	claimErr, finishErr error
-	calls               int
-	got                 api.FinishInput
+	t                             *testing.T
+	work                          api.Work
+	claimErr, finishErr, renewErr error
+	renewals                      int
+	calls                         int
+	got                           api.FinishInput
 }
 
 func (m *mockRelay) Invoke(name string, in json.RawMessage) (json.RawMessage, error) {
@@ -31,8 +33,19 @@ func (m *mockRelay) Invoke(name string, in json.RawMessage) (json.RawMessage, er
 			return nil, m.claimErr
 		}
 		return json.Marshal(m.work)
+	case api.RenewMethod:
+		var target api.RenewInput
+		if json.Unmarshal(in, &target) != nil || target.ID != m.work.Turn.ID || target.Lease != m.work.Lease || !time.Now().Before(m.work.ExpiresAt) {
+			m.t.Fatalf("invalid renewal %s", in)
+		}
+		m.renewals++
+		if m.renewErr != nil {
+			return nil, m.renewErr
+		}
+		m.work.ExpiresAt = time.Now().Add(2 * time.Minute)
+		return json.Marshal(api.Renewal{ExpiresAt: m.work.ExpiresAt})
 	case api.FinishMethod:
-		if m.calls != 2 || json.Unmarshal(in, &m.got) != nil {
+		if m.calls != 2+m.renewals || json.Unmarshal(in, &m.got) != nil {
 			m.t.Fatalf("unexpected finish %s", in)
 		}
 		if m.finishErr != nil {
@@ -74,8 +87,8 @@ func TestRunOne(t *testing.T) {
 			calls := 0
 			turn, err := RunOne(t.Context(), relay, "hire", func(ctx context.Context, j Job) (Result, error) {
 				calls++
-				if d, ok := ctx.Deadline(); !ok || d.After(work.ExpiresAt) || j != (Job{work.Turn, work.Model, work.Instructions, work.Memory}) {
-					t.Fatal("wrong deadline or job", d, j)
+				if d, ok := ctx.Deadline(); !ok || d.After(time.Now().Add(turnLimit)) || j != (Job{work.Turn, work.Model, work.Instructions, work.Memory}) {
+					t.Error("wrong deadline or job", d, j)
 				}
 				return Result{"answer", "replacement"}, tc.runErr
 			})
@@ -114,5 +127,53 @@ func TestCancellationLeavesLeaseForRetry(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || m.calls != 1 {
 		t.Fatal(err, m.calls)
+	}
+}
+
+func TestLongTurn(t *testing.T) {
+	lost := errors.New("lease revoked")
+	for _, tc := range []struct {
+		name              string
+		duration          time.Duration
+		renewErr, wantErr error
+		status            string
+	}{
+		{"multiple renewals", 3*time.Minute + time.Second, nil, nil, "completed"},
+		{"timeout discards late success", turnLimit + time.Minute, nil, context.DeadlineExceeded, "failed"},
+		{"revoked", 3 * time.Minute, lost, lost, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				relay := &mockRelay{t: t, renewErr: tc.renewErr, work: api.Work{Turn: api.Turn{ID: "hire"}, Lease: "token", ExpiresAt: start.Add(2 * time.Minute)}}
+				stopped := make(chan struct{})
+				turn, err := RunOne(t.Context(), relay, "hire", func(ctx context.Context, _ Job) (Result, error) {
+					defer close(stopped)
+					time.Sleep(tc.duration)
+					if tc.wantErr != nil && ctx.Err() == nil {
+						t.Error("runner still active")
+					}
+					return Result{"answer", "memory"}, nil
+				})
+				if !errors.Is(err, tc.wantErr) || turn.Status != tc.status || time.Since(start) > turnLimit {
+					t.Fatal(turn, err, time.Since(start))
+				}
+				switch tc.status {
+				case "completed":
+					if relay.renewals != 3 || relay.got != (api.FinishInput{ID: "hire", Lease: "token", Reply: "answer", Memory: "memory"}) {
+						t.Fatal(relay)
+					}
+				case "failed":
+					if time.Since(start) != turnLimit || relay.got != (api.FinishInput{ID: "hire", Lease: "token", Failed: true}) {
+						t.Fatal(relay)
+					}
+				default:
+					if relay.calls != 2 || time.Since(start) != time.Minute {
+						t.Fatal(relay)
+					}
+				}
+				<-stopped
+			})
+		})
 	}
 }

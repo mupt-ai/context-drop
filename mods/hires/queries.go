@@ -5,7 +5,10 @@ import _ "embed"
 //go:embed migrations/001_hires.sql
 var initial string
 
-func Migrations() []string { return []string{initial} }
+//go:embed migrations/002_attempts.sql
+var attempts string
+
+func Migrations() []string { return []string{initial, attempts} }
 
 const (
 	actor   = "($1::jsonb->>'actor')"
@@ -20,6 +23,11 @@ const (
 	snapshot = `jsonb_build_object('text',h.memory,'revision',h.revision)`
 )
 
+// Check expiry only after taking the row lock. Waiting can outlive the lease.
+const lockedLease = `WITH locked AS (
+ SELECT h.id,h.expires_at FROM hires h
+ WHERE ` + worker + ` AND h.lease=($1::jsonb->>'lease')::uuid FOR UPDATE`
+
 // Statements serialize queue and memory mutations on the same hire row.
 func Statements() map[string]string {
 	return map[string]string{
@@ -33,11 +41,11 @@ func Statements() map[string]string {
 		"readMemory": "SELECT " + snapshot + " FROM hires h WHERE " + owned,
 		"delegate": `UPDATE hires h SET delegate = $1::jsonb->>'principal'
  WHERE ` + owned + ` AND state <> 'fired' RETURNING ` + profile,
-		"pause": `UPDATE hires h SET state='paused', lease=NULL, expires_at=NULL
+		"pause": `UPDATE hires h SET state='paused', attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL
  WHERE ` + owned + ` AND state='active' RETURNING ` + profile,
 		"resume": `UPDATE hires h SET state='active'
  WHERE ` + owned + ` AND state='paused' RETURNING ` + profile,
-		"fire": `UPDATE hires h SET state='fired', delegate='', lease=NULL, expires_at=NULL
+		"fire": `UPDATE hires h SET state='fired', delegate='', lease=NULL, expires_at=NULL, lease_limit=NULL
  WHERE ` + owned + ` AND state <> 'fired' RETURNING ` + profile,
 		"send": `WITH next AS (
  UPDATE hires h SET submitted=submitted+1
@@ -54,19 +62,35 @@ func Statements() map[string]string {
  FROM hires h JOIN turns t USING(id)
  WHERE ` + target + ` AND ` + visible + ` AND t.sequence > ($1::jsonb->>'after')::bigint
  ORDER BY t.sequence LIMIT 8`,
-		"claim": `UPDATE hires h SET lease=gen_random_uuid(), expires_at=clock_timestamp()+interval '2 minutes'
- FROM turns t WHERE ` + worker + ` AND t.id=h.id AND t.sequence=h.finished+1
- AND (h.lease IS NULL OR h.expires_at <= clock_timestamp())
+		// Only one branch can consume the locked head. After three abandoned
+		// attempts, fail it atomically and let the next poll claim its successor.
+		"claim": `WITH head AS (
+ SELECT h.id,h.finished,h.attempts FROM hires h WHERE ` + worker + `
+ AND h.finished<h.submitted AND (h.lease IS NULL OR h.expires_at <= clock_timestamp())
+ FOR UPDATE
+ ), exhausted AS (
+ UPDATE hires h SET finished=h.finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL
+ FROM head WHERE h.id=head.id AND head.attempts>=3 RETURNING h.id,h.finished
+ ), failed AS (
+ UPDATE turns t SET status='failed' FROM exhausted
+ WHERE t.id=exhausted.id AND t.sequence=exhausted.finished
+ )
+ UPDATE hires h SET lease=gen_random_uuid(), expires_at=clock_timestamp()+interval '2 minutes',
+ lease_limit=clock_timestamp()+interval '12 minutes', attempts=head.attempts+1
+ FROM head JOIN turns t ON t.id=head.id AND t.sequence=head.finished+1
+ WHERE h.id=head.id AND head.attempts<3
  RETURNING jsonb_build_object('turn',to_jsonb(t) || '{"status":"running"}'::jsonb,
  'model',h.model,'instructions',h.instructions,'memory',` + snapshot + `,
  'lease',h.lease,'expires_at',h.expires_at)`,
-		// Check the wall clock after acquiring the row lock. A finish waiting
-		// behind another transaction can outlive its lease.
-		"finish": `WITH locked AS (
- SELECT h.id,h.expires_at FROM hires h
- WHERE ` + worker + ` AND h.lease=($1::jsonb->>'lease')::uuid FOR UPDATE
+		"renew": lockedLease + `
+ )
+ UPDATE hires h SET expires_at=least(h.lease_limit,clock_timestamp()+interval '2 minutes')
+ FROM locked WHERE h.id=locked.id AND locked.expires_at > clock_timestamp()
+ AND h.lease_limit > locked.expires_at AND h.lease=($1::jsonb->>'lease')::uuid
+ RETURNING jsonb_build_object('expires_at',h.expires_at)`,
+		"finish": lockedLease + `
  ), done AS (
- UPDATE hires h SET finished=finished+1, lease=NULL, expires_at=NULL,
+ UPDATE hires h SET finished=finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL,
  memory=coalesce($1::jsonb->>'memory',memory),
  revision=revision + CASE WHEN $1::jsonb ? 'memory' THEN 1 ELSE 0 END
  FROM locked WHERE h.id=locked.id AND locked.expires_at > clock_timestamp()

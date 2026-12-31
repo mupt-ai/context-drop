@@ -66,6 +66,15 @@ type Work struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
+type RenewInput struct {
+	ID    string `json:"id"`
+	Lease string `json:"lease"`
+}
+
+type Renewal struct {
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type FinishInput struct {
 	ID     string `json:"id"`
 	Lease  string `json:"lease"`

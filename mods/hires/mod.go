@@ -27,6 +27,7 @@ func Mod() modkit.Definition {
 			"history":    modkit.Handle("Read up to eight turns after a sequence number", history),
 			"readMemory": modkit.Handle("Read the current memory as owner", byID[api.Memory]("readMemory")),
 			"claim":      modkit.Handle("Lease the oldest turn as this agent", byID[api.Work]("claim")),
+			"renew":      modkit.Handle("Extend a live worker lease", renew),
 			"finish":     modkit.Handle("Commit reply and replacement memory, or mark the leased turn failed", finish),
 		},
 	}
@@ -118,6 +119,13 @@ func history(ctx modkit.Context, in api.HistoryInput) ([]api.Turn, error) {
 		return nil, invalid("expected a nonnegative sequence")
 	}
 	return query[api.Turn](ctx, "history", args{"id": in.ID, "after": in.After})
+}
+
+func renew(ctx modkit.Context, in api.RenewInput) (api.Renewal, error) {
+	if !uuid.MatchString(in.Lease) {
+		return api.Renewal{}, invalid("expected a lease UUID")
+	}
+	return one[api.Renewal](ctx, "renew", args{"id": in.ID, "lease": in.Lease})
 }
 
 func finish(ctx modkit.Context, in api.FinishInput) (api.Turn, error) {

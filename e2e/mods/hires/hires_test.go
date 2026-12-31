@@ -69,6 +69,14 @@ func start(t *testing.T, db, namespace string) (func(string) client, func()) {
 	def.Methods["expire"] = modkit.Handle("Test fixture", func(ctx modkit.Context, in api.ByID) ([]string, error) {
 		return store.Query[string](ctx, "expire", in)
 	})
+	// Put the current attempt near its hard limit without waiting ten minutes.
+	schema.Statements["nearLimit"] = `UPDATE hires SET expires_at=clock_timestamp()+interval '30 seconds',
+ lease_limit=clock_timestamp()+interval '1 minute'
+ WHERE id=($1::jsonb->>'id')::uuid AND lease IS NOT NULL
+ RETURNING jsonb_build_object('expires_at',lease_limit)`
+	def.Methods["nearLimit"] = modkit.Handle("Test fixture", func(ctx modkit.Context, in api.ByID) ([]api.Renewal, error) {
+		return store.Query[api.Renewal](ctx, "nearLimit", in)
+	})
 	if err := host.Install(def, storage.Postgres(db, namespace, schema)); err != nil {
 		t.Fatal(err)
 	}
@@ -229,35 +237,50 @@ func TestLeaseLifecycle(t *testing.T) {
 	if tail := history(api.History(owner, api.HistoryInput{ID: id, After: 8})); len(tail) != 1 || tail[0].Sequence != 9 {
 		t.Fatal(tail)
 	}
-	rejectFinish := func(c client, work api.Work) {
+	renewed := require[api.Renewal](t)(api.Renew(agent, api.RenewInput{ID: id, Lease: first.Lease}))
+	if !renewed.ExpiresAt.After(first.ExpiresAt) {
+		t.Fatal("lease did not advance", renewed)
+	}
+	rejectStale := func(c client, work api.Work) {
 		t.Helper()
-		_, err := api.Finish(c, api.FinishInput{ID: id, Lease: work.Lease, Reply: "late", Memory: "bad"})
+		_, err := api.Renew(c, api.RenewInput{ID: id, Lease: work.Lease})
+		expectCode(t, err, "unavailable")
+		_, err = api.Finish(c, api.FinishInput{ID: id, Lease: work.Lease, Reply: "late", Memory: "bad"})
 		expectCode(t, err, "unavailable")
 	}
-	rejectFinish(owner, first)
+	rejectStale(owner, first)
 	expired := require[[]string](t)(modkit.Invoke[[]string](owner, "hires.expire", api.ByID{ID: id}))
 	if len(expired) != 1 || expired[0] != id {
 		t.Fatal(expired)
 	}
-	rejectFinish(agent, first)
+	rejectStale(agent, first)
 	retry := claim(api.Claim(agent, id))
 	if retry.Lease == first.Lease || retry.Turn != first.Turn {
 		t.Fatal(retry)
 	}
-	rejectFinish(agent, first)
+	rejectStale(agent, first)
 	hire(api.Pause(owner, id))
 	_, err := api.Send(owner, api.SendInput{ID: id, Text: "paused"})
 	expectCode(t, err, "unavailable")
 	_, err = api.Claim(agent, id)
 	expectCode(t, err, "unavailable")
 	hire(api.Resume(owner, id))
-	rejectFinish(agent, retry)
+	rejectStale(agent, retry)
 	current := claim(api.Claim(agent, id))
 	if current.Turn != first.Turn || current.Lease == retry.Lease {
 		t.Fatal(current)
 	}
+	limits := require[[]api.Renewal](t)(modkit.Invoke[[]api.Renewal](owner, "hires.nearLimit", api.ByID{ID: id}))
+	renew := api.RenewInput{ID: id, Lease: current.Lease}
+	capped := require[api.Renewal](t)(api.Renew(agent, renew))
+	if len(limits) != 1 || !capped.ExpiresAt.Equal(limits[0].ExpiresAt) {
+		t.Fatal(capped, limits)
+	}
+	_, err = api.Renew(agent, renew)
+	expectCode(t, err, "unavailable")
+	// A capped lease still permits a finish until its expiry.
 	turn(api.Finish(agent, api.FinishInput{ID: id, Lease: current.Lease, Reply: "ok", Memory: "only once"}))
-	rejectFinish(agent, current)
+	rejectStale(agent, current)
 	next := claim(api.Claim(agent, id))
 	if next.Turn.Sequence != 2 || next.Memory != (api.Memory{Revision: 1, Text: "only once"}) {
 		t.Fatal(next)
@@ -267,7 +290,7 @@ func TestLeaseLifecycle(t *testing.T) {
 	if fired.State != "fired" || fired.Delegate != "" || fired.Finished != 1 {
 		t.Fatal(fired)
 	}
-	rejectFinish(agent, next)
+	rejectStale(agent, next)
 	_, err = api.Resume(owner, id)
 	expectCode(t, err, "unavailable")
 	_, err = api.Get(as("person:guest"), id)
@@ -277,5 +300,32 @@ func TestLeaseLifecycle(t *testing.T) {
 	page = history(api.History(owner, api.HistoryInput{ID: id}))
 	if len(page) != 8 || page[0].Status != "completed" || page[1].Status != "cancelled" || page[7].Status != "cancelled" {
 		t.Fatal(page)
+	}
+}
+
+func TestAbandonedAttemptsUnblockQueue(t *testing.T) {
+	as, _ := start(t, demo.FreshDatabase(t), "org")
+	owner := as("person:owner")
+	h := require[api.Hire](t)(api.Create(owner, api.CreateInput{Name: "Writer", Model: "mock"}))
+	agent := as(h.Agent)
+	for range 2 {
+		require[api.Turn](t)(api.Send(owner, api.SendInput{ID: h.ID, Text: "next"}))
+	}
+	for range 3 {
+		w := require[api.Work](t)(api.Claim(agent, h.ID))
+		if w.Turn.Sequence != 1 {
+			t.Fatal(w)
+		}
+		require[[]string](t)(modkit.Invoke[[]string](owner, "hires.expire", api.ByID{ID: h.ID}))
+	}
+	_, err := api.Claim(agent, h.ID)
+	expectCode(t, err, "unavailable")
+	next := require[api.Work](t)(api.Claim(agent, h.ID))
+	if next.Turn.Sequence != 2 || next.Memory != (api.Memory{}) {
+		t.Fatal(next)
+	}
+	history := require[[]api.Turn](t)(api.History(owner, api.HistoryInput{ID: h.ID}))
+	if len(history) != 2 || history[0].Status != "failed" || history[1].Status != "running" {
+		t.Fatal(history)
 	}
 }

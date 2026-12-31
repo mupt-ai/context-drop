@@ -52,6 +52,15 @@ func create(ctx modkit.Context, in Create) (Person, error) {
 			return matches[0], nil
 		}
 	}
+	if in.ImportedOnly {
+		return Person{}, &modkit.Error{Code: "not_found", Message: "imported person not found"}
+	}
+	if in.SignupID != "" {
+		if !uuid.MatchString(in.SignupID) || in.Email == "" || !ctx.Caller().Provider || ctx.Caller().ID != "auth" || ctx.Invoker() != ctx.Caller() {
+			return Person{}, invalid("signup_id is reserved for auth")
+		}
+		return one(ctx, "signup", in)
+	}
 	return one(ctx, "create", in)
 }
 

@@ -24,7 +24,9 @@ Allow auth's provider HTTP and service actions, storage.query and people.create,
 people.get, people.update including nested storage.query. Keep storage private.
 Use a fixed HTTPS origin (HTTP loopback for development). The first verified
 login becomes owner. Restrict initial access or set Config.OwnerEmail before
-exposing the server. Set Config.AllowSignup to admit additional verified members.
+exposing the server. After bootstrap, verified logins matching
+both the imported address and current directory email can claim their imported
+profile even with signup closed. Set Config.AllowSignup to admit new members.
 
 Server hooks use Host.Service. With ctx context.Context and host *modkit.Host:
 
