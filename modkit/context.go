@@ -78,3 +78,16 @@ func Invoke[O any](ctx Invoker, name string, in any) (O, error) {
 	err = json.Unmarshal(b, &out)
 	return out, err
 }
+
+// PublishTo applies the same event contract and call path as Context.Publish
+// and restricts delivery to the named principal's subscribed sockets.
+func PublishTo(ctx Context, id, name string, input json.RawMessage) error {
+	c, ok := ctx.(*invocation)
+	if !ok {
+		return &Error{Code: "denied", Message: "expected host context"}
+	}
+	if _, ok := c.mod.def.Events[name]; !ok {
+		return &Error{Code: "denied", Message: "undeclared event"}
+	}
+	return c.call.PublishTo(id, c.mod.def.Name+"."+name, input)
+}

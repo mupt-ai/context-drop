@@ -7,6 +7,7 @@ import (
 	"contextdrop.dev/context-drop/e2e/internal/harness"
 	agents "contextdrop.dev/context-drop/mods/agents/api"
 	machines "contextdrop.dev/context-drop/mods/machines/api"
+	messages "contextdrop.dev/context-drop/mods/messages/api"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -143,6 +144,51 @@ func TestOwnerSession(t *testing.T) {
 		}
 	}
 	agentStatus(200)
+	// Both agents subscribe. Only the recipient observes the wakeup.
+	second, err := agents.Register(daemon, agents.Launch{Kind: "pi", Name: "reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscribe := func(token string) *websocket.Conn {
+		ws, _, err := websocket.Dial(run, origin+"/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		var hello core.Response
+		if err := wsjson.Read(run, ws, &hello); err != nil || hello.Op != "connected" {
+			t.Fatal(err)
+		}
+		if err := wsjson.Write(run, ws, core.Request{ID: "sub", Op: "subscribe", Name: "messages.available"}); err != nil {
+			t.Fatal(err)
+		}
+		var ack core.Response
+		if err := wsjson.Read(run, ws, &ack); err != nil || ack.Error != nil {
+			t.Fatal(err, ack.Error)
+		}
+		return ws
+	}
+	recipient := subscribe(work.Token)
+	other := subscribe(second.Token)
+	sent, err := messages.Ask(daemon, messages.AskInput{To: work.Agent.ID, Body: "ready?"})
+	if err != nil || len(sent) != 1 {
+		t.Fatal(err)
+	}
+	var event core.Response
+	if err := wsjson.Read(run, recipient, &event); err != nil || event.Op != "event" || string(event.Input) != fmt.Sprintf("%q", sent[0].ID) {
+		t.Fatal(err, event)
+	}
+	if err := wsjson.Write(run, other, core.Request{ID: "before", Op: "invoke", Name: "messages.inbox", Input: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	var empty core.Response
+	if err := wsjson.Read(run, other, &empty); err != nil || empty.ID != "before" || string(empty.Result) != "[]" {
+		t.Fatal("cross-mailbox delivery", err, empty)
+	}
+	if _, err := agents.Report(daemon, agents.ReportInput{ID: second.Agent.ID, State: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := agents.Report(daemon, agents.ReportInput{ID: work.Agent.ID, State: "stopped"}); err != nil {
 		t.Fatal(err)
 	}

@@ -40,3 +40,14 @@ func TestCatalogAliases(t *testing.T) {
 		t.Fatal(out.String(), err)
 	}
 }
+
+func TestDiscoveredPositionals(t *testing.T) {
+	v, _, err := relayInput([]byte(`{"properties":{"to":{"type":"string"},"body":{"type":"string"}},"x-cdrop-positionals":["to","body"]}`), []string{"agent:one", "please", "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := v.(map[string]any)
+	if fields["to"] != "agent:one" || fields["body"] != "please review" {
+		t.Fatal(fields)
+	}
+}

@@ -9,8 +9,9 @@ import (
 )
 
 type inputSchema struct {
-	Properties map[string]inputField `json:"properties"`
-	Required   []string              `json:"required"`
+	Positionals []string              `json:"x-cdrop-positionals"`
+	Properties  map[string]inputField `json:"properties"`
+	Required    []string              `json:"required"`
 }
 
 type inputField struct {
@@ -100,6 +101,31 @@ func modInput(schema inputSchema, args []string) (map[string]any, bool, error) {
 			input[key] = append(prev, v.([]any)...)
 		} else {
 			input[key] = v
+		}
+	}
+	if len(positional) > 0 && len(schema.Positionals) > 0 {
+		for i, key := range schema.Positionals {
+			if _, ok := input[key]; ok {
+				continue
+			}
+			field, ok := schema.Properties[key]
+			if !ok {
+				return nil, false, fmt.Errorf("unknown positional field %q", key)
+			}
+			text := positional[0]
+			positional = positional[1:]
+			if i == len(schema.Positionals)-1 && len(positional) > 0 {
+				text += " " + strings.Join(positional, " ")
+				positional = nil
+			}
+			v, err := field.coerce(text)
+			if err != nil {
+				return nil, false, err
+			}
+			input[key] = v
+			if len(positional) == 0 {
+				break
+			}
 		}
 	}
 	if len(positional) > 0 {

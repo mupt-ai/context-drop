@@ -144,3 +144,20 @@ func Define(d Definition) (Definition, error) {
 	}
 	return d, nil
 }
+
+// Command annotates a method's input schema with optional consumer hints.
+func Command(m Method, alias string, positionals ...string) Method {
+	if m.err != nil {
+		return m
+	}
+	var schema map[string]any
+	if m.err = json.Unmarshal(m.Input, &schema); m.err != nil {
+		return m
+	}
+	schema["x-cdrop-aliases"] = []string{alias}
+	if len(positionals) > 0 {
+		schema["x-cdrop-positionals"] = positionals
+	}
+	m.Input, m.err = json.Marshal(schema)
+	return m
+}

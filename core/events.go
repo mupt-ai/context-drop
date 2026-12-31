@@ -43,10 +43,17 @@ func (r *Runtime) publish(ctx context.Context, e *entry, a Access, input json.Ra
 	r.mu.RLock()
 	var peers []*peer
 	var listeners []*listener
+	target, private := ctx.Value(recipientKey{}).(Identity)
 	for l := range e.listeners {
+		if private {
+			break
+		}
 		listeners = append(listeners, l)
 	}
 	for p := range r.subs[e] {
+		if private && p.who != target {
+			continue
+		}
 		peers = append(peers, p)
 	}
 	r.mu.RUnlock()
@@ -121,3 +128,16 @@ func (r *Runtime) Listen(ctx context.Context, owner Identity, name string, h Han
 	e.listeners[l] = true
 	return func() { r.mu.Lock(); defer r.mu.Unlock(); delete(e.listeners, l) }, nil
 }
+
+// PublishTo restricts event fan-out to subscribed sockets for one principal
+// in the caller's namespace. A remote publisher cannot supply this filter.
+func (c *Call) PublishTo(id, name string, input json.RawMessage) error {
+	if id == "" {
+		return bad
+	}
+	target := Identity{Namespace: c.access.Caller.Namespace, ID: id}
+	_, err := c.r.route(context.WithValue(c.ctx, recipientKey{}, target), c.access.Caller, c, "publish", name, input)
+	return err
+}
+
+type recipientKey struct{}

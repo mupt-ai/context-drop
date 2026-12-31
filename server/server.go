@@ -10,8 +10,12 @@ import (
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/agents"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/files"
+	"contextdrop.dev/context-drop/mods/groups"
+	groupapi "contextdrop.dev/context-drop/mods/groups/api"
 	"contextdrop.dev/context-drop/mods/harnesses"
 	"contextdrop.dev/context-drop/mods/machines"
+	"contextdrop.dev/context-drop/mods/messages"
 	"contextdrop.dev/context-drop/mods/people"
 	"contextdrop.dev/context-drop/mods/permissions"
 	"contextdrop.dev/context-drop/mods/storage"
@@ -39,17 +43,23 @@ func New(c Config) (*Server, error) {
 	}
 	s := &Server{origin: c.PublicURL}
 	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Allow: allow})
-	s.relay = core.New(core.Config{Authenticate: s.authenticate, Authorize: s.policy.Authorize})
+	s.relay = core.New(core.Config{Authenticate: s.authenticate, Authorize: s.authorize})
 	s.host = modkit.NewHost(s.relay, namespace)
 	db := storage.Postgres(c.DatabaseURL, namespace,
 		storage.Schema{Mod: "machines", Migrations: machines.Migrations(), Statements: machines.Statements()},
 		storage.Schema{Mod: "agents", Migrations: agents.Migrations(), Statements: agents.Statements()},
+		storage.Schema{Mod: "messages", Migrations: messages.Migrations(), Statements: messages.Statements()},
+		storage.Schema{Mod: "groups", Migrations: groups.Migrations(), Statements: groups.Statements()},
+		storage.Schema{Mod: "files", Migrations: files.Migrations(), Statements: files.Statements()},
 		storage.Schema{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
 		storage.Schema{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
 		storage.Schema{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
 	)
 	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnRevoke: s.revoke})
-	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod()); err != nil {
+	mail := messages.New(messages.Config{Resolve: groupapi.Resolve})
+	mail.Requires["groups"] = "1.0.0"
+	mail.Permissions = append(mail.Permissions, groupapi.ExpandMethod)
+	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -102,7 +112,12 @@ func allow(id core.Identity, a core.Access) bool {
 		switch a.Action {
 		case "http", "service":
 			return id.ID == "auth"
+		case "publish":
+			return id.ID == "messages" && a.Name == "messages.available"
 		case "invoke":
+			if a.Owner.ID == "groups" && (id.ID == "files" || id.ID == "messages") {
+				return true
+			}
 			if a.Owner.ID == "storage" {
 				return len(a.Via) > 0
 			}
@@ -113,8 +128,14 @@ func allow(id core.Identity, a core.Access) bool {
 		}
 		return false
 	}
+	if a.Name == "messages.available" {
+		return a.Action == "subscribe" || a.Action == "publish" && len(a.Via) > 0
+	}
 	if a.Action != "invoke" {
 		return false
+	}
+	if !strings.HasPrefix(id.ID, "key:") && (a.Owner.ID == "messages" || a.Owner.ID == "groups" || a.Owner.ID == "files") {
+		return true
 	}
 	switch a.Name {
 	case "agents.list", "agents.get", "agents.read", "harnesses.list":
@@ -145,4 +166,13 @@ func allow(id core.Identity, a core.Access) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) authorize(ctx context.Context, id core.Identity, a core.Access) bool {
+	if a.Name == "messages.available" && a.Action == "publish" {
+		if len(a.Via) == 0 || a.Via[len(a.Via)-1] != a.Owner {
+			return false
+		}
+	}
+	return s.policy.Authorize(ctx, id, a)
 }
