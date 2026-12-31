@@ -321,6 +321,7 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	policyRecovery(t, db, origin, request)
 	var key auth.Issued
 	issue("auth.createKey", map[string]string{"label": "reader"}, &key)
 	checkComposition(t, app, issue, key)
