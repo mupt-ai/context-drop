@@ -17,7 +17,13 @@ func Migrations() []string {
  CREATE TABLE delivery (digest text PRIMARY KEY, received timestamptz NOT NULL DEFAULT now());
  CREATE INDEX delivery_age ON delivery(received);
 `, `CREATE TABLE inbox (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, digest text NOT NULL UNIQUE, payload jsonb NOT NULL);`, `ALTER TABLE installation ADD COLUMN generation uuid NOT NULL DEFAULT gen_random_uuid(); CREATE INDEX inbox_target_kind ON inbox ((payload->>'Target'),(payload->>'Kind'),id);`,
-		`ALTER TABLE inbox ADD COLUMN generation uuid,
+		// Old rows have no proof of installation continuity, even if the
+		// same account is connected again. Preserve them outside all APIs.
+		`ALTER TABLE inbox ADD COLUMN generation uuid;
+ CREATE TABLE inbox_archive (id bigint PRIMARY KEY, digest text NOT NULL UNIQUE, payload jsonb NOT NULL);
+ WITH unbound AS (DELETE FROM inbox RETURNING id,digest,payload)
+ INSERT INTO inbox_archive SELECT * FROM unbound;
+ ALTER TABLE inbox ALTER COLUMN generation SET NOT NULL,
  ADD COLUMN singleton boolean NOT NULL DEFAULT true REFERENCES installation(singleton) ON DELETE CASCADE;`}
 }
 
@@ -39,7 +45,8 @@ func Statements() map[string]string {
  SELECT generation FROM installation WHERE generation=($1::jsonb->>'generation')::uuid FOR UPDATE
  ), added AS (
  INSERT INTO inbox(digest,payload,generation)
- SELECT $1::jsonb->>'digest',$1::jsonb->'payload',generation FROM current_install ON CONFLICT DO NOTHING
+ SELECT $1::jsonb->>'digest',$1::jsonb->'payload',generation FROM current_install
+ WHERE NOT EXISTS(SELECT FROM inbox_archive WHERE digest=$1::jsonb->>'digest') ON CONFLICT DO NOTHING
  ) SELECT to_jsonb(true) FROM current_install`,
 		"event":    `SELECT payload FROM inbox WHERE id=($1::jsonb->>'id')::bigint`,
 		"events":   `SELECT jsonb_build_object('id',id,'event',payload) FROM inbox WHERE id>($1::jsonb->>'after')::bigint AND payload->>'Target'=$1::jsonb->>'target' ORDER BY id LIMIT 1`,

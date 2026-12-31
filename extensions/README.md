@@ -172,3 +172,15 @@ follow-ups, deduplicate notifications across replicas, or detect a
 reconnection to the same installation ID. Legacy review-thread cursors,
 combined summary views, advanced list filters, branch deletion and
 squash merging are unsupported.
+
+### Upgrading an existing provider inbox
+
+Before upgrading, stop webhook intake and back up the database. Older rows
+lack an installation identifier. A delayed insert could survive disconnect
+and even an account reconnect. The upgrade archives **all** such rows in
+the provider schema's `inbox_archive`, including rows from accounts still
+connected. The original IDs, delivery digests and payloads remain available
+for operator review. Webhook intake checks archived digests to suppress retries. No relay method exposes archived payloads. Existing cursors
+keep their ordering, but historical replies by ID stop working. Do not
+replay the archive into a live installation. Apply the organization's
+retention policy separately to archived data, which survives disconnect.
