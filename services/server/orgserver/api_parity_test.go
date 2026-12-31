@@ -292,6 +292,15 @@ func TestAKeyDoesWhatItsPersonDoesInTheConsole(t *testing.T) {
 		{bobs, "GET", "/v1/org", nil, 401},
 		{manage, "GET", "/v1/members/nobody", nil, 404},
 	} {
+		// A successful rename can still return "starting" while the hire
+		// publishes its new name. Test Bob's permissions against a listed hire.
+		if tc.path == "/v1/members/deployer" {
+			waitFor(t, "the renamed hire to be listed", func() bool {
+				var listed apiMember
+				return read.call("GET", tc.path, nil, &listed) == http.StatusOK &&
+					listed.Kind == kindHire && listed.Name == "deployer"
+			})
+		}
 		if got := tc.who.call(tc.method, tc.path, tc.in, nil); got != tc.want {
 			t.Errorf("%s %s %v: %d, want %d", tc.method, tc.path, tc.in, got, tc.want)
 		}
