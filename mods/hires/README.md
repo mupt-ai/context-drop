@@ -57,6 +57,12 @@ eight turns after a sequence number. Both cursors are exclusive.
 
 ### Replacing a worker credential
 
+Migration 003 binds each hosted worker to its exact credential separately
+from machine agents. Replace pre-migration worker keys after upgrading.
+Paused hires retain the binding so their workers can poll. Firing a hire
+clears the binding in the same transaction.
+
+
 In the single-server distribution, the owner calls `hires.workerKey` again
 after expiry. The old bearer stays invalid. To replace a live bearer early,
 find the agent credential whose `identity_id` matches `Hire.Agent` in

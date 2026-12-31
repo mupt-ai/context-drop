@@ -8,6 +8,7 @@ import (
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/agents"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/hires"
 	"contextdrop.dev/context-drop/mods/machines"
 	"contextdrop.dev/context-drop/mods/machines/api"
 )
@@ -47,6 +48,11 @@ func (s *Server) validateMachine(ctx context.Context, c *auth.Credential) (strin
 	case "agent":
 		parent, err := agents.Parent(ctx, s.host, c.IdentityID, c.PersonID, c.ID)
 		if err != nil {
+			// Hosted workers have no machine. A missing parent alone is never sufficient.
+			var missing *modkit.Error
+			if errors.As(err, &missing) && missing.Code == "not_found" && hires.ValidWorker(ctx, s.host, c.Label, c.PersonID, c.ID) {
+				return "", nil
+			}
 			return "", err
 		}
 		id, ok := strings.CutPrefix(parent, "machine:")

@@ -224,7 +224,7 @@ func allow(id core.Identity, a core.Access) bool {
 		case "http":
 			return id.ID == "auth" || id.ID == "console"
 		case "service":
-			return id.ID == "auth" || id.ID == "agents" || id.ID == "machines"
+			return id.ID == "auth" || id.ID == "agents" || id.ID == "machines" || id.ID == "hires"
 		case "publish":
 			return id.ID == "messages" && a.Name == "messages.available"
 		case "invoke":
