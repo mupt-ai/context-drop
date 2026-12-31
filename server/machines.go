@@ -20,7 +20,7 @@ func (s *Server) machines() modkit.Definition {
 			if err != nil {
 				var e *modkit.Error
 				if errors.As(err, &e) && e.Code == "denied" {
-					return nil
+					return s.agentConfig().RevokeMachine(ctx, s.host, "machine:"+m.ID)
 				}
 				return err
 			}

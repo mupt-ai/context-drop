@@ -41,6 +41,14 @@ func Statements() map[string]string {
  AND NOT (($1::jsonb->'active') ? a.id)
  ORDER BY id LIMIT 16 FOR UPDATE)
  RETURNING ` + record,
+		// Move starting rows out of reach of bind. Retain credential IDs
+		// until finish has revoked them, including on cleanup retries.
+		"revokeMachine": `UPDATE agents a SET state=CASE WHEN state IN ('queued','starting','running','stopping') THEN 'failed' ELSE state END,
+ launch='{}',` + changed + `
+ WHERE id IN (SELECT id FROM agents WHERE machine_id=$1::jsonb->>'machine_id'
+ AND (state IN ('queued','starting','running','stopping') OR credential_id IS NOT NULL)
+ ORDER BY id LIMIT 16 FOR UPDATE)
+ RETURNING ` + record,
 		"released": "UPDATE agents a SET credential_id=NULL WHERE " + target + " AND credential_id=$1::jsonb->>'credential_id' RETURNING " + public,
 		"bind": `UPDATE agents a SET credential_id=$1::jsonb->>'credential_id',state='running',launch='{}',` + changed +
 			" WHERE " + target + " AND state='starting' RETURNING " + public,

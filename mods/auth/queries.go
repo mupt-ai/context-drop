@@ -5,7 +5,13 @@ import _ "embed"
 //go:embed migrations/001_auth.sql
 var initial string
 
-func Migrations() []string { return []string{initial, "DROP INDEX machine_name"} }
+func Migrations() []string {
+	return []string{initial, "DROP INDEX machine_name", `CREATE TABLE pending_signups (
+ person_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ provider text NOT NULL, subject text NOT NULL, email text NOT NULL,
+ UNIQUE(provider,subject,email)
+)`}
+}
 
 func Statements() map[string]string {
 	return map[string]string{
@@ -20,7 +26,14 @@ func Statements() map[string]string {
  ORDER BY (to_jsonb(a)->>($1::jsonb->>'provider')) IS NULL LIMIT 1`,
 		"member":      `SELECT to_jsonb(person_id) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
 		"initialized": `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,
-		"signup": `INSERT INTO accounts(person_id,email,github,google,owner)
+		// Reserve the directory ID before crossing the mod boundary. Only the
+		// same verified identity can repeat a partially completed creation.
+		"reserve": `INSERT INTO pending_signups(provider,subject,email)
+ VALUES ($1::jsonb->>'provider',$1::jsonb->>'subject',$1::jsonb->>'email')
+ ON CONFLICT(provider,subject,email) DO UPDATE SET email=excluded.email
+ RETURNING to_jsonb(person_id)`,
+		"signup": `WITH cleanup AS (DELETE FROM pending_signups WHERE email=$1::jsonb->>'email')
+ INSERT INTO accounts(person_id,email,github,google,owner)
  VALUES (($1::jsonb->>'person')::uuid,$1::jsonb->>'email',$1::jsonb->>'github',$1::jsonb->>'google',($1::jsonb->>'owner')::bool)
  RETURNING to_jsonb(person_id)`,
 		"link": `UPDATE accounts SET email=$1::jsonb->>'email',
@@ -42,8 +55,8 @@ func Statements() map[string]string {
 		"list": `SELECT to_jsonb(m) FROM metadata m WHERE person_id=($1::jsonb->>'person')::uuid
  AND revoked_at IS NULL AND expires_at>now() AND id>coalesce(($1::jsonb->>'after')::uuid,'00000000-0000-0000-0000-000000000000')
  ORDER BY id LIMIT 100`,
-		"revoke": `UPDATE credentials SET revoked_at=now() WHERE id=($1::jsonb->>'id')::uuid
- AND revoked_at IS NULL AND (NOT ($1::jsonb ? 'person') OR person_id=($1::jsonb->>'person')::uuid)
+		"revoke": `UPDATE credentials SET revoked_at=coalesce(revoked_at,now()) WHERE id=($1::jsonb->>'id')::uuid
+ AND (revoked_at IS NULL OR kind='machine') AND (NOT ($1::jsonb ? 'person') OR person_id=($1::jsonb->>'person')::uuid)
  RETURNING (SELECT to_jsonb(m.identity_id) FROM metadata m WHERE m.id=credentials.id)`,
 		"start": `WITH cleanup AS (DELETE FROM devices WHERE expires_at<=now())
  INSERT INTO devices(code,poll,machine) VALUES ($1::jsonb->>'code',$1::jsonb->>'poll',$1::jsonb->>'machine')`,

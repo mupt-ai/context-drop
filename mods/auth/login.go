@@ -118,6 +118,12 @@ func (cfg Config) signIn(ctx modkit.Context, provider string, who identity) (str
 	}
 	in := people.CreateInput{Name: name, Email: email, AvatarURL: who.avatar}
 	in.ImportedOnly = !first && !cfg.AllowSignup
+	if !in.ImportedOnly {
+		in.SignupID, err = one[string](ctx, "reserve", args{"provider": provider, "subject": who.subject, "email": email})
+		if err != nil {
+			return "", err
+		}
+	}
 	p, err := people.Create(ctx, in)
 	if err != nil {
 		return "", err

@@ -184,6 +184,11 @@ func (cfg Config) revoke(ctx modkit.Context, in api.RevokeInput) (bool, error) {
 	if err == nil && cfg.OnRevoke != nil {
 		cfg.OnRevoke(identity)
 	}
+	if err == nil && strings.HasPrefix(identity, "machine:") && cfg.OnMachineRevoke != nil {
+		if err := cfg.OnMachineRevoke(ctx, identity); err != nil {
+			return false, &modkit.Error{Code: "unavailable", Message: "machine revoked, retry to finish agent cleanup"}
+		}
+	}
 	return err == nil, err
 }
 

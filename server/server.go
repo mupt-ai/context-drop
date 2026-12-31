@@ -53,6 +53,11 @@ func New(c Config) (*Server, error) {
 					if a.Action == "http" {
 						return true
 					}
+					// Only messages can emit this recipient-filtered event. The
+					// bundle already passed authorization on the sending call.
+					if a.Action == "publish" && a.Name == "messages.available" && len(a.Via) > 1 && a.Via[len(a.Via)-1] == a.Owner && slices.Contains(a.Via, id) {
+						return true
+					}
 					// Application methods must be declared by every bundle in
 					// the path. Storage is scoped to its immediate caller.
 					if a.Action == "invoke" && slices.Contains(a.Via, id) {
@@ -85,7 +90,14 @@ func New(c Config) (*Server, error) {
 		}
 	}
 	db := storage.Postgres(c.DatabaseURL, namespace, schemas...)
-	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnCredentialRevoke: s.revoke})
+	agentConfig := s.agentConfig()
+	identity := auth.Mod(auth.Config{
+		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins,
+		OnCredentialRevoke: s.revoke,
+		OnMachineRevoke: func(ctx context.Context, machine string) error {
+			return agentConfig.RevokeMachine(ctx, s.host, machine)
+		},
+	})
 	mail := messages.New(messages.Config{Resolve: groupapi.Resolve})
 	mail.Requires["groups"] = "1.0.0"
 	mail.Permissions = append(mail.Permissions, groupapi.ExpandMethod)
@@ -95,7 +107,7 @@ func New(c Config) (*Server, error) {
 			providers = append(providers, l.Name)
 		}
 	}
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail, s.hires(), console.ForProviders(providers...)}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), agents.Mod(agentConfig), harnesses.Mod(), groups.Mod(), files.Mod(), mail, s.hires(), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.settingsDefinition())
 	}
@@ -192,7 +204,7 @@ func allow(id core.Identity, a core.Access) bool {
 		case "http":
 			return id.ID == "auth" || id.ID == "console"
 		case "service":
-			return id.ID == "auth"
+			return id.ID == "auth" || id.ID == "agents"
 		case "publish":
 			return id.ID == "messages" && a.Name == "messages.available"
 		case "invoke":
