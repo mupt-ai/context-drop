@@ -97,7 +97,7 @@ func New(c Config) (*Server, error) {
 	}
 	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail, s.hires(), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
-		defs = append(defs, b.Definition)
+		defs = append(defs, b.settingsDefinition())
 	}
 	if err := s.host.Install(defs...); err != nil {
 		s.Close()

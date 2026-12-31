@@ -10,7 +10,7 @@ const sections = {
   Messages: ['messages.list', 'messages'],
   Machines: ['machines.list', 'machines'],
   Hires: ['hires.list', 'hires', 'agents', 'harnesses'],
-  'Admin settings': ['permissions.list', 'permissions', 'settings', 'admin', 'auth', 'extensions', 'github', 'slack', 'linear'],
+  'Admin settings': ['permissions.list', 'permissions', 'settings', 'admin', 'auth', 'extensions'],
   Methods: [],
 }
 let section = 'Members'
@@ -128,7 +128,8 @@ function openSection(name) {
   const actions = $('#actions')
   actions.replaceChildren()
   const [initial, ...mods] = sections[name]
-  const available = methods.filter(m => !initial || mods.includes(m.name.split('.')[0]))
+  const available = methods.filter(m => !initial || mods.includes(m.name.split('.')[0]) ||
+    (name === 'Admin settings' && m.input?.['x-cdrop-settings'] === true))
   if (!available.length) {
     actions.append(node('p', 'No methods available for this account.'))
     return

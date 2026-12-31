@@ -117,7 +117,7 @@ func TestOwnerSession(t *testing.T) {
 	request("POST", "/invoke", "{}", "https://other.example", 403)
 	res := request("GET", "/discover", "", origin, 200)
 	data, _ := io.ReadAll(res.Body)
-	if !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
+	if !bytes.Contains(data, []byte("x-cdrop-settings")) || !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
 		t.Fatalf("unexpected owner discovery %.200s", data)
 	}
 	page, err := io.ReadAll(request("GET", "/console/", "", "", 200).Body)

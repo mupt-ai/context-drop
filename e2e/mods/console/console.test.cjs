@@ -8,7 +8,9 @@ const asset = file => fs.readFileSync(__dirname + '/../../../mods/console/' + fi
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const object = {type: 'object', properties: {}}
 const catalog = ['people.list', 'messages.list', 'machines.list', 'hires.list',
-  'permissions.list', 'github.status', 'slack.connect', 'linear.disconnect', 'auth.createKey'].map(name => ({name, input: object}))
+  'permissions.list', 'auth.createKey'].map(name => ({name, input: object}))
+const settings = ['github.status', 'slack.connect', 'linear.disconnect', 'fixture.status']
+for (const name of settings) catalog.push({name, input: {...object, 'x-cdrop-settings': true}})
 catalog.push({name: 'messages.sent', event: true}, {
   name: 'messages.send', input: {type: 'object', required: ['to', 'body'],
     properties: {to: {type: 'string'}, body: {type: 'string'}}},
@@ -62,8 +64,9 @@ test('authorized lists, message composition, device approval and logout', async 
     await tab(name)
     if (name === 'Admin settings') {
       const options = Array.from($('select').options, option => option.value)
-      for (const action of ['github.status', 'slack.connect', 'linear.disconnect']) assert.ok(options.includes(action))
+      for (const action of settings) assert.ok(options.includes(action))
       assert.ok(!options.includes('auth.createKey'))
+      assert.ok(!options.includes('example.echo'))
     }
     assert.deepEqual(calls.at(-1).body, {name: method, input: {}})
   }
