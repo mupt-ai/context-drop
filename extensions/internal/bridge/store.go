@@ -30,9 +30,9 @@ func Statements() map[string]string {
 		"save": `INSERT INTO installation VALUES(true,$1::jsonb->>'sealed')
  ON CONFLICT(singleton) DO UPDATE SET sealed=excluded.sealed`,
 		"disconnect": `WITH clear AS (DELETE FROM inbox), cancel AS (DELETE FROM oauth_pending) DELETE FROM installation WHERE $1::jsonb IS NOT NULL`,
-		"claim": `WITH cleanup AS (DELETE FROM delivery WHERE received < now()-interval '7 days' AND digest<>$1::jsonb->>'digest')
- INSERT INTO delivery(digest) VALUES($1::jsonb->>'digest') ON CONFLICT DO NOTHING RETURNING to_jsonb(true)`,
-		"release": `DELETE FROM delivery WHERE digest=$1::jsonb->>'digest'`,
+		"complete": `WITH cleanup AS (DELETE FROM delivery WHERE received < now()-interval '7 days' AND digest<>$1::jsonb->>'digest')
+ INSERT INTO delivery(digest) VALUES($1::jsonb->>'digest') ON CONFLICT DO NOTHING`,
+		"delivered": `SELECT to_jsonb(true) FROM delivery WHERE digest=$1::jsonb->>'digest'`,
 	}
 }
 

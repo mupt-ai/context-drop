@@ -37,6 +37,7 @@ type Event struct {
 type Bridge struct {
 	Client
 	provider Provider
+	inflight sync.Map
 	mu       sync.Mutex // serialize installation changes and rotating token refresh
 }
 
@@ -105,6 +106,16 @@ func (b *Bridge) callback(ctx modkit.Context, w http.ResponseWriter, r *http.Req
 	g, err := b.provider.Install(ctx, b.Client, x, q)
 	if err != nil || g.Account == "" {
 		w.WriteHeader(403)
+		return
+	}
+	// Switching accounts requires an explicit disconnect to clear the inbox.
+	previous, err := b.load(ctx)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	if previous.Account != "" && previous.Account != g.Account {
+		w.WriteHeader(409)
 		return
 	}
 	g.By = rows[0]
@@ -191,6 +202,10 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(204)
 		return
 	}
+	if b.Config.Deliver == nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+	}
 	g, err := b.load(ctx)
 	if err != nil {
 		w.WriteHeader(503)
@@ -218,13 +233,21 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(204)
 		return
 	}
-	rows, err := storage.Query[bool](ctx, "claim", key)
-	if err != nil {
+	// Only completed deliveries survive a restart. A concurrent retry must
+	// not acknowledge a callback that can still fail or be cancelled.
+	if _, busy := b.inflight.LoadOrStore(key["digest"], struct{}{}); busy {
 		w.WriteHeader(503)
 		return
 	}
-	if len(rows) > 0 && b.Config.Deliver(ctx, ev.Incoming) != nil {
-		storage.Query[bool](ctx, "release", key)
+	defer b.inflight.Delete(key["digest"])
+	rows, err := storage.Query[bool](ctx, "delivered", key)
+	if err == nil && len(rows) == 0 {
+		err = b.Config.Deliver(ctx, ev.Incoming)
+		if err == nil {
+			_, err = storage.Query[bool](ctx, "complete", key)
+		}
+	}
+	if err != nil {
 		w.WriteHeader(503)
 		return
 	}
