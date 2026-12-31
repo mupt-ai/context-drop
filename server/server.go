@@ -24,7 +24,8 @@ type Server struct {
 	host        *modkit.Host
 	policy      *permissions.Policy
 	sockets     sockets
-	active      sync.Map
+	activityMu  sync.RWMutex
+	active      map[string]map[string]time.Time // principal -> credential -> expiry
 	credentials sync.RWMutex
 	bootstrap   sync.Mutex
 	initialized bool
@@ -43,7 +44,7 @@ func New(c Config) (*Server, error) {
 		storage.Schema{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
 		storage.Schema{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
 	)
-	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnRevoke: s.revoke})
+	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnCredentialRevoke: s.revoke})
 	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod()); err != nil {
 		s.Close()
 		return nil, err
@@ -62,19 +63,53 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) isActive(id string) bool {
-	v, ok := s.active.Load(id)
-	return ok && time.Now().Before(v.(time.Time))
+	s.activityMu.RLock()
+	defer s.activityMu.RUnlock()
+	now := time.Now()
+	for _, expiry := range s.active[id] {
+		if now.Before(expiry) {
+			return true
+		}
+	}
+	return false
 }
 
-func (s *Server) revoke(id string) {
+func (s *Server) activate(id, credentialID string, expiry time.Time) {
+	s.activityMu.Lock()
+	defer s.activityMu.Unlock()
+	if s.active == nil {
+		s.active = make(map[string]map[string]time.Time)
+	}
+	if s.active[id] == nil {
+		s.active[id] = make(map[string]time.Time)
+	}
+	now := time.Now()
+	for key, until := range s.active[id] {
+		if !now.Before(until) {
+			delete(s.active[id], key)
+		}
+	}
+	s.active[id][credentialID] = expiry
+}
+
+func (s *Server) deactivate(id, credentialID string) {
+	s.activityMu.Lock()
+	defer s.activityMu.Unlock()
+	delete(s.active[id], credentialID)
+	if len(s.active[id]) == 0 {
+		delete(s.active, id)
+	}
+}
+
+func (s *Server) revoke(id, credentialID string) {
 	s.credentials.Lock()
 	defer s.credentials.Unlock()
-	s.active.Delete(id)
-	s.sockets.revoke(id)
+	s.deactivate(id, credentialID)
+	s.sockets.revoke(credentialID)
 }
 
 func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
-	s.active.Store(c.IdentityID, c.ExpiresAt)
+	s.activate(c.IdentityID, c.ID, c.ExpiresAt)
 	if !c.Owner {
 		return nil
 	}
@@ -84,7 +119,12 @@ func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
 		return nil
 	}
 	owner := "person:" + c.PersonID
-	s.active.LoadOrStore(owner, c.ExpiresAt)
+	// A non-session credential may bootstrap its owner, but should not
+	// keep the person active after their last browser session ends.
+	if owner != c.IdentityID {
+		s.activate(owner, c.ID, c.ExpiresAt)
+		defer s.deactivate(owner, c.ID)
+	}
 	if err := s.policy.BootstrapOwner(ctx, s.host, owner); err != nil {
 		return err
 	}
