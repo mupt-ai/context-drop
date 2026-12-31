@@ -187,6 +187,11 @@ func (cfg Config) presence(ctx context.Context, m api.Machine) api.Machine {
 // ValidCredential checks the directory independently of auth cleanup. A new
 // device may authenticate before registration, but cannot yet parent agents.
 func ValidCredential(ctx context.Context, h *modkit.Host, id, owner string, requireRegistered bool) bool {
+	return CheckCredential(ctx, h, id, owner, requireRegistered) == nil
+}
+
+// CheckCredential distinguishes registry failures from a denied binding.
+func CheckCredential(ctx context.Context, h *modkit.Host, id, owner string, requireRegistered bool) error {
 	return h.Service(ctx, api.Name, func(call modkit.Context) error {
 		rows, err := storage.Query[api.Machine](call, "credential", args{ID: id})
 		if err != nil {
@@ -199,5 +204,5 @@ func ValidCredential(ctx context.Context, h *modkit.Host, id, owner string, requ
 			return denied()
 		}
 		return nil
-	}) == nil
+	})
 }

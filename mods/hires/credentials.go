@@ -56,9 +56,14 @@ func BindWorker(ctx context.Context, h *modkit.Host, id, person, credential stri
 	return workerBinding(ctx, h, "bindWorker", id, person, credential)
 }
 
-// ValidWorker allows paused hires to keep polling. Fire clears the binding.
+// ValidWorker reports whether this hire has the exact worker binding.
 func ValidWorker(ctx context.Context, h *modkit.Host, id, person, credential string) bool {
-	return workerBinding(ctx, h, "validWorker", id, person, credential) == nil
+	return CheckWorker(ctx, h, id, person, credential) == nil
+}
+
+// CheckWorker allows paused hires to keep polling. Fire clears the binding.
+func CheckWorker(ctx context.Context, h *modkit.Host, id, person, credential string) error {
+	return workerBinding(ctx, h, "validWorker", id, person, credential)
 }
 
 func workerBinding(ctx context.Context, h *modkit.Host, statement, id, person, credential string) error {

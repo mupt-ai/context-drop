@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -15,6 +16,18 @@ func (r *Runtime) authenticate(ctx context.Context, req *http.Request) (id Ident
 		return id, denied
 	}
 	id, err = r.cfg.Authenticate(ctx, token)
+	// Keep ordinary authentication failures opaque. A temporary failure
+	// must not make clients discard a valid credential.
+	var failure *Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return Identity{}, gone
+	}
+	if errors.As(err, &failure) {
+		switch failure.Code {
+		case "busy", "unavailable", "timeout", "internal":
+			return Identity{}, gone
+		}
+	}
 	if err != nil || id.ID == "" || id.Namespace == "" {
 		return Identity{}, denied
 	}
@@ -53,7 +66,11 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	defer stop()
 	id, err := r.authenticate(ctx, req)
 	if err != nil {
-		w.WriteHeader(401)
+		if err == denied {
+			w.WriteHeader(http.StatusUnauthorized)
+		} else {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
 		return
 	}
 	if path == "GET /ws" {

@@ -42,26 +42,30 @@ func (s *Server) machines() modkit.Definition {
 func (s *Server) validateMachine(ctx context.Context, c *auth.Credential) (string, error) {
 	switch c.Kind {
 	case "machine":
-		if !machines.ValidCredential(ctx, s.host, c.ID, c.PersonID, false) {
-			return "", errors.New("machine unavailable")
-		}
+		return "", machines.CheckCredential(ctx, s.host, c.ID, c.PersonID, false)
 	case "agent":
 		parent, err := agents.Parent(ctx, s.host, c.IdentityID, c.PersonID, c.ID)
 		if err != nil {
 			// Hosted workers have no machine. A missing parent alone is never sufficient.
 			var missing *modkit.Error
-			if errors.As(err, &missing) && missing.Code == "not_found" && hires.ValidWorker(ctx, s.host, c.Label, c.PersonID, c.ID) {
-				return "", nil
+			if errors.As(err, &missing) && missing.Code == "not_found" {
+				return "", hires.CheckWorker(ctx, s.host, c.Label, c.PersonID, c.ID)
 			}
 			return "", err
 		}
 		id, ok := strings.CutPrefix(parent, "machine:")
-		if !ok || !machines.ValidCredential(ctx, s.host, id, c.PersonID, true) {
-			return "", errors.New("parent machine unavailable")
+		if !ok {
+			return "", &modkit.Error{Code: "denied", Message: "invalid parent"}
+		}
+		if err := machines.CheckCredential(ctx, s.host, id, c.PersonID, true); err != nil {
+			return "", err
 		}
 		device, err := auth.ByIdentity(ctx, s.host, parent)
-		if err != nil || device.PersonID != c.PersonID {
-			return "", errors.New("parent credential unavailable")
+		if err != nil {
+			return "", err
+		}
+		if device.PersonID != c.PersonID {
+			return "", &modkit.Error{Code: "denied", Message: "parent mismatch"}
 		}
 		if device.ExpiresAt.Before(c.ExpiresAt) {
 			c.ExpiresAt = device.ExpiresAt

@@ -24,7 +24,7 @@ const contract = `Respond with a JSON object containing two nonempty strings: "r
 
 func newModel(endpoint, name, key string) (worker.Runner, error) {
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !(u.Scheme == "https" || u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !(u.Scheme == "https" || u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
 		return nil, errors.New("HIRE_MODEL_URL must be an HTTPS or loopback HTTP chat completions URL")
 	}
 	if strings.TrimSpace(name) == "" || strings.ContainsAny(key, " \r\n\t") {

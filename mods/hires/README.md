@@ -137,7 +137,9 @@ sender can cause calls billed to that provider account. Only configure a
 provider authorized for this data and spend. There is no shell or tool access.
 
 The worker polls idle or paused hires once a second, drains queued turns
-in order and backs off on transport errors. Read replies with `hires.history`.
+in order and backs off up to 30 seconds on transport errors, temporary
+authentication outages and busy, timeout, canceled or internal relay errors.
+An HTTP 401 or a permanent method rejection stops the worker. Read replies with `hires.history`.
 A model mismatch, provider error, 90-second request timeout or invalid
 JSON result marks the turn failed without writing memory. Pause and fire
 fence commits but cannot undo an already dispatched provider call.

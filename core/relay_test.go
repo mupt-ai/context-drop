@@ -504,3 +504,23 @@ func TestNestedRemoteAtCapacity(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAuthenticationOutage(t *testing.T) {
+	cfg := config()
+	cfg.Authenticate = func(_ context.Context, token string) (core.Identity, error) {
+		if token == "timed" {
+			return alice, context.DeadlineExceeded
+		}
+		return alice, &core.Error{Code: token, Message: "private diagnostic"}
+	}
+	s := setup(t, cfg)
+	for _, token := range []string{"unavailable", "busy", "timed", "internal"} {
+		for _, path := range []string{"/ws", "/discover"} {
+			if got := s.http(token, path, "", 503); got.Error != nil {
+				t.Fatal("authentication detail escaped")
+			}
+		}
+		s.http(token, "/invoke", "{}", 503)
+	}
+	s.http("denied", "/discover", "", 401)
+}

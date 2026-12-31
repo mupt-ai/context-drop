@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"testing"
@@ -86,11 +87,26 @@ func testWorkerCredentials(t *testing.T, db, origin string, jar http.CookieJar) 
 			if err := conn.QueryRow(ctx, `SELECT format('%I.%I',table_schema,table_name) FROM information_schema.tables WHERE table_name='hires'`).Scan(&hiresTable); err != nil {
 				t.Fatal(err)
 			}
+			// Temporarily make the binding query unavailable in this private fixture.
+			// The same worker should keep polling after storage recovers.
+			if _, err := conn.Exec(ctx, "ALTER TABLE "+hiresTable+" RENAME COLUMN worker_credential TO offline_binding"); err != nil {
+				t.Fatal(err)
+			}
+			_, outage := client.Discover(ctx)
+			if _, err := conn.Exec(ctx, "ALTER TABLE "+hiresTable+" RENAME COLUMN offline_binding TO worker_credential"); err != nil {
+				t.Fatal(err)
+			}
+			if outage == nil || outage.Error() != "sdk: relay HTTP 503" {
+				t.Fatal("temporary binding outage", outage)
+			}
+			if _, err := client.Discover(ctx); err != nil {
+				t.Fatal("worker did not recover", err)
+			}
 			if _, err := conn.Exec(ctx, "UPDATE "+hiresTable+" SET worker_credential=gen_random_uuid() WHERE id=$1", h.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := client.Discover(ctx); err == nil {
-				t.Fatal("unbound worker authenticated")
+			if _, err := client.Discover(ctx); !errors.Is(err, sdk.ErrUnauthorized) {
+				t.Fatal("unbound worker", err)
 			}
 		}
 		if cycle < 2 {

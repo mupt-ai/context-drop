@@ -11,7 +11,7 @@ import (
 )
 
 func TestProviderBoundary(t *testing.T) {
-	for _, endpoint := range []string{"", "http://example.com", "https://user@example.com", "https://example.com?token=x"} {
+	for _, endpoint := range []string{"", "http://example.com", "https://user@example.com", "https://example.com?", "https://example.com?token=x"} {
 		if _, err := newModel(endpoint, "fixture", ""); err == nil {
 			t.Fatal(endpoint)
 		}

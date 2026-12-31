@@ -55,9 +55,14 @@ func run(ctx context.Context, get func(string) string) error {
 			continue
 		case errors.As(err, &failure) && failure.Code == "unavailable":
 			delay = time.Second
-		case failure != nil:
-			return errors.New("relay rejected worker request")
 		default:
+			if failure != nil {
+				switch failure.Code {
+				case "busy", "timeout", "internal", "canceled":
+				default:
+					return errors.New("relay rejected worker request")
+				}
+			}
 			log.Print("relay request failed, backing off")
 			delay = min(30*time.Second, max(time.Second, 2*delay))
 		}

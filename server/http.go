@@ -69,20 +69,33 @@ func (s *sockets) bind(ctx context.Context, l *lease, c auth.Credential, parent 
 	return nil
 }
 
+// Only a definite rejection is a 401. Raw storage errors and unavailable
+// dependencies are temporary and must not disclose their diagnostics.
+func authenticationFailure(err error) error {
+	var failure *core.Error
+	if errors.As(err, &failure) {
+		switch failure.Code {
+		case "denied", "not_found", "invalid_input":
+			return failure
+		}
+	}
+	return &core.Error{Code: "unavailable", Message: "authentication unavailable"}
+}
+
 func (s *Server) authenticate(ctx context.Context, token string) (core.Identity, error) {
 	s.credentials.RLock()
 	defer s.credentials.RUnlock()
 	c, err := auth.Inspect(ctx, s.host, token)
 	if err != nil {
-		return core.Identity{}, err
+		return core.Identity{}, authenticationFailure(err)
 	}
 	parent, err := s.validateMachine(ctx, &c)
 	if err != nil {
-		return core.Identity{}, err
+		return core.Identity{}, authenticationFailure(err)
 	}
 	s.policy.Recover(ctx)
 	if err := s.initialize(ctx, c, parent); err != nil {
-		return core.Identity{}, err
+		return core.Identity{}, authenticationFailure(err)
 	}
 	if l, ok := ctx.Value(leaseKey{}).(*lease); ok {
 		if err := s.sockets.bind(ctx, l, c, parent); err != nil {
