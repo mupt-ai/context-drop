@@ -169,22 +169,31 @@ func (s *session) serve(ws *websocket.Conn, stop context.CancelFunc) {
 	}
 }
 
+func dialRelay(handshake context.Context, server, token string) (*websocket.Conn, error) {
+	ws, _, err := websocket.Dial(handshake, "ws"+strings.TrimPrefix(server, "http")+"/ws", &websocket.DialOptions{
+		HTTPClient: &http.Client{CheckRedirect: noRedirect},
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(maxFrame)
+	var hello core.Response
+	if wsjson.Read(handshake, ws, &hello) != nil || hello.Op != "connected" || hello.ID == "" {
+		ws.CloseNow()
+		return nil, errors.New("missing relay greeting")
+	}
+	return ws, nil
+}
+
 func connect(ctx context.Context, server string, l login, ready chan<- *session, interval time.Duration) error {
 	handshake, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(handshake, "ws"+strings.TrimPrefix(server, "http")+"/ws", &websocket.DialOptions{
-		HTTPClient: &http.Client{CheckRedirect: noRedirect},
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}},
-	})
+	ws, err := dialRelay(handshake, server, l.Token)
 	if err != nil {
 		return err
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(maxFrame)
-	var hello core.Response
-	if wsjson.Read(handshake, ws, &hello) != nil || hello.Op != "connected" || hello.ID == "" {
-		return errors.New("missing relay greeting")
-	}
 	cancel()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()

@@ -178,11 +178,34 @@ func TestOwnerSession(t *testing.T) {
 		}
 		return ws
 	}
+	watch, cancelWatch := context.WithCancel(run)
+	defer cancelWatch()
+	wake := make(chan struct{}, 1)
+	watchDone := make(chan error, 1)
+	go func() { watchDone <- local.WatchMailbox(watch, origin, work.Token, wake) }()
+	waitWake := func() {
+		t.Helper()
+		select {
+		case <-wake:
+		case err := <-watchDone:
+			t.Fatal("watch stopped", err)
+		case <-run.Done():
+			t.Fatal(run.Err())
+		}
+	}
+	waitWake() // Subscription acknowledged, check for offline mail.
 	recipient := subscribe(work.Token)
 	other := subscribe(second.Token)
 	sent, err := messages.Ask(daemon, messages.AskInput{To: work.Agent.ID, Body: "ready?"})
 	if err != nil || len(sent) != 1 {
 		t.Fatal(err)
+	}
+	waitWake() // The live notification also wakes this agent's consumer.
+	cancelWatch()
+	select {
+	case <-watchDone:
+	case <-run.Done():
+		t.Fatal(run.Err())
 	}
 	var event core.Response
 	if err := wsjson.Read(run, recipient, &event); err != nil || event.Op != "event" || string(event.Input) != fmt.Sprintf("%q", sent[0].ID) {
