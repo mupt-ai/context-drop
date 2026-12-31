@@ -178,6 +178,9 @@ func (cfg Config) revoke(ctx modkit.Context, in api.RevokeInput) (bool, error) {
 		a["person"] = person
 	}
 	identity, err := one[string](ctx, "revoke", a)
+	if err == nil && cfg.OnCredentialRevoke != nil {
+		cfg.OnCredentialRevoke(identity, in.ID)
+	}
 	if err == nil && cfg.OnRevoke != nil {
 		cfg.OnRevoke(identity)
 	}
