@@ -17,7 +17,7 @@ WITH members AS (
            '' AS owner, coalesce(h->>'model','') AS model,
            coalesce(h->>'prompt','') AS instructions, '' AS memory
     FROM extension_state e
-    CROSS JOIN LATERAL jsonb_each(e.data::jsonb->'agents') AS a(k,h)
+    CROSS JOIN LATERAL jsonb_each(nullif(e.data::jsonb->'agents','null'::jsonb)) AS a(k,h)
     WHERE e.org=:'org' AND e.name='agents'
 ), dms AS (
     SELECT m.org,m.id,m.sender,m.recipient,m.body,m.at,m.read_at

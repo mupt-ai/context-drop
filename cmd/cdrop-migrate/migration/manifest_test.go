@@ -29,6 +29,7 @@ func TestReviewedSnapshot(t *testing.T) {
 		{"v1", `"version":2`, `"version":1`},
 		{"missing count", `,"hire_log_entries":0`, ``},
 		{"unknown field", `"memory":""`, `"key_sealed":"excluded"`},
+		{"folded duplicate", `"version":2`, `"version":2,"verſion":2`},
 		{"duplicate key", `"memory":""`, `"memory":"","Memory":""`},
 		{"oversized memory", `"memory":""`, `"memory":"` + strings.Repeat("x", 65537) + `"`},
 		{"foreign hire", `"fixture","session"`, `"other","session"`},

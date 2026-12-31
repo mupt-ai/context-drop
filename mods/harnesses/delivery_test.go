@@ -58,6 +58,12 @@ func TestAcceptedDelivery(t *testing.T) {
 		t.Fatal("unexpected opt-in", err)
 	}
 	off()
+	r.Env = []string{"CDROP_LIVE_MESSAGES=1", "CDROP_LIVE_MESSAGES=0"}
+	off, err = r.Attach(t.Context(), cmd, w)
+	if err != nil || len(cmd.Env) != n {
+		t.Fatal("last setting disabled delivery", err)
+	}
+	off()
 	r.Env = []string{"CDROP_LIVE_MESSAGES=1"}
 	closeInbox, err := r.Attach(t.Context(), cmd, w)
 	if err != nil {

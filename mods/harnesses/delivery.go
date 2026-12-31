@@ -24,7 +24,7 @@ var piExtension []byte
 // Attach binds delivery to one child, never to a foreground terminal or pane.
 // Call the returned cleanup after Wait or a failed Start.
 func (r Runner) Attach(ctx context.Context, cmd *exec.Cmd, w agents.Work) (func(), error) {
-	if !slices.Contains(r.Env, "CDROP_LIVE_MESSAGES=1") {
+	if envValue(r.Env, "CDROP_LIVE_MESSAGES") != "1" {
 		return func() {}, nil
 	}
 	c, err := sdk.New(r.RelayURL, w.Token)

@@ -35,7 +35,7 @@ func TestWriterThread(t *testing.T) {
 }
 
 func TestSessionSelection(t *testing.T) {
-	for _, args := range [][]string{{"--continue"}, {"--standalone", "--session=ses_user"}, {"run", "--fork"}, {"run", "-s", "ses_user"}, {"serve"}, {"run", "--server", "http://example.invalid"}} {
+	for _, args := range [][]string{{"--continue"}, {"--standalone", "--session=ses_user"}, {"run", "-v"}, {"run", "--fork"}, {"run", "-s", "ses_user"}, {"serve"}, {"run", "--server", "http://example.invalid"}} {
 		cmd := exec.Command("opencode", args...)
 		before := slices.Clone(cmd.Args)
 		if openCodeSession(cmd, agents.Launch{Args: args}) != "" || !slices.Equal(cmd.Args, before) {

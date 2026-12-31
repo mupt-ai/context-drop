@@ -209,6 +209,9 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	check("SELECT owner=$1 AND cardinality(members)=2 AND $2=ANY(members) FROM groups", ada, grace)
 	setSchema("hires")
 	check("SELECT owner=$1 AND state='paused' AND memory='reviewed' AND instructions='review' AND delegate='' AND submitted=0 FROM hires", grace)
+	exec("UPDATE hires SET worker_credential=gen_random_uuid()")
+	run(false, "hires conflict")
+	exec("UPDATE hires SET worker_credential=NULL")
 	setSchema("messages")
 	check(`SELECT bool_and("from"=$1 AND invoker=$1 AND "to"=$2) AND array_agg(body ORDER BY seq)=ARRAY['hello1','hello2'] AND count(read_at)=1 AND max(read_at)=to_timestamp(1700000000.010) FROM messages`, ada, grace)
 	m.Domains.Messages[0].Body = "changed"

@@ -73,6 +73,11 @@ func uniqueKeys(d *json.Decoder) error {
 			if err != nil {
 				return err
 			}
+			// Field names are ASCII. Reject Unicode aliases that encoding/json
+			// would fold onto an existing field, such as long s and ASCII s.
+			if strings.ContainsFunc(k.(string), func(r rune) bool { return r > unicode.MaxASCII }) {
+				return errors.New("non-ASCII field")
+			}
 			key := strings.ToLower(k.(string))
 			if seen[key] {
 				return errors.New("duplicate field")

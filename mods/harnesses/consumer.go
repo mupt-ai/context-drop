@@ -226,7 +226,7 @@ func openCodeSession(cmd *exec.Cmd, l agents.Launch) string {
 			return ""
 		}
 		switch key {
-		case "--session", "-s", "--continue", "-c", "--fork", "--server", "--help", "-h", "--version", "--":
+		case "--session", "-s", "--continue", "-c", "--fork", "--server", "--help", "-h", "--version", "-v", "--":
 			return ""
 		}
 	}
