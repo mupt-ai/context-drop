@@ -1,6 +1,7 @@
 // An agent's conversation as people read it back.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
+import { sharedFailure } from "./failure.ts";
 import type { By, Line, ReadRequest } from "./types.ts";
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: unknown };
@@ -72,9 +73,6 @@ function toolInput(name: string | undefined, args: unknown): string {
 	return JSON.stringify(args ?? {});
 }
 
-// A provider can echo any part of the shared context, regardless of its status code.
-export const privateFailure = "The AI provider could not complete the turn.";
-
 function renderEntries(entries: readonly durable.EntryRecord[], shared = false): Line[] {
 	const out: Line[] = [];
 	const calls = new Map<string | undefined, Line>();
@@ -87,7 +85,7 @@ function renderEntries(entries: readonly durable.EntryRecord[], shared = false):
 			if (m.role === "user") out.push({ role: "user", text: partText(m.content), time });
 			if (m.role === "assistant") {
 				if (shared && m.stopReason === "error") {
-					out.push({ role: "error", text: privateFailure, time });
+					out.push({ role: "error", text: sharedFailure(m.errorMessage ?? ""), time });
 					continue;
 				}
 				const said = partText(m.content);

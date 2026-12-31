@@ -243,12 +243,12 @@ test("a provider error cannot quote another sender in Activity or Failed, includ
 	for (const [person, text] of [["bob", "private phrase"], ["ada", "hello"], ["ada", "hello"]] as const) {
 		const res = await w.turn(w.req(org, model, { ...base, id: person, text, by: { person, since: "1", to: "console" } }), t);
 		assert.equal(res.status, 200);
-		assert.equal(res.body.failed, person === "bob" ? "" : "The AI provider could not complete the turn.");
+		assert.equal(res.body.failed, person === "bob" ? "" : "The AI provider did not allow this request.");
 	}
 	assert.equal(model.seen.length, 2);
 	for (const own of [undefined, { person: "ada", since: "1" }]) {
 		const res = await w.post("/v1/read", { ...base, agent: "ops", api: org.url, token: "cdh_test", own });
 		const errors = res.body.entries.filter((line: Body) => line.role === "error");
-		assert.deepEqual(errors.map((line: Body) => line.text), ["The AI provider could not complete the turn."]);
+		assert.deepEqual(errors.map((line: Body) => line.text), ["The AI provider did not allow this request."]);
 	}
 });

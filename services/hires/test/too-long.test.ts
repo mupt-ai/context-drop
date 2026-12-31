@@ -69,7 +69,7 @@ test("a memory too long for a smaller model is summed up in parts", async (t) =>
 
 test("a rate limit, an unpaid bill and an unknown outcome while summing up are not taken for something said", async (t) => {
 	for (const [name, answer, failed] of [
-		["bill", refuse("Your credit balance is too low"), /could not complete the turn/], ["key", refuse("no such key", 401), /could not complete the turn/], ["down", refuse("internal", 500), /423/],
+		["bill", refuse("Your credit balance is too low"), /out of credit/], ["key", refuse("no such key", 401), /did not accept the API key/], ["down", refuse("internal", 500), /423/],
 	] as const) {
 		let up = false;
 		const h = await hire(t, `sum-${name}`, { sum: () => (up ? { say: "the summary" } : answer) });
@@ -93,7 +93,7 @@ test("a provider that refuses everything while older messages are summed up leav
 	await h.fill();
 	wrong = true;
 	const first = await h.say("a", long);
-	assert.match(String(first.failed), /could not complete the turn/);
+	assert.match(String(first.failed), /did not accept the API key/);
 	assert.equal(first.asked, 2, "it is asked once more, for something harmless");
 	wrong = false;
 	await fine(h, "hello");

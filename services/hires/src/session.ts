@@ -4,6 +4,7 @@ import * as durable from "@earendil-works/pi-durable";
 import { createAssistantMessageEventStream, type AssistantMessage, type Models } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { verifyKey } from "@mupt-ai/dari-gateway/keys";
+import { ABOUT_CONTENT, STOPPED_ANSWER, UNPAID } from "./failure.ts";
 import { DARI_ROUTER, openModels, selection } from "./models.ts";
 import { drop, type JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
 import { applied, askShorter, askWithout, canCompact, type Swap } from "./refused.ts";
@@ -29,12 +30,6 @@ const REFUSALS = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
 // The reasons providers give for ending an answer over its content.
 const STOPPED = /content_filter|refusal|sensitive|safety|blocklist|prohibited_content|spii|recitation|model_armor/i;
 
-// How providers say that they refuse what they were given, when the status does not: with a 403, or in an answer that began.
-const ABOUT_CONTENT = /^Google prompt blocked:|invalid[_ ]prompt|\b(?:prompt|input|content)\b[^.]{0,40}\b(?:flagged|violat)/i;
-
-// Some providers say with a 400 that the account cannot pay. That is about no message.
-const UNPAID = /credit balance|billing[\w ]* limit|current quota|insufficient[_ ](funds|balance|credit|quota)|payment required/i;
-
 // Fence generation and compaction model calls with journal intents so crashes never double-spend. A request whose content
 // the provider refuses, or that no summary can make short enough, is made again without what it refuses or the longest
 // messages, which leaveOut keeps out of later ones.
@@ -53,7 +48,7 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 		// A provider that limits how many tokens it takes a minute can say it in words like those for a long request.
 		const tooLong = status !== 429 && !message.content.length && isContextOverflow(message);
 		return {
-			message: why ? { ...message, errorMessage: `The provider stopped this answer: ${why.replaceAll("_", " ").toLowerCase()}` } : message,
+			message: why ? { ...message, errorMessage: `${STOPPED_ANSWER}${why.replaceAll("_", " ").toLowerCase()}` } : message,
 			known: message.stopReason !== "deferred" && message.stopReason !== "aborted" && (message.stopReason !== "error" || refusal || tooLong || aboutContent || !!why),
 			ok: message.stopReason !== "error",
 			refused: !!why || (!tooLong && !UNPAID.test(error) && (aboutContent || (refusal && (status === 400 || status === 422)))),
