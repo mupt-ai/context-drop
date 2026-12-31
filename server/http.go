@@ -74,6 +74,7 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 	if err != nil {
 		return core.Identity{}, err
 	}
+	s.policy.Recover(ctx)
 	if err := s.initialize(ctx, c); err != nil {
 		return core.Identity{}, err
 	}
