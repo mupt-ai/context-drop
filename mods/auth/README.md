@@ -49,6 +49,8 @@ are personal session operations. See api for wire types.
 
 auth.ByIdentity(ctx, host, identityID) returns (auth.Credential, error) for
 active machine:<id>, agent:<id> or key:<id>. Config.OnRevoke func(identityID string)
-runs after revocation including logout. Allow the auth service to invoke
+runs after revocation including logout. Use Config.OnCredentialRevoke
+func(identityID, credentialID string) to disconnect only sockets authenticated
+with that credential. Allow the auth service to invoke
 auth.revoke for server revocations. GET /auth/device serves the sign-in and
 same-origin approval form. The start response includes verification_uri.

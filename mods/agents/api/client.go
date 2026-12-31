@@ -52,6 +52,11 @@ type Work struct {
 	Launch Launch `json:"launch"`
 	Token  string `json:"token"`
 }
+
+// Only a machine's supervising worker supplies a complete child inventory.
+type PollInput struct {
+	Active *[]string `json:"active,omitempty"`
+}
 type PollResult struct {
 	Work *Work `json:"work,omitempty"`
 }
@@ -75,6 +80,12 @@ func Register(ctx modkit.Invoker, in Launch) (Work, error) {
 }
 func Poll(ctx modkit.Invoker) (PollResult, error) {
 	return modkit.Invoke[PollResult](ctx, PollMethod, struct{}{})
+}
+func PollWorker(ctx modkit.Invoker, active []string) (PollResult, error) {
+	if active == nil {
+		active = []string{}
+	}
+	return modkit.Invoke[PollResult](ctx, PollMethod, PollInput{Active: &active})
 }
 func Report(ctx modkit.Invoker, in ReportInput) (Agent, error) {
 	return modkit.Invoke[Agent](ctx, ReportMethod, in)

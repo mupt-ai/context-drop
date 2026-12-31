@@ -179,10 +179,41 @@ func TestLifecycle(t *testing.T) {
 	if err != nil || local.Agent.MachineID != machine.id || local.Token == "" {
 		t.Fatal("registration failed", err)
 	}
+	// Discard a successful poll reply before starting the child. An
+	// authoritative worker inventory must recover it without relaunching.
+	lost, err := api.Start(owner, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := api.PollWorker(machine, nil); err != nil || result.Work == nil || result.Work.Agent.ID != lost.ID {
+		t.Fatal("missing claim", err)
+	}
+	if _, err := api.PollWorker(second, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.PollWorker(machine, []string{lost.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := api.Get(owner, lost.ID); err != nil || a.State != "running" {
+		t.Fatal(a, err)
+	}
+	outage.Store(true)
+	_, err = api.PollWorker(machine, nil)
+	reject(err, "unavailable")
+	outage.Store(false)
+	if result, err := api.PollWorker(machine, nil); err != nil || result.Work != nil || revoked.Load() != 2 {
+		t.Fatal("lost claim recovery", err)
+	}
+	if a, err := api.Get(owner, lost.ID); err != nil || a.State != "failed" {
+		t.Fatal(a, err)
+	}
+	if a, err := api.Get(owner, local.Agent.ID); err != nil || a.State != "running" {
+		t.Fatal(a, err)
+	}
 	self := client{relay, local.Agent.ID}
 	_, err = api.Start(self, input)
 	reject(err, "denied")
-	if s, err := api.Stop(self, self.id); err != nil || s.State != "stopping" || revoked.Load() != 2 {
+	if s, err := api.Stop(self, self.id); err != nil || s.State != "stopping" || revoked.Load() != 3 {
 		t.Fatal(s, err)
 	}
 }
