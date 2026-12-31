@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"time"
@@ -102,13 +103,26 @@ func Authenticate(ctx context.Context, h *modkit.Host, token string) (core.Ident
 }
 
 func issue(ctx modkit.Context, person, kind, label, prefix string, seconds int64) (Issued, error) {
+	// Do the directory check before minting. Read the metadata inside the
+	// insert transaction so a failed read rolls back the unused credential.
+	if _, err := people.Get(ctx, person); err != nil {
+		return Issued{}, err
+	}
 	token := prefix + secret()
-	_, err := one[string](ctx, "issue", args{"person": person, "kind": kind, "label": label, "digest": hash(token), "ttl": seconds})
+	input, err := json.Marshal(args{"person": person, "kind": kind, "label": label, "digest": hash(token), "ttl": seconds})
 	if err != nil {
 		return Issued{}, err
 	}
-	c, err := inspect(ctx, token)
+	rows, err := storage.Transaction(ctx,
+		storage.Statement{Name: "issue", Args: input}, storage.Statement{Name: "inspect", Args: input})
 	if err != nil {
+		return Issued{}, err
+	}
+	if len(rows) != 2 || len(rows[1]) != 1 {
+		return Issued{}, denied
+	}
+	var c Credential
+	if err := json.Unmarshal(rows[1][0], &c); err != nil {
 		return Issued{}, err
 	}
 	return Issued{Token: token, Credential: c}, nil

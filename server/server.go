@@ -302,28 +302,51 @@ func (s *Server) authorize(ctx context.Context, id core.Identity, a core.Access)
 			return false
 		}
 	}
-	// A machine-less agent is a hosted worker. It must go through a leased
-	// tool call even for methods ordinarily open to interactive agents.
+	// Recheck at admission, not when an admitted tool writes its receipt.
+	if len(a.Via) == 0 && !s.requestActive(ctx, a.Caller.ID) {
+		return false
+	}
 	if strings.HasPrefix(a.Caller.ID, "agent:") && len(a.Via) == 0 {
-		s.activityMu.RLock()
-		hosted := false
-		for _, entry := range s.active[a.Caller.ID] {
-			if entry.parent == "" {
-				hosted = true
-				break
-			}
-		}
-		s.activityMu.RUnlock()
-		if hosted {
-			switch a.Name {
-			case "hires.claim", "hires.renew", "hires.finish", "hires.tool":
-			default:
+		switch a.Name {
+		case "hires.claim", "hires.renew", "hires.finish", "hires.tool":
+		default:
+			if !s.machineAgent(ctx, a.Caller.ID) {
 				return false
 			}
 		}
 	}
 	return s.policy.Authorize(ctx, id, a)
 }
+
+// A principal's other live sessions cannot authorize this request. Fan-out
+// checks other principals using the publisher's context.
+func (s *Server) requestActive(ctx context.Context, caller string) bool {
+	request, _ := ctx.Value(requestCredential{}).(*requestCredential)
+	if request == nil || request.principal != caller {
+		return true
+	}
+	s.activityMu.RLock()
+	defer s.activityMu.RUnlock()
+	return time.Now().Before(s.active[caller][request.id].expiry)
+}
+
+// Require positive machine provenance for ordinary agent privileges. During
+// event fan-out the request credential belongs to the publisher instead.
+func (s *Server) machineAgent(ctx context.Context, caller string) bool {
+	request, _ := ctx.Value(requestCredential{}).(*requestCredential)
+	s.activityMu.RLock()
+	defer s.activityMu.RUnlock()
+	for id, entry := range s.active[caller] {
+		if request != nil && request.principal == caller && request.id != id {
+			continue
+		}
+		if entry.parent != "" && time.Now().Before(entry.expiry) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) registered(ctx context.Context, id string) bool {
 	if strings.HasPrefix(id, "machine:") || strings.HasPrefix(id, "agent:") {
 		c, err := auth.ByIdentity(ctx, s.host, id)

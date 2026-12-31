@@ -2,17 +2,18 @@ package server
 
 import (
 	"context"
+	"errors"
+	"time"
+
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/auth"
 	"contextdrop.dev/context-drop/mods/hires"
 	"contextdrop.dev/context-drop/mods/hires/api"
 	"contextdrop.dev/context-drop/mods/storage"
-	"errors"
-	"time"
 )
 
 func (s *Server) hires() modkit.Definition {
-	return hires.WithCredentials(func(ctx context.Context, person, id string) (string, error) {
+	d := hires.WithCredentials(func(ctx context.Context, person, id string) (string, error) {
 		issued, err := auth.IssueAgent(ctx, s.host, person, id, time.Hour)
 		if err != nil {
 			return "", err
@@ -34,6 +35,7 @@ func (s *Server) hires() modkit.Definition {
 		}
 		return auth.Revoke(ctx, s.host, cred.ID)
 	}, s.rotateWorker)
+	return hires.WithBoundLeaseUpdates(d, credentialID)
 }
 
 func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateWorkerKeyInput) (string, error) {
@@ -67,11 +69,12 @@ func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateW
 // version locks survive through COMMIT even if cancellation has already
 // unwound the relay handler. Profile edits can proceed, deletion must wait.
 func hireStatements(bundles []Bundle) map[string]string {
-	liveWorker := `h.worker_credential=($1::jsonb->>'credential')::uuid AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "auth") + `.credentials c
- WHERE c.id=h.worker_credential AND c.kind='agent' AND c.label=h.id::text
- AND c.person_id=substring(h.owner FROM 8)::uuid AND c.revoked_at IS NULL
- AND c.expires_at>clock_timestamp() FOR SHARE)`
-	statements := hires.StatementsWithWorkerGuard(liveWorker)
+	// Share-lock against auth.revoke and read expiry after acquiring the lock.
+	liveCredential := `(SELECT c.expires_at FROM ` + storage.SchemaName(namespace, "auth") + `.credentials c
+ WHERE c.id=($1::jsonb->>'credential')::uuid AND c.kind='agent' AND c.label=h.id::text
+ AND c.person_id=substring(h.owner FROM 8)::uuid AND c.revoked_at IS NULL FOR SHARE) > clock_timestamp()`
+	liveWorker := `h.worker_credential=($1::jsonb->>'credential')::uuid AND ` + liveCredential
+	statements := hires.StatementsWithWorkerGuards(liveCredential, liveWorker)
 	for _, b := range bundles {
 		name := b.Definition.Name
 		if !hires.FeedMethod(name + ".feed") {

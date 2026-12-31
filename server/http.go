@@ -87,7 +87,7 @@ func authenticationFailure(err error) error {
 
 // Set once during authentication, before dispatch. A principal may later
 // receive a different credential while this request is still running.
-type requestCredential struct{ id string }
+type requestCredential struct{ id, principal string }
 
 func credentialID(ctx context.Context) string {
 	if c, ok := ctx.Value(requestCredential{}).(*requestCredential); ok {
@@ -122,7 +122,7 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 		}
 	}
 	if binding, ok := ctx.Value(requestCredential{}).(*requestCredential); ok {
-		binding.id = c.ID
+		binding.id, binding.principal = c.ID, c.IdentityID
 	}
 	return core.Identity{Namespace: namespace, ID: c.IdentityID}, nil
 }

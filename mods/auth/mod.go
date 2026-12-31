@@ -61,7 +61,7 @@ func Mod(cfg Config) modkit.Definition {
 	return modkit.Definition{
 		Name: api.Name, Version: "1.0.0", Description: "Organization sign-in and credentials",
 		Requires:    map[string]string{storage.Name: "1.1.0", people.Name: "1.0.0"},
-		Permissions: []string{storage.QueryMethod, people.CreateMethod, people.UpdateMethod, people.GetMethod, api.RevokeMethod},
+		Permissions: []string{storage.QueryMethod, storage.TransactionMethod, people.CreateMethod, people.UpdateMethod, people.GetMethod, api.RevokeMethod},
 		Start:       cfg.validate, Routes: routes,
 		Methods: map[string]modkit.Method{
 			"createKey":       modkit.Handle("Create a personal API key and return its bearer once", createKey),

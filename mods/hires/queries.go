@@ -38,15 +38,24 @@ const lockedLease = `WITH locked AS (
 
 // Statements serialize queue and memory mutations on the same hire row.
 func Statements() map[string]string {
-	return StatementsWithWorkerGuard("true")
+	return StatementsWithWorkerGuards("true", "true")
 }
 
-// StatementsWithWorkerGuard lets the trusted host lock the live credential
-// while claiming normal work. Standalone hosts may not use credentials.
-func StatementsWithWorkerGuard(guard string) map[string]string {
+// StatementsWithWorkerGuards checks credentials for binding and queue leases.
+// The separate tool receipt path deliberately retains lockedLease.
+func StatementsWithWorkerGuards(bindGuard, leaseGuard string) map[string]string {
+	queueLease := `WITH locked AS MATERIALIZED (
+ SELECT h.id,h.owner,h.worker_credential,h.expires_at,h.finished FROM hires h
+ WHERE ` + worker + ` AND h.lease=($1::jsonb->>'lease')::uuid FOR UPDATE
+ ), authorized AS MATERIALIZED (
+ SELECT h.id,h.expires_at,h.finished FROM locked h WHERE (` + leaseGuard + `)
+ )`
 	statements := map[string]string{
-		"bindWorker": `UPDATE hires AS h SET worker_credential=($1::jsonb->>'credential')::uuid
- WHERE ` + owned + ` AND state='active' RETURNING to_jsonb(true)`,
+		"bindWorker": `WITH locked AS MATERIALIZED (
+ SELECT h.id,h.owner FROM hires h WHERE ` + owned + ` AND h.state='active' FOR UPDATE
+ )
+ UPDATE hires AS bound SET worker_credential=($1::jsonb->>'credential')::uuid
+ FROM locked h WHERE bound.id=h.id AND (` + bindGuard + `) RETURNING to_jsonb(true)`,
 		"validWorker": `SELECT to_jsonb(true) FROM hires h WHERE ` + owned + `
  AND state<>'fired' AND worker_credential=($1::jsonb->>'credential')::uuid`,
 		"create": `INSERT INTO hires AS h (owner,name,model,instructions)
@@ -83,11 +92,12 @@ func StatementsWithWorkerGuard(guard string) map[string]string {
  ORDER BY t.sequence LIMIT 8`,
 		// Only one branch can consume the locked head. After three abandoned
 		// attempts, fail it atomically and let the next poll claim its successor.
-		"claim": `WITH head AS (
- SELECT h.id,h.finished,h.attempts FROM hires h WHERE ` + worker + `
- AND (` + guard + `)
- AND h.finished<h.submitted AND (h.lease IS NULL OR h.expires_at <= clock_timestamp())
- FOR UPDATE
+		"claim": `WITH locked AS MATERIALIZED (
+ SELECT h.id,h.owner,h.worker_credential,h.finished,h.attempts,h.lease,h.expires_at
+ FROM hires h WHERE ` + worker + ` AND h.finished<h.submitted FOR UPDATE
+ ), head AS MATERIALIZED (
+ SELECT h.id,h.finished,h.attempts FROM locked h
+ WHERE (h.lease IS NULL OR h.expires_at <= clock_timestamp()) AND (` + leaseGuard + `)
  ), ready AS (
  SELECT head.*, t AS current_turn, t.sender LIKE 'event:%' OR t.steps<>'[]' OR head.attempts>=3 AS abandoned
  FROM head JOIN turns t ON t.id=head.id AND t.sequence=head.finished+1 FOR UPDATE OF t
@@ -112,14 +122,13 @@ func StatementsWithWorkerGuard(guard string) map[string]string {
  THEN (SELECT coalesce(jsonb_agg(g),'[]') FROM jsonb_array_elements(h.tools) g WHERE g->>'sender'=t.sender)
  ELSE '[]'::jsonb END,
  'lease',h.lease,'expires_at',h.expires_at)`,
-		"renew": lockedLease + `
- )
+		"renew": queueLease + `
  UPDATE hires h SET expires_at=least(h.lease_limit,clock_timestamp()+interval '2 minutes')
- FROM locked WHERE h.id=locked.id AND locked.expires_at > clock_timestamp()
- AND h.lease_limit > locked.expires_at AND h.lease=($1::jsonb->>'lease')::uuid
+ FROM authorized a WHERE h.id=a.id AND a.expires_at > clock_timestamp()
+ AND h.lease_limit > a.expires_at AND h.lease=($1::jsonb->>'lease')::uuid
  RETURNING jsonb_build_object('expires_at',h.expires_at)`,
-		"finish": lockedLease + `
- ), done AS (
+		"finish": queueLease + `
+ , done AS (
  UPDATE hires h SET finished=h.finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL,
  memory=CASE WHEN t.sender=h.owner THEN coalesce($1::jsonb->>'memory',memory) ELSE memory END,
  revision=revision + CASE WHEN t.sender=h.owner AND $1::jsonb ? 'memory' THEN 1 ELSE 0 END,
@@ -127,7 +136,7 @@ func StatementsWithWorkerGuard(guard string) map[string]string {
  THEN coalesce($1::jsonb->>'memory',delegate_memory) ELSE delegate_memory END,
  delegate_revision=delegate_revision + CASE WHEN t.sender=h.delegate AND t.sender NOT LIKE 'agent:%' AND t.delegate_epoch=h.delegate_epoch
  AND $1::jsonb ? 'memory' THEN 1 ELSE 0 END
- FROM locked JOIN turns t ON t.id=locked.id AND t.sequence=locked.finished+1 WHERE h.id=locked.id AND locked.expires_at > clock_timestamp()
+ FROM authorized a JOIN turns t ON t.id=a.id AND t.sequence=a.finished+1 WHERE h.id=a.id AND a.expires_at > clock_timestamp()
  AND h.lease=($1::jsonb->>'lease')::uuid
  RETURNING h.id,h.finished)
  UPDATE turns t SET status=CASE WHEN $1::jsonb ? 'memory' THEN 'completed' ELSE 'failed' END,

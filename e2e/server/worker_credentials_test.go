@@ -3,19 +3,25 @@ package server_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/auth"
 	authapi "contextdrop.dev/context-drop/mods/auth/api"
 	hires "contextdrop.dev/context-drop/mods/hires/api"
+	"contextdrop.dev/context-drop/mods/storage"
 	"contextdrop.dev/context-drop/sdk"
 	"github.com/jackc/pgx/v5"
 )
 
-func testWorkerCredentials(t *testing.T, db, origin string, jar http.CookieJar) {
+func testWorkerCredentials(t *testing.T, db, origin string, jar http.CookieJar, app http.Handler) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	u, _ := url.Parse(origin)
@@ -30,6 +36,10 @@ func testWorkerCredentials(t *testing.T, db, origin string, jar http.CookieJar) 
 		t.Fatal(err)
 	}
 	inv := owner.Invoker(ctx)
+	t.Run("revocation", func(t *testing.T) { testWorkerQueueRevocation(t, ctx, db, origin, inv) })
+	for _, op := range []string{"claim", "renew", "finish"} {
+		t.Run("replacement_"+op, func(t *testing.T) { testWorkerReplacement(t, ctx, app, origin, inv, op) })
+	}
 	h, err := hires.Create(inv, hires.CreateInput{Name: "Rotation", Model: "synthetic"})
 	if err != nil {
 		t.Fatal(err)
@@ -184,5 +194,157 @@ func testWorkerCredentials(t *testing.T, db, origin string, jar http.CookieJar) 
 	var active int
 	if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE kind='agent' AND label=$1 AND revoked_at IS NULL", h.ID).Scan(&active); err != nil || active != 0 {
 		t.Fatal("unrevoked workers", active, err)
+	}
+}
+
+// Exercise the gap between authenticating and reading an HTTP invoke body.
+type deferredBody func() string
+
+func (f *deferredBody) Read(p []byte) (int, error) {
+	if *f == nil {
+		return 0, io.EOF
+	}
+	body := (*f)()
+	*f = nil
+	return copy(p, body), io.EOF
+}
+
+func testWorkerReplacement(t *testing.T, ctx context.Context, app http.Handler, origin string, owner modkit.Invoker, op string) {
+	h, err := hires.Create(owner, hires.CreateInput{Name: "binding-" + op, Model: "offline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func() (string, *sdk.Client) {
+		key, err := modkit.Invoke[string](owner, "hires.workerKey", hires.ByID{ID: h.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := sdk.New(origin, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key, c
+	}
+	token, old := issue()
+	for _, name := range []string{"messages.send", "messages.inbox", "groups.create", "files.upload"} {
+		_, err := old.Invoke(ctx, name, struct{}{})
+		var denial *sdk.Error
+		if !errors.As(err, &denial) || denial.Code != "denied" {
+			t.Errorf("%s should be denied before dispatch: %v", name, err)
+		}
+	}
+	var lease string
+	if op != "claim" {
+		if _, err := hires.Send(owner, hires.SendInput{ID: h.ID, Text: "existing"}); err != nil {
+			t.Fatal(err)
+		}
+		work, err := hires.Claim(old.Invoker(ctx), h.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease = work.Lease
+	}
+	var replacement *sdk.Client
+	body := deferredBody(func() string {
+		credentials, err := authapi.ListCredentials(owner, authapi.ListInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range credentials {
+			if c.IdentityID == h.Agent {
+				if _, err := authapi.Revoke(owner, c.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		_, replacement = issue()
+		if _, err := replacement.Discover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		switch op {
+		case "renew":
+			return fmt.Sprintf(`{"name":"hires.renew","input":{"id":%q,"lease":%q}}`, h.ID, lease)
+		case "finish":
+			return fmt.Sprintf(`{"name":"hires.finish","input":{"id":%q,"lease":%q,"reply":"stale","memory":"stale"}}`, h.ID, lease)
+		}
+		if _, err := hires.Send(owner, hires.SendInput{ID: h.ID, Text: "after replacement"}); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"name":"hires.claim","input":{"id":%q}}`, h.ID)
+	})
+	req := httptest.NewRequest("POST", origin+"/invoke", &body)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, req)
+	if replacement == nil || w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "after replacement") {
+		t.Fatal("stale", op, w.Code)
+	}
+	if op != "claim" {
+		current, err := hires.Get(owner, h.ID)
+		if err != nil || current.Finished != 0 {
+			t.Fatal(current, err)
+		}
+		return
+	}
+	work, err := hires.Claim(replacement.Invoker(ctx), h.ID)
+	if err != nil || work.Turn.Text != "after replacement" {
+		t.Fatal("replacement claim", err)
+	}
+}
+
+// Let HTTP authenticate against the previous committed version, then commit
+// revocation while the queue claim is waiting on the credential row.
+func testWorkerQueueRevocation(t *testing.T, ctx context.Context, db, origin string, owner modkit.Invoker) {
+	t.Helper()
+	h, err := hires.Create(owner, hires.CreateInput{Name: "queue", Model: "offline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := modkit.Invoke[string](owner, "hires.workerKey", hires.ByID{ID: h.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := sdk.New(origin, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hires.Send(owner, hires.SendInput{ID: h.ID, Text: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, "UPDATE "+storage.SchemaName("org", "auth")+".credentials SET revoked_at=now() WHERE kind='agent' AND label=$1", h.ID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal(tag, err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := hires.Claim(c.Invoker(ctx), h.ID); done <- err }()
+	for {
+		var blocked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("queue claim passed unresolved revocation", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("revoked worker received queued work")
 	}
 }

@@ -2,8 +2,8 @@ package hires
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
-	"sync"
 
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/hires/api"
@@ -14,13 +14,15 @@ import (
 // identity service. The worker receives only the assigned hire's identity.
 func WithCredentials(issue func(context.Context, string, string) (string, error), revoke func(context.Context, string) error, rotate ...func(context.Context, string, api.RotateWorkerKeyInput) (string, error)) modkit.Definition {
 	d := Mod()
-	// The native server runs one host per database. Hold the read lock
-	// through issuance so fire cannot miss an in-flight credential. Once
-	// fire wins, later issuers must read the retired state.
-	var lifecycle sync.RWMutex
+	// The native server runs one host per database. Serialize provisioning
+	// through binding for each hire. Later issuers see a retired hire.
+	var lifecycle hireLifecycle
 	d.Methods["workerKey"] = modkit.Handle("Issue a temporary worker credential for your active hire", func(c modkit.Context, in api.ByID) (string, error) {
-		lifecycle.RLock()
-		defer lifecycle.RUnlock()
+		release, err := lifecycle.acquire(c, in.ID)
+		if err != nil {
+			return "", err
+		}
+		defer release()
 		h, err := byID[api.Hire]("get")(c, in)
 		if err != nil {
 			return "", err
@@ -32,8 +34,11 @@ func WithCredentials(issue func(context.Context, string, string) (string, error)
 	})
 	if len(rotate) == 1 && rotate[0] != nil {
 		d.Methods["rotateWorkerKey"] = modkit.Handle("Rotate a live worker credential as its owner", func(c modkit.Context, in api.RotateWorkerKeyInput) (string, error) {
-			lifecycle.RLock()
-			defer lifecycle.RUnlock()
+			release, err := lifecycle.acquire(c, in.ID)
+			if err != nil {
+				return "", err
+			}
+			defer release()
 			h, err := byID[api.Hire]("get")(c, api.ByID{ID: in.ID})
 			if err != nil {
 				return "", err
@@ -47,8 +52,11 @@ func WithCredentials(issue func(context.Context, string, string) (string, error)
 		})
 	}
 	d.Methods["fire"] = modkit.Handle("Retire a hire and revoke its worker", func(c modkit.Context, in api.ByID) (api.Hire, error) {
-		lifecycle.Lock()
-		defer lifecycle.Unlock()
+		release, err := lifecycle.acquire(c, in.ID)
+		if err != nil {
+			return api.Hire{}, err
+		}
+		defer release()
 		h, err := byID[api.Hire]("get")(c, in)
 		if err != nil {
 			return api.Hire{}, err
@@ -93,4 +101,27 @@ func workerBinding(ctx context.Context, h *modkit.Host, statement, id, person, c
 		}
 		return nil
 	})
+}
+
+// WithBoundLeaseUpdates attaches the authenticated request credential to
+// renewal and completion. WithFeeds supplies it separately for claims.
+func WithBoundLeaseUpdates(d modkit.Definition, credential func(context.Context) string) modkit.Definition {
+	for _, name := range []string{"renew", "finish"} {
+		method := d.Methods[name]
+		run := method.Run
+		method.Run = func(c modkit.Context, in json.RawMessage) (json.RawMessage, error) {
+			id := credential(c)
+			if !uuid.MatchString(id) {
+				return nil, &modkit.Error{Code: "denied", Message: "worker credential required"}
+			}
+			return run(workerContext{c, id}, in)
+		}
+		d.Methods[name] = method
+	}
+	return d
+}
+
+type workerContext struct {
+	modkit.Context
+	credential string
 }

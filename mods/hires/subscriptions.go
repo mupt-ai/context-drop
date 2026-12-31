@@ -151,12 +151,17 @@ var subscriptionStatements = map[string]string{
 // ClaimEventSQL takes a trusted host SQL predicate, never a request value.
 // The host locks the matching owner and version rows through commit.
 func ClaimEventSQL(guard string) string {
-	return `WITH next AS (
+	return `WITH locked AS MATERIALIZED (
+ SELECT h.id,h.owner,h.worker_credential FROM hires h
+ WHERE ` + boundWorker + ` AND h.finished=h.submitted AND h.subscription=$1::jsonb->'subscription' FOR UPDATE
+ ), authorized AS MATERIALIZED (
+ SELECT h.id FROM locked h WHERE (` + guard + `)
+ ), next AS (
  UPDATE hires h SET submitted=submitted+1,attempts=1,lease=gen_random_uuid(),
  expires_at=clock_timestamp()+interval '2 minutes',lease_limit=clock_timestamp()+interval '12 minutes',
  subscription=subscription||jsonb_build_object('cursor',$1::jsonb->'cursor','status','ready')
- WHERE ` + boundWorker + ` AND finished=submitted AND subscription=$1::jsonb->'subscription' AND (` + guard + `)
- RETURNING id,submitted,lease,expires_at,model,instructions,subscription
+ FROM authorized a WHERE h.id=a.id
+ RETURNING h.id,h.submitted,h.lease,h.expires_at,h.model,h.instructions,h.subscription
  ), added AS (
  INSERT INTO turns(id,sequence,sender,text)
  SELECT id,submitted,'event:'||(subscription->>'revision')||':'||(subscription->>'cursor'),$1::jsonb->>'text' FROM next RETURNING *

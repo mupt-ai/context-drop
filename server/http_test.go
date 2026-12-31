@@ -36,6 +36,19 @@ func TestBrowserCredentialExpiry(t *testing.T) {
 		if short.Err() == nil || long.Err() != nil || !s.isActive(person) {
 			t.Fatal("only the shorter session should expire")
 		}
+		shortRequest := context.WithValue(t.Context(), requestCredential{}, &requestCredential{id: "short", principal: person})
+		if s.requestActive(shortRequest, person) {
+			t.Fatal("surviving session kept expired request active")
+		}
+		s.activate(person, "other", time.Now().Add(time.Hour), "")
+		s.revoke(person, "other")
+		revoked := context.WithValue(t.Context(), requestCredential{}, &requestCredential{id: "other", principal: person})
+		if s.requestActive(revoked, person) || !s.isActive(person) {
+			t.Fatal("revoked request inherited surviving session")
+		}
+		if !s.requestActive(revoked, "agent:subscriber") {
+			t.Fatal("subscriber checked against publisher credential")
+		}
 		s.revoke(person, "long")
 		if long.Err() == nil || s.isActive(person) {
 			t.Fatal("expired session kept person active after last revocation")
@@ -80,5 +93,28 @@ func TestWebSocketBindFailureStatus(t *testing.T) {
 				t.Fatalf("got %d with %d body bytes, want empty %d", res.Code, res.Body.Len(), tc.want)
 			}
 		})
+	}
+}
+
+func TestMachineAgentRequiresPositiveBinding(t *testing.T) {
+	var s Server
+	const agent = "agent:worker"
+	ctx := context.WithValue(t.Context(), requestCredential{}, &requestCredential{id: "first", principal: agent})
+	until := time.Now().Add(time.Hour)
+	s.activate(agent, "first", until, "")
+	if s.machineAgent(ctx, agent) {
+		t.Fatal("hosted worker inherited machine access")
+	}
+	s.deactivate(agent, "first")
+	if s.machineAgent(ctx, agent) {
+		t.Fatal("no credential during replacement")
+	}
+	s.activate(agent, "next", until, "machine")
+	if s.machineAgent(ctx, agent) {
+		t.Fatal("stale request inherited new credential")
+	}
+	next := context.WithValue(t.Context(), requestCredential{}, &requestCredential{id: "next", principal: agent})
+	if !s.machineAgent(next, agent) {
+		t.Fatal("live machine denied")
 	}
 }

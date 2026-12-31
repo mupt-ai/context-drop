@@ -22,6 +22,7 @@ import (
 	"contextdrop.dev/context-drop/mods/auth/api"
 	"contextdrop.dev/context-drop/mods/people"
 	"contextdrop.dev/context-drop/mods/storage"
+	"github.com/jackc/pgx/v5"
 )
 
 const origin = "https://org.example"
@@ -227,6 +228,28 @@ func TestAuth(t *testing.T) {
 	if _, err := auth.ByIdentity(ctx, h, "agent:worker"); err == nil {
 		t.Fatal("revoked agent")
 	}
+	t.Run("retry after metadata storage failure", func(t *testing.T) {
+		ctx := t.Context()
+		dbConn, err := pgx.Connect(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dbConn.Close(context.Background())
+		schema := storage.SchemaName("alpha", "auth")
+		if _, err := dbConn.Exec(ctx, "ALTER VIEW "+schema+".metadata RENAME TO metadata_unavailable"); err != nil {
+			t.Fatal(err)
+		}
+		_, issueErr := auth.IssueAgent(ctx, h, owner.PersonID, "retry", time.Hour)
+		if _, err := dbConn.Exec(ctx, "ALTER VIEW "+schema+".metadata_unavailable RENAME TO metadata"); err != nil {
+			t.Fatal(err)
+		}
+		if issueErr == nil {
+			t.Fatal("issuance did not report failed metadata read")
+		}
+		if _, err := auth.IssueAgent(ctx, h, owner.PersonID, "retry", time.Hour); err != nil {
+			t.Fatal("issuance could not retry after metadata recovered", err)
+		}
+	})
 	check(t, request(h, "/auth/logout", "{}", "", s, "https://other.example"), 403)
 	check(t, request(h, "/auth/logout", "{}", "", s, origin), 204)
 	check(t, request(h, "/auth/session", "", "", s, ""), 401)

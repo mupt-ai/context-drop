@@ -55,6 +55,9 @@ func query[T any](ctx modkit.Context, name string, a args) ([]T, error) {
 	if id, ok := a["id"]; ok && !uuid.MatchString(id.(string)) {
 		return nil, invalid("expected a hire UUID")
 	}
+	if worker, ok := ctx.(workerContext); ok {
+		a["credential"] = worker.credential
+	}
 	a["actor"] = caller.ID
 	return storage.Query[T](ctx, name, a)
 }
