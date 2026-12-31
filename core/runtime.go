@@ -39,7 +39,7 @@ type Runtime struct {
 	cfg      Config
 	ctx      context.Context
 	cancel   context.CancelFunc
-	work     chan struct{}
+	work     []chan struct{}
 	handlers []chan struct{}
 	sockets  chan struct{}
 	mu       sync.RWMutex
@@ -65,13 +65,15 @@ func New(cfg Config) *Runtime {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	// A parent waiting for a nested local method cannot consume its child's slot.
+	work := make([]chan struct{}, l.Depth)
 	handlers := make([]chan struct{}, l.Depth)
 	for i := range handlers {
+		work[i] = make(chan struct{}, l.Concurrent)
 		handlers[i] = make(chan struct{}, l.Concurrent)
 	}
 	return &Runtime{
 		cfg: cfg, ctx: ctx, cancel: cancel,
-		work:     make(chan struct{}, l.Concurrent),
+		work:     work,
 		handlers: handlers,
 		sockets:  make(chan struct{}, l.Connections),
 		peers:    make(map[*peer]bool),
@@ -145,9 +147,9 @@ func (r *Runtime) allowed(ctx context.Context, a Access) bool {
 	return ctx.Err() == nil
 }
 
-func (r *Runtime) tryWork() bool {
+func (r *Runtime) tryWork(depth int) bool {
 	select {
-	case r.work <- struct{}{}:
+	case r.work[depth] <- struct{}{}:
 		return true
 	default:
 		return false
