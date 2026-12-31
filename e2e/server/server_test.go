@@ -127,6 +127,29 @@ func TestOwnerSession(t *testing.T) {
 	}
 	stop()
 	<-done
+	if _, err := store.Logout(origin); err != nil {
+		t.Fatal(err)
+	}
+	again, err := store.Login(t.Context(), origin, "laptop", func(link, code string) {
+		request("POST", "/auth/device/approve", fmt.Sprintf(`{"code":%q}`, code), origin, 200)
+	})
+	if err != nil || again.Machine == profile.Machine {
+		t.Fatal("re-enroll", err)
+	}
+	id := strings.TrimPrefix(profile.Machine, "machine:")
+	for _, name := range []string{"auth.revoke", "machines.get"} {
+		body := fmt.Sprintf(`{"name":%q,"input":{"id":%q}}`, name, id)
+		var frame core.Response
+		if err := json.NewDecoder(request("POST", "/invoke", body, origin, 200).Body).Decode(&frame); err != nil || frame.Error != nil {
+			t.Fatal(name, err, frame.Error)
+		}
+		if name == "machines.get" {
+			var m machines.Machine
+			if json.Unmarshal(frame.Result, &m) != nil || m.ID != id || m.Online {
+				t.Fatal("revoked device online", m)
+			}
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
