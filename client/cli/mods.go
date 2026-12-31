@@ -68,6 +68,9 @@ func newModsCommand() *cobra.Command {
 		Long:  "List the org's mods with their capabilities and author.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if endpoint := os.Getenv("CDROP_RELAY_URL"); endpoint != "" {
+				return listRelay(cmd, endpoint, asJSON)
+			}
 			m, err := orgMembership()
 			if err != nil {
 				return err
@@ -123,6 +126,9 @@ func newCallCommand() *cobra.Command {
 }
 
 func callMod(cmd *cobra.Command, name string, args []string) error {
+	if endpoint := os.Getenv("CDROP_RELAY_URL"); endpoint != "" && !strings.HasPrefix(name, mods.BasePrefix) {
+		return callRelay(cmd, endpoint, name, args)
+	}
 	m, err := orgMembership()
 	if err != nil {
 		return err
@@ -454,7 +460,7 @@ func formatRequires(req map[string]string) string {
 }
 
 // ModCallArgs rewrites `cdrop NAME ...` into `cdrop call NAME ...` when NAME is not a
-// built-in command and this machine has joined an org, so mods read like commands.
+// built-in command and this machine has joined an org or selected a standalone relay.
 func ModCallArgs(root *cobra.Command, args []string) []string {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") || args[0] == "help" {
 		return args
@@ -463,6 +469,9 @@ func ModCallArgs(root *cobra.Command, args []string) []string {
 		if c.Name() == args[0] || c.HasAlias(args[0]) {
 			return args
 		}
+	}
+	if os.Getenv("CDROP_RELAY_URL") != "" {
+		return append([]string{"call"}, args...)
 	}
 	if _, isJoined, err := joined(); err != nil || !isJoined {
 		return args

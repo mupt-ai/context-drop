@@ -39,7 +39,7 @@ func TestHello(t *testing.T) {
 	}
 	var got, want any
 	if json.Unmarshal(b, &got) != nil || json.Unmarshal(golden, &want) != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("definition differs from TypeScript fixture: %s", b)
+		t.Fatalf("definition differs from public JSON fixture: %s", b)
 	}
 	if calls != 0 {
 		t.Fatal("describing a mod ran it")

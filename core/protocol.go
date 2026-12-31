@@ -30,10 +30,11 @@ type Access struct {
 
 // Method describes a callable endpoint or an event (input schema only).
 type Method struct {
-	Name   string          `json:"name"`
-	Event  bool            `json:"event,omitempty"`
-	Input  json.RawMessage `json:"input"`
-	Output json.RawMessage `json:"output,omitempty"`
+	Description string          `json:"description,omitempty"`
+	Name        string          `json:"name"`
+	Event       bool            `json:"event,omitempty"`
+	Input       json.RawMessage `json:"input"`
+	Output      json.RawMessage `json:"output,omitempty"`
 }
 
 type Request struct {

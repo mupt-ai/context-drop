@@ -12,7 +12,7 @@ Thanks for contributing to Context Drop!
 - `deploy/terraform/` — Google Cloud Run / Cloud SQL / GCS Terraform deployment
 - `skills/` — Agent skill definition for Context Drop
 
-See [modkit](modkit/README.md) for the Go and TypeScript mod definition contract.
+See [modkit](modkit/README.md) for the native Go mod contract.
 
 See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness setup/uninstall symmetry, and hands-off tool permissions).
 
@@ -22,7 +22,7 @@ See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness set
 
 ```sh
 make test        # product and standalone relay modules
-make test-modkit # TypeScript mod definition tests (Deno)
+make test-modkit # native Go host and example mods under the race detector
 make race        # both modules under the race detector
 make coverage    # coverage run used in CI
 ```

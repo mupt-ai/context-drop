@@ -22,7 +22,10 @@ const module = "contextdrop.dev/context-drop"
 // to it: a test may import anything, since a server test that drives a real client is how the two are
 // tested together. A new folder needs a row here, or a place in exempt.
 var mayUse = map[string][]string{
-	"modkit":               {},
+	"core":                 {},
+	"modkit":               {"core"},
+	"mods/storage":         {"modkit"},
+	"mods/counter":         {"modkit"},
 	"shared":               {},
 	"client":               {"shared", "mods/agents/agentapi", "mods/hires/hireapi", "mods", "extensions/sdk"},
 	"services/server":      {"shared", "mods/agents/agentapi", "mods/hires/hireapi", "mods", "services/mods", "extensions/sdk", "web", "."},

@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"reflect"
 	"regexp"
-	"strings"
 
+	"contextdrop.dev/context-drop/core"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -17,21 +19,27 @@ type Context interface {
 	context.Context
 	Caller() Identity
 	Self() Identity
+	Invoker() Identity
+	Logger() *slog.Logger
 	Invoke(name string, input json.RawMessage) (json.RawMessage, error)
 	Publish(name string, input json.RawMessage) error
 }
 
-type Identity struct {
-	Namespace string `json:"namespace"`
-	ID        string `json:"id"`
-}
+type Identity = core.Identity
+type Error = core.Error
 
 // Definition uses local names. An export called greet in hello is hello.greet.
 type Definition struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description,omitempty"`
-	Methods     map[string]Method `json:"methods,omitempty"`
-	Events      map[string]Event  `json:"events,omitempty"`
+	Name          string                      `json:"name"`
+	Description   string                      `json:"description,omitempty"`
+	Version       string                      `json:"version,omitempty"`
+	Requires      map[string]string           `json:"requires,omitempty"`
+	Permissions   []string                    `json:"permissions,omitempty"`
+	Subscriptions map[string]Listener         `json:"-"`
+	Start         func(context.Context) error `json:"-"`
+	Stop          func() error                `json:"-"`
+	Methods       map[string]Method           `json:"methods,omitempty"`
+	Events        map[string]Event            `json:"events,omitempty"`
 }
 
 type Handler func(Context, json.RawMessage) (json.RawMessage, error)
@@ -51,7 +59,8 @@ type Event struct {
 }
 
 func schema[T any]() (json.RawMessage, error) {
-	s, err := jsonschema.For[T](nil)
+	// json.RawMessage is an encoded JSON value, not an array of bytes.
+	s, err := jsonschema.For[T](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeFor[json.RawMessage](): {}}})
 	if err != nil {
 		return nil, err
 	}
@@ -93,51 +102,15 @@ func Emits[T any]() Event {
 var modName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 var localName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 
-// Core accepts self-contained JSON schemas only. Check hand-written schemas
-// too, so unsupported exports fail before a host starts the mod.
-func validSchema(raw json.RawMessage) bool {
-	if len(raw) > 16384 {
-		return false
-	}
-	var tree any
-	if json.Unmarshal(raw, &tree) != nil || tree == nil || !inline(tree, 0) {
-		return false
-	}
-	var schema jsonschema.Schema
-	if json.Unmarshal(raw, &schema) != nil {
-		return false
-	}
-	_, err := schema.Resolve(nil)
-	return err == nil
-}
-
-func inline(node any, depth int) bool {
-	if depth > 24 {
-		return false
-	}
-	switch x := node.(type) {
-	case []any:
-		for _, v := range x {
-			if !inline(v, depth+1) {
-				return false
-			}
-		}
-	case map[string]any:
-		for k, v := range x {
-			if strings.HasPrefix(k, "$") && strings.HasSuffix(strings.ToLower(k), "ref") || !inline(v, depth+1) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // Define checks declarations without running any mod code.
 func Define(d Definition) (Definition, error) {
 	if !modName.MatchString(d.Name) {
 		return Definition{}, fmt.Errorf("invalid mod name %q", d.Name)
 	}
-	if len(d.Methods)+len(d.Events) == 0 {
+	if err := validateManifest(d); err != nil {
+		return Definition{}, err
+	}
+	if len(d.Methods)+len(d.Events)+len(d.Subscriptions) == 0 {
 		return Definition{}, fmt.Errorf("%s has no exports", d.Name)
 	}
 	valid := func(name string) bool { return localName.MatchString(name) && len(d.Name)+1+len(name) <= 128 }
@@ -145,7 +118,7 @@ func Define(d Definition) (Definition, error) {
 		if m.err != nil {
 			return Definition{}, fmt.Errorf("%s.%s: %w", d.Name, name, m.err)
 		}
-		if !valid(name) || m.Run == nil || !validSchema(m.Input) || !validSchema(m.Output) {
+		if !valid(name) || m.Run == nil || core.ValidateSchema(m.Input) != nil || core.ValidateSchema(m.Output) != nil {
 			return Definition{}, fmt.Errorf("invalid method %s.%s", d.Name, name)
 		}
 		if _, ok := d.Events[name]; ok {
@@ -156,7 +129,7 @@ func Define(d Definition) (Definition, error) {
 		if e.err != nil {
 			return Definition{}, fmt.Errorf("%s.%s: %w", d.Name, name, e.err)
 		}
-		if !valid(name) || !validSchema(e.Input) {
+		if !valid(name) || core.ValidateSchema(e.Input) != nil {
 			return Definition{}, fmt.Errorf("invalid event %s.%s", d.Name, name)
 		}
 	}

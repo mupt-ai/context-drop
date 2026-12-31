@@ -458,3 +458,17 @@ func TestRoutingOverheadDoesNotDisconnectProvider(t *testing.T) {
 	a.request(core.Request{Op: "invoke", Name: "echo", Input: large}, "unavailable")
 	p.request(core.Request{Op: "unregister", Name: m.Name}, "")
 }
+
+func TestBatchConflictDoesNotExposePartialMethods(t *testing.T) {
+	s := setup(t, config())
+	s.bind(method("taken"), echo)
+	good := core.Binding{Owner: owner, Method: method("new"), Handler: echo}
+	taken := core.Binding{Owner: owner, Method: method("taken"), Handler: echo}
+	for _, batch := range [][]core.Binding{{good, taken}, {good, good}} {
+		if _, err := s.RegisterBatch(batch); err == nil {
+			t.Fatal("conflict accepted")
+		}
+		s.http("a", "/invoke", `{"name":"new","input":"x"}`, 403)
+	}
+	s.http("a", "/invoke", `{"name":"taken","input":"x"}`, 200)
+}

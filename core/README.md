@@ -136,3 +136,12 @@ self-contained, at most 16 KiB each and 24 levels deep, without references.
 
 Run `go test -race -run 'TestRemote|TestHTTPToWebSocket|TestEvents' -v` for
 complete client and provider examples using actual sockets.
+
+## Native registration
+
+`RegisterBatch` takes local bindings and publishes them in one registry update.
+It returns one removal function per binding in input order. `Listen` attaches
+a local consumer to a particular event registration and returns a removal
+function. Local delivery is synchronous. It preserves the original caller,
+the publication path, the request deadline and depth limit. A callback can
+use `call.WithCancel()` to cancel its own subtree without changing its identity.

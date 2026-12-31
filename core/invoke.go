@@ -14,6 +14,15 @@ type Call struct {
 	access Access
 }
 
+// WithCancel adds a cancellation boundary for this call and all its children.
+// It never replaces the original deadline or provenance.
+func (c *Call) WithCancel() (*Call, context.CancelFunc) {
+	child := *c
+	ctx, cancel := context.WithCancel(c.ctx)
+	child.ctx = ctx
+	return &child, cancel
+}
+
 func (c *Call) Context() context.Context { return c.ctx }
 func (c *Call) Access() Access {
 	a := c.access

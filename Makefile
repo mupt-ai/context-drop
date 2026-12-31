@@ -47,7 +47,7 @@ lint-labels:
 	deno test --allow-read=web,extensions --lock=web/deno.lock --frozen web/labels_test.js
 
 test-modkit:
-	deno test --lock=modkit/deno.lock --frozen modkit/mod_test.ts
+	go test -race ./modkit/... ./mods/storage ./mods/counter
 
 validate: lint-labels test-modkit fmt test race
 

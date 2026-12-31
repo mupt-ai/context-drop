@@ -1,77 +1,145 @@
-# Mod definitions
+# Native Go mods
 
-A mod has a name, an optional description and one or more methods or events.
-The [TypeScript example](hello.example.ts) and [Go example](definition_test.go)
-produce the same [public JSON](testdata/hello.json). Describing a definition
-doesn't call its handlers.
+A mod is a Go definition. The host installs trusted definitions into one relay
+namespace. Core routes every call, including calls between handlers in the same
+binary. No mod imports another mod to execute it.
 
-## TypeScript
+## Try it with two real mods
 
-```ts
-import { defineMod, event, method, z } from "./mod.ts"
+[Counter](../mods/counter/counter.go) calls [storage](../mods/storage/storage.go)
+through the relay. The [demo](../cmd/modkit-demo/main.go) runs entirely on
+loopback with a single development token. From the repository root, build the
+two binaries and run them in the same shell.
 
-export default defineMod({
-  name: "hello",
-  methods: {
-    greet: method({
-      input: z.strictObject({ name: z.string() }),
-      output: z.string(),
-      run(_ctx, { name }) {
-        return "Hello, " + name
-      },
-    }),
-  },
-  events: { greeted: event(z.string()) },
-})
+```sh
+go build -o bin/ ./cmd/cdrop ./cmd/modkit-demo
+export CDROP_RELAY_TOKEN="$(openssl rand -hex 32)"
+export CDROP_RELAY_URL=http://127.0.0.1:18787
+bin/modkit-demo -port 18787 &
+demo=$!
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$CDROP_RELAY_URL/health"
+bin/cdrop mods --json
+bin/cdrop counter increment --help
+bin/cdrop counter increment   # 1
+bin/cdrop counter increment   # 2
+kill "$demo"
+wait "$demo"
+unset CDROP_RELAY_TOKEN CDROP_RELAY_URL
 ```
 
-`method` infers the handler's types from Zod, parses defaults and checks the
-return value. Use strict objects to reject unexpected fields. `event` describes
-the published value. Declaring an event never emits it.
+The counter is shared by the callers of that mod in the namespace. Each storage
+record is scoped by verified invoking provider and namespace. An empty revision
+means absent. Stored JSON null has a revision. Compare-and-swap retries avoid
+lost increments. This example has no durability, expiration or quotas. Restarting
+the demo resets its state.
 
-## Go
+Setting `CDROP_RELAY_URL` selects relay discovery and calls for `cdrop mods` and
+the generic mod command. Use `cdrop call MOD.METHOD` to avoid command-name
+collisions. Object inputs accept the usual schema flags. Use `--json VALUE`
+for other input shapes and `--print-json` for raw output. The CLI uses a separate
+`CDROP_RELAY_TOKEN` and accepts HTTPS or an HTTP loopback IP. Normal org commands
+and the existing deployed mod service keep their previous interfaces when these
+variables are unset. The existing product server does not install this demo.
+
+## Define
 
 ```go
 type Greeting struct {
     Name string `json:"name"`
 }
 
-hello, err := modkit.Define(modkit.Definition{
-    Name: "hello",
-    Methods: map[string]modkit.Method{
-        "greet": modkit.Handle("", func(_ modkit.Context, in Greeting) (string, error) {
-            return "Hello, " + in.Name, nil
-        }),
-    },
-    Events: map[string]modkit.Event{"greeted": modkit.Emits[string]()},
-})
+func Hello() modkit.Definition {
+    return modkit.Definition{
+        Name: "hello", Version: "1.0.0",
+        Methods: map[string]modkit.Method{
+            "greet": modkit.Handle("Greet someone", func(ctx modkit.Context, in Greeting) (string, error) {
+                return "Hello, " + in.Name, nil
+            }),
+        },
+        Events: map[string]modkit.Event{"greeted": modkit.Emits[string]()},
+    }
+}
 ```
 
-Import `contextdrop.dev/context-drop/modkit`. `Handle` infers JSON Schema from
-the function signature, including JSON field names. Check the error from
-`Define`. The Go adapter encodes and decodes JSON. The host must enforce the
-schemas at the invocation boundary, including required fields.
+Import `contextdrop.dev/context-drop/modkit`. `Handle` infers input and output
+schemas from Go types and JSON field tags. Use `json.RawMessage` for an
+arbitrary encoded JSON value. Core checks input and output on dispatch.
+`Define` validates a definition explicitly. Installation also validates it.
 
-## Contract
+Names start with a lowercase letter and contain up to 40 lowercase ASCII
+letters, digits and hyphens. Methods and events share a local namespace.
+An export starts with an ASCII letter and may also include digits, underscores
+and hyphens. The fully qualified name, such as `hello.greet`, fits in 128 bytes.
+The relay accepts inline JSON schemas up to 16 KiB and 24 levels deep.
 
-- Mod names use up to 40 lowercase ASCII letters, digits and hyphens, starting
-  with a letter. Local export names start with an ASCII letter and may also
-  contain digits, underscores and hyphens.
-- Methods and events share a namespace. The fully qualified name, such as
-  `hello.greet`, fits in 128 bytes. Authors supply only the local name.
-- Methods describe both input and output. Events describe only input. Use
-  inline JSON schemas up to 16 KiB and 24 levels deep, without references.
-- Serialize definitions with `JSON.stringify` or `json.Marshal`. Handlers stay
-  local. The host supplies caller identity, mod identity, cancellation, nested
-  calls and event publication. Storage is a separate capability.
+## Assemble
 
-This step covers authoring. There is no installer or host for these definitions
-yet. Existing deployed mods continue using `@contextdrop/mod`.
+```go
+func serve(ctx context.Context, cfg core.Config) (err error) {
+    relay := core.New(cfg)
+    defer relay.Close()
+    host := modkit.NewHost(relay, "demo")
+    defer func() { err = errors.Join(err, host.Close()) }()
+    if err := host.Install(counter.Mod(), storage.Mod(), Hello()); err != nil {
+        return err
+    }
+    return relay.Run(ctx, "127.0.0.1:18787")
+}
+```
 
-From the repository root, run the following to inspect and test the example.
+The containing process supplies authentication and authorization through
+[core.Config](../core/README.md). Missing hooks deny external access. Use one
+host per namespace and reserve installed mod IDs for their native providers.
+Never issue remote provider credentials with those IDs. Native handlers have
+the privileges of the process. Only compile and install trusted Go code.
+
+The root Go module uses a local replacement for the standalone `core/` module.
+Build from this checkout. An external Go module needs a matching replacement
+until core has a published version.
+
+## Compose
+
+- `Requires` maps a mod to `"*"` or an inclusive minimum semantic version such
+  as `"1.0.0"`. Name dependencies explicitly. Versions omit the leading v.
+- `Permissions` lists the exact methods this mod may call. Dependency presence
+  alone grants nothing. The host checks direct calls against this declaration.
+  Core also checks the configured policy for the original caller and every
+  intermediary. Use `modkit.Invoke[Result](ctx, "other.method", input)` or
+  `ctx.Invoke` with raw JSON.
+- `ctx.Caller()` is the original principal. `ctx.Invoker()` is the immediate
+  provider, or the original caller on direct requests. `ctx.Self()` is the
+  installed mod. All three come from the relay. Use `ctx.Logger()` for scoped
+  logs and honor `ctx.Done()`.
+- `ctx.Publish("greeted", payload)` publishes the mod's own declared event.
+  Payloads are encoded JSON. `Subscriptions` maps a qualified topic to
+  `modkit.On(func(ctx modkit.Context, value T) error { ... })`. Subscription
+  policy is checked on installation and delivery. Local listeners run
+  synchronously within the publisher's deadline and provenance. Delivery is
+  transient. Listener failures can occur after other recipients have received
+  the event. Callers must decide whether publication is best effort.
+- `host.List()` returns detached manifests in startup order. `/discover` on
+  the relay returns callable schemas and events filtered for the requester.
+
+## Lifecycle
+
+`Install` accepts a batch in any order. It checks names, versions, dependencies,
+cycles, permissions and subscriptions before starting providers in dependency
+order. `Start` receives a lifetime context and must return after initialization.
+Registrations are committed together. Handlers become active once all
+subscriptions succeed. Failure removes the batch and runs cleanup in reverse
+order, including `Stop` on a partially started mod. Hooks should handle partial
+initialization and clean up their own side effects.
+
+`Uninstall(name)` refuses to remove a dependency that is still needed. It
+cancels the mod, unregisters its methods and listeners, waits for handlers and
+then runs `Stop`. `Close` unloads in reverse startup order. Close the host when
+shutting down the distribution. Keep lifecycle calls outside handlers and
+hooks. Go handlers must cooperate with cancellation for draining to finish.
+
+## Verify
 
 ```sh
-deno eval --lock=modkit/deno.lock --frozen 'import hello from "./modkit/hello.example.ts"; console.log(JSON.stringify(hello, null, 2))'
 make test-modkit
-go test -race ./modkit
+go test -count=1 -run TestNativeMods -v ./e2e
+(cd core && go test -race ./...)
 ```

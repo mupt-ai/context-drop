@@ -12,12 +12,16 @@ import (
 type Handler func(*Call, json.RawMessage) (json.RawMessage, error)
 
 type entry struct {
-	method  Method
-	owner   Identity
-	local   Handler
-	remote  *peer
-	in, out *jsonschema.Resolved
+	method    Method
+	owner     Identity
+	local     Handler
+	remote    *peer
+	listeners map[*listener]bool
+	in, out   *jsonschema.Resolved
 }
+
+// ValidateSchema checks the same constraints as registration, without installing anything.
+func ValidateSchema(raw json.RawMessage) error { _, err := schema(raw); return err }
 
 func schema(raw json.RawMessage) (*jsonschema.Resolved, error) {
 	// Self-contained schemas only. Limit schema complexity independently of
@@ -66,21 +70,54 @@ func valid(s *jsonschema.Resolved, b json.RawMessage) bool {
 	return json.Unmarshal(b, &v) == nil && s.Validate(v) == nil
 }
 
-// Register installs a trusted local handler. Events have no handler.
-// The returned function removes only this registration.
+// Binding associates a trusted handler with a method. Events have no handler.
+type Binding struct {
+	Owner   Identity
+	Method  Method
+	Handler Handler
+}
+
+// Register installs one local binding.
 func (r *Runtime) Register(owner Identity, m Method, h Handler) (func(), error) {
-	if (h == nil) != m.Event {
-		return nil, bad
-	}
-	owner.Provider = true
-	e, err := r.add(owner, m, h, nil)
+	remove, err := r.RegisterBatch([]Binding{{owner, m, h}})
 	if err != nil {
 		return nil, err
 	}
-	return func() { r.mu.Lock(); defer r.mu.Unlock(); r.remove(e) }, nil
+	return remove[0], nil
 }
 
-func (r *Runtime) add(owner Identity, m Method, h Handler, p *peer) (e *entry, err error) {
+// RegisterBatch makes all bindings visible in a single registry update.
+// Removal functions correspond to bindings in order and are safe to repeat.
+func (r *Runtime) RegisterBatch(bindings []Binding) ([]func(), error) {
+	entries := make([]*entry, 0, len(bindings))
+	remove := make([]func(), 0, len(bindings))
+	for _, b := range bindings {
+		if (b.Handler == nil) != b.Method.Event {
+			return nil, bad
+		}
+		b.Owner.Provider = true
+		e, err := r.prepare(b.Owner, b.Method, b.Handler, nil)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+		remove = append(remove, func() { r.mu.Lock(); defer r.mu.Unlock(); r.remove(e) })
+	}
+	if err := r.commit(entries); err != nil {
+		return nil, err
+	}
+	return remove, nil
+}
+
+func (r *Runtime) add(owner Identity, m Method, h Handler, p *peer) (*entry, error) {
+	e, err := r.prepare(owner, m, h, p)
+	if err != nil {
+		return nil, err
+	}
+	return e, r.commit([]*entry{e})
+}
+
+func (r *Runtime) prepare(owner Identity, m Method, h Handler, p *peer) (e *entry, err error) {
 	defer r.protect(&err)
 	if owner.ID == "" || owner.Namespace == "" || !validName.MatchString(m.Name) || (m.Event && len(m.Output) > 0) {
 		return nil, bad
@@ -96,20 +133,33 @@ func (r *Runtime) add(owner Identity, m Method, h Handler, p *peer) (e *entry, e
 			return nil, err
 		}
 	}
-	k := key{owner.Namespace, m.Name}
+	return e, nil
+}
+
+func (r *Runtime) commit(entries []*entry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx.Err() != nil || p != nil && (!r.peers[p] || p.ctx.Err() != nil) {
-		return nil, gone
+	if r.ctx.Err() != nil {
+		return gone
 	}
-	if r.methods[k] != nil {
-		return nil, conflict
+	pending := make(map[key]*entry, len(entries))
+	for _, e := range entries {
+		if p := e.remote; p != nil && (!r.peers[p] || p.ctx.Err() != nil) {
+			return gone
+		}
+		k := key{e.owner.Namespace, e.method.Name}
+		if r.methods[k] != nil || pending[k] != nil {
+			return conflict
+		}
+		pending[k] = e
 	}
-	if len(r.methods) >= r.cfg.Limits.Methods {
-		return nil, busy
+	if len(r.methods)+len(entries) > r.cfg.Limits.Methods {
+		return busy
 	}
-	r.methods[k] = e
-	return e, nil
+	for k, e := range pending {
+		r.methods[k] = e
+	}
+	return nil
 }
 
 func (r *Runtime) remove(e *entry) {
@@ -122,6 +172,7 @@ func (r *Runtime) remove(e *entry) {
 		p.count--
 	}
 	delete(r.subs, e)
+	clear(e.listeners)
 }
 
 func (r *Runtime) lookup(id Identity, name string) *entry {
@@ -148,7 +199,7 @@ func (r *Runtime) discover(ctx context.Context, id Identity) (json.RawMessage, e
 		}
 		a := Access{Action: op, Caller: id, Name: e.method.Name, Owner: e.owner}
 		if r.allowed(ctx, a) {
-			size += len(e.method.Input) + len(e.method.Output) + len(e.method.Name)
+			size += len(e.method.Input) + len(e.method.Output) + len(e.method.Name) + len(e.method.Description)
 			if size > r.cfg.Limits.Bytes {
 				return nil, busy
 			}

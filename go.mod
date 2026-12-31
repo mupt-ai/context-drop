@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	cloud.google.com/go/storage v1.62.2
+	contextdrop.dev/context-drop/core v0.0.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/coder/websocket v1.8.15
 	github.com/creack/pty v1.1.24
@@ -163,3 +164,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+replace contextdrop.dev/context-drop/core => ./core

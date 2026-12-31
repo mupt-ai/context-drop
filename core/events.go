@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 )
 
 func (r *Runtime) subscribe(ctx context.Context, p *peer, name string, on bool) error {
@@ -40,6 +42,10 @@ func (r *Runtime) subscribe(ctx context.Context, p *peer, name string, on bool) 
 func (r *Runtime) publish(ctx context.Context, e *entry, a Access, input json.RawMessage) error {
 	r.mu.RLock()
 	var peers []*peer
+	var listeners []*listener
+	for l := range e.listeners {
+		listeners = append(listeners, l)
+	}
 	for p := range r.subs[e] {
 		peers = append(peers, p)
 	}
@@ -58,5 +64,60 @@ func (r *Runtime) publish(ctx context.Context, e *entry, a Access, input json.Ra
 			p.send(Response{Op: "event", Name: a.Name, Input: input, Access: &a})
 		}
 	}
-	return nil
+	var failures error
+	for _, l := range listeners {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !r.allowed(ctx, Access{Action: "subscribe", Name: a.Name, Caller: l.owner, Owner: e.owner}) {
+			continue
+		}
+		r.mu.RLock()
+		active := e.listeners[l]
+		r.mu.RUnlock()
+		if !active {
+			continue
+		}
+		delivered := a
+		delivered.Action = "event"
+		delivered.Owner = l.owner
+		child, cancel := context.WithCancel(ctx)
+		_, err := r.local(&Call{r, child, delivered}, l.handler, slices.Clone(input))
+		cancel()
+		failures = errors.Join(failures, err)
+	}
+	return failures
+}
+
+type listener struct {
+	owner   Identity
+	handler Handler
+}
+
+// Listen attaches a trusted local consumer to this event registration. Delivery
+// is synchronous and retains the publisher's path, deadline and depth budget.
+func (r *Runtime) Listen(ctx context.Context, owner Identity, name string, h Handler) (remove func(), err error) {
+	defer r.protect(&err)
+	if owner.ID == "" || h == nil {
+		return nil, bad
+	}
+	owner.Provider = true
+	e := r.lookup(owner, name)
+	if e == nil || !e.method.Event || !r.allowed(ctx, Access{Action: "subscribe", Name: name, Caller: owner, Owner: e.owner}) {
+		return nil, denied
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.methods[key{owner.Namespace, name}] != e {
+		return nil, gone
+	}
+	if len(e.listeners) >= r.cfg.Limits.Subscriptions {
+		return nil, busy
+	}
+	if e.listeners == nil {
+		e.listeners = make(map[*listener]bool)
+	}
+	l := &listener{owner, h}
+	e.listeners[l] = true
+	return func() { r.mu.Lock(); defer r.mu.Unlock(); delete(e.listeners, l) }, nil
 }
