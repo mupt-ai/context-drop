@@ -1,0 +1,19 @@
+{
+  "name": "@mupt-ai/context-drop",
+  "private": true,
+  "exports": "./sdk/index.ts",
+  "files": [
+    "sdk/index.ts",
+    "sdk/README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit --module preserve --target es2023 --strict --skipLibCheck --noUncheckedIndexedAccess sdk/*.ts"
+  },
+  "dependencies": {
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.9.3"
+  }
+}
