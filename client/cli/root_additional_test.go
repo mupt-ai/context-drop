@@ -54,7 +54,7 @@ func TestUploadCommandJSONAndFlags(t *testing.T) {
 			t.Fatalf("content type = %q", got)
 		}
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop-json","url":"http://example.test/d/drop-json","expires_at":"2026-05-23T12:00:00Z","content_type":"text/custom","size":5}`)
+		_, _ = fmt.Fprint(w, `{"id":"file-json","url":"http://example.test/f/file-json","expires_at":"2026-05-23T12:00:00Z","content_type":"text/custom","size":5}`)
 	}))
 	defer server.Close()
 	if err := config.SaveCLIConfig(config.CLIConfig{Endpoint: server.URL, UploadToken: "secret", DefaultTTL: time.Hour}); err != nil {
@@ -65,7 +65,7 @@ func TestUploadCommandJSONAndFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, _, err := executeRoot(t, "upload", "--ttl", "30m", "--filename", "custom.log", "--content-type", "text/custom", "--json", file)
-	if err != nil || !strings.Contains(stdout, "drop-json") {
+	if err != nil || !strings.Contains(stdout, "file-json") {
 		t.Fatalf("stdout=%q err=%v", stdout, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestRunUploadServerAndWriterErrors(t *testing.T) {
 
 	okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop","url":"http://example.test/d/drop","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
+		_, _ = fmt.Fprint(w, `{"id":"file","url":"http://example.test/f/file","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
 	}))
 	defer okServer.Close()
 	if err := config.SaveCLIConfig(config.CLIConfig{Endpoint: okServer.URL, UploadToken: "secret", DefaultTTL: time.Hour}); err != nil {

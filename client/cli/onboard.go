@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
 	"contextdrop.dev/context-drop/core/localhome"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -54,7 +54,7 @@ type machineFlags struct {
 }
 
 func (f *machineFlags) register(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.server, "server", pool.DefaultServer, "the Context Drop server")
+	cmd.Flags().StringVar(&f.server, "server", agentapi.DefaultServer, "the Context Drop server")
 	cmd.Flags().StringVar(&f.name, "name", "", "this machine's name in the org (default: from the hostname)")
 	f.share.register(cmd)
 	cmd.Flags().StringArrayVar(&f.share.dirs, "share", nil, "share every agent working in this directory or below it (repeatable)")
@@ -93,10 +93,10 @@ func (f *machineFlags) check(cmd *cobra.Command) error {
 	if f.org != "" && (f.invite != "" || f.newOrg != "") {
 		return fmt.Errorf("--org names the org to join over a tailnet; an invite names its own, and --new-org starts one")
 	}
-	if f.name != "" && !pool.ValidMachineName(f.name) {
+	if f.name != "" && !agentapi.ValidMachineName(f.name) {
 		return fmt.Errorf("--name %q: use lowercase letters, digits, and dashes", f.name)
 	}
-	if f.newOrg != "" && !pool.ValidMachineName(f.newOrg) {
+	if f.newOrg != "" && !agentapi.ValidMachineName(f.newOrg) {
 		return fmt.Errorf("org name %q: use lowercase letters, digits, and dashes", f.newOrg)
 	}
 	return nil
@@ -104,7 +104,7 @@ func (f *machineFlags) check(cmd *cobra.Command) error {
 
 // machineState is what is set up on this machine now.
 type machineState struct {
-	member pool.Membership
+	member agentapi.Membership
 	joined bool
 	// service reports whether a daemon service is installed, installed the choices it runs with, and
 	// args its arguments as the service file has them.
@@ -179,7 +179,7 @@ type setupPlan struct {
 	result    setupResult
 	// tailnet is who a server in a tailnet sees this device as, when the server is in one; found is set
 	// when setup found that server on the tailnet itself. joinOrg is the org to join there.
-	tailnet *pool.TailnetWho
+	tailnet *agentapi.TailnetWho
 	found   bool
 	joinOrg string
 }
@@ -199,7 +199,7 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 		if err != nil {
 			return nil, err
 		}
-		p.name = pool.MachineName(host)
+		p.name = agentapi.MachineName(host)
 	}
 	// What to share: what the flags say, else what the installed daemon shares, else only added agents.
 	acceptGiven := cmd.Flags().Changed("accept")
@@ -237,7 +237,7 @@ func newSetupPlan(cmd *cobra.Command, f *machineFlags, st machineState) (*setupP
 }
 
 // takesMessages reports whether this machine's agents take messages from anyone.
-func (p *setupPlan) takesMessages() bool { return p.share.acceptance() != pool.AcceptNone }
+func (p *setupPlan) takesMessages() bool { return p.share.acceptance() != agentapi.AcceptNone }
 
 // deliverDefault is whether Claude Code is set to take messages without asking when nobody says: yes on
 // a machine that takes messages, which is what the setting is for, and never with --no-deliver.
@@ -360,14 +360,14 @@ type agentResult struct {
 
 // connect puts this machine in its org the way the plan says and saves the membership. approval is
 // called with the link and code once a person has to approve the machine in a browser.
-func (p *setupPlan) connect(ctx context.Context, approval func(pool.DeviceStart, bool)) error {
-	var m pool.Membership
+func (p *setupPlan) connect(ctx context.Context, approval func(agentapi.DeviceStart, bool)) error {
+	var m agentapi.Membership
 	var err error
 	switch p.how {
 	case howInvite:
-		m, err = pool.Join(ctx, nil, p.server, p.invite, p.name)
+		m, err = agentapi.Join(ctx, nil, p.server, p.invite, p.name)
 	case howNewOrg:
-		m, err = pool.Signup(ctx, nil, p.server, p.org, p.name, cmp.Or(p.flags.adminToken, getenv("CONTEXT_DROP_ADMIN_TOKEN")))
+		m, err = agentapi.Signup(ctx, nil, p.server, p.org, p.name, cmp.Or(p.flags.adminToken, getenv("CONTEXT_DROP_ADMIN_TOKEN")))
 	case howTailnet:
 		m, err = p.joinTailnet(ctx)
 	default:
@@ -380,7 +380,7 @@ func (p *setupPlan) connect(ctx context.Context, approval func(pool.DeviceStart,
 	if err != nil {
 		return err
 	}
-	if err := pool.SaveMembership(root, m); err != nil {
+	if err := agentapi.SaveMembership(root, m); err != nil {
 		return err
 	}
 	p.state.member, p.state.joined, p.connected = m, true, true
@@ -597,7 +597,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 		return err
 	}
 	if !f.agentsOnly && !p.state.joined {
-		err := p.connect(cmd.Context(), func(req pool.DeviceStart, opened bool) {
+		err := p.connect(cmd.Context(), func(req agentapi.DeviceStart, opened bool) {
 			emit(map[string]any{"event": "approval", "url": req.URL, "code": req.Code, "expires_in_seconds": int(approvalWait.Seconds())})
 			fmt.Fprint(out, approvalText(paintFor(out), req))
 		})
@@ -632,7 +632,7 @@ func runSetupLines(cmd *cobra.Command, p *setupPlan) error {
 
 // approvalText asks for a person to approve this machine: the link and the code each on a line of their own,
 // for an agent to pass on.
-func approvalText(p painter, req pool.DeviceStart) string {
+func approvalText(p painter, req agentapi.DeviceStart) string {
 	return fmt.Sprintf("\nApprove this machine in a browser:\n\n  Open  %s\n  Code  %s\n\n"+
 		"Check that the page shows the same code. If you are an agent, give your person both.\n"+
 		"Waiting up to 10 minutes. This goes on by itself once it is approved.\n\n", p.cyan(req.URL), p.bold(req.Code))
@@ -690,15 +690,15 @@ func (p *setupPlan) command(join bool) string {
 	add(f.invite != "", "--invite", f.invite)
 	add(f.newOrg != "", "--new-org", f.newOrg)
 	add(f.org != "", "--org", f.org)
-	add(f.server != pool.DefaultServer && !f.agentsOnly, "--server", f.server)
+	add(f.server != agentapi.DefaultServer && !f.agentsOnly, "--server", f.server)
 	add(f.name != "", "--name", f.name)
 	add(f.share.all, "--share-all")
 	for _, d := range f.share.dirs {
 		add(true, "--share", d)
 	}
 	add(f.share.none, "--share-none")
-	add(f.share.acceptance() != pool.AcceptOrg, "--accept", f.share.acceptance())
-	add(p.allowStartFromFlags, "--allow-start="+cmp.Or(strings.Join(f.share.starters(), ","), pool.StartNobody))
+	add(f.share.acceptance() != agentapi.AcceptOrg, "--accept", f.share.acceptance())
+	add(p.allowStartFromFlags, "--allow-start="+cmp.Or(strings.Join(f.share.starters(), ","), agentapi.StartNobody))
 	add(len(f.agents.only) > 0, "--agents", strings.Join(f.agents.only, ","))
 	add(f.agents.mcp, "--mcp")
 	add(f.agents.briefing, "--briefing")
@@ -844,24 +844,24 @@ const (
 
 // joinInBrowser asks the server to add this machine, opens the page where a person approves it, tells
 // approval the link and code (and whether a browser opened), and waits for their answer.
-func joinInBrowser(ctx context.Context, server, name string, approval func(req pool.DeviceStart, opened bool)) (pool.Membership, error) {
-	req, err := pool.StartDevice(ctx, nil, server, pool.DeviceAsk{Machine: name, OS: osName(), Version: version})
+func joinInBrowser(ctx context.Context, server, name string, approval func(req agentapi.DeviceStart, opened bool)) (agentapi.Membership, error) {
+	req, err := agentapi.StartDevice(ctx, nil, server, agentapi.DeviceAsk{Machine: name, OS: osName(), Version: version})
 	if err != nil {
-		if perr := new(pool.Error); errors.As(err, &perr) && perr.Code == "unsupported" {
-			return pool.Membership{}, errNoSignIn{server}
+		if perr := new(agentapi.Error); errors.As(err, &perr) && perr.Code == "unsupported" {
+			return agentapi.Membership{}, errNoSignIn{server}
 		}
-		return pool.Membership{}, err
+		return agentapi.Membership{}, err
 	}
 	// The link is shown too: on a machine with no browser, open it on another.
 	approval(req, openBrowser(req.URL) == nil)
 	for {
-		m, ok, err := pool.PollDevice(ctx, nil, server, req.Poll)
+		m, ok, err := agentapi.PollDevice(ctx, nil, server, req.Poll)
 		if err != nil || ok {
 			return m, err
 		}
 		select {
 		case <-ctx.Done():
-			return pool.Membership{}, ctx.Err()
+			return agentapi.Membership{}, ctx.Err()
 		case <-time.After(approvalPoll):
 		}
 	}
@@ -888,7 +888,7 @@ func newInviteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			inv, err := (pool.Client{Membership: m}).Invite(cmd.Context())
+			inv, err := (agentapi.Client{Membership: m}).Invite(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -929,7 +929,7 @@ func newWebCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			link, err := (pool.Client{Membership: m}).WebLogin(cmd.Context())
+			link, err := (agentapi.Client{Membership: m}).WebLogin(cmd.Context())
 			if err != nil {
 				return err
 			}

@@ -10,7 +10,7 @@ import (
 
 	"contextdrop.dev/context-drop/cloud"
 	"contextdrop.dev/context-drop/cloud/vm"
-	"contextdrop.dev/context-drop/server/db"
+	"contextdrop.dev/context-drop/services/server/db"
 )
 
 func TestE2BReplicas(t *testing.T) {

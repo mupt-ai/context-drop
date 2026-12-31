@@ -51,14 +51,11 @@ export function watchDecision(id, active, decided) {
 const requestURL = (request) => orgURL(org) + "&machine_access_request=" + encodeURIComponent(request.id);
 export const reviewLink = (request, mine) => el("a", { class: "btn outline sm", href: requestURL(request) }, mine ? "Review Request" : "Approval Link");
 
-export const argumentRisk = "Custom flags can bypass folder restrictions and change approval prompts.";
-export const stopLimit = "Only idle agents this hire launched. No force, keystrokes or worktree removal.";
-
 // Describe the replacement against the active grant, never another pending request.
 export function accessChanges(current = {}, next, legacy) {
   if (legacy) return "Replaces legacy machine access with the permissions shown.";
   const changes = [];
-  for (const [key, label] of [["read", "read and message"], ["start", "start agents"], ["stop_own", "stop own agents"], ["args", "custom arguments"]]) {
+  for (const [key, label] of [["read", "read and message"], ["start", "start agents"], ["stop_own", "stop own agents"], ["args", "custom launch arguments"]]) {
     if (!!current[key] !== !!next[key]) changes.push((next[key] ? "Add " : "Remove ") + label);
   }
   if (current.start && next.start) {

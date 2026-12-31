@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/mods"
 	"github.com/spf13/cobra"
 )
@@ -28,7 +28,7 @@ func (s *mcpServer) runTool(ctx context.Context, name string, args json.RawMessa
 		if _, ok := harnessNames[kind]; !ok {
 			return "", fmt.Errorf("harness %q: use %s", in.Harness, series(harnessKinds, "or"))
 		}
-		if !pool.HasName(in.Name) {
+		if !agentapi.HasName(in.Name) {
 			// The command asks for it only in a multiplexer; an agent says what its start is for wherever it opens.
 			return "", fmt.Errorf("start needs a name: %s, like \"Fix Login Redirect\"", nameHelp)
 		}
@@ -105,7 +105,7 @@ func runCommand(ctx context.Context, cmd *cobra.Command, args ...string) (string
 }
 
 // machineRows is the org's machines as the machines tool gives them.
-func machineRows(self string, list []pool.MachineInfo) []map[string]any {
+func machineRows(self string, list []agentapi.MachineInfo) []map[string]any {
 	rows := make([]map[string]any, len(list))
 	for i, mc := range list {
 		rows[i] = map[string]any{"name": mc.Name, "online": mc.Online, "agents": mc.Agents, "accepts_starts_from_here": mc.Startable}

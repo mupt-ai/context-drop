@@ -5,8 +5,8 @@ import (
 	"slices"
 
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/localhome"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // A machine's list of who may start agents on it is one of its daemon's flags, which setup chooses. These
@@ -76,7 +76,7 @@ func letStart(who string, on bool) (bool, error) {
 	share := shareFromArgs(args)
 	list := share.starters()
 	switch has := slices.Contains(list, who); {
-	case on && (has || slices.Contains(list, pool.StartOrg)), !on && !has:
+	case on && (has || slices.Contains(list, agentapi.StartOrg)), !on && !has:
 		return false, nil
 	case on:
 		list = append(list, who)

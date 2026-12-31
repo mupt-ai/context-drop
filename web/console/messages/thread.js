@@ -149,14 +149,11 @@ export function drawThread() {
         traceSig = chat.trace.agentID + "\n" + chat.trace.key;
         traceBox.replaceChildren(...chat.trace.draw());
       }
+      const paused = chat.trace.prompt || chat.trace.blocked || chat.trace.unchecked;
       const pending = tracePending(opened, other)
-        .map((m) => messageRow({ m, side: "right", first: true, all: false, others: [] }, "", false));
+        .map((m) => messageRow({ m: paused ? { ...m, retry: null } : m, side: "right", first: true, all: false, others: [] }, "", false));
       chat.nodes.clear();
-      const prompt = chat.trace.prompt;
-      const permission = prompt && el("div", { class: "notice warning", role: "status" },
-        el("strong", {}, "Permission requested"),
-        el("div", { class: "chat-permission" }, prompt));
-      sync($("chat-thread"), [traceBox, ...pending, permission, live].filter(Boolean));
+      sync($("chat-thread"), [traceBox, ...pending, live].filter(Boolean));
       drawLive();
       drawDay();
       return;

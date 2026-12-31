@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // tmuxMux drives tmux. Panes are found by terminal, which tmux reports for
@@ -23,7 +23,7 @@ func (tmuxMux) open(ctx context.Context, env *Env, at Placement, dir, label stri
 	if at.Window != "" || at.Pane != "" {
 		out, err = env.Run(ctx, nil, tmux, append(append([]string{"split-window", "-h", "-t", tmuxTarget(at)}, report...), argv...)...)
 	} else {
-		session := firstNonEmpty(at.Session, pool.DefaultSession)
+		session := firstNonEmpty(at.Session, agentapi.DefaultSession)
 		window := append([]string{"-n", tmuxLiteral(label)}, report...)
 		out, err = env.Run(ctx, nil, tmux, append(append([]string{"new-window", "-t", session + ":"}, window...), argv...)...)
 		if err != nil && at.Session == "" {
@@ -38,7 +38,7 @@ func (tmuxMux) open(ctx context.Context, env *Env, at Placement, dir, label stri
 	if f[0] == "" {
 		return Location{}, fmt.Errorf("tmux did not report the new pane")
 	}
-	loc := Location{Mux: pool.MuxTmux, Pane: f[0]}
+	loc := Location{Mux: agentapi.MuxTmux, Pane: f[0]}
 	if len(f) == 3 {
 		loc.Session, loc.Window = f[1], f[2]
 	}
@@ -54,7 +54,7 @@ func (tmuxMux) open(ctx context.Context, env *Env, at Placement, dir, label stri
 func tmuxLiteral(s string) string { return strings.ReplaceAll(s, "#", "##") }
 
 // sessions lists tmux's sessions. With no server running there are none.
-func (tmuxMux) sessions(ctx context.Context, env *Env) ([]pool.MuxSession, error) {
+func (tmuxMux) sessions(ctx context.Context, env *Env) ([]agentapi.MuxSession, error) {
 	out, err := env.Run(ctx, nil, env.Bin("tmux"), "list-sessions", "-F", "#{session_name}\t#{session_id}")
 	if err != nil {
 		if msg := err.Error(); strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting") {
@@ -62,10 +62,10 @@ func (tmuxMux) sessions(ctx context.Context, env *Env) ([]pool.MuxSession, error
 		}
 		return nil, err
 	}
-	var sessions []pool.MuxSession
+	var sessions []agentapi.MuxSession
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if name, id, _ := strings.Cut(line, "\t"); name != "" {
-			sessions = append(sessions, pool.MuxSession{Name: name, ID: id})
+			sessions = append(sessions, agentapi.MuxSession{Name: name, ID: id})
 		}
 	}
 	return sessions, nil
@@ -109,7 +109,7 @@ func (e *Env) tmuxPanes(ctx context.Context) map[string]Location {
 			if len(f) < 2 {
 				continue
 			}
-			loc := Location{Mux: pool.MuxTmux, Pane: f[0]}
+			loc := Location{Mux: agentapi.MuxTmux, Pane: f[0]}
 			if len(f) == 7 {
 				// The window name names the window, so it is a window alias, not the pane's label.
 				loc.Session, loc.Window = f[2], f[3]

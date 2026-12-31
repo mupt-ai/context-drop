@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 //go:embed harness_pi_extension.ts
@@ -30,7 +30,7 @@ var PiBriefing []byte
 // into the session's tmux, herdr, or rex pane when the extension is not loaded.
 type piProvider struct{ fileTranscript }
 
-func (piProvider) Kind() string { return pool.Pi }
+func (piProvider) Kind() string { return agentapi.Pi }
 
 type piRegistry struct {
 	Decision    *Approval `json:"decision,omitempty"`
@@ -111,13 +111,13 @@ func (piProvider) Discover(ctx context.Context, env *Env) ([]Session, error) {
 		}
 		registered[reg.PID] = true
 		s := Session{
-			Agent: pool.Pi, NativeID: reg.SessionID, Name: reg.Name, Cwd: reg.Cwd, PID: reg.PID, TTY: proc.TTY,
+			Agent: agentapi.Pi, NativeID: reg.SessionID, Name: reg.Name, Cwd: reg.Cwd, PID: reg.PID, TTY: proc.TTY,
 			StartedAt: proc.Start, UpdatedAt: latest(millis(float64(reg.UpdatedAt)), modTime(reg.SessionFile)),
 			Transcript: reg.SessionFile, Status: piStatus(reg.Status), socket: reg.Socket, piDecision: reg.Decision,
 			Delivery: "pi extension socket",
 		}
 		s.Title = piTitle(reg.SessionFile)
-		s.ID = pool.MakeID(pool.Pi, s.NativeID)
+		s.ID = agentapi.MakeID(agentapi.Pi, s.NativeID)
 		sessions = append(sessions, s)
 	}
 	// Pi processes started without the extension.
@@ -142,7 +142,7 @@ func (piProvider) Discover(ctx context.Context, env *Env) ([]Session, error) {
 	}
 	for _, p := range unregistered {
 		cwd := cwds[p.PID]
-		s := Session{Agent: pool.Pi, Cwd: cwd, PID: p.PID, TTY: p.TTY, StartedAt: p.Start, Status: pool.StatusUnknown}
+		s := Session{Agent: agentapi.Pi, Cwd: cwd, PID: p.PID, TTY: p.TTY, StartedAt: p.Start, Status: agentapi.StatusUnknown}
 		if cwd != "" && perCwd[cwd] == 1 {
 			if file := newestPiSession(env, cwd, p.Start); file != "" {
 				s.Transcript = file
@@ -163,7 +163,7 @@ func (piProvider) Discover(ctx context.Context, env *Env) ([]Session, error) {
 		} else {
 			s.Delivery = "unavailable (run `cdrop setup pi`, then restart pi)"
 		}
-		s.ID = pool.MakeID(pool.Pi, s.NativeID)
+		s.ID = agentapi.MakeID(agentapi.Pi, s.NativeID)
 		sessions = append(sessions, s)
 	}
 	return sessions, nil
@@ -189,13 +189,13 @@ func newestPiSession(env *Env, cwd string, since time.Time) string {
 func piStatus(status string) string {
 	switch status {
 	case "blocked":
-		return pool.StatusBlocked
+		return agentapi.StatusBlocked
 	case "working":
-		return pool.StatusWorking
+		return agentapi.StatusWorking
 	case "idle":
-		return pool.StatusIdle
+		return agentapi.StatusIdle
 	}
-	return pool.StatusUnknown
+	return agentapi.StatusUnknown
 }
 
 // piTitle returns the first user prompt of a Pi session.
@@ -227,11 +227,11 @@ func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, _ 
 	if s.socket == "" {
 		if s.Location != nil {
 			// Enter while Pi works queues a steer, taken after the running tool calls.
-			return delivery(pool.DeliveryPiTerminal, pool.FallbackPiExtensionUnavailable, typeMessage(ctx, env, s, text))
+			return delivery(agentapi.DeliveryPiTerminal, agentapi.FallbackPiExtensionUnavailable, typeMessage(ctx, env, s, text))
 		}
 		return Delivery{}, fmt.Errorf("pi session %s has no Context Drop extension loaded and is not in a tmux, herdr, or rex pane; run `cdrop setup pi` and restart pi", s.ID)
 	}
-	return delivery(pool.DeliveryPiSocket, "", sendPiSocket(ctx, s, text))
+	return delivery(agentapi.DeliveryPiSocket, "", sendPiSocket(ctx, s, text))
 }
 
 func sendPiSocket(ctx context.Context, s Session, text string) error {

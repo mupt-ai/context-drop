@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Scans lets everything a daemon does share its scans of the machine: its own report every few
@@ -34,7 +34,7 @@ type scan struct {
 	env       *agents.Env
 	providers []agents.Provider
 	idx       agents.Index
-	list      []pool.Agent
+	list      []agentapi.Agent
 	err       error
 }
 

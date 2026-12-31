@@ -8,7 +8,8 @@ import { listHeading } from "../messages/list-heading.js";
 import { snippet, unmarked } from "../messages/markdown.js";
 import { isoTime, listTime } from "../messages/time.js";
 
-const updateHeading = listHeading("agent-chat", chatHref(ALL));
+const { updateHeading, expand } = listHeading("agent-chat", chatHref(ALL));
+export { expand as expandList };
 const rows = new Map(); // each row drawn, by key, kept while it says the same thing
 
 let hits = []; // messages the search found

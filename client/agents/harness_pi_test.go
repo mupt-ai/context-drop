@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestPiExtensionRegistryAndSend(t *testing.T) {
@@ -39,7 +39,7 @@ func TestPiExtensionRegistryAndSend(t *testing.T) {
 		t.Fatalf("sessions = %+v", idx.Sessions)
 	}
 	s := idx.Sessions[0]
-	if s.ID != pool.MakeID(pool.Pi, "pi-sess") || s.Status != pool.StatusWorking || s.Title != "rename it" {
+	if s.ID != agentapi.MakeID(agentapi.Pi, "pi-sess") || s.Status != agentapi.StatusWorking || s.Title != "rename it" {
 		t.Fatalf("session = %+v", s)
 	}
 	msgs, _ := piProvider{}.Transcript(context.Background(), env, s)
@@ -98,7 +98,7 @@ func TestPiOwnerDecision(t *testing.T) {
 	env := h.env()
 	s := Discover(t.Context(), env, []Provider{piProvider{}}).Sessions[0]
 	a, err := PendingApproval(t.Context(), env, s)
-	if err != nil || s.Status != pool.StatusBlocked || a == nil || a.Prompt != "Continue?" {
+	if err != nil || s.Status != agentapi.StatusBlocked || a == nil || a.Prompt != "Continue?" {
 		t.Fatal(a, err, s.Status)
 	}
 	if err := Decide(t.Context(), env, s, "old", true, ""); err != ErrNotAsking {

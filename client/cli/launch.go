@@ -12,14 +12,14 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
 func newStartCommand() *cobra.Command {
 	var dir, name, in, command, prompt, machine, repo, model string
-	var tree pool.WorktreeSpec
+	var tree agentapi.WorktreeSpec
 	var at agents.Placement
 	var wait, asJSON, trust, share bool
 	var timeout, waitTimeout time.Duration
@@ -80,7 +80,7 @@ func newStartCommand() *cobra.Command {
 			} else if len(args) > 1 {
 				return fmt.Errorf("unexpected arguments %q; put agent arguments after --", args[1:])
 			}
-			var worktree *pool.WorktreeSpec
+			var worktree *agentapi.WorktreeSpec
 			for _, flag := range []string{"worktree-branch", "worktree-base", "worktree-detach"} {
 				if cmd.Flags().Changed(flag) {
 					if cmd.Flag(flag).Value.String() == "" {
@@ -99,12 +99,12 @@ func newStartCommand() *cobra.Command {
 				}
 				if machine != m.Machine {
 					// Only what is named here goes: that machine's own config picks the rest, not this one's.
-					opts := pool.StartOptions{Worktree: worktree, In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
+					opts := agentapi.StartOptions{Worktree: worktree, In: strings.ToLower(in), Command: command, Session: at.Session, Window: at.Window, Pane: at.Pane, Args: agentArgs}
 					if cmd.Flags().Changed("timeout") {
 						// Set, even to zero (do not wait), it is this command's, not that machine's minute.
 						opts.Timeout = &timeout
 					}
-					return startRemote(cmd, m, pool.StartRequest{
+					return startRemote(cmd, m, agentapi.StartRequest{
 						Repo: repo, Model: model, Machine: machine, Kind: kind, Dir: dir, Name: name, Prompt: prompt, Trust: trust,
 						Agent: callerAgent(cmd.Context()), StartOptions: opts,
 					}, wait, waitTimeout, asJSON)
@@ -124,8 +124,8 @@ func newStartCommand() *cobra.Command {
 			}
 			in = cmp.Or(in, cfg.LaunchIn)
 			command = cmp.Or(command, cfg.LaunchCommandFor(kind))
-			app := pool.LaunchApp(in)
-			if app != "" && !named && !pool.AppStarts(kind) {
+			app := agentapi.LaunchApp(in)
+			if app != "" && !named && !agentapi.AppStarts(kind) {
 				// The apps start Claude Code and Codex only; any other agent opens in a multiplexer.
 				app, in = "", ""
 			}
@@ -140,7 +140,7 @@ func newStartCommand() *cobra.Command {
 					Prompt: prompt, Timeout: timeout,
 				}, cmd.Flags().Changed("timeout"), wait, waitTimeout, asJSON, share)
 			}
-			if !pool.HasName(name) {
+			if !agentapi.HasName(name) {
 				return errNoName(kind)
 			}
 			// atLaunch: the prompt goes on the agent's command line, not to its session once it is up.
@@ -269,20 +269,20 @@ func errNoName(kind string) error {
 // startRemote starts an agent on another machine in the org. The options this command takes for a local
 // start go with it, and that machine's own launch_in and launch_command fill in the ones not given. That
 // machine shares the agent, so --share has nothing left to do, and --wait reads it through the org.
-func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, wait bool, waitTimeout time.Duration, asJSON bool) error {
-	if !pool.StartsUnattended(req.Kind, req.In, req.Prompt) {
-		return fmt.Errorf("--in %s needs someone at %s, or a --prompt that app can send itself; start it there, or in %s", req.In, req.Machine, strings.Join(pool.Multiplexers, ", "))
+func startRemote(cmd *cobra.Command, m agentapi.Membership, req agentapi.StartRequest, wait bool, waitTimeout time.Duration, asJSON bool) error {
+	if !agentapi.StartsUnattended(req.Kind, req.In, req.Prompt) {
+		return fmt.Errorf("--in %s needs someone at %s, or a --prompt that app can send itself; start it there, or in %s", req.In, req.Machine, strings.Join(agentapi.Multiplexers, ", "))
 	}
-	if !pool.HasName(req.Name) {
+	if !agentapi.HasName(req.Name) {
 		return errNoName(req.Kind)
 	}
-	if t := req.AppearWithin(); t < 0 || t > pool.MaxStartTimeout {
-		return fmt.Errorf("--timeout with --machine is from 0 to at most %s", pool.MaxStartTimeout)
+	if t := req.AppearWithin(); t < 0 || t > agentapi.MaxStartTimeout {
+		return fmt.Errorf("--timeout with --machine is from 0 to at most %s", agentapi.MaxStartTimeout)
 	}
 	if req.Dir != "" && !strings.HasPrefix(req.Dir, "/") {
 		return fmt.Errorf("--cwd must be an absolute path on %s", req.Machine)
 	}
-	res, err := (pool.Client{Membership: m}).Start(cmd.Context(), req)
+	res, err := (agentapi.Client{Membership: m}).Start(cmd.Context(), req)
 	if err != nil {
 		return err
 	}
@@ -294,7 +294,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 	switch {
 	case res.ID == "":
 		fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s, but it has not appeared yet (%s)\n", req.Kind, where, res.Status)
-	case res.Status != pool.LaunchRegistered:
+	case res.Status != agentapi.LaunchRegistered:
 		fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s, but it is %s; someone at %s has to finish it\n", res.ID, where, res.Status, req.Machine)
 	default:
 		fmt.Fprintf(cmd.ErrOrStderr(), "started %s in %s\n", res.ID, where)
@@ -322,7 +322,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 		switch {
 		case res.ID == "":
 			return fmt.Errorf("%s has not appeared on %s, so there is no reply to wait for", req.Kind, req.Machine)
-		case res.Status != pool.LaunchRegistered:
+		case res.Status != agentapi.LaunchRegistered:
 			return fmt.Errorf("%s is %s, so there is no reply to wait for yet", res.ID, res.Status)
 		}
 		// Every path reads with the count of what the session held before the prompt, never from zero
@@ -335,7 +335,7 @@ func startRemote(cmd *cobra.Command, m pool.Membership, req pool.StartRequest, w
 			}
 			return fmt.Errorf("started %s, but its session could not be told from one its arguments resumed, so there is no telling its reply from an earlier one to the same words; read it with `cdrop read %s`", started, res.ID)
 		}
-		if err := orgWaitReply(cmd, pool.Client{Membership: m}, res.ID, req.Prompt, "", res.Prior, waitTimeout, cmd.ErrOrStderr()); err != nil {
+		if err := orgWaitReply(cmd, agentapi.Client{Membership: m}, res.ID, req.Prompt, "", res.Prior, waitTimeout, cmd.ErrOrStderr()); err != nil {
 			return err
 		}
 	}
@@ -368,16 +368,16 @@ func shareStarted(cmd *cobra.Command, id string) error {
 // once the person sends it there; an app that could not be made to start by itself falls back to that.
 func startInApp(cmd *cobra.Command, opts agents.LaunchOptions, timeoutSet, wait bool, waitTimeout time.Duration, asJSON, share bool) error {
 	app := opts.Mux
-	if app == pool.MuxDesktop {
+	if app == agentapi.MuxDesktop {
 		app = agents.DesktopApp(opts.Kind)
 	}
 	label := agents.AppLabel(app)
 	var res agents.LaunchResult
 	var err error
-	byHand := !pool.AppSendsPrompt(opts.Kind, opts.Mux, opts.Prompt)
+	byHand := !agentapi.AppSendsPrompt(opts.Kind, opts.Mux, opts.Prompt)
 	if !byHand {
 		res, err = agents.LaunchInApp(cmd.Context(), newEnv, allProviders(), opts)
-		if errors.Is(err, agents.ErrAppCannotSend) && opts.Mux == pool.MuxDesktop {
+		if errors.Is(err, agents.ErrAppCannotSend) && opts.Mux == agentapi.MuxDesktop {
 			fmt.Fprintf(cmd.ErrOrStderr(), "%s could not be started without you: %v\n", label, err)
 			byHand = true
 		}
@@ -391,12 +391,12 @@ func startInApp(cmd *cobra.Command, opts agents.LaunchOptions, timeoutSet, wait 
 		if !timeoutSet {
 			opts.Timeout = 5 * time.Minute
 		}
-		if pool.AppStarts(opts.Kind) {
+		if agentapi.AppStarts(opts.Kind) {
 			action := "send the first message there"
 			switch {
-			case opts.Mux == pool.AppConductor && opts.Prompt != "":
+			case opts.Mux == agentapi.AppConductor && opts.Prompt != "":
 				action = "the prompt is filled in; check the repository and agent it shows, then create the workspace there"
-			case opts.Mux == pool.AppConductor:
+			case opts.Mux == agentapi.AppConductor:
 				action = "check the repository and agent it shows, then send the first message there"
 			case opts.Prompt != "":
 				action = "the prompt is filled in; press Enter there"

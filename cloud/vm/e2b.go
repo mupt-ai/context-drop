@@ -10,7 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"contextdrop.dev/context-drop/server/db"
+	"contextdrop.dev/context-drop/services/server/db"
 )
 
 // The org database coordinates replicas. The sandbox binding is independent of

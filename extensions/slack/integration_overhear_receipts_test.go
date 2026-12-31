@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
-	"contextdrop.dev/context-drop/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver"
 )
 
 func assertSilentOverhear(t *testing.T, o *staffed, timestamps ...string) {
@@ -81,7 +81,7 @@ func TestOverheardMessagesGetNoAutomaticReactionsOrNotices(t *testing.T) {
 
 		o.post(t, "agents/remove", map[string]string{"name": "ops"}, nil)
 		waitFor(t, "ops removed", func() bool {
-			return !slices.ContainsFunc(o.Server.Agents("acme"), func(a pool.Agent) bool { return a.ID == ops })
+			return !slices.ContainsFunc(o.Server.Agents("acme"), func(a agentapi.Agent) bool { return a.ID == ops })
 		})
 		time.Sleep(3 * orgserver.ReadSlow())
 		requiretest.Equal(t, len(o.posts()), 0)

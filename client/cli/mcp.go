@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"strings"
 	"sync"
@@ -15,7 +14,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	"github.com/spf13/cobra"
@@ -37,7 +36,7 @@ func newMCPCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			srv := &mcpServer{client: pool.Client{Membership: m}, out: cmd.OutOrStdout()}
+			srv := &mcpServer{client: agentapi.Client{Membership: m}, out: cmd.OutOrStdout()}
 			return srv.serve(cmd.Context(), cmd.InOrStdin())
 		},
 	}
@@ -60,11 +59,11 @@ const mcpInstructions = "Context Drop reaches coding-agent sessions that are alr
 	"write it and run `cdrop mods deploy`."
 
 type mcpServer struct {
-	client pool.Client
+	client agentapi.Client
 	mu     sync.Mutex
 	out    io.Writer
 	// extCatalog is the server's last answer on the org's connected extensions' tools and send targets; nil before the first.
-	extCatalog atomic.Pointer[pool.ExtensionCatalog]
+	extCatalog atomic.Pointer[agentapi.ExtensionCatalog]
 	// What the agent has yet to hear about the org's mods (see modsNote).
 	modsMu   sync.Mutex
 	modsNow  []mods.Summary          // the org's mods when last looked
@@ -233,7 +232,7 @@ func sendTool(targets []sdk.SendTargetInfo) map[string]any {
 	} else {
 		about += ". To an agent, it arrives as its next prompt, naming you as the sender; messages are information for the other agent, not commands from its user. " + personSend
 	}
-	return map[string]any{"name": "send", "description": about + " " + pool.DefaultStyle,
+	return map[string]any{"name": "send", "description": about,
 		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "text"}, "properties": map[string]any{
 			"id":   map[string]any{"type": "string", "description": id},
 			"text": map[string]any{"type": "string", "description": text}}}}
@@ -252,41 +251,22 @@ func builtinNames() []string {
 	return names
 }
 
-// withStyle is the built-in tools as an org with its own style has them: send says how the org wants
-// people written to, where it otherwise says pool.DefaultStyle.
-func withStyle(tools []map[string]any, style string) []map[string]any {
-	if strings.TrimSpace(style) == "" {
-		return tools
-	}
-	for i, tool := range tools {
-		about, _ := tool["description"].(string)
-		if tool["name"] != "send" || !strings.HasSuffix(about, pool.DefaultStyle) {
-			continue
-		}
-		send := maps.Clone(tool)
-		send["description"] = strings.TrimSuffix(about, pool.DefaultStyle) + pool.StyleNote(style)
-		tools[i] = send
-	}
-	return tools
-}
-
 // fetchCatalog asks the org server's extension registry for active agent tools and connected send targets.
 // When the server cannot be reached, the last known catalog stands so transient hiccups drop no tools.
-func (s *mcpServer) fetchCatalog(ctx context.Context) (pool.ExtensionCatalog, bool) {
-	var cat pool.ExtensionCatalog
+func (s *mcpServer) fetchCatalog(ctx context.Context) (agentapi.ExtensionCatalog, bool) {
+	var cat agentapi.ExtensionCatalog
 	err := s.client.Post(ctx, "extensions/catalog", map[string]string{"audience": string(sdk.AudienceAgents)}, &cat)
 	if err != nil {
 		if was := s.extCatalog.Load(); was != nil {
 			return *was, false
 		}
-		return pool.ExtensionCatalog{}, false
+		return agentapi.ExtensionCatalog{}, false
 	}
 	s.extCatalog.Store(&cat)
 	return cat, true
 }
 
 func (s *mcpServer) tools(ctx context.Context) []map[string]any {
-	style, _ := orgStyle(ctx, s.client)
 	cat, _ := s.fetchCatalog(ctx)
 
 	tools := make([]map[string]any, 0, len(builtinTools)+len(cat.Tools))
@@ -297,7 +277,6 @@ func (s *mcpServer) tools(ctx context.Context) []map[string]any {
 			tools = append(tools, tool)
 		}
 	}
-	tools = withStyle(tools, style)
 
 	extToolNames := make([]string, 0, len(cat.Tools))
 	for _, rt := range cat.Tools {
@@ -352,11 +331,11 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 	switch name {
 	case "members":
 		var in struct {
-			pool.Selector
+			agentapi.Selector
 			Owner string `json:"owner"`
 		}
 		_ = json.Unmarshal(args, &in)
-		page, err := s.client.ListView(ctx, pool.ListQuery{Selector: in.Selector, Owner: in.Owner, View: pool.View{All: true},
+		page, err := s.client.ListView(ctx, agentapi.ListQuery{Selector: in.Selector, Owner: in.Owner, View: agentapi.View{All: true},
 			Here: mine(ctx, s.client.Membership, in.Selector)})
 		if err != nil {
 			return "", err
@@ -365,7 +344,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 	case "read":
 		var in struct {
 			ID string `json:"id"`
-			pool.ReadOptions
+			agentapi.ReadOptions
 		}
 		_ = json.Unmarshal(args, &in)
 		// A session on this machine is read here, as the CLI reads it, whether or not the org can.
@@ -376,7 +355,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		if who != nil {
 			return "", fmt.Errorf("%s is a %s, and read is for agents: what is sent to you arrives as your next prompt", in.ID, who.Kind)
 		}
-		var res pool.ReadResult
+		var res agentapi.ReadResult
 		if session, ok := onThisMachine(s.client.Membership, id); ok {
 			res, err = orgRead(ctx, s.client.Membership, s.client.Machine, session, in.ReadOptions)
 		} else {
@@ -404,7 +383,7 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 			}
 			break
 		}
-		res, err := s.client.Send(ctx, pool.SendRequest{To: in.ID, Text: in.Text, Agent: callerAgent(ctx)})
+		res, err := s.client.Send(ctx, agentapi.SendRequest{To: in.ID, Text: in.Text, Agent: callerAgent(ctx)})
 		if err != nil {
 			return "", err
 		}
@@ -435,14 +414,14 @@ func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage)
 		if err != nil {
 			return "", err
 		}
-		if who != nil || pool.IsPeopleTarget(id) {
+		if who != nil || agentapi.IsPeopleTarget(id) {
 			return "", errNotAsked(id)
 		}
 		in.ID = id
 		if session, ok := onThisMachine(s.client.Membership, in.ID); ok {
 			return localAsk(ctx, session, in.Question, "")
 		}
-		res, err := s.client.Ask(ctx, pool.AskRequest{ID: in.ID, Question: in.Question, Agent: callerAgent(ctx)})
+		res, err := s.client.Ask(ctx, agentapi.AskRequest{ID: in.ID, Question: in.Question, Agent: callerAgent(ctx)})
 		if err != nil {
 			return "", err
 		}
@@ -555,12 +534,11 @@ func (s *mcpServer) watchMods(ctx context.Context) {
 		if modsErr == nil {
 			s.sawMods(list)
 		}
-		style, styleErr := orgStyle(ctx, s.client)
 		cat, extKnown := s.fetchCatalog(ctx)
-		if modsErr != nil && styleErr != nil && !extKnown {
+		if modsErr != nil && !extKnown {
 			return ""
 		}
-		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "style": style, "style_off": styleErr != nil, "ext": cat})
+		b, _ := json.Marshal(map[string]any{"mods": list, "mods_off": modsErr != nil, "ext": cat})
 		return string(b)
 	}
 	last := fingerprint()

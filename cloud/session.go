@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/cloud/vm"
-	"contextdrop.dev/context-drop/core/pool"
-	"contextdrop.dev/context-drop/server/db"
+	"contextdrop.dev/context-drop/core/agentapi"
+	"contextdrop.dev/context-drop/services/server/db"
 	"github.com/google/uuid"
 )
 
@@ -31,10 +31,10 @@ type Service struct {
 	Manager    Manager
 	Log        *slog.Logger
 	PublicURL  func() string
-	Agents     func(string) []pool.Agent
+	Agents     func(string) []agentapi.Agent
 	Disconnect func(string, string, string)
-	Start      func(context.Context, string, string, string, string, *pool.Origin, pool.StartRequest, *pool.AuthorizedHireStart) (json.RawMessage, *pool.Error)
-	Call       func(context.Context, time.Duration, string, string, string, any) (json.RawMessage, *pool.Error)
+	Start      func(context.Context, string, string, string, string, *agentapi.Origin, agentapi.StartRequest, *agentapi.AuthorizedHireStart) (json.RawMessage, *agentapi.Error)
+	Call       func(context.Context, time.Duration, string, string, string, any) (json.RawMessage, *agentapi.Error)
 	Grant      func(context.Context, string, string, string) (map[string]any, error)
 	Hash       func(string) string
 	NotFound   error
@@ -70,7 +70,7 @@ type Manager interface {
 }
 type cloudSession struct{ machine, org, user, session, repo, model string }
 
-func (p cloudSession) id() string { return pool.MakeID(pool.Pi, p.session) }
+func (p cloudSession) id() string { return agentapi.MakeID(agentapi.Pi, p.session) }
 
 var MachineName = regexp.MustCompile("^cloud-[0-9a-f]{20}$")
 var cloudRepo = regexp.MustCompile("^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$")
@@ -81,20 +81,20 @@ func (s *Service) cloudSession(machine string) (p cloudSession, err error) {
 	return
 }
 
-func (s *Service) Launch(ctx context.Context, org, user, asker, reply string, in pool.StartRequest, repo, model string) (json.RawMessage, *pool.Error) {
+func (s *Service) Launch(ctx context.Context, org, user, asker, reply string, in agentapi.StartRequest, repo, model string) (json.RawMessage, *agentapi.Error) {
 	if !s.Enabled(org) || s.PublicURL() == "" {
-		return nil, pool.Errorf("unavailable", "cloud machines are not configured")
+		return nil, agentapi.Errorf("unavailable", "cloud machines are not configured")
 	}
 	if user == "" || s.Store.Role(org, user) == "" || MachineName.MatchString(asker) {
-		return nil, pool.Errorf("forbidden", "a current member must start a cloud agent")
+		return nil, agentapi.Errorf("forbidden", "a current member must start a cloud agent")
 	}
-	if in.Kind != pool.Pi || strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > s.MaxText || repo != "" && !cloudRepo.MatchString(repo) || len(repo) > 200 || len(model) > 160 || strings.HasPrefix(model, "-") || in.Worktree != nil || in.Command != "" || in.Launcher != "" || len(in.Args) > 0 {
-		return nil, pool.Errorf("bad_request", "cloud takes a Pi prompt and optional owner/repository and model")
+	if in.Kind != agentapi.Pi || strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > s.MaxText || repo != "" && !cloudRepo.MatchString(repo) || len(repo) > 200 || len(model) > 160 || strings.HasPrefix(model, "-") || in.Worktree != nil || in.Command != "" || in.Launcher != "" || len(in.Args) > 0 {
+		return nil, agentapi.Errorf("bad_request", "cloud takes a Pi prompt and optional owner/repository and model")
 	}
 	// Check the grant before allocating any VM resources.
 	creds, err := s.Grant(ctx, org, user, repo)
 	if err != nil {
-		return nil, pool.Errorf("forbidden", "no cloud grant is available for this member and repository")
+		return nil, agentapi.Errorf("forbidden", "no cloud grant is available for this member and repository")
 	}
 	p := cloudSession{"cloud-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20], org, user, uuid.NewString(), repo, model}
 	err = s.Store.DB().InTx(ctx, func(tx *db.Tx) error {
@@ -113,7 +113,7 @@ func (s *Service) Launch(ctx context.Context, org, user, asker, reply string, in
 		return nil
 	})
 	if err != nil {
-		return nil, pool.Errorf("failed", "could not register cloud machine")
+		return nil, agentapi.Errorf("failed", "could not register cloud machine")
 	}
 	var raw json.RawMessage
 	err = s.Manager.Run(ctx, p.machine, func(ctx context.Context, vm cloudvm.VM) error {
@@ -123,15 +123,15 @@ func (s *Service) Launch(ctx context.Context, org, user, asker, reply string, in
 		in.Machine = p.machine
 		in.Dir = "/workspace/repo"
 		in.Trust = true
-		in.StartOptions = pool.StartOptions{In: "tmux", Args: []string{"--session-id", p.session, "--no-approve"}}
+		in.StartOptions = agentapi.StartOptions{In: "tmux", Args: []string{"--session-id", p.session, "--no-approve"}}
 
 		in.Prompt += "\n\nKeep a live plan in /workspace/plan.md and save browser screenshots to /workspace/browser.png. For code changes open a pull request and follow CI until green. Use ask_owner if a decision is required. Never merge or deploy."
-		var perr *pool.Error
-		raw, perr = s.Start(ctx, org, asker, reply, user, &pool.Origin{Owner: user, SameOwner: true}, in, nil)
+		var perr *agentapi.Error
+		raw, perr = s.Start(ctx, org, asker, reply, user, &agentapi.Origin{Owner: user, SameOwner: true}, in, nil)
 		if perr != nil {
 			return perr
 		}
-		var res pool.StartResult
+		var res agentapi.StartResult
 		if json.Unmarshal(raw, &res) != nil || res.ID != p.machine+"/"+p.id() {
 			return errors.New("unexpected Pi identity")
 		}
@@ -143,7 +143,7 @@ func (s *Service) Launch(ctx context.Context, org, user, asker, reply string, in
 		if e := s.killPi(cleanup, org, p.machine); e != nil {
 			s.Log.Warn("cloud cleanup pending", "machine", p.machine)
 		}
-		return nil, pool.Errorf("failed", "cloud Pi could not start; check provider, credentials and guest readiness")
+		return nil, agentapi.Errorf("failed", "cloud Pi could not start; check provider, credentials and guest readiness")
 	}
 	return raw, nil
 }
@@ -182,7 +182,7 @@ func (s *Service) bootPi(ctx context.Context, p cloudSession, vm cloudvm.VM, res
 				return nil
 			}
 			for _, a := range s.Agents(p.org) {
-				if a.ID == p.machine+"/"+p.id() && a.Status != pool.StatusOffline {
+				if a.ID == p.machine+"/"+p.id() && a.Status != agentapi.StatusOffline {
 					return nil
 				}
 			}
@@ -249,7 +249,7 @@ func (s *Service) Run(ctx context.Context) {
 			}
 			for _, a := range s.Agents(p.org) {
 				if a.ID == machine+"/"+p.id() {
-					return a.Status == pool.StatusIdle || a.Status == pool.StatusOffline
+					return a.Status == agentapi.StatusIdle || a.Status == agentapi.StatusOffline
 				}
 			}
 			return false
@@ -260,30 +260,30 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-func (s *Service) Route(ctx context.Context, timeout time.Duration, org, name, method string, input any) (json.RawMessage, *pool.Error) {
+func (s *Service) Route(ctx context.Context, timeout time.Duration, org, name, method string, input any) (json.RawMessage, *agentapi.Error) {
 	p, err := s.cloudSession(name)
 	if err != nil || p.org != org || s.Manager == nil {
-		return nil, pool.Errorf("offline", "cloud agent unavailable")
+		return nil, agentapi.Errorf("offline", "cloud agent unavailable")
 	}
 	switch method {
-	case pool.CallStart, pool.CallHireStart:
-		return nil, pool.Errorf("forbidden", "start another agent on cloud instead")
-	case pool.CallStop, pool.CallHireStop:
-		stop, ok := input.(pool.LocalStop)
+	case agentapi.CallStart, agentapi.CallHireStart:
+		return nil, agentapi.Errorf("forbidden", "start another agent on cloud instead")
+	case agentapi.CallStop, agentapi.CallHireStop:
+		stop, ok := input.(agentapi.LocalStop)
 		if !ok || stop.Origin == nil || !stop.Origin.SameOwner || stop.Origin.Owner != p.user || stop.ID != p.id() {
-			return nil, pool.Errorf("forbidden", "only the owner can delete a cloud agent")
+			return nil, agentapi.Errorf("forbidden", "only the owner can delete a cloud agent")
 		}
 		if !stop.Force {
-			return nil, pool.Errorf("busy", "force is required to permanently delete the VM and workspace")
+			return nil, agentapi.Errorf("busy", "force is required to permanently delete the VM and workspace")
 		}
 		if err := s.killPi(ctx, org, name); err != nil {
-			return nil, pool.Errorf("failed", "cloud deletion pending")
+			return nil, agentapi.Errorf("failed", "cloud deletion pending")
 		}
-		raw, _ := json.Marshal(pool.StopResult{Stopped: true})
+		raw, _ := json.Marshal(agentapi.StopResult{Stopped: true})
 		return raw, nil
 	case "send", "ask":
 		if s.Store.Role(org, p.user) == "" || !s.Store.Owns(org, p.user, name) {
-			return nil, pool.Errorf("forbidden", "cloud owner access revoked")
+			return nil, agentapi.Errorf("forbidden", "cloud owner access revoked")
 		}
 		err = s.Manager.Run(ctx, name, func(ctx context.Context, vm cloudvm.VM) error {
 			if _, ok, _ := s.Store.Where(org, name); !ok || vm.Fresh() {
@@ -296,7 +296,7 @@ func (s *Service) Route(ctx context.Context, timeout time.Duration, org, name, m
 			return nil
 		})
 		if err != nil {
-			return nil, pool.Errorf("offline", "cloud agent could not wake")
+			return nil, agentapi.Errorf("offline", "cloud agent could not wake")
 		}
 	}
 	return s.Call(ctx, timeout, org, name, method, input)

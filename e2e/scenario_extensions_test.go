@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/sdk/remote"
-	"contextdrop.dev/context-drop/server/orgserver/logintest"
+	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
 )
 
 func runScenarioExtensions(t *testing.T, s *e2eStack) {
@@ -79,11 +79,11 @@ func runScenarioExtensions(t *testing.T, s *e2eStack) {
 	}
 	extSrv.OnSummary(func(_ *remote.Context, _ string) (sdk.Summary, error) {
 		return sdk.Summary{Title: "Incident", Connected: connected.Load(), Detail: "on-call"}, nil
-	}).OnSend(func(ctx *remote.Context, req sdk.RemoteSendRequest) (pool.SendResult, *pool.Error) {
+	}).OnSend(func(ctx *remote.Context, req sdk.RemoteSendRequest) (agentapi.SendResult, *agentapi.Error) {
 		if err := ctx.Host.PutState(ctx, req.Org, map[string]string{"last_target": req.Target, "last_text": req.Text}); err != nil {
-			return pool.SendResult{}, pool.Errorf("failed", "%v", err)
+			return agentapi.SendResult{}, agentapi.Errorf("failed", "%v", err)
 		}
-		return pool.SendResult{ID: req.Target, Via: "incident", Delivered: true}, nil
+		return agentapi.SendResult{ID: req.Target, Via: "incident", Delivered: true}, nil
 	}).OnCall("list", func(ctx *remote.Context, c sdk.Caller, _ json.RawMessage) (any, error) {
 		var st map[string]string
 		_, _ = ctx.Host.GetState(ctx, c.Org, &st)

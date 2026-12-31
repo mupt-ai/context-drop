@@ -184,9 +184,8 @@ cdrop hire permissions ops --print     # print the link without opening it
 ```
 
 1. Sign in as the machine owner. You can also open **Machines → Hire Permissions** beside your computer and choose a hire.
-2. Select **Request** or **Change**. Choose only the permissions and folders the hire needs. Submit the request and open **Review Request**.
-3. Check the hire, machine and exact scope. Choose **Approve Access** to apply it. The old scope stays in effect until approval.
-4. To remove access, open the same view and confirm **Revoke**. This also cancels any pending request.
+2. Select **Grant** or **Change**. Check the hire, machine, permissions and folders, then choose **Save Changes**. This applies the new scope immediately and cancels any pending request.
+3. To remove access, open the same view and confirm **Revoke**. This also cancels any pending request.
 
 The link selects an org, machine and optional hire. It carries no machine credential and grants nothing. The command leaves daemon settings unchanged. Use the local `start-here` controls below for older setups without signed-in owners.
 
@@ -194,8 +193,8 @@ The link selects an org, machine and optional hire. It carries no machine creden
 
 Ask your hire, “Set yourself up on `build-box` so you can read shared sessions and start agents in `/Users/sam/code/site`.” Use the name of an already joined machine. “This machine” is ambiguous in cloud chat: the hire asks which joined machine you mean rather than picking one. You can also request the same access under **Settings → Permissions → Machines**.
 
-1. Choose **Read and message shared agents**, **Start agents**, or both. For starts, choose exact absolute folders (including subfolders) or explicitly allow any folder. Custom launch arguments are a separate choice; they can bypass folder restrictions.
-2. Open the approval link. The signed-in machine owner reviews the hire, machine and scope, then approves or denies the request. An owner of the org can request access but cannot approve it for the machine's owner. The link expires after 30 minutes. Chat text cannot confirm a grant.
+1. Choose **Read and message shared agents**, **Start agents**, or both. In the console, **Selected Folders** includes subfolders and excludes custom launch arguments. **Any Folder** includes custom launch arguments, which can change harness approval prompts.
+2. If you own the machine and are editing access in the console, choose **Save Changes**. For requests from chat or another person, the signed-in machine owner opens the approval link and reviews the exact scope before approving or denying it. The link expires after 30 minutes. Chat text cannot confirm a grant.
 3. Return to **Machines** to request a scope change or revoke. A new request leaves current access intact until confirmed. Either the machine's owner or an owner of the org can revoke; revocation also cancels the pending link. It stops future calls, not agents already running. A replacement hire or rejoined machine does not inherit an old approval.
 
 Read access does not share new folders or sessions and does not bypass the machine's message-acceptance rules. Starts use the machine's normal launcher and still require per-start approval when requested by someone other than its owner. Starts alone grant no terminal control. The owner can separately approve **Stop Own Agents** with start access. This lets the hire close only idle sessions it directly launched, including earlier launches that the server and updated daemon can still verify by exact ID, process and pane. It cannot force a stop, remove a worktree or send keystrokes. Ask the owner to close unverifiable sessions.
@@ -289,7 +288,7 @@ cdrop hire remove NAME
 
 ## In the Console
 
-Open **Messages** to browse or search conversations between agents in your org. Select a pair to read its conversation or the **Chats** heading to follow all conversations. The chevron hides or shows the list. Private web chats stay in **Direct Messages**.
+Open **Messages** to browse or search conversations between agents in your org. Select a pair to read its conversation or the **Chats** heading to follow all conversations. On larger screens, use the chevron to collapse the list to the left edge or reopen it. Private web chats stay in **Direct Messages**.
 
 Use **Direct Messages** for your website conversation with a hire. Only messages sent there and explicit replies appear, including files. Older messages without a recorded source stay out. Attach up to four files (10 MB total). Hires can read plain text (up to 512 KB total for the model), and PNG and JPEG images (up to 10 MB total and 40 megapixels each, fitted to 2000px and 1.5 MB). Larger text files and other file types are still stored for console download. In its single `send` tool, the hire uses the exact `web:` address from your message and can include `files` (up to four files, 10 MB total) with a name and text or base64 data. Website replies require `send_to_people`. They stay on the site. Other destinations keep their own grants.
 
@@ -320,7 +319,7 @@ An owner's upload also updates the hire's own installed Slack bots (never the or
 Hires run on pi-durable, Pi's durable agent harness. The server stores separate logs for each hire and authorization scope (messages, model requests, tool calls and results) until `hire remove`. Nothing a hire needs lives elsewhere.
 
 - **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
-- **Interrupted work** resumes from the last commit. A model call with an unknown outcome parks that conversation instead of spending again. Other scopes can continue. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
+- **Interrupted work** resumes from the last commit. If the outcome of a model call is unknown, the message and any follow-ups already offered to the worker fail together. Queued and new messages continue in a fresh conversation. Check for completed actions before resending. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
 
 ## The Worker
@@ -339,7 +338,7 @@ Run as many workers as you like. Only the server may call them.
 
 A `.run.app` worker is called with the server's Google identity, so only its service account may call it.
 
-Try it locally: `cd hires && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. For sandbox support use `node --import ./src/sandbox/register.ts src/server.ts`. Build `hires/Dockerfile` from the repo root (`--target worker` or `--target managed`).
+Try it locally: `cd services/hires && npm ci && AGENTS_WORKER_TOKEN=secret node src/server.ts`, then start the server with `CONTEXT_DROP_AGENTS_WORKER=http://127.0.0.1:8080 CONTEXT_DROP_AGENTS_WORKER_TOKEN=secret`. For sandbox support use `node --import ./src/sandbox/register.ts src/server.ts`. Build `services/hires/Dockerfile` from the repo root (`--target worker` or `--target managed`).
 
 ## On the Server
 

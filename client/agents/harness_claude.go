@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // claudeProvider reads Claude Code's live-session registry
@@ -22,7 +22,7 @@ import (
 // messaging socket each interactive session listens on.
 type claudeProvider struct{ fileTranscript }
 
-func (claudeProvider) Kind() string { return pool.Claude }
+func (claudeProvider) Kind() string { return agentapi.Claude }
 
 type claudeRegistry struct {
 	PID       int    `json:"pid"`
@@ -76,7 +76,7 @@ func (claudeProvider) Discover(ctx context.Context, env *Env) ([]Session, error)
 		}
 		transcript := claudeTranscriptPath(env, reg.Cwd, reg.SessionID)
 		s := Session{
-			Agent:       pool.Claude,
+			Agent:       agentapi.Claude,
 			NativeID:    reg.SessionID,
 			Name:        reg.Name,
 			Cwd:         reg.Cwd,
@@ -100,7 +100,7 @@ func (claudeProvider) Discover(ctx context.Context, env *Env) ([]Session, error)
 		} else {
 			s.Delivery = "unavailable (no messaging socket)"
 		}
-		s.ID = pool.MakeID(pool.Claude, s.NativeID)
+		s.ID = agentapi.MakeID(agentapi.Claude, s.NativeID)
 		sessions = append(sessions, s)
 		sessions = append(sessions, claudeSubagents(env, s)...)
 	}
@@ -131,15 +131,15 @@ func claudeSubagents(env *Env, parent Session) []Session {
 		}
 		// Finished subagents stay addressable: SendMessage resumes them. A teammate in an agent team is never
 		// marked finished: it ends its turn and waits for the next message.
-		status := pool.StatusWorking
+		status := agentapi.StatusWorking
 		if meta.Finished || claudeTurnOver(transcript) {
-			status = pool.StatusIdle
+			status = agentapi.StatusIdle
 		}
 		agentID := strings.TrimPrefix(filepath.Base(strings.TrimSuffix(metaPath, ".meta.json")), "agent-")
 		native := subagentNativeID(parent.NativeID, agentID)
 		subs = append(subs, Session{
-			ID:             pool.MakeID(pool.Claude, native),
-			Agent:          pool.Claude,
+			ID:             agentapi.MakeID(agentapi.Claude, native),
+			Agent:          agentapi.Claude,
 			NativeID:       native,
 			ParentID:       parent.ID,
 			ParentNativeID: parent.NativeID,
@@ -201,13 +201,13 @@ func claudeStatus(status string) string {
 	s := strings.ToLower(status)
 	switch {
 	case s == "busy" || s == "working" || s == "running" || s == "thinking" || s == "shell" || s == "tool":
-		return pool.StatusWorking
+		return agentapi.StatusWorking
 	case s == "idle" || s == "done" || s == "ready":
-		return pool.StatusIdle
+		return agentapi.StatusIdle
 	case strings.Contains(s, "wait") || strings.Contains(s, "block") || strings.Contains(s, "permission") || strings.Contains(s, "input"):
-		return pool.StatusBlocked
+		return agentapi.StatusBlocked
 	}
-	return pool.StatusUnknown
+	return agentapi.StatusUnknown
 }
 
 func (p claudeProvider) Send(ctx context.Context, env *Env, s Session, text string, opts SendOptions) (Delivery, error) {
@@ -215,14 +215,14 @@ func (p claudeProvider) Send(ctx context.Context, env *Env, s Session, text stri
 	if opts.AsPerson {
 		reason, err := typeClaude(ctx, env, s, text)
 		if reason == "" {
-			return delivery(pool.DeliveryClaudeTerminal, "", err)
+			return delivery(agentapi.DeliveryClaudeTerminal, "", err)
 		}
 		if opts.RequireDirect {
 			return Delivery{}, fmt.Errorf("cannot send directly to Claude Code (%s): use plain text with an idle session and an empty input box", reason)
 		}
 		fallback = reason
 	}
-	return delivery(pool.DeliveryClaudePeerSocket, fallback, sendClaudePeer(ctx, env, s, text, opts))
+	return delivery(agentapi.DeliveryClaudePeerSocket, fallback, sendClaudePeer(ctx, env, s, text, opts))
 }
 
 func sendClaudePeer(ctx context.Context, env *Env, s Session, text string, opts SendOptions) error {

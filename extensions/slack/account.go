@@ -5,7 +5,7 @@ import (
 	"context"
 	"net/http"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -21,14 +21,14 @@ const accountItem = "account"
 // ConnectItem implements sdk.ItemConnecter: it is where a person signs in with Slack.
 func (e *Ext) ConnectItem(_ context.Context, c sdk.WebCaller, item, state string) (string, error) {
 	if item != accountItem {
-		return "", pool.Errorf("not_found", "Slack links accounts only")
+		return "", agentapi.Errorf("not_found", "Slack links accounts only")
 	}
 	if _, _, err := e.workspace(c.Org); err != nil {
-		return "", pool.Errorf("not_found", "%v", err)
+		return "", agentapi.Errorf("not_found", "%v", err)
 	}
 	app, err := e.appFor(c.Org)
 	if err != nil {
-		return "", pool.Errorf("not_found", "%v", err)
+		return "", agentapi.Errorf("not_found", "%v", err)
 	}
 	return UserAuthorizeURL(app.ClientID, e.redirect(), state), nil
 }
@@ -103,6 +103,10 @@ func (e *Ext) asWriter(ctx context.Context, org, app, as, agent string, w writer
 		if hireAgent(agent) {
 			e.remember(org, "peer/"+team+"/"+app, ev.Channel, w.ID)
 		}
+	} else if channelID.MatchString(ev.Channel) && (ev.Channel[0] == 'C' || ev.Channel[0] == 'G') &&
+		(ev.ChannelType == "channel" || ev.ChannelType == "group" || ev.ChannelType == "" && ev.Channel[0] == 'C') {
+		// App mentions can omit channel_type. A G ID alone could also be a group DM.
+		d.ChannelReplyTo = ref(ev.Channel, "")
 	}
 	d.ReplyTo = ref(ev.Channel, route)
 	if d.Reply {

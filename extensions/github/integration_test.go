@@ -7,18 +7,19 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/github"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/server/hires"
-	"contextdrop.dev/context-drop/server/orgserver"
-	"contextdrop.dev/context-drop/server/orgserver/orgtest"
+	"contextdrop.dev/context-drop/services/server/hires"
+	"contextdrop.dev/context-drop/services/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/orgserver/orgtest"
 )
 
 func TestNestedGitHubModKeepsHireCaller(t *testing.T) {
@@ -58,7 +59,7 @@ export default mod({name:"delegate",description:"Call reader",can:["call"],async
 	defer cancel()
 	hosting, err := o.Server.HostMachine(ctx, "acme", "agent-ops", &orgtest.FakeMachine{Name: "agent-ops"})
 	requiretest.NoError(t, err)
-	agent := pool.Client{Membership: pool.Membership{Server: o.Srv.URL, Org: "acme", Machine: "agent-ops", Credential: hosting.Credential}}
+	agent := agentapi.Client{Membership: agentapi.Membership{Server: o.Srv.URL, Org: "acme", Machine: "agent-ops", Credential: hosting.Credential}}
 	// The machine gets as far as checking the connection. The hire's
 	// repo scope refuses the operation first, even when a second mod makes it.
 	for _, name := range []string{"reader", "delegate", "legacy"} {
@@ -79,7 +80,7 @@ func TestGitHubModWriteBoundary(t *testing.T) {
 	gh := &github.Ext{}
 	l := orgtest.NewLab(t, p, gh)
 	l.RunMods()
-	laptop := l.Add(l.Invite(l.Bob), &orgtest.FakeMachine{Name: "desk"}, pool.AcceptOrg).Client
+	laptop := l.Add(l.Invite(l.Bob), &orgtest.FakeMachine{Name: "desk"}, agentapi.AcceptOrg).Client
 	const writer = `import {mod} from "@contextdrop/mod"
 export default mod({name:"writer",description:"comment",can:["github:write"],async run(_,cd){return cd.ext("github").call("comment",{repo:"octo/docs",number:1,body:"hi"})}})`
 	const delegate = `import {mod} from "@contextdrop/mod"
@@ -92,7 +93,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	defer cancel()
 	hosting, err := l.Server.HostMachine(ctx, "lab", "agent-ops", &orgtest.FakeMachine{Name: "agent-ops"})
 	requiretest.NoError(t, err)
-	agent := pool.Client{Membership: pool.Membership{Org: "lab", Server: l.Srv.URL, Machine: "agent-ops", Credential: hosting.Credential}}
+	agent := agentapi.Client{Membership: agentapi.Membership{Org: "lab", Server: l.Srv.URL, Machine: "agent-ops", Credential: hosting.Credential}}
 	if _, err := orgtest.Deploy(t, agent, writer); err == nil || !strings.Contains(err.Error(), "hires cannot deploy mods") {
 		t.Fatalf("a hire deployed a mod: %v", err)
 	}
@@ -100,7 +101,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 		row := map[string]any{"name": "ops", "host": orgtest.Hash(hosting.Credential), "repos": []string{repo}, "enabled_writes": enabled}
 		requiretest.NoError(t, l.Server.Store().SaveExtension(hires.Name, "lab", map[string]any{"agents": map[string]any{"ops": row}}))
 	}
-	direct := func(c pool.Client) error {
+	direct := func(c agentapi.Client) error {
 		return c.Post(ctx, "ext/github/comment", map[string]any{"repo": "octo/docs", "number": 1, "body": "hi"}, nil)
 	}
 	check := func(err error, want string) {
@@ -110,7 +111,7 @@ export default mod({name:"delegate",description:"delegate",can:["call","github:r
 	config("octo/docs", nil)
 	check(direct(laptop), "require a hire")
 	check(direct(agent), "agent GitHub tool")
-	for _, c := range []pool.Client{agent, laptop} {
+	for _, c := range []agentapi.Client{agent, laptop} {
 		for _, name := range []string{"writer", "chain"} {
 			_, err := orgtest.Call(c, name, nil)
 			check(err, "has not connected GitHub")
@@ -180,9 +181,9 @@ func TestPreMoveBundledGitHubStateUnchanged(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	m, err := pool.Join(context.Background(), nil, srv.URL, token, "laptop")
+	m, err := agentapi.Join(context.Background(), nil, srv.URL, token, "laptop")
 	requiretest.NoError(t, err)
-	c := pool.Client{Membership: m}
+	c := agentapi.Client{Membership: m}
 	var st sdk.CommandResponse
 	requiretest.NoError(t, c.Post(context.Background(), "extensions/github/command", map[string]any{"command": []string{"status"}}, &st))
 	requiretest.Contains(t, st.Steps[0].Text, "is connected to GitHub (octocat")
@@ -227,4 +228,38 @@ func TestNewHireGitHubGrants(t *testing.T) {
 	check("github_comment", true)
 	check("github_read_pr", false)
 	check("github_read_job_log", false)
+}
+
+func TestRepositoryCatalogForConsoleAndLegacyClients(t *testing.T) {
+	l := orgtest.NewLab(t, &github.Ext{})
+	sum := orgtest.Integration(t, l.Ada, "lab", "github")
+	requiretest.Equal(t, sum.ReposEndpoint, "repositories")
+	for _, path := range []string{sum.ReposEndpoint, "github/repos"} {
+		var catalog sdk.RepoCatalog
+		requiretest.Equal(t, l.Ada.Call("GET", path+"?org=lab", true, nil, &catalog), http.StatusOK)
+		requiretest.Equal(t, catalog.BaseURL, "https://github.com/")
+		requiretest.That(t, !catalog.Connected && len(catalog.Repos) == 0, "unexpected catalog %+v", catalog)
+	}
+}
+
+func TestHireToolAvailabilityFollowsRepositoryGrants(t *testing.T) {
+	l := orgtest.NewLab(t, orgtest.NewAgents(t, ""), &github.Ext{})
+	var connection map[string]string
+	requiretest.NoError(t, l.Server.Store().UpdateExtension(t.Context(), "github", "lab", &connection, func() error {
+		connection = map[string]string{"Account": "octo"}
+		return nil
+	}))
+	var hire struct {
+		hireapi.Status
+		Unavailable []string `json:"unavailable_tools"`
+	}
+	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &hire), 201)
+	requiretest.Equal(t, slices.Contains(hire.Unavailable, "github_list"), true)
+	grant := hireapi.Settings{Repos: []string{"octo/docs"}}
+	requiretest.Equal(t, l.Bob.Call("PUT", "agents/ops?org=lab", true, grant, nil), 403)
+	hire.Unavailable = nil
+	requiretest.Equal(t, l.Ada.Call("PUT", "agents/ops?org=lab", true, grant, &hire), 200)
+	requiretest.Equal(t, slices.Contains(hire.Unavailable, "github_list"), false)
+	requiretest.Equal(t, slices.Contains(hire.Tools, "github_list"), true)
+	requiretest.Equal(t, slices.Contains(hire.Denied, "github_comment"), true)
 }

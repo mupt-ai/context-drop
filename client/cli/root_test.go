@@ -41,7 +41,7 @@ func TestPublicCommandSurface(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	sort.Strings(names)
-	want := []string{"_through", "agy", "approvals", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "extension", "group", "hire", "inbox", "init", "invite", "join", "keys", "leave", "link", "list", "machines", "mcp", "mods", "opencode", "pi", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
+	want := []string{"_through", "agy", "approvals", "ask", "briefing", "call", "claude", "codex", "daemon", "deploy", "extension", "group", "hire", "inbox", "init", "invite", "join", "keys", "leave", "link", "list", "machines", "mcp", "mods", "opencode", "pi", "read", "reply", "send", "setup", "share", "start", "stop", "uninstall", "unshare", "update", "upload", "version", "web", "whoami"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", names, want)
 	}
@@ -59,7 +59,7 @@ func TestHelpListsOnlyTheCommandsPeopleRun(t *testing.T) {
 	// Not listed, and still run: harnesses run mcp and briefing, the service runs daemon, `cdrop
 	// MOD` runs call, init is `setup --new-org`, and the five that start a harness here are named in one
 	// line of the root's help.
-	want := []string{"approvals", "ask", "extension", "group", "hire", "inbox", "link", "list", "machines", "mods", "read", "reply", "send", "setup", "share", "start", "stop", "style", "uninstall", "unshare", "update", "upload", "web", "whoami"}
+	want := []string{"approvals", "ask", "extension", "group", "hire", "inbox", "link", "list", "machines", "mods", "read", "reply", "send", "setup", "share", "start", "stop", "uninstall", "unshare", "update", "upload", "web", "whoami"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("listed commands = %v, want %v", names, want)
 	}
@@ -78,7 +78,7 @@ func TestHiddenCommandsStillRunAndHaveTheirNewNames(t *testing.T) {
 			t.Errorf("%s --help: %v\n%s", name, err, out)
 		}
 	}
-	for _, path := range [][]string{{"machines", "invite"}, {"mods", "deploy"}, {"style"}, {"group", "list"}} {
+	for _, path := range [][]string{{"machines", "invite"}, {"mods", "deploy"}, {"group", "list"}} {
 		if out, _, err := executeRoot(t, append(path, "--help")...); err != nil || !strings.Contains(out, "cdrop "+strings.Join(path, " ")) {
 			t.Errorf("%v --help: %v\n%s", path, err, out)
 		}
@@ -131,14 +131,14 @@ func TestRootShowsHelpAndUploadIsExplicit(t *testing.T) {
 func TestUploadAndVersionCommands(t *testing.T) {
 	useTempCLIConfig(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/drops" || r.Method != http.MethodPost {
+		if r.URL.Path != "/v1/files" || r.Method != http.MethodPost {
 			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer secret" {
 			t.Fatalf("authorization = %q", got)
 		}
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprint(w, `{"id":"drop-1","url":"http://example.test/d/drop-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
+		_, _ = fmt.Fprint(w, `{"id":"file-1","url":"http://example.test/f/file-1","expires_at":"2026-05-23T12:00:00Z","content_type":"text/plain","size":5}`)
 	}))
 	defer server.Close()
 	if err := config.SaveCLIConfig(config.CLIConfig{Endpoint: server.URL, UploadToken: "secret", DefaultTTL: time.Hour}); err != nil {
@@ -149,7 +149,7 @@ func TestUploadAndVersionCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, _, err := executeRoot(t, "upload", file)
-	if err != nil || !strings.Contains(stdout, "http://example.test/d/drop-1") {
+	if err != nil || !strings.Contains(stdout, "http://example.test/f/file-1") {
 		t.Fatalf("upload = %q, %v", stdout, err)
 	}
 	stdout, _, err = executeRoot(t, "version")

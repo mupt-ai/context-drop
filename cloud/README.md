@@ -15,12 +15,12 @@ Each session uses its own E2B sandbox, machine credential, Pi UUID and workspace
 ## Running tests locally
 
 ```sh
-go test -race ./cloud/... ./server/orgserver -run 'TestCloud|TestLifecycle|TestE2B'
+go test -race ./cloud/... ./services/server/orgserver -run 'TestCloud|TestLifecycle|TestE2B'
 (cd cloud/guest && python3 -B -m unittest)
 (cd cloud/e2b && npm ci --ignore-scripts && node --test && node build.mjs cdrop-pi --offline)
 ```
 
-The provider tests use a local database, simulated E2B responses and synthetic credentials. The integration test in `server/orgserver/cloud_pi_test.go` uses the server's private org, daemon and hire fixtures with a [simulated guest](cloudtest/guest.go). The [browser test](console/cloud.cjs) uses the signed-in console and intercepted member responses. None of these tests contacts a real provider.
+The provider tests use a local database, simulated E2B responses and synthetic credentials. The integration test in `services/server/orgserver/cloud_pi_test.go` uses the server's private org, daemon and hire fixtures with a [simulated guest](cloudtest/guest.go). The [browser test](console/cloud.cjs) uses the signed-in console and intercepted member responses. None of these tests contacts a real provider.
 
 ## Session API
 

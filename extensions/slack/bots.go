@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -219,16 +219,16 @@ func (e *Ext) runBots(ctx context.Context, c sdk.Caller, in BotsRequest) (v BotV
 }
 
 // botError is err with the code people's tools know it by.
-func botError(err error) *pool.Error {
-	var pe *pool.Error
+func botError(err error) *agentapi.Error {
+	var pe *agentapi.Error
 	var se *Error
 	switch {
 	case errors.As(err, &pe):
 		return pe
 	case errors.As(err, &se):
-		return pool.Errorf("slack", "%v", err)
+		return agentapi.Errorf("slack", "%v", err)
 	}
-	return pool.Errorf("bad_request", "%v", err)
+	return agentapi.Errorf("bad_request", "%v", err)
 }
 
 // renewing makes a change to one of the org's apps at Slack, which takes the org's configuration token.
@@ -327,7 +327,7 @@ func (e *Ext) RemoveApp(ctx context.Context, org, agent, name string) error {
 			return e.renewing(ctx, org, func() error { return e.dropBot(ctx, org, b, false) })
 		}
 	}
-	return pool.Errorf("not_found", "this agent has no bot named %q", name)
+	return agentapi.Errorf("not_found", "this agent has no bot named %q", name)
 }
 
 // RemoveApps implements sdk.Source: it deletes every bot the agent has.
@@ -447,14 +447,14 @@ func (e *Ext) agentID(ctx context.Context, c sdk.Caller, a string) (string, erro
 	if a == "" {
 		return "", nil
 	}
-	if !strings.Contains(a, "/") && !pool.IsAgentAddress(a) {
+	if !strings.Contains(a, "/") && !agentapi.IsAgentAddress(a) {
 		a = c.Machine + "/" + a
 	}
 	id, perr := e.host.Address(c.Org, a)
 	if perr != nil {
 		return "", perr
 	}
-	if _, _, ok := pool.SplitID(id); !ok {
+	if _, _, ok := agentapi.SplitID(id); !ok {
 		return "", fmt.Errorf("%q is not an agent like laptop/cc-1234abcd or agent-ops", a)
 	}
 	return id, nil
@@ -628,7 +628,7 @@ func (e *Ext) botNamed(org, name string) (Bot, error) {
 			return b, nil
 		}
 	}
-	return Bot{}, pool.Errorf("not_found", "the org has no bot named %q; `cdrop slack bots list` shows them", name)
+	return Bot{}, agentapi.Errorf("not_found", "the org has no bot named %q; `cdrop slack bots list` shows them", name)
 }
 
 // withBot changes one bot, found by name or app ID.
@@ -644,7 +644,7 @@ func (e *Ext) withBot(org, name string, fn func(*Bot) error) error {
 		return nil
 	})
 	if err == nil && !found {
-		return pool.Errorf("not_found", "the org has no bot named %q", name)
+		return agentapi.Errorf("not_found", "the org has no bot named %q", name)
 	}
 	return err
 }

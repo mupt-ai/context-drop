@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestListInAnOrgShowsEverySessionHereAndSaysWhichTheOrgCannotReach(t *testing.T) {
@@ -56,7 +56,7 @@ func TestListInAnOrgShowsEverySessionHereAndSaysWhichTheOrgCannotReach(t *testin
 	// An agent's tools reach the session the org cannot, by the org's ID for it or the bare one.
 	m, _ := membership()
 	f.inside(42)
-	srv := &mcpServer{client: pool.Client{Membership: m}, out: io.Discard}
+	srv := &mcpServer{client: agentapi.Client{Membership: m}, out: io.Discard}
 	got, err := srv.call(context.Background(), "members", nil)
 	if err != nil || !strings.Contains(got, "laptop/"+taxes) || !strings.Contains(got, `"here_only": true`) {
 		t.Fatalf("the members tool: %v\n%s", err, got)

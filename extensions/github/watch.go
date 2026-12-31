@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -104,7 +104,7 @@ func (e *Ext) observe(ctx context.Context, org string, w *prWatch) (watchStatus,
 }
 
 func (e *Ext) subscribe(ctx context.Context, c sdk.Caller, args json.RawMessage) (string, error) {
-	machine, _, ok := pool.SplitID(c.ReplyTo)
+	machine, _, ok := agentapi.SplitID(c.ReplyTo)
 	if c.FollowUpRef == "" || !ok || c.Mod != "" || machine != c.Machine {
 		return "", errors.New("only a hire can watch a PR")
 	}

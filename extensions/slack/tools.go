@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -37,7 +38,7 @@ func (e *Ext) readBot(c sdk.Caller) (Bot, string, bool) {
 }
 
 // readForCaller executes a Slack read on behalf of c, including hire bot fallback.
-func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (ReadResult, *pool.Error) {
+func (e *Ext) readForCaller(ctx context.Context, c sdk.Caller, in ReadRequest) (ReadResult, *agentapi.Error) {
 	cl, inst, perr := e.client(c.Org)
 	var bot *botClient
 	if b, tok, ok := e.readBot(c); ok {
@@ -65,11 +66,11 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 	switch tool {
 	case "slack_read":
 		if !c.May(Name) {
-			return "", pool.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
+			return "", agentapi.Errorf("forbidden", "mod %s needs %q in its can list", c.Mod, Name)
 		}
 		var in ReadRequest
 		if err := json.Unmarshal(args, &in); err != nil {
-			return "", pool.Errorf("bad_request", "invalid arguments for slack_read: %v", err)
+			return "", agentapi.Errorf("bad_request", "invalid arguments for slack_read: %v", err)
 		}
 		res, perr := e.readForCaller(ctx, c, in)
 		if perr != nil {
@@ -89,26 +90,44 @@ func (e *Ext) CallTool(ctx context.Context, c sdk.Caller, tool string, args json
 			Channel string `json:"channel"`
 			Thread  string `json:"thread"`
 			Limit   int    `json:"limit"`
+			Before  string `json:"before"`
+			Query   string `json:"query"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
-			return "", pool.Errorf("bad_request", "invalid arguments for read_slack: %v", err)
+			return "", agentapi.Errorf("bad_request", "invalid arguments for read_slack: %v", err)
 		}
 		target, err := parseHireSlackTarget(in.Channel, in.Thread)
 		if err != nil {
-			return "", pool.Errorf("bad_request", "%v", err)
+			return "", agentapi.Errorf("bad_request", "%v", err)
 		}
 		limit := in.Limit
 		if limit <= 0 {
 			limit = 30
 		}
-		res, perr := e.readForCaller(ctx, c, ReadRequest{Target: target, Limit: limit})
+		if in.Before != "" && !slackTimestamp.MatchString(in.Before) {
+			return "", agentapi.Errorf("bad_request", "before must be a Slack timestamp")
+		}
+		limit = min(limit, 200)
+		res, perr := e.readForCaller(ctx, c, ReadRequest{Target: target, Limit: limit, before: in.Before})
 		if perr != nil {
 			return "", perr
+		}
+		// Filter only the requested window from this authorized conversation.
+		if len(res.Messages) > limit {
+			res.Messages = res.Messages[len(res.Messages)-limit:]
+		}
+		if query := strings.ToLower(strings.TrimSpace(in.Query)); query != "" {
+			res.Messages = slices.DeleteFunc(res.Messages, func(m ReadMessage) bool {
+				return !strings.Contains(strings.ToLower(m.Text), query)
+			})
+			if len(res.Messages) == 0 {
+				return "channel " + res.Channel + "\n(no matches in the requested window)", nil
+			}
 		}
 		return formatHireSlackLines(res), nil
 
 	default:
-		return "", pool.Errorf("not_found", "slack has no tool %q", tool)
+		return "", agentapi.Errorf("not_found", "slack has no tool %q", tool)
 	}
 }
 

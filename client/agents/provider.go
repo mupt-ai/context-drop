@@ -12,7 +12,7 @@ type SendOptions struct {
 	AsPerson bool
 	// RequireDirect forbids falling back to a peer message for an owner's website DM.
 	RequireDirect bool
-	// Human is set when a person in the org wrote it, as the server vouches (pool.Origin.Human).
+	// Human is set when a person in the org wrote it, as the server vouches (agentapi.Origin.Human).
 	Human bool
 	// From names a sender that is not an agent, such as a person or a machine.
 	From string

@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/clipboard"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/config"
-	"contextdrop.dev/context-drop/core/drop"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/files"
 	"github.com/spf13/cobra"
 )
 
@@ -68,7 +68,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 				return err
 			}
 			if !cfg.Configured() {
-				if err := runMachineSetup(cmd, &machineFlags{server: pool.DefaultServer, share: shareFlags{accept: pool.AcceptOrg}}); !errors.Is(err, errSetupLeft) {
+				if err := runMachineSetup(cmd, &machineFlags{server: agentapi.DefaultServer, share: shareFlags{accept: agentapi.AcceptOrg}}); !errors.Is(err, errSetupLeft) {
 					return err
 				}
 			}
@@ -88,7 +88,7 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 	section("Agents", newListCommand(), newReadCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
 		newApprovalsCommand(), newWhoamiCommand())
 	section("Hires", hireCommand(machineHireEnv))
-	section("People", newInboxCommand(), newReplyCommand(), newLinkCommand(), newGroupCommand(), newStyleCommand(), newUploadCommand())
+	section("People", newInboxCommand(), newReplyCommand(), newLinkCommand(), newGroupCommand(), newUploadCommand())
 	section("Org", newShareCommand(), newUnshareCommand(), newWebCommand(), newMachinesCommand(), newInitCommand(), newDaemonCommand())
 	section("Integrations", extensionCommands()...)
 	section("Mods", newModsCommand(), newCallCommand())
@@ -198,7 +198,7 @@ func runUpload(ctx context.Context, cmd *cobra.Command, opts *options, args []st
 	}
 	resp, err := Upload(ctx, UploadRequest{
 		Org: m.Org, Credential: m.Credential, Visibility: opts.visibility,
-		Endpoint: cfg.Endpoint, UploadToken: cfg.UploadToken, Filename: drop.SafeFilename(filename),
+		Endpoint: cfg.Endpoint, UploadToken: cfg.UploadToken, Filename: files.SafeFilename(filename),
 		ContentType: contentType, TTL: cfg.DefaultTTL, Data: data,
 	})
 	if err != nil {

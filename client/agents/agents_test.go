@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // scriptedProvider returns one transcript per Discover call.
@@ -14,10 +14,10 @@ type scriptedProvider struct {
 	frames [][]Message
 }
 
-func (p scriptedProvider) Kind() string { return pool.Claude }
+func (p scriptedProvider) Kind() string { return agentapi.Claude }
 func (p scriptedProvider) Discover(context.Context, *Env) ([]Session, error) {
 	*p.polls++
-	return []Session{{ID: "cc-1", Agent: pool.Claude, NativeID: "1", Status: pool.StatusIdle}}, nil
+	return []Session{{ID: "cc-1", Agent: agentapi.Claude, NativeID: "1", Status: agentapi.StatusIdle}}, nil
 }
 func (p scriptedProvider) Transcript(context.Context, *Env, Session) ([]Message, error) {
 	i := *p.polls - 1
@@ -43,7 +43,7 @@ func TestWaitForReplyIgnoresTheTurnTheMessageWasQueuedBehind(t *testing.T) {
 	polls := 0
 	p := scriptedProvider{polls: &polls, frames: [][]Message{earlier, earlier, withReply}}
 	msgs, _, err := WaitForReply(context.Background(), func() (*Env, error) { return &Env{}, nil }, []Provider{p},
-		Session{ID: "cc-1", Agent: pool.Claude}, WaitOptions{Sent: "now run the tests", Since: sent.Add(-5 * time.Second), Interval: time.Millisecond, Timeout: 5 * time.Second})
+		Session{ID: "cc-1", Agent: agentapi.Claude}, WaitOptions{Sent: "now run the tests", Since: sent.Add(-5 * time.Second), Interval: time.Millisecond, Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestWaitForReplyIgnoresAnEarlierIdenticalPrompt(t *testing.T) {
 	polls := 0
 	p := scriptedProvider{polls: &polls, frames: [][]Message{before, before, after}}
 	msgs, _, err := WaitForReply(context.Background(), func() (*Env, error) { return &Env{}, nil }, []Provider{p},
-		Session{ID: "cc-1", Agent: pool.Claude}, WaitOptions{Sent: "continue", PriorMatches: SentMatches(before, "continue", time.Time{}),
+		Session{ID: "cc-1", Agent: agentapi.Claude}, WaitOptions{Sent: "continue", PriorMatches: SentMatches(before, "continue", time.Time{}),
 			Interval: time.Millisecond, Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -74,14 +74,14 @@ func TestWaitForReplyIgnoresAnEarlierIdenticalPrompt(t *testing.T) {
 // first poll, as a Pi session does once it writes its session file.
 type renamingProvider struct{ polls *int }
 
-func (p renamingProvider) Kind() string { return pool.Pi }
+func (p renamingProvider) Kind() string { return agentapi.Pi }
 func (p renamingProvider) Discover(context.Context, *Env) ([]Session, error) {
 	*p.polls++
 	native := "pid-77-100"
 	if *p.polls > 1 {
 		native = "file-session"
 	}
-	return []Session{{ID: pool.MakeID(pool.Pi, native), Agent: pool.Pi, NativeID: native, PID: 77, StartedAt: time.Unix(100, 0), Status: pool.StatusIdle}}, nil
+	return []Session{{ID: agentapi.MakeID(agentapi.Pi, native), Agent: agentapi.Pi, NativeID: native, PID: 77, StartedAt: time.Unix(100, 0), Status: agentapi.StatusIdle}}, nil
 }
 func (p renamingProvider) Transcript(context.Context, *Env, Session) ([]Message, error) {
 	if *p.polls < 2 {
@@ -95,7 +95,7 @@ func (renamingProvider) Send(context.Context, *Env, Session, string, SendOptions
 
 func TestWaitForReplyFollowsAPiSessionWhoseIDChanges(t *testing.T) {
 	polls := 0
-	start := Session{ID: pool.MakeID(pool.Pi, "pid-77-100"), Agent: pool.Pi, NativeID: "pid-77-100", PID: 77, StartedAt: time.Unix(100, 0)}
+	start := Session{ID: agentapi.MakeID(agentapi.Pi, "pid-77-100"), Agent: agentapi.Pi, NativeID: "pid-77-100", PID: 77, StartedAt: time.Unix(100, 0)}
 	msgs, final, err := WaitForReply(context.Background(), func() (*Env, error) { return &Env{}, nil }, []Provider{renamingProvider{&polls}},
 		start, WaitOptions{Sent: "hello pi", Interval: time.Millisecond, Timeout: 5 * time.Second})
 	if err != nil {
@@ -108,11 +108,11 @@ func TestWaitForReplyFollowsAPiSessionWhoseIDChanges(t *testing.T) {
 
 func TestLauncherKindTellsALaunchFromAnotherCommand(t *testing.T) {
 	for command, want := range map[string]string{
-		"cdrop claude --resume x":            pool.Claude,
-		"/opt/bin/cdrop codex":               pool.Codex,
-		"cdrop pi -p hi":                     pool.Pi,
-		"cdrop dari claude --continue":       pool.Claude,
-		"/Users/u/.local/bin/cdrop dari agy": pool.Antigravity,
+		"cdrop claude --resume x":            agentapi.Claude,
+		"/opt/bin/cdrop codex":               agentapi.Codex,
+		"cdrop pi -p hi":                     agentapi.Pi,
+		"cdrop dari claude --continue":       agentapi.Claude,
+		"/Users/u/.local/bin/cdrop dari agy": agentapi.Antigravity,
 		"cdrop list":                         "",
 		"cdrop send claude hello":            "",
 		"cdrop start codex --prompt hi":      "",
@@ -139,10 +139,10 @@ func TestLauncherKindTellsALaunchFromAnotherCommand(t *testing.T) {
 }
 
 func TestOwnerDMRefusesUnsafeTerminalInput(t *testing.T) {
-	for _, kind := range []string{pool.Pi, pool.Antigravity} {
+	for _, kind := range []string{agentapi.Pi, agentapi.Antigravity} {
 		for _, text := range []string{"\x01/command", "!shell", "\x01"} {
 			h := newFakeHost(t)
-			s := Session{ID: "session", Agent: kind, Status: pool.StatusIdle, Location: &Location{Mux: pool.MuxTmux, Pane: "%1"}}
+			s := Session{ID: "session", Agent: kind, Status: agentapi.StatusIdle, Location: &Location{Mux: agentapi.MuxTmux, Pane: "%1"}}
 			_, _, err := Send(t.Context(), h.env(), Providers(), Index{}, s, text, SendOptions{AsPerson: true, RequireDirect: true})
 			if err == nil || err.Error() != "cannot type this message safely into session" {
 				t.Fatalf("%s accepted unsafe input %q or failed unexpectedly: %v", kind, text, err)

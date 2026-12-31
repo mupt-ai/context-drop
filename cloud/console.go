@@ -3,7 +3,7 @@ package cloud
 import (
 	"context"
 	"contextdrop.dev/context-drop/cloud/vm"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"embed"
 	"encoding/json"
 	"time"
@@ -27,9 +27,9 @@ type Decision struct {
 	Text string `json:"text"`
 }
 
-func (s *Service) Inspect(ctx context.Context, org, machine, name, status string, approve bool, origin *pool.Origin) (v View) {
+func (s *Service) Inspect(ctx context.Context, org, machine, name, status string, approve bool, origin *agentapi.Origin) (v View) {
 
-	if s.Manager == nil || status == pool.StatusOffline {
+	if s.Manager == nil || status == agentapi.StatusOffline {
 		return
 	}
 	// Allow two parallel rounds of six seconds each and transport time.
@@ -43,9 +43,9 @@ func (s *Service) Inspect(ctx context.Context, org, machine, name, status string
 		return err
 	})
 	v.Decision = nil
-	if approve && status == pool.StatusBlocked {
-		raw, perr := s.Call(ctx, 10*time.Second, org, machine, pool.CallApprovals, pool.LocalApprovals{Origin: origin})
-		var out pool.ApprovalsResult
+	if approve && status == agentapi.StatusBlocked {
+		raw, perr := s.Call(ctx, 10*time.Second, org, machine, agentapi.CallApprovals, agentapi.LocalApprovals{Origin: origin})
+		var out agentapi.ApprovalsResult
 		if perr == nil && json.Unmarshal(raw, &out) == nil {
 			for _, a := range out.Approvals {
 				if machine+"/"+a.Session == name {

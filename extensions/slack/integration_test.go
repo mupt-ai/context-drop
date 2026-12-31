@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/slack"
@@ -359,12 +359,12 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // slackOrg is an org connected to a fake Slack workspace, with one laptop agent.
-func slackOrg(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client) {
+func slackOrg(t *testing.T) (*org, *fakeSlack, *fakeMachine, agentapi.Client) {
 	o, fs, laptop, c, _ := slackOrgExt(t)
 	return o, fs, laptop, c
 }
 
-func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *slack.Ext) {
+func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, agentapi.Client, *slack.Ext) {
 	t.Helper()
 	fs := &fakeSlack{}
 	api := httptest.NewServer(fs)
@@ -372,7 +372,7 @@ func slackOrgExt(t *testing.T) (*org, *fakeSlack, *fakeMachine, pool.Client, *sl
 	ext := &slack.Ext{API: api.URL}
 	o := newOrg(t, ext)
 	connect(t, o.Org, ext, "acme")
-	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop := &fakeMachine{Name: "laptop", AgentList: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	return o, fs, laptop, c, ext
@@ -398,7 +398,7 @@ func (o *org) slackEventTo(t *testing.T, path, secret, id string, ev map[string]
 }
 
 // restrict limits the org's agents to linked people, as `slack access restricted` does.
-func restrict(t *testing.T, c pool.Client) {
+func restrict(t *testing.T, c agentapi.Client) {
 	t.Helper()
 	slackCommand(t, c, []string{"access", "restricted"})
 }
@@ -408,7 +408,7 @@ func TestAgentAsksAPersonAndTheirThreadReplyComesBack(t *testing.T) {
 	ctx := context.Background()
 	restrict(t, c)
 	link(t, o, "U0000ALX", "u_alex", "Alex")
-	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	out, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	thread := out.Results[0].ID
 	requiretest.That(t, strings.HasPrefix(thread, "slack:C0000DEP/"), "send returned %q, want a thread in #deploys", thread)
@@ -441,10 +441,10 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 	laptop.Mu.Lock()
 	laptop.AgentList = append(laptop.AgentList, agent("laptop", "cc-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z"))
 	laptop.Mu.Unlock()
-	out, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
+	out, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "May I ship v2?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	thread := out.Results[0].ID
-	if _, err := c.Send(ctx, pool.SendRequest{To: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: thread, Text: "I'm on it too", Agent: "cc-00000002"}); err != nil {
 		t.Fatal(err)
 	}
 	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
@@ -490,7 +490,7 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 
 func TestADMSaysOnceThatItsAgentEnded(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
-	out, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	out, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:D0000ALX/")
 	laptop.Mu.Lock()
@@ -519,7 +519,7 @@ func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	ctx := context.Background()
 	link(t, o, "U0000ALX", "u_alex", "Alex")
-	_, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	_, err := c.Send(ctx, agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	// A top-level DM reply, not in the thread, still reaches the agent that opened the DM.
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
@@ -529,7 +529,7 @@ func TestDMGoesToTheAgentThatOpenedIt(t *testing.T) {
 func TestUnlinkedPeopleAreToldInsteadOfReachingAgentsWhenRestricted(t *testing.T) {
 	o, fs, laptop, c := slackOrg(t)
 	restrict(t, c)
-	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "hi", Agent: "cc-00000001"})
+	_, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "hi", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "hello?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000030.000000"})
 	waitFor(t, "a notice to the unlinked person", func() bool { return len(fs.called("chat.postMessage")) == 2 })
@@ -546,8 +546,8 @@ func TestAPersonLinksTheirSlackAccountFromTheConsole(t *testing.T) {
 	ext := &slack.Ext{API: api.URL}
 	l := newLab(t, ext)
 	connect(t, l.Org, ext, "lab")
-	desk := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}}
-	c := l.Add(l.Invite(l.Ada), desk, pool.AcceptOrg)
+	desk := &fakeMachine{Name: "laptop", AgentList: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "")}}
+	c := l.Add(l.Invite(l.Ada), desk, agentapi.AcceptOrg)
 	waitFor(t, "the laptop's agents", func() bool { return len(l.Server.Agents("lab")) == 1 })
 	// People sign in through the org's own app.
 	if err := ext.SetupForm(context.Background(), "lab", "Ada", map[string]string{"refresh_token": "xoxe-refresh-1"}); err != nil {
@@ -575,10 +575,10 @@ func TestAPersonLinksTheirSlackAccountFromTheConsole(t *testing.T) {
 	_, token, _ := strings.Cut(sent[0]["text"].(string), "/reached/")
 	token, _, _ = strings.Cut(token, "\n")
 
-	say := func(id, text string) pool.LocalSend {
+	say := func(id, text string) agentapi.LocalSend {
 		t.Helper()
 		before := desk.SentCount()
-		if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+		if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 			t.Fatal(err)
 		}
 		(&org{l.Org}).slackEventTo(t, "/v1/slack/events/lab", "signing", id, map[string]any{"type": "message", "user": "U0000ALX", "text": text, "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
@@ -594,7 +594,7 @@ func TestAPersonLinksTheirSlackAccountFromTheConsole(t *testing.T) {
 	if got := say("E2", "us-west"); !got.Origin.Human || !strings.Contains(got.Text, "from a person in your org, Alex") {
 		t.Errorf("once it is: %+v %+v", got, got.Origin)
 	}
-	res, err := c.Send(context.Background(), pool.SendRequest{To: "ada", Text: "shipped", Agent: "cc-00000001"})
+	res, err := c.Send(context.Background(), agentapi.SendRequest{To: "ada", Text: "shipped", Agent: "cc-00000001"})
 	if err != nil || res.Results[0].Via != "slack" {
 		t.Errorf("a message to Ada: %+v, %v", res, err)
 	}
@@ -602,7 +602,7 @@ func TestAPersonLinksTheirSlackAccountFromTheConsole(t *testing.T) {
 	if err := ext.Connect(slack.Workspace{Org: "lab", TeamID: "T2", TeamName: "Elsewhere"}, "xoxb-secret"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := c.Send(context.Background(), pool.SendRequest{To: "ada", Text: "shipped"}); err != nil || res.Results[0].Delivered {
+	if res, err := c.Send(context.Background(), agentapi.SendRequest{To: "ada", Text: "shipped"}); err != nil || res.Results[0].Delivered {
 		t.Errorf("a message to Ada after the org moved to another workspace: %+v, %v", res, err)
 	}
 }
@@ -613,7 +613,7 @@ func TestAnOwnerApprovesWhoReachesAgentsFromSlack(t *testing.T) {
 	ext := &slack.Ext{}
 	l := newLab(t, ext)
 	connect(t, l.Org, ext, "lab")
-	c := l.Add(l.Invite(l.Bob), &fakeMachine{Name: "bobbox"}, pool.AcceptOrg)
+	c := l.Add(l.Invite(l.Bob), &fakeMachine{Name: "bobbox"}, agentapi.AcceptOrg)
 	for _, change := range []struct {
 		args []string
 		on   []string
@@ -630,7 +630,7 @@ func TestAnOwnerApprovesWhoReachesAgentsFromSlack(t *testing.T) {
 			return st
 		}
 		before := status()
-		approval, done := asking(t, c.Client, func(c pool.Client) error {
+		approval, done := asking(t, c.Client, func(c agentapi.Client) error {
 			return c.Post(context.Background(), "extensions/slack/command", map[string]any{"command": change.args, "args": change.on}, nil)
 		})
 		var page struct {
@@ -655,7 +655,7 @@ func TestAModWithOnlySlackCanPostToPeople(t *testing.T) {
 	o, fs, _, _ := slackOrg(t)
 	w := modSend(o, []string{"slack"}, `{"to":"#deploys","text":"standup"}`)
 	requiretest.Equal(t, w.Code, http.StatusOK)
-	var out pool.SendResponse
+	var out agentapi.SendResponse
 	err := json.Unmarshal(w.Body.Bytes(), &out)
 	requiretest.That(t, err == nil && len(out.Results) == 1 && out.Results[0].TS != "", "result %s, want the posted message's timestamp", w.Body)
 	requiretest.Equal(t, len(fs.called("chat.postMessage")), 1)
@@ -707,7 +707,7 @@ func TestBotTokenIsSealedAtRest(t *testing.T) {
 func TestAnyoneInTheWorkspaceReachesAgentsByDefault(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	// Nobody is linked, and the org is not restricted.
-	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	_, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
 	waitFor(t, "an unlinked teammate's DM to reach the agent", func() bool { return laptop.SentCount() == 1 })
@@ -729,10 +729,10 @@ func TestEachAgentPostsToSlackUnderItsOwnName(t *testing.T) {
 	waitFor(t, "both agents", func() bool { return len(o.Server.Agents("acme")) == 2 })
 
 	for _, id := range []string{"cc-00000001", "cc-00000002"} {
-		_, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: id})
+		_, err := c.Send(ctx, agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: id})
 		requiretest.NoError(t, err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
 		t.Fatal(err)
 	}
 	var names []string
@@ -747,10 +747,10 @@ func TestAnAgentPostsUnderItsHarnesssIcon(t *testing.T) {
 	o, fs, _, c := slackOrg(t)
 	ctx := context.Background()
 	o.Server.PublicURL = "https://ctx.example.com" // Slack fetches icons only from a public server
-	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Send(ctx, pool.SendRequest{To: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "#deploys", Text: "Deployed.", From: "alex"}); err != nil {
 		t.Fatal(err)
 	}
 	posted := fs.called("chat.postMessage")
@@ -787,7 +787,7 @@ func TestAnAgentPostsUnderItsHarnessBeforeItsMachinesPhoto(t *testing.T) {
 	}
 	post := func(agent string) string {
 		t.Helper()
-		_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: agent})
+		_, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: agent})
 		requiretest.NoError(t, err)
 		posted := fs.called("chat.postMessage")
 		icon, _ := posted[len(posted)-1]["icon_url"].(string)
@@ -827,7 +827,7 @@ func TestAnInstallThatMayNotCustomizePostsUnderTheAppsName(t *testing.T) {
 	fs.mu.Lock()
 	fs.noCustomize = true
 	fs.mu.Unlock()
-	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	_, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	posted := fs.called("chat.postMessage")
 	requiretest.That(t, len(posted) == 2 && posted[0]["username"] != nil && posted[0]["icon_url"] != nil, "posts: %v; want one refused with a name and picture, then one without", posted)
@@ -841,7 +841,7 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	t.Cleanup(api.Close)
 	ext := &slack.Ext{API: api.URL}
 	o := newOrg(t, ext)
-	laptop := &fakeMachine{Name: "laptop", AgentList: []pool.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
+	laptop := &fakeMachine{Name: "laptop", AgentList: []agentapi.Agent{agent("laptop", "cc-00000001", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	c := o.Join(laptop)
 	waitFor(t, "the laptop's agents", func() bool { return len(o.Server.Agents("acme")) == 1 })
 	ctx := context.Background()
@@ -879,7 +879,7 @@ func TestAnOrgMakesItsOwnSlackAppFromOneToken(t *testing.T) {
 	}
 
 	// Events come to the org's own URL, signed with its app's secret.
-	if _, err := c.Send(ctx, pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(ctx, agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	dm := map[string]any{"type": "message", "user": "U0000ALX", "text": "us-east1", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"}
@@ -929,7 +929,7 @@ func TestTheConsoleSaysWhenTheSlackTokenCannotBeRead(t *testing.T) {
 }
 
 // slackMode sets what people's messages to agents become, as `slack mode` does.
-func slackMode(t *testing.T, c pool.Client, mode string) {
+func slackMode(t *testing.T, c agentapi.Client, mode string) {
 	t.Helper()
 	slackCommand(t, c, []string{"mode"}, mode)
 }
@@ -938,7 +938,7 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	o, fs, laptop, c, ext := slackOrgExt(t)
 	ext.Classify = func(context.Context, string) (bool, error) { return true, nil }
 	slackMode(t, c, slack.ModeAuto)
-	out, err := c.Send(context.Background(), pool.SendRequest{To: "#deploys", Text: "Shipping v2", Agent: "cc-00000001"})
+	out, err := c.Send(context.Background(), agentapi.SendRequest{To: "#deploys", Text: "Shipping v2", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	ts := strings.TrimPrefix(out.Results[0].ID, "slack:C0000DEP/")
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "which region?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000011.000000", "thread_ts": ts})
@@ -950,14 +950,11 @@ func TestAQuestionInAutoModeIsAnsweredInTheThreadWithoutInterruptingTheAgent(t *
 	if laptop.AskedCount() != 1 || laptop.SentCount() != 0 {
 		t.Fatalf("asked %d, sent %d; want one ask and nothing queued", laptop.AskedCount(), laptop.SentCount())
 	}
-	// The copy that answers is told the org's style too: its answer is what the person reads.
-	style := "One sentence."
-	requiretest.NoError(t, c.Post(context.Background(), "style", pool.StyleRequest{Text: &style}, nil))
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "which zone?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000012.000000", "thread_ts": ts})
 	waitFor(t, "the second question", func() bool { return laptop.AskedCount() == 2 })
 	laptop.Mu.Lock()
 	defer laptop.Mu.Unlock()
-	if q := laptop.Asked[1].Question; !strings.Contains(q, "which zone?") || !strings.HasSuffix(q, pool.StyleNote(style)) {
+	if q := laptop.Asked[1].Question; !strings.Contains(q, "which zone?") || !strings.HasSuffix(q, "Your answer is posted to them on Slack as written.") {
 		t.Fatalf("the copy was asked %q", q)
 	}
 }
@@ -966,7 +963,7 @@ func TestAutoModeAsksQuestionsAndQueuesTasks(t *testing.T) {
 	o, fs, laptop, c, ext := slackOrgExt(t)
 	ext.Classify = func(_ context.Context, text string) (bool, error) { return strings.HasSuffix(text, "?"), nil }
 	slackMode(t, c, slack.ModeAuto)
-	if _, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
+	if _, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"}); err != nil {
 		t.Fatal(err)
 	}
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "how far along are you?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
@@ -979,7 +976,7 @@ func TestAutoModeAsksQuestionsAndQueuesTasks(t *testing.T) {
 func TestAutoModeWithoutAClassifierQueuesEverything(t *testing.T) {
 	o, _, laptop, c := slackOrg(t)
 	slackMode(t, c, slack.ModeAuto)
-	_, err := c.Send(context.Background(), pool.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
+	_, err := c.Send(context.Background(), agentapi.SendRequest{To: "@alex", Text: "Which region?", Agent: "cc-00000001"})
 	requiretest.NoError(t, err)
 	o.slackEvent(t, "E1", map[string]any{"type": "message", "user": "U0000ALX", "text": "how far along are you?", "channel": "D0000ALX", "channel_type": "im", "ts": "1700000020.000000"})
 	waitFor(t, "the message to be queued", func() bool { return laptop.SentCount() == 1 })

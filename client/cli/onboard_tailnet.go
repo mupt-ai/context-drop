@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // A server inside a Tailscale network knows which device and person each request comes from, so a
@@ -31,35 +31,35 @@ const (
 
 // findOnTailnet looks for a Context Drop server among this machine's tailnet peers, and asks it who
 // this device is. It says nothing, and finds nothing, when Tailscale is missing or not running.
-func findOnTailnet(ctx context.Context) (pool.TailnetWho, bool) {
+func findOnTailnet(ctx context.Context) (agentapi.TailnetWho, bool) {
 	ctx, cancel := context.WithTimeout(ctx, tailnetLookup)
 	defer cancel()
 	bin, err := lookPath("tailscale")
 	if err != nil {
-		return pool.TailnetWho{}, false
+		return agentapi.TailnetWho{}, false
 	}
 	raw, err := exec.CommandContext(ctx, bin, "status", "--json").Output()
 	if err != nil {
-		return pool.TailnetWho{}, false
+		return agentapi.TailnetWho{}, false
 	}
 	var st struct {
 		BackendState string
 		Peer         map[string]struct{ DNSName string }
 	}
 	if json.Unmarshal(raw, &st) != nil || st.BackendState != "Running" {
-		return pool.TailnetWho{}, false
+		return agentapi.TailnetWho{}, false
 	}
 	for _, peer := range st.Peer {
 		name := strings.TrimSuffix(peer.DNSName, ".")
 		if !strings.HasPrefix(name, tailnetHost+".") {
 			continue
 		}
-		if who, ok, err := pool.TailnetWhoami(ctx, nil, "https://"+name); err == nil && ok {
+		if who, ok, err := agentapi.TailnetWhoami(ctx, nil, "https://"+name); err == nil && ok {
 			who.Server = cmp.Or(who.Server, "https://"+name)
 			return who, true
 		}
 	}
-	return pool.TailnetWho{}, false
+	return agentapi.TailnetWho{}, false
 }
 
 // probeTailnet finds out whether the machine joins over a tailnet: a server found on it when none was
@@ -87,7 +87,7 @@ func (p *setupPlan) askTailnet(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, tailnetAsk)
 	defer cancel()
 	p.tailnet = nil
-	if who, ok, err := pool.TailnetWhoami(ctx, nil, p.server); err == nil && ok {
+	if who, ok, err := agentapi.TailnetWhoami(ctx, nil, p.server); err == nil && ok {
 		p.tailnet = &who
 		p.server = strings.TrimRight(cmp.Or(who.Server, p.server), "/")
 	}
@@ -139,6 +139,6 @@ func (p *setupPlan) pickTailnetOrg() error {
 }
 
 // joinTailnet adds this machine to the chosen org as the device the tailnet says it is.
-func (p *setupPlan) joinTailnet(ctx context.Context) (pool.Membership, error) {
-	return pool.JoinTailnet(ctx, nil, p.server, pool.TailnetJoin{Machine: p.name, Org: p.joinOrg, OS: osName(), Version: version})
+func (p *setupPlan) joinTailnet(ctx context.Context) (agentapi.Membership, error) {
+	return agentapi.JoinTailnet(ctx, nil, p.server, agentapi.TailnetJoin{Machine: p.name, Org: p.joinOrg, OS: osName(), Version: version})
 }

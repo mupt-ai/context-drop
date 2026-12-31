@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/server/orgserver"
-	"contextdrop.dev/context-drop/server/tailnet"
+	"contextdrop.dev/context-drop/services/server/orgserver"
+	"contextdrop.dev/context-drop/services/server/tailnet"
 )
 
 // Setup on a tailnet, against the real server running in tailnet mode. The tailnet is stood in for

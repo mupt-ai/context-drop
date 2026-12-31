@@ -6,6 +6,14 @@ icon: "check"
 
 Make a key with **Approve**. It works only for agents on your own machines, because saying yes runs something there.
 
+In the console, open the agent’s conversation. While a permission request is open, the message box pauses. Scroll through the details and choose **Allow once** or **Deny**. If the screen is clipped or the prompt cannot be identified, answer in the terminal.
+
+## Answer one request with the API
+
+1. Call `GET /v1/approvals` with your bearer key. Inspect the complete `prompt`, `machine` and `agent` for the request you intend to answer. Check `unavailable` for machines that did not respond.
+2. Use that entry’s entire opaque `id` in `POST /v1/approvals/{id}/answer`. Send JSON with `choice` set to `allow` or `deny`. A successful response returns the same `id` and a `status` of `allowed` or `denied`.
+3. On `409 not_asking`, fetch the list again and review the new request before deciding. Never retry against a replacement ID automatically. A key without **Approve** or an answer for someone else’s machine gets `403 not_allowed`.
+
 <CodeGroup>
 
 ```python Python
@@ -18,7 +26,11 @@ while True:
     for ask in requests.get(f"{api}/approvals", headers=auth).json()["approvals"]:
         print(ask["name"], ask["prompt"], sep="\n")
         choice = "allow" if input("Allow? [y/N] ") == "y" else "deny"
-        requests.post(f"{api}/approvals/{ask['id']}/answer", headers=auth, json={"choice": choice})
+        result = requests.post(f"{api}/approvals/{ask['id']}/answer", headers=auth, json={"choice": choice})
+        if result.status_code == 409:
+            print("Prompt changed or expired. Review the next listing.")
+            continue
+        result.raise_for_status()
     time.sleep(5)
 ```
 
@@ -27,6 +39,7 @@ curl https://cdrop.dev/v1/approvals -H "Authorization: Bearer $CDROP_KEY"
 
 curl https://cdrop.dev/v1/approvals/APPROVAL_ID/answer \
   -H "Authorization: Bearer $CDROP_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"choice": "deny", "reason": "Not on the shared database"}'
 ```
 
@@ -35,7 +48,7 @@ curl https://cdrop.dev/v1/approvals/APPROVAL_ID/answer \
 - **Allow** is for this once, never "don't ask again".
 - **Deny** stops what the agent was doing. A `reason` is then typed to it as what to do instead.
 - An answer counts only while the agent is still asking that question; otherwise you get `409 not_asking` and nothing is pressed.
-- You can still answer at the computer. Whoever is first wins.
+- Update the machine’s daemon for single-use IDs. They expire after five minutes or a daemon restart. The daemon rechecks the terminal before acting. A local answer and a remote one can race, so use one place to answer.
 
 ## What Can Be Answered
 

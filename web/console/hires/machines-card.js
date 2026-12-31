@@ -99,6 +99,7 @@ function keepFocus(rows, other, redraw) {
 
 function machineRow(hire, machine) {
   const pending = (machine.pending || []).filter((request) => request.status === "pending"), has = given(machine);
+  const action = has ? "Change" : machine.can_manage ? "Grant" : "Request";
   const act = (label, says, run) => button("outline sm", label, () => run(hire, machine), { "aria-label": says + " " + machine.name, "aria-haspopup": "dialog", "data-action": says });
   const starts = machine.grant ? machine.grant.start : has && machine.starts;
   return el("div", { class: "hire-machine-row", "data-machine": machine.id },
@@ -110,7 +111,7 @@ function machineRow(hire, machine) {
       starts && !hire.tools.includes("start_agent") && el("a", { class: "link", href: hireHref(hire.name, "tools") }, "Start is off in Tools"),
       pending.map((request) => el("div", { class: "hire-machine-pending" }, el("span", { class: "hire-faint" }, "Awaiting Owner Approval"), reviewLink(request, machine.can_manage)))),
     el("div", { class: "hire-machine-actions" },
-      machine.can_request && act(has ? "Change" : "Request", has ? "Change Access on" : "Request Access on", requestMachine),
+      machine.can_request && act(action, action + " Access on", requestMachine),
       machine.can_revoke && (has || pending.length > 0) && act("Revoke", "Revoke Access on", revokeMachine)));
 }
 

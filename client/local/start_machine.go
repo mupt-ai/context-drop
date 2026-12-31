@@ -12,55 +12,55 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Start starts an agent in a multiplexer, adds it to the agents this machine shares so whoever started
 // it can reach it, and sends it the prompt.
-func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResult, error) {
+func (m Machine) Start(ctx context.Context, in agentapi.LocalStart) (agentapi.StartResult, error) {
 	dir := in.Dir
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return pool.StartResult{}, err
+			return agentapi.StartResult{}, err
 		}
 		dir = home
 	}
 	if !filepath.IsAbs(dir) {
-		return pool.StartResult{}, pool.Errorf("bad_request", "%q is not an absolute directory", dir)
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "%q is not an absolute directory", dir)
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return pool.StartResult{}, pool.Errorf("bad_request", "%s is not a directory on %s", dir, m.Name)
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "%s is not a directory on %s", dir, m.Name)
 	}
 
 	kind := strings.ToLower(in.Kind)
 	// What the caller names wins over this machine's launch_in and launch_command.
 	mux := strings.ToLower(in.In)
-	if mux != "" && pool.LaunchApp(mux) == "" && !slices.Contains(pool.Multiplexers, mux) {
-		return pool.StartResult{}, pool.Errorf("bad_request", "--in %s: an agent started from another machine opens in %s, t3, or the Codex desktop app", in.In, strings.Join(pool.Multiplexers, ", "))
+	if mux != "" && agentapi.LaunchApp(mux) == "" && !slices.Contains(agentapi.Multiplexers, mux) {
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "--in %s: an agent started from another machine opens in %s, t3, or the Codex desktop app", in.In, strings.Join(agentapi.Multiplexers, ", "))
 	}
 	// An app takes a folder, a name and a prompt. What asks for more than that needs a terminal.
 	terminal := in.Worktree != nil || in.Command != "" || in.Launcher != "" || !placement(in.StartOptions).IsZero()
 	// The machine's own launch_in may be an app too: only a start it can make just as asked goes there.
 	if mux == "" {
 		mux = m.LaunchIn
-		if pool.LaunchApp(mux) != "" && (terminal || len(in.Args) > 0 || in.Unattended || !pool.StartsUnattended(kind, mux, in.Prompt)) {
+		if agentapi.LaunchApp(mux) != "" && (terminal || len(in.Args) > 0 || in.Unattended || !agentapi.StartsUnattended(kind, mux, in.Prompt)) {
 			mux = ""
 		}
 	}
-	app := pool.LaunchApp(mux)
+	app := agentapi.LaunchApp(mux)
 	switch {
-	case app != "" && !pool.StartsUnattended(kind, mux, in.Prompt):
-		return pool.StartResult{}, pool.Errorf("bad_request", "--in %s: that app needs a prompt it can send itself, or someone at %s", mux, m.Name)
+	case app != "" && !agentapi.StartsUnattended(kind, mux, in.Prompt):
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "--in %s: that app needs a prompt it can send itself, or someone at %s", mux, m.Name)
 	case app != "" && terminal:
-		return pool.StartResult{}, pool.Errorf("bad_request", "--in %s takes no worktree, launch command, launcher, session, window, or pane", mux)
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "--in %s takes no worktree, launch command, launcher, session, window, or pane", mux)
 	}
 
-	if err := pool.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
-		return pool.StartResult{}, pool.Errorf("bad_request", "%v", err)
+	if err := agentapi.ValidLauncher(in.Launcher, in.LauncherArgs); err != nil {
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "%v", err)
 	}
 	if in.Launcher != "" && in.Command != "" {
-		return pool.StartResult{}, pool.Errorf("bad_request", "start it with a launcher or a launch command, not both")
+		return agentapi.StartResult{}, agentapi.Errorf("bad_request", "start it with a launcher or a launch command, not both")
 	}
 	// A launcher named is the one used, or nothing starts: this machine's own command for the kind is
 	// not a stand-in for it.
@@ -72,10 +72,10 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 	if in.Launcher != "" {
 		env, err := newEnv()
 		if err != nil {
-			return pool.StartResult{}, err
+			return agentapi.StartResult{}, err
 		}
 		if _, err := agents.LauncherPath(env, in.Launcher); err != nil {
-			return pool.StartResult{}, pool.Errorf("launcher_missing", "%s cannot start %s through %s: %v", m.Name, kind, in.Launcher, err)
+			return agentapi.StartResult{}, agentapi.Errorf("launcher_missing", "%s cannot start %s through %s: %v", m.Name, kind, in.Launcher, err)
 		}
 	}
 
@@ -84,7 +84,7 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 		timeout = 60 * time.Second
 	}
 	if in.Timeout != nil {
-		timeout = min(max(*in.Timeout, 0), pool.MaxStartTimeout)
+		timeout = min(max(*in.Timeout, 0), agentapi.MaxStartTimeout)
 	}
 	args := in.Args
 	if in.Unattended {
@@ -103,17 +103,17 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 		StartedBy: agents.Starter{ID: in.ReplyTo},
 		// Only a plain start is ours to turn into a resume. A wrapper or caller's
 		// arguments may already choose a thread, provider or subcommand.
-		PinCodexThread: kind == pool.Codex && in.Unattended && in.HireScope != nil && in.HireScope.StopOwn &&
+		PinCodexThread: kind == agentapi.Codex && in.Unattended && in.HireScope != nil && in.HireScope.StopOwn &&
 			command == "" && in.Launcher == "" && len(in.Args) == 0 && timeout > 0,
 	})
-	out := pool.StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Screen: res.Screen, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session}
+	out := agentapi.StartResult{WorktreeResult: res.WorktreeResult, Status: res.Status, Screen: res.Screen, Mux: res.Mux, Pane: res.Pane, Session: res.Location.Session}
 	if err != nil {
-		var refusal *pool.Error
+		var refusal *agentapi.Error
 		if errors.As(err, &refusal) {
 			return out, refusal
 		}
 		// The pane may be open all the same; say where, as below.
-		e := pool.Errorf("start_failed", "%v", err)
+		e := agentapi.Errorf("start_failed", "%v", err)
 		e.Mux, e.Pane = res.Mux, res.Pane
 		return out, e
 	}
@@ -124,13 +124,13 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 	atLaunch := agents.PromptAtLaunch(kind, agentArgs)
 	out.Sent = atLaunch && in.Prompt != ""
 	if !res.Registered {
-		if in.Unattended && (res.Status == pool.LaunchNotRegistered || res.Status == pool.LaunchWaitingForSetup) {
+		if in.Unattended && (res.Status == agentapi.LaunchNotRegistered || res.Status == agentapi.LaunchWaitingForSetup) {
 			// No agent confirmed delivery. The daemon drops the result (including Screen) on error.
 			out.Sent = false
 			return out, nil
 		}
 		if in.Prompt != "" && !atLaunch {
-			e := pool.Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
+			e := agentapi.Errorf("start_failed", "started %s in %s pane %s, but it did not appear within %s (%s); the prompt was not sent", kind, res.Mux, res.Pane, timeout, res.Status)
 			e.Mux, e.Pane = res.Mux, res.Pane
 			return out, e
 		}
@@ -139,10 +139,10 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 
 	s := res.Session
 	if err := m.share(ctx, s); err != nil {
-		return out, pool.Errorf("start_failed", "started %s/%s, but could not share it: %v", m.Name, s.ID, err)
+		return out, agentapi.Errorf("start_failed", "started %s/%s, but could not share it: %v", m.Name, s.ID, err)
 	}
 	out.ID = m.Name + "/" + s.ID
-	if res.Status != pool.LaunchRegistered {
+	if res.Status != agentapi.LaunchRegistered {
 		// The agent is up and shared, but at a screen someone has to answer: Sent is false unless the prompt
 		// went on its command line.
 		return out, nil
@@ -153,7 +153,7 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 		// counted apart from an earlier copy. A new session holds none, but arguments can resume one, and
 		// what they mean is the agent's to say; the session itself shows it, by holding something from
 		// before this launch.
-		held, err := m.Read(ctx, pool.LocalRead{ID: s.ID, ReadOptions: pool.ReadOptions{All: true}})
+		held, err := m.Read(ctx, agentapi.LocalRead{ID: s.ID, ReadOptions: agentapi.ReadOptions{All: true}})
 		out.PriorUnknown = (err != nil && !errors.Is(err, fs.ErrNotExist)) || heldBefore(held.Entries, in.Prompt, began)
 	}
 	if in.Prompt != "" && !atLaunch {
@@ -167,7 +167,7 @@ func (m Machine) Start(ctx context.Context, in pool.LocalStart) (pool.StartResul
 
 // sendFirst sends a started agent its first message, and notes in out how many earlier messages held the
 // same words and the ID the agent has afterwards.
-func (m Machine) sendFirst(ctx context.Context, s agents.Session, in pool.LocalStart, out *pool.StartResult) error {
+func (m Machine) sendFirst(ctx context.Context, s agents.Session, in agentapi.LocalStart, out *agentapi.StartResult) error {
 	newEnv, providers := m.sources()
 	env, err := newEnv()
 	if err != nil {
@@ -177,13 +177,13 @@ func (m Machine) sendFirst(ctx context.Context, s agents.Session, in pool.LocalS
 	idx := agents.Discover(ctx, env, ps)
 	// A resumed session may already hold this prompt; the reply to it is a match beyond these. If they
 	// cannot be counted, the prompt is not sent: the caller could take an earlier answer for its reply.
-	before, err := m.Read(ctx, pool.LocalRead{ID: s.ID, ReadOptions: pool.ReadOptions{All: true}})
+	before, err := m.Read(ctx, agentapi.LocalRead{ID: s.ID, ReadOptions: agentapi.ReadOptions{All: true}})
 	if out.Prior, err = priorSent(before.Entries, in.Prompt, err); err != nil {
-		return pool.Errorf("start_failed", "started %s, but could not tell what it already held, so the prompt was not sent: %v", out.ID, err)
+		return agentapi.Errorf("start_failed", "started %s, but could not tell what it already held, so the prompt was not sent: %v", out.ID, err)
 	}
 	got, _, err := agents.Send(ctx, env, ps, idx, s, in.Prompt, agents.SendOptions{ReplyTo: in.ReplyTo})
 	if err != nil {
-		return pool.Errorf("start_failed", "started %s but sending the prompt failed: %v", out.ID, err)
+		return agentapi.Errorf("start_failed", "started %s but sending the prompt failed: %v", out.ID, err)
 	}
 	// The first message can change a Pi session's ID; report the one that stays live.
 	got = agents.Settle(ctx, newEnv, ps, got, 30*time.Second, 0)
@@ -192,32 +192,32 @@ func (m Machine) sendFirst(ctx context.Context, s agents.Session, in pool.LocalS
 	}
 	out.ID = m.Name + "/" + got.ID
 	if err := m.share(ctx, got); err != nil {
-		return pool.Errorf("start_failed", "started %s, but could not share it: %v", out.ID, err)
+		return agentapi.Errorf("start_failed", "started %s, but could not share it: %v", out.ID, err)
 	}
 	return nil
 }
 
 // startInApp starts an agent in an app that sends the prompt itself, and shares it.
-func (m Machine) startInApp(ctx context.Context, in pool.LocalStart, opts agents.LaunchOptions) (pool.StartResult, error) {
+func (m Machine) startInApp(ctx context.Context, in agentapi.LocalStart, opts agents.LaunchOptions) (agentapi.StartResult, error) {
 	// An agent that asked for it is named, so the new one knows the message is not its user's.
 	if line := agents.SenderLine(agents.SendOptions{ReplyTo: in.ReplyTo}); line != "" {
 		opts.Prompt = line + "\n\n" + opts.Prompt
 	}
 	newEnv, providers := m.sources()
 	res, err := agents.LaunchInApp(ctx, newEnv, providers(), opts)
-	out := pool.StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane}
+	out := agentapi.StartResult{Status: res.Status, Mux: res.Mux, Pane: res.Pane}
 	if err != nil {
-		return out, pool.Errorf("start_failed", "%v", err)
+		return out, agentapi.Errorf("start_failed", "%v", err)
 	}
 	out.Sent = true
 	if !res.Registered {
 		if opts.Timeout > 0 {
-			return out, pool.Errorf("start_failed", "started %s in %s, but it did not appear within %s, so it is not shared", opts.Kind, agents.AppLabel(opts.Mux), opts.Timeout)
+			return out, agentapi.Errorf("start_failed", "started %s in %s, but it did not appear within %s, so it is not shared", opts.Kind, agents.AppLabel(opts.Mux), opts.Timeout)
 		}
 		return out, nil
 	}
 	if err := m.share(ctx, res.Session); err != nil {
-		return out, pool.Errorf("start_failed", "started %s/%s, but could not share it: %v", m.Name, res.Session.ID, err)
+		return out, agentapi.Errorf("start_failed", "started %s/%s, but could not share it: %v", m.Name, res.Session.ID, err)
 	}
 	out.ID = m.Name + "/" + res.Session.ID
 	return out, nil
@@ -243,7 +243,7 @@ func (m Machine) share(ctx context.Context, s agents.Session) error {
 
 // priorSent is how many messages already hold the prompt, given a read of the session before it is sent. A
 // session with no transcript file yet is a new one, which holds none; any other failure is not an answer.
-func priorSent(entries []pool.Entry, prompt string, readErr error) (int, error) {
+func priorSent(entries []agentapi.Entry, prompt string, readErr error) (int, error) {
 	switch {
 	case readErr == nil:
 		return CountSent(entries, prompt), nil
@@ -258,7 +258,7 @@ func priorSent(entries []pool.Entry, prompt string, readErr error) (int, error) 
 // with the prompt, holds it once, and has nothing dated before the launch (by this machine's clock, which
 // also stamped the transcript; compared by the second, as some agents record no finer). Some agents leave
 // a message undated, so a missing time alone says nothing: the order and the count do.
-func heldBefore(entries []pool.Entry, prompt string, began time.Time) bool {
+func heldBefore(entries []agentapi.Entry, prompt string, began time.Time) bool {
 	began = began.Truncate(time.Second)
 	first := true
 	for _, e := range entries {
@@ -276,7 +276,7 @@ func heldBefore(entries []pool.Entry, prompt string, began time.Time) bool {
 }
 
 // CountSent counts the user entries that hold the opening words of sent.
-func CountSent(entries []pool.Entry, sent string) int {
+func CountSent(entries []agentapi.Entry, sent string) int {
 	n := 0
 	for _, e := range entries {
 		if isSent(e, sent) {
@@ -286,7 +286,7 @@ func CountSent(entries []pool.Entry, sent string) int {
 	return n
 }
 
-func isSent(e pool.Entry, sent string) bool {
+func isSent(e agentapi.Entry, sent string) bool {
 	needle := []rune(squash(sent))
 	if len(needle) > 60 {
 		needle = needle[:60]
@@ -299,7 +299,7 @@ func isSent(e pool.Entry, sent string) bool {
 // text (a sender line, relay instructions, pane line breaks), so only the opening words are matched,
 // ignoring whitespace. prior is how many entries held them before it was sent (CountSent), and only a
 // match beyond those is the message.
-func ReplyAfter(entries []pool.Entry, sent string, prior int) ([]pool.Entry, bool) {
+func ReplyAfter(entries []agentapi.Entry, sent string, prior int) ([]agentapi.Entry, bool) {
 	if CountSent(entries, sent) <= prior {
 		return nil, false
 	}

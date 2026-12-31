@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/cloud/vm"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Guest replaces the hypervisor and Pi process. The daemon, websockets,
@@ -18,10 +18,10 @@ import (
 type Guest struct {
 	mu         sync.Mutex
 	Root       context.Context
-	Connect    func(context.Context, pool.Membership, string, bool)
+	Connect    func(context.Context, agentapi.Membership, string, bool)
 	id         string
 	stop       context.CancelFunc
-	membership pool.Membership
+	membership agentapi.Membership
 	boot       int
 	killed     bool
 }
@@ -60,7 +60,7 @@ func (g *Guest) Exec(ctx context.Context, argv []string, raw []byte) ([]byte, er
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
 	}
-	id := pool.MakeID(pool.Pi, in.Session)
+	id := agentapi.MakeID(agentapi.Pi, in.Session)
 	if !in.Resume {
 		g.id = in.Machine + "/" + id
 	} else if g.id != in.Machine+"/"+id {
@@ -69,14 +69,14 @@ func (g *Guest) Exec(ctx context.Context, argv []string, raw []byte) ([]byte, er
 	g.boot++
 	child, stop := context.WithCancel(g.Root)
 	g.stop = stop
-	g.membership = pool.Membership{Server: in.Server, Org: in.Org, Machine: in.Machine, Credential: in.Token}
+	g.membership = agentapi.Membership{Server: in.Server, Org: in.Org, Machine: in.Machine, Credential: in.Token}
 	g.Connect(child, g.membership, id, in.Resume)
 	return nil, nil
 }
-func (g *Guest) Client() pool.Client {
+func (g *Guest) Client() agentapi.Client {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return pool.Client{Membership: g.membership}
+	return agentapi.Client{Membership: g.membership}
 }
 func (g *Guest) Sleep() {
 	g.mu.Lock()

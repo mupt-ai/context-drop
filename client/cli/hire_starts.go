@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 )
 
 // A hire starts an agent on a machine only where that machine lets it: a started agent runs a
@@ -25,23 +25,23 @@ func starterOf(st hireapi.Status) string { return st.Agent }
 
 // Grants always name the original machine, even after a rename.
 func originalName(st hireapi.Status) string {
-	if m, _, ok := pool.SplitID(st.Agent); ok {
-		return strings.TrimPrefix(m, pool.AgentPrefix)
+	if m, _, ok := agentapi.SplitID(st.Agent); ok {
+		return strings.TrimPrefix(m, agentapi.AgentPrefix)
 	}
 	return st.Name
 }
 
-// originOf is a hire as it asks a machine to start an agent (pool.Origin).
-func originOf(st hireapi.Status) *pool.Origin {
-	return &pool.Origin{Machine: hireapi.Machine(originalName(st)), Agent: st.Agent, ByName: st.ByName}
+// originOf is a hire as it asks a machine to start an agent (agentapi.Origin).
+func originOf(st hireapi.Status) *agentapi.Origin {
+	return &agentapi.Origin{Machine: hireapi.Machine(originalName(st)), Agent: st.Agent, ByName: st.ByName}
 }
 
 // namesHire reports whether an entry of a machine's list names an agent called name: by its machine, or by
 // the full ID of any agent made under the name.
 func namesHire(who, name string) bool {
-	m, ok := pool.StarterMachine(who)
+	m, ok := agentapi.StarterMachine(who)
 	if !ok {
-		m, _, ok = pool.SplitID(who)
+		m, _, ok = agentapi.SplitID(who)
 	}
 	return ok && m == hireapi.Machine(name)
 }
@@ -52,7 +52,7 @@ type startHere struct {
 	machine string
 }
 
-func startHereOf(env hireEnv, c pool.Client) startHere {
+func startHereOf(env hireEnv, c agentapi.Client) startHere {
 	return startHere{env: env, machine: c.Machine}
 }
 
@@ -64,7 +64,7 @@ func (h startHere) reaches(machines []string) bool {
 // lets reports whether this machine's list lets the agent in: by name, or as anyone in the org.
 func (h startHere) lets(st hireapi.Status) bool {
 	who, _ := h.env.starters()
-	return pool.MayStart(who, "", originOf(st))
+	return agentapi.MayStart(who, "", originOf(st))
 }
 
 // folders are the folders the agent starts agents in here: the ones named for it, or with none named the
@@ -72,7 +72,7 @@ func (h startHere) lets(st hireapi.Status) bool {
 func (h startHere) folders(st hireapi.Status) (named, shared []string) {
 	named, shared = h.env.startFolders(starterOf(st))
 	if len(named) == 0 && st.ByName {
-		named, _ = h.env.startFolders(pool.StartMachine(hireapi.Machine(originalName(st))))
+		named, _ = h.env.startFolders(agentapi.StartMachine(hireapi.Machine(originalName(st))))
 	}
 	return named, shared
 }
@@ -159,7 +159,7 @@ func (h startHere) let(st hireapi.Status, dirs []string) (string, error) {
 		}
 	}
 	// So are the arguments its machine's name was let give, for the agent its name made.
-	if st.ByName && h.env.startArgs != nil && h.env.setStartArgs != nil && h.env.startArgs(pool.StartMachine(hireapi.Machine(originalName(st)))) {
+	if st.ByName && h.env.startArgs != nil && h.env.setStartArgs != nil && h.env.startArgs(agentapi.StartMachine(hireapi.Machine(originalName(st)))) {
 		if err := h.env.setStartArgs(starterOf(st), true); err != nil {
 			return "", err
 		}
@@ -179,7 +179,7 @@ func (h startHere) let(st hireapi.Status, dirs []string) (string, error) {
 func (h startHere) drop(name, retiredID string) (string, error) {
 	listed, _ := h.env.starters()
 	changed := false
-	targets := []string{pool.StartMachine(hireapi.Machine(name))}
+	targets := []string{agentapi.StartMachine(hireapi.Machine(name))}
 	for _, w := range listed {
 		if namesHire(w, name) {
 			targets = append(targets, w)
@@ -188,8 +188,8 @@ func (h startHere) drop(name, retiredID string) (string, error) {
 	if retiredID != "" {
 		// Another agent may now run on that machine. Never remove its full-ID grant.
 		targets = append(targets, retiredID)
-		if machine, _, ok := pool.SplitID(retiredID); ok {
-			targets = append(targets, pool.StartMachine(machine))
+		if machine, _, ok := agentapi.SplitID(retiredID); ok {
+			targets = append(targets, agentapi.StartMachine(machine))
 		}
 	}
 	for _, w := range targets {
@@ -208,7 +208,7 @@ func (h startHere) drop(name, retiredID string) (string, error) {
 		changed = changed || did
 	}
 	who, _ := h.env.starters()
-	org := slices.Contains(who, pool.StartOrg)
+	org := slices.Contains(who, agentapi.StartOrg)
 	switch {
 	case org && changed:
 		return fmt.Sprintf("Took %s off the list, but %s lets anyone in the org start agents on it, which still lets %s in, in the folders it shares. Choose who may with `cdrop setup`.", name, h.machine, name), nil
@@ -243,7 +243,7 @@ func (h startHere) args(st hireapi.Status, on bool) (string, error) {
 	}
 	// Taken back, it is taken back by its machine's name too, which lets the agent its name made.
 	if !on {
-		if err := h.env.setStartArgs(pool.StartMachine(hireapi.Machine(originalName(st))), false); err != nil {
+		if err := h.env.setStartArgs(agentapi.StartMachine(hireapi.Machine(originalName(st))), false); err != nil {
 			return "", err
 		}
 	}

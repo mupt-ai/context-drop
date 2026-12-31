@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 const t3Thread = "mcp:thread-1"
@@ -90,12 +90,12 @@ func (h *t3Host) sleep() {
 func (h *t3Host) start(t *testing.T, args ...string) LaunchResult {
 	t.Helper()
 	res, err := LaunchInApp(context.Background(), newEnvFor(h.fakeHost), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: pool.Claude, Dir: h.dir, Name: h.name, Mux: pool.AppT3Code, Prompt: "fix the build", Args: args, Timeout: 5 * time.Second, Interval: time.Millisecond,
+		Kind: agentapi.Claude, Dir: h.dir, Name: h.name, Mux: agentapi.AppT3Code, Prompt: "fix the build", Args: args, Timeout: 5 * time.Second, Interval: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Registered || res.Session.ID != pool.MakeID(pool.Claude, "in-t3") || res.Session.App != pool.AppT3Code || res.Pane != t3Thread {
+	if !res.Registered || res.Session.ID != agentapi.MakeID(agentapi.Claude, "in-t3") || res.Session.App != agentapi.AppT3Code || res.Pane != t3Thread {
 		t.Fatalf("result = %+v", res)
 	}
 	return res
@@ -213,7 +213,7 @@ func TestStartInT3Code(t *testing.T) {
 func TestStartInT3CodeNeedsAPromptAndAModel(t *testing.T) {
 	h := newT3Host(t)
 	start := func(opts LaunchOptions) error {
-		opts.Kind, opts.Dir, opts.Mux = pool.Claude, h.dir, pool.AppT3Code
+		opts.Kind, opts.Dir, opts.Mux = agentapi.Claude, h.dir, agentapi.AppT3Code
 		_, err := LaunchInApp(context.Background(), newEnvFor(h.fakeHost), []Provider{claudeProvider{}}, opts)
 		return err
 	}
@@ -247,7 +247,7 @@ func TestAThreadStartedInT3CodeStaysReachableWhileItsAgentIsNotRunning(t *testin
 
 	h.sleep()
 	idx, s, ok := find()
-	if !ok || s.PID != 0 || s.Status != pool.StatusIdle || s.App != pool.AppT3Code || s.Cwd != h.dir || s.HostThread != t3Thread {
+	if !ok || s.PID != 0 || s.Status != agentapi.StatusIdle || s.App != agentapi.AppT3Code || s.Cwd != h.dir || s.HostThread != t3Thread {
 		t.Fatalf("asleep session = %+v (listed %v)", s, ok)
 	}
 	h.commands, h.stdin = nil, nil
@@ -322,12 +322,12 @@ func TestStartInConductorOpensItsComposerAndFindsTheNewWorkspacesAgent(t *testin
 		return nil, nil
 	}
 	res, err := LaunchInApp(context.Background(), newEnvFor(h), []Provider{claudeProvider{}}, LaunchOptions{
-		Kind: pool.Claude, Dir: repo, Mux: pool.AppConductor, Prompt: "fix the build & push", Timeout: 5 * time.Second, Interval: time.Millisecond,
+		Kind: agentapi.Claude, Dir: repo, Mux: agentapi.AppConductor, Prompt: "fix the build & push", Timeout: 5 * time.Second, Interval: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Registered || res.Session.ID != pool.MakeID(pool.Claude, "in-conductor") || res.Session.App != pool.AppConductor {
+	if !res.Registered || res.Session.ID != agentapi.MakeID(agentapi.Claude, "in-conductor") || res.Session.App != agentapi.AppConductor {
 		t.Fatalf("result = %+v", res)
 	}
 	want := "open conductor://path=%2Fwork%2Fmy%20app&prompt=fix%20the%20build%20%26%20push"
@@ -342,8 +342,8 @@ func TestStartInConductorOpensItsComposerAndFindsTheNewWorkspacesAgent(t *testin
 
 func TestOnlyClaudeAndCodexStartInAnApp(t *testing.T) {
 	h := newFakeHost(t)
-	for _, in := range []string{pool.MuxDesktop, pool.AppT3Code, pool.AppConductor} {
-		_, err := LaunchInApp(context.Background(), newEnvFor(h), Providers(), LaunchOptions{Kind: pool.Pi, Dir: t.TempDir(), Mux: in, Prompt: "hi"})
+	for _, in := range []string{agentapi.MuxDesktop, agentapi.AppT3Code, agentapi.AppConductor} {
+		_, err := LaunchInApp(context.Background(), newEnvFor(h), Providers(), LaunchOptions{Kind: agentapi.Pi, Dir: t.TempDir(), Mux: in, Prompt: "hi"})
 		if err == nil || !strings.Contains(err.Error(), "claude and codex") || len(h.commands) != 0 {
 			t.Fatalf("--in %s: %v (ran %q)", in, err, h.commands)
 		}

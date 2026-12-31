@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // codexProvider treats a Codex thread as live while a Codex process holds its
@@ -22,7 +22,7 @@ import (
 // `codex queue`, which the thread picks up once it is idle.
 type codexProvider struct{ fileTranscript }
 
-func (codexProvider) Kind() string { return pool.Codex }
+func (codexProvider) Kind() string { return agentapi.Codex }
 
 func (e *Env) codexHome() string {
 	if v := e.Getenv("CODEX_HOME"); v != "" {
@@ -65,7 +65,7 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 	var candidates []Session
 	for _, th := range threads {
 		rollout := codexRolloutPath(home, th.id)
-		s := Session{Agent: pool.Codex, NativeID: th.id, PID: th.pid, Transcript: rollout, Delivery: "codex steer, else queue"}
+		s := Session{Agent: agentapi.Codex, NativeID: th.id, PID: th.pid, Transcript: rollout, Delivery: "codex steer, else queue"}
 		if proc, ok := procs[th.pid]; ok {
 			s.StartedAt = proc.Start
 			s.TTY = proc.TTY
@@ -92,10 +92,10 @@ func (codexProvider) Discover(ctx context.Context, env *Env) ([]Session, error) 
 			s.Status, s.UpdatedAt = status, updated
 			s.derivedName = names[th.id].derived(asked)
 		} else {
-			s.Status = pool.StatusIdle // Codex writes the rollout with the first message
+			s.Status = agentapi.StatusIdle // Codex writes the rollout with the first message
 			s.derivedName = names[th.id].derived(time.Time{})
 		}
-		s.ID = pool.MakeID(pool.Codex, s.NativeID)
+		s.ID = agentapi.MakeID(agentapi.Codex, s.NativeID)
 		candidates = append(candidates, s)
 	}
 	var noCwd []int
@@ -370,7 +370,7 @@ func codexOpenThreads(ctx context.Context, env *Env, procs map[int]Process, cand
 	var sessions []Session
 	for _, s := range candidates {
 		if s.Subagent {
-			s.ParentID = pool.MakeID(pool.Codex, s.ParentNativeID)
+			s.ParentID = agentapi.MakeID(agentapi.Codex, s.ParentNativeID)
 			if c, ok := parentClient[s.ParentNativeID]; ok {
 				s.daemonPID = s.PID
 				s.PID = c.PID
@@ -605,20 +605,20 @@ func codexStatus(rollout string) (string, time.Time) {
 	rows, err := readJSONLTail(rollout, 2<<20)
 	updated := modTime(rollout)
 	if err != nil {
-		return pool.StatusUnknown, updated
+		return agentapi.StatusUnknown, updated
 	}
-	status := pool.StatusIdle
+	status := agentapi.StatusIdle
 	for _, row := range rows {
 		if str(row, "type") != "event_msg" {
 			continue
 		}
 		switch str(row, "payload", "type") {
 		case "task_started", "turn_started":
-			status = pool.StatusWorking
+			status = agentapi.StatusWorking
 		case "task_complete", "turn_complete", "turn_aborted", "task_aborted":
-			status = pool.StatusIdle
+			status = agentapi.StatusIdle
 		case "exec_approval_request", "apply_patch_approval_request", "request_user_input":
-			status = pool.StatusBlocked
+			status = agentapi.StatusBlocked
 		}
 	}
 	return status, updated
@@ -666,9 +666,9 @@ func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string,
 	var fallback string
 	if s.App != AppCodexDesktop {
 		if steered, err := codexSteer(ctx, env, bin, remote, token, s.NativeID, text); steered || err != nil {
-			return delivery(pool.DeliveryCodexSteer, "", err)
+			return delivery(agentapi.DeliveryCodexSteer, "", err)
 		}
-		fallback = pool.FallbackCodexSteerUnavailable
+		fallback = agentapi.FallbackCodexSteerUnavailable
 	}
 	if _, err := env.runEnv(ctx, extraEnv, nil, bin, args...); err != nil {
 		return Delivery{}, err
@@ -680,7 +680,7 @@ func (codexProvider) Send(ctx context.Context, env *Env, s Session, text string,
 			return Delivery{}, fmt.Errorf("queued, but waking the Codex desktop app failed: %w", err)
 		}
 	}
-	return delivery(pool.DeliveryCodexQueue, fallback, nil)
+	return delivery(agentapi.DeliveryCodexQueue, fallback, nil)
 }
 
 const codexTokenEnv = "CONTEXT_DROP_CODEX_REMOTE_TOKEN"
@@ -691,7 +691,7 @@ const codexTokenEnv = "CONTEXT_DROP_CODEX_REMOTE_TOKEN"
 // nobody's PATH, and so does the Codex desktop app, whose copy also serves a
 // thread of its that nothing runs yet.
 func (e *Env) codexBin(ctx context.Context, s Session) string {
-	if bin, ok := e.agentBin(ctx, pool.Codex, s); ok || s.App != AppCodexDesktop {
+	if bin, ok := e.agentBin(ctx, agentapi.Codex, s); ok || s.App != AppCodexDesktop {
 		return bin
 	}
 	for _, own := range codexDesktopBins {
@@ -699,7 +699,7 @@ func (e *Env) codexBin(ctx context.Context, s Session) string {
 			return own
 		}
 	}
-	return e.Bin(pool.Codex)
+	return e.Bin(agentapi.Codex)
 }
 
 // codexDesktopBins are where the Codex desktop app keeps its own codex.

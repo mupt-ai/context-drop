@@ -19,8 +19,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/core/requiretest"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
@@ -124,7 +124,7 @@ type agentsServer struct {
 	mu     sync.Mutex
 	list   hireapi.List
 	sent   []hireapi.Settings
-	refuse []*pool.Error
+	refuse []*agentapi.Error
 	// removed are the saved credentials the commands asked to take away.
 	removed []hireapi.RemoveCredentials
 	url     string
@@ -191,7 +191,7 @@ func newAgentsServer(t *testing.T, list hireapi.List) *agentsServer {
 		case "/v1/acme/agents/list":
 			_ = json.NewEncoder(w).Encode(a.list)
 		case "/v1/acme/machines":
-			_ = json.NewEncoder(w).Encode([]pool.MachineInfo{{Name: "laptop", AddedBy: a.owner}, {Name: "ci-runner"}, {Name: "devbox"}})
+			_ = json.NewEncoder(w).Encode([]agentapi.MachineInfo{{Name: "laptop", AddedBy: a.owner}, {Name: "ci-runner"}, {Name: "devbox"}})
 		case "/v1/acme/agents/remove":
 			_ = json.NewEncoder(w).Encode(struct{}{})
 		case "/v1/acme/agents/app":
@@ -212,7 +212,7 @@ func newAgentsServer(t *testing.T, list hireapi.List) *agentsServer {
 		case "/v1/acme/agents/credentials/connect/finish":
 			next := a.finishes[0]
 			a.finishes = a.finishes[1:]
-			if e, ok := next.(*pool.Error); ok {
+			if e, ok := next.(*agentapi.Error); ok {
 				sdk.WriteError(w, http.StatusBadGateway, e.Code, e.Message)
 				return
 			}
@@ -285,8 +285,8 @@ func (a *agentsServer) run(t *testing.T, s *scripted, args ...string) (string, e
 	t.Helper()
 	s.t = t
 	env := hireEnv{
-		org: func() (pool.Membership, error) {
-			return pool.Membership{Server: a.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
+		org: func() (agentapi.Membership, error) {
+			return agentapi.Membership{Server: a.url, Org: "acme", Machine: "laptop", Credential: "c"}, nil
 		},
 		wizard:       func(*cobra.Command) wizardPages { return s },
 		letStart:     a.letStart,
@@ -493,7 +493,7 @@ func TestConnectShowsTheCodeAndWaitsUntilThePersonHasSignedIn(t *testing.T) {
 
 	srv := newAgentsServer(t, hireapi.List{})
 	srv.creds = &hireapi.Credentials{Name: "Sam", Mine: &[]hireapi.SavedItem{}, Subscriptions: []hireapi.SubKind{{ID: "openai_codex", Name: "ChatGPT"}}}
-	srv.finishes = []any{hireapi.SubFinished{Status: "pending", RetryAfter: 1}, &pool.Error{Code: "provider", Message: "ChatGPT could not be asked whether you signed in: it could not be reached"},
+	srv.finishes = []any{hireapi.SubFinished{Status: "pending", RetryAfter: 1}, &agentapi.Error{Code: "provider", Message: "ChatGPT could not be asked whether you signed in: it could not be reached"},
 		hireapi.SubFinished{Status: "connected", Name: "ChatGPT", Account: "sam@example.com"}}
 	out := srv.mustRun(t, &scripted{}, "credentials", "connect")
 	for _, want := range []string{"Open https://auth.example.com/device", "Enter the code WXYZ-1234", "Still waiting", "Connected ChatGPT as sam@example.com"} {
@@ -510,7 +510,7 @@ func TestConnectShowsTheCodeAndWaitsUntilThePersonHasSignedIn(t *testing.T) {
 	if out, err := srv.run(t, &scripted{}, "credentials", "connect"); err == nil || !strings.Contains(err.Error(), "openai_codex, xai_grok") {
 		t.Fatalf("with two kinds and none named: %v\n%s", err, out)
 	}
-	srv.finishes = []any{&pool.Error{Code: "expired", Message: "that sign-in ran out or was finished already: start it again"}}
+	srv.finishes = []any{&agentapi.Error{Code: "expired", Message: "that sign-in ran out or was finished already: start it again"}}
 	if out, err := srv.run(t, &scripted{}, "credentials", "connect", "grok"); err == nil || !strings.Contains(err.Error(), "ran out") || srv.signIns[1] != "xai_grok" {
 		t.Fatalf("a sign-in that ran out: %v\n%s", err, out)
 	}
@@ -586,7 +586,7 @@ func TestTheWizardSignsAPersonInToASubscriptionTheyChoose(t *testing.T) {
 // A model the server could not reach is said on the page, and another is picked without starting over.
 func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
 	srv := newAgentsServer(t, hireapi.List{ServerModel: true, ServerSandbox: true})
-	srv.refuse = []*pool.Error{{Code: "model", Message: `openai did not answer as gpt-6.2-sol: model_error: 401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`}}
+	srv.refuse = []*agentapi.Error{{Code: "model", Message: `openai did not answer as gpt-6.2-sol: model_error: 401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`}}
 	s := &scripted{answers: map[string][]any{
 		"Name It": {"ops"},
 
@@ -636,7 +636,7 @@ func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
 	}
 	// Where it was not made, they are told to look, not that nothing happened.
 	srv.list.Agents, srv.by = nil, "laptop"
-	srv.refuse = []*pool.Error{{Code: "failed", Message: "the database is down"}}
+	srv.refuse = []*agentapi.Error{{Code: "failed", Message: "the database is down"}}
 	s = &scripted{leaves: "Making ops", answers: onServerModel()}
 	if _, err := srv.run(t, s, "create"); err == nil || !strings.Contains(err.Error(), "cdrop hire list") {
 		t.Fatalf("left with nothing made: %v, want a pointer to `cdrop hire list`", err)
@@ -700,7 +700,7 @@ func TestAnE2BKeyThatIsRefusedIsAskedForAgain(t *testing.T) {
 // With a name, `hire create` asks only for a model, and only where the server has none.
 func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 	srv := newAgentsServer(t, hireapi.List{})
-	srv.refuse = []*pool.Error{{Code: "key_required", Message: "this server has no model of its own"}}
+	srv.refuse = []*agentapi.Error{{Code: "key_required", Message: "this server has no model of its own"}}
 	s := &scripted{answers: map[string][]any{
 		"E2B API Key":         {"e2b_org_key"},
 		"Which Model?":        {"Google"},
@@ -715,9 +715,9 @@ func TestCreateWithANameAsksOnlyForAModelTheServerLacks(t *testing.T) {
 
 // A provider's refusal reads as its sentence, not the JSON it came in.
 func TestAProvidersRefusalReadsAsASentence(t *testing.T) {
-	got := whyFailed(&pool.Error{Code: "model", Message: `anthropic did not answer as claude-opus-5-5: model_error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_1"}`})
+	got := whyFailed(&agentapi.Error{Code: "model", Message: `anthropic did not answer as claude-opus-5-5: model_error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_1"}`})
 	requiretest.Equal(t, got, "anthropic did not answer as claude-opus-5-5: model_error: 401: invalid x-api-key")
-	if got := whyFailed(&pool.Error{Code: "model", Message: "openai did not answer as gpt-6.2-sol: the model did not answer within 90 seconds"}); !strings.HasSuffix(got, "within 90 seconds") {
+	if got := whyFailed(&agentapi.Error{Code: "model", Message: "openai did not answer as gpt-6.2-sol: the model did not answer within 90 seconds"}); !strings.HasSuffix(got, "within 90 seconds") {
 		t.Fatalf("a plain error was changed: %q", got)
 	}
 }
@@ -752,7 +752,7 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 		{name: "no", machines: "Every machine in the org", answers: map[string][]any{asked: {"No"}}},
 		{name: "another machine only", machines: "devbox"},
 		{name: "without the tool", machines: "Every machine in the org", args: []string{"--deny", "start_agent"}},
-		{name: "a machine that lets the org", machines: "Every machine in the org", already: []string{pool.StartOrg}},
+		{name: "a machine that lets the org", machines: "Every machine in the org", already: []string{agentapi.StartOrg}},
 		{name: "said by flag, for this folder", machines: "Every machine in the org", args: []string{"--start-here"}, let: []string{opsID}, folders: []string{here}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -826,10 +826,10 @@ func TestWhatIsSaidOfAMachinesStartListIsWhatItDoes(t *testing.T) {
 			args: []string{"list"}, says: "no agents on laptop; let it with `cdrop hire start-here ops`", after: []string{"agent-ops"}},
 		{name: "anywhere", args: []string{"start-here", "ops", "--anywhere"}, says: "ops may start and stop agents on laptop, in any folder", after: []string{opsID}, in: []string{"/"}},
 		{name: "a folder that is not there", args: []string{"start-here", "ops", filepath.Join(app, "missing")}, says: "is not a folder on this machine"},
-		{name: "off, and the org is still let in", list: []string{opsID, pool.StartOrg}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops", "--off"},
-			says: "laptop lets anyone in the org start agents on it, which still lets ops in", after: []string{pool.StartOrg}},
-		{name: "off", list: []string{"agent-ops", opsID, "agent-ops/pi-99999999", pool.StartMine}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops", "--off"}, letArgs: true,
-			says: "ops no longer starts or stops agents on laptop", after: []string{pool.StartMine}},
+		{name: "off, and the org is still let in", list: []string{opsID, agentapi.StartOrg}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops", "--off"},
+			says: "laptop lets anyone in the org start agents on it, which still lets ops in", after: []string{agentapi.StartOrg}},
+		{name: "off", list: []string{"agent-ops", opsID, "agent-ops/pi-99999999", agentapi.StartMine}, folders: map[string][]string{opsID: {app}}, args: []string{"start-here", "ops", "--off"}, letArgs: true,
+			says: "ops no longer starts or stops agents on laptop", after: []string{agentapi.StartMine}},
 		{name: "with arguments", args: []string{"start-here", "ops", app, "--args"}, says: "ops may give the agents it starts on laptop arguments of their own",
 			after: []string{opsID}, in: []string{app}, hasArgs: true},
 		{name: "arguments taken back, the folders kept", list: []string{opsID}, folders: map[string][]string{opsID: {app}}, letArgs: true, args: []string{"start-here", "ops", "--no-args"},

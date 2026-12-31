@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
@@ -245,8 +244,8 @@ func stale(ts string, d time.Duration) bool {
 // tools take to answer in a thread under it, and why it reached the agent at all.
 func overheardText(w writer, as string, ev event) string {
 	return fmt.Sprintf("Slack message from %s (user %s), in <#%s>, overheard: nobody tagged anyone in it. It reached you because it looks like "+
-		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer, in a thread "+
-		"under it, only if it is for you and you can help; otherwise do nothing.\n"+
+		"a question or request to whoever is there that you could take, or your business by what you were told to do. Answer only if "+
+		"it is for you and you can help. Otherwise do nothing.\n"+
 		"to: %s\nchannel: %s\nthread: %s\nts: %s\nslack app: %s\n\n%s", w.known(), w.ID, ev.Channel, ref(ev.Channel, ev.TS), ev.Channel, ev.TS, ev.TS, as, content(ev))
 }
 
@@ -317,9 +316,8 @@ func (e *Ext) echoText(ctx context.Context, org, to, from, name, channel, thread
 	if e.host.AsApp(org, to) {
 		return fmt.Sprintf("Slack message from agent %s (%s) in %s. %s\nchannel: %s\nthread: %s\nts: %s\n\n%s", name, from, where, why, channel, thread, ts, text)
 	}
-	out := fmt.Sprintf("Slack message from agent %s (`%s`) in %s:\n\n%s\n\n%s Reply in the thread with: cdrop send %s \"...\"",
+	return fmt.Sprintf("Slack message from agent %s (`%s`) in %s:\n\n%s\n\n%s Reply in the thread with: cdrop send %s \"...\"",
 		name, from, where, text, why, ref(channel, thread))
-	return pool.WithStyle(out, e.host.Style(org))
 }
 
 // inThread are the agents in a thread: those the org's app routes its replies to, and the agents of the

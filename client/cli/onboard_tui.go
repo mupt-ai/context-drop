@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
-	"contextdrop.dev/context-drop/core/pool"
 	"github.com/spf13/cobra"
 )
 
@@ -47,7 +47,7 @@ type setupPages struct {
 	// one from its hostname.
 	rename bool
 	// list is the org's machines, asked for once (asked), and listed whether the server gave them.
-	list          []pool.MachineInfo
+	list          []agentapi.MachineInfo
 	listed, asked bool
 	// The pages that keep what was checked when setup comes back to them.
 	folders, harness *checkPage
@@ -186,7 +186,7 @@ func (s *setupPages) canAskHow() bool {
 }
 
 // machines are the org's machines, this one among them; ok is false where the server cannot be asked.
-func (s *setupPages) machines() (list []pool.MachineInfo, ok bool) {
+func (s *setupPages) machines() (list []agentapi.MachineInfo, ok bool) {
 	m := s.p.state.member
 	if m.Org == "" {
 		return nil, false
@@ -195,7 +195,7 @@ func (s *setupPages) machines() (list []pool.MachineInfo, ok bool) {
 		s.asked = true
 		ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
 		defer cancel()
-		list, err := pool.Client{Membership: m}.Machines(ctx)
+		list, err := agentapi.Client{Membership: m}.Machines(ctx)
 		s.list, s.listed = list, err == nil
 	}
 	return s.list, s.listed
@@ -338,7 +338,7 @@ func (s *setupPages) how(first bool) (nav, error) {
 			p.how = how
 			return navNext, nil
 		}
-		in := &inputPage{title: "Which server?", value: []rune(p.server), placeholder: pool.DefaultServer,
+		in := &inputPage{title: "Which server?", value: []rune(p.server), placeholder: agentapi.DefaultServer,
 			validate: func(v string) string {
 				if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 					return "Enter a full address, like https://ctx.example.com."
@@ -413,7 +413,7 @@ func (s *setupPages) askInvite(bool) (nav, error) {
 
 // validName says what is wrong with a name for a machine or an org.
 func validName(name string) string {
-	if !pool.ValidMachineName(name) {
+	if !agentapi.ValidMachineName(name) {
 		return "Lowercase letters, digits, and dashes only."
 	}
 	return ""
@@ -430,7 +430,7 @@ func inviteServer(pasted, server string, found bool) string {
 		return strings.TrimRight(words[i+1], "/")
 	}
 	if found && strings.HasPrefix(inviteIn(pasted), "cdi_") {
-		return pool.DefaultServer
+		return agentapi.DefaultServer
 	}
 	return server
 }
@@ -471,7 +471,7 @@ func (s *setupPages) askName(first bool) (nav, error) {
 func (s *setupPages) connect(first bool) (nav, error) {
 	p := s.p
 	var mu sync.Mutex
-	var req pool.DeviceStart
+	var req agentapi.DeviceStart
 	var opened bool
 	esc := "esc " + escFor(first)
 	body := func(frame string, width int) []string {
@@ -504,7 +504,7 @@ func (s *setupPages) connect(first bool) (nav, error) {
 	n, err := s.t.wait(body, func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, approvalWait)
 		defer cancel()
-		return p.connect(ctx, func(r pool.DeviceStart, o bool) {
+		return p.connect(ctx, func(r agentapi.DeviceStart, o bool) {
 			mu.Lock()
 			req, opened = r, o
 			mu.Unlock()
@@ -521,7 +521,7 @@ func (s *setupPages) connect(first bool) (nav, error) {
 		// What the server refused says which answer to fix: the way in, the invite, or a name. Setup goes
 		// back to the page that asks for it, which says what went wrong. The page for the name is one a
 		// first setup passed by.
-		var refused *pool.Error
+		var refused *agentapi.Error
 		var noSignIn errNoSignIn
 		switch {
 		case errors.As(err, &noSignIn):
@@ -652,7 +652,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 			})}
 			count := 0
 			for _, sess := range s.live() {
-				if (pool.Selector{Cwd: d}).Matches(pool.Agent{Cwd: sess.Cwd}) {
+				if (agentapi.Selector{Cwd: d}).Matches(agentapi.Agent{Cwd: sess.Cwd}) {
 					count++
 				}
 			}
@@ -703,7 +703,7 @@ func (s *setupPages) askFolders(bool) (nav, error) {
 
 func (s *setupPages) accept(first bool) (nav, error) {
 	p := s.p
-	choices := []string{pool.AcceptOrg, pool.AcceptMine, pool.AcceptNone}
+	choices := []string{agentapi.AcceptOrg, agentapi.AcceptMine, agentapi.AcceptNone}
 	page := &choicePage{title: "Who can message them?", esc: escFor(first), cursor: max(slices.Index(choices, p.share.acceptance()), 0),
 		details: []string{"A message arrives as the agent's next prompt."},
 		options: []option{
@@ -754,8 +754,8 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 		}
 	}
 	// Anyone in the org takes in everyone else.
-	if slices.Contains(who, pool.StartOrg) {
-		who = []string{pool.StartOrg}
+	if slices.Contains(who, agentapi.StartOrg) {
+		who = []string{agentapi.StartOrg}
 	}
 	p.share.allowStart = who
 	if len(who) == 0 {
@@ -770,7 +770,7 @@ func (s *setupPages) allowStart(first bool) (nav, error) {
 // machines, and the owner's ID, for the page of who may start agents here. It also fills in people's
 // names. Without the server's list there are none, and the page offers the org and the owner's machines
 // only.
-func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo, owner string) {
+func (s *setupPages) orgMachines() (people []string, machines []agentapi.MachineInfo, owner string) {
 	s.people = map[string]string{}
 	m := s.p.state.member
 	list, ok := s.machines()
@@ -803,7 +803,7 @@ func (s *setupPages) orgMachines() (people []string, machines []pool.MachineInfo
 // a line in its own group, by name where the org has one, so saving the page leaves it as it was. The
 // owner's own ID is no line of its own: it lets in every machine they added, which is My Machines, so it
 // checks that line.
-func (s *setupPages) starterLines(allow []string, owner string, people []string, machines []pool.MachineInfo, agents []hireapi.Status) ([]*checkItem, []string) {
+func (s *setupPages) starterLines(allow []string, owner string, people []string, machines []agentapi.MachineInfo, agents []hireapi.Status) ([]*checkItem, []string) {
 	type line struct {
 		item *checkItem
 		id   string
@@ -813,8 +813,8 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 		lines   []line
 	}{
 		{"", []line{
-			{&checkItem{label: "Anyone in the org", note: "any machine in it"}, pool.StartOrg},
-			{&checkItem{label: "My machines", note: "the machines you added"}, pool.StartMine},
+			{&checkItem{label: "Anyone in the org", note: "any machine in it"}, agentapi.StartOrg},
+			{&checkItem{label: "My machines", note: "the machines you added"}, agentapi.StartMine},
 		}},
 		{heading: "People"},
 		{heading: "Machines"},
@@ -829,14 +829,14 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 		if m.AddedBy != "" {
 			it.note = m.AddedBy + "'s"
 		}
-		*machs = append(*machs, line{it, pool.StartMachine(m.Name)})
+		*machs = append(*machs, line{it, agentapi.StartMachine(m.Name)})
 	}
 	// A hire is let in by its full ID, which is that one agent's alone; one its name made, from
 	// before agents had sessions of their own, stays as the list names it.
 	for _, a := range agents {
 		it := &checkItem{label: a.Name, note: "hire, in the folders you share or name with `cdrop hire start-here`"}
 		id := a.Agent
-		if named := pool.StartMachine(hireapi.Machine(a.Name)); a.ByName && slices.Contains(allow, named) {
+		if named := agentapi.StartMachine(hireapi.Machine(a.Name)); a.ByName && slices.Contains(allow, named) {
 			id = named
 		}
 		s.people[id] = a.Name
@@ -855,7 +855,7 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 		case listed(id):
 		case owner != "" && id == owner:
 			(*orgs)[1].item.checked = true
-		case pool.IsPersonID(id):
+		case agentapi.IsPersonID(id):
 			person, you := s.orgPerson(id)
 			if you && owner == "" {
 				(*orgs)[1].item.checked = true
@@ -867,18 +867,18 @@ func (s *setupPages) starterLines(allow []string, owner string, people []string,
 				s.people[id] = person
 			}
 			*persons = append(*persons, line{it, id})
-		case pool.IsHireID(id):
-			machine, _, _ := pool.SplitID(id)
-			*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(machine, pool.AgentPrefix)}, id})
+		case agentapi.IsHireID(id):
+			machine, _, _ := agentapi.SplitID(id)
+			*agentLines = append(*agentLines, line{&checkItem{label: strings.TrimPrefix(machine, agentapi.AgentPrefix)}, id})
 		default:
-			name, _ := pool.StarterMachine(id)
-			if !pool.IsAgentMachine(name) {
+			name, _ := agentapi.StarterMachine(id)
+			if !agentapi.IsAgentMachine(name) {
 				*machs = append(*machs, line{&checkItem{label: name}, id})
 				break
 			}
 			// An agent its name let in, from before agents had sessions of their own; one listed under the name
 			// now is another agent, which its own line lets in.
-			it := &checkItem{label: strings.TrimPrefix(name, pool.AgentPrefix)}
+			it := &checkItem{label: strings.TrimPrefix(name, agentapi.AgentPrefix)}
 			if slices.ContainsFunc(agents, func(a hireapi.Status) bool { return hireapi.Machine(a.Name) == name }) {
 				it.note = "an earlier agent of this name"
 			}
@@ -908,7 +908,7 @@ func (s *setupPages) orgPerson(id string) (name string, you bool) {
 	}
 	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
 	defer cancel()
-	page, err := (pool.Client{Membership: m}).ListView(ctx, pool.ListQuery{Selector: pool.Selector{Kind: pool.KindPerson}, Owner: id})
+	page, err := (agentapi.Client{Membership: m}).ListView(ctx, agentapi.ListQuery{Selector: agentapi.Selector{Kind: agentapi.KindPerson}, Owner: id})
 	if err != nil || len(page.Members) != 1 {
 		return "", false
 	}
@@ -925,7 +925,7 @@ func (s *setupPages) orgAgents() []hireapi.Status {
 	ctx, cancel := context.WithTimeout(s.cmd.Context(), 10*time.Second)
 	defer cancel()
 	var l hireapi.List
-	if err := (pool.Client{Membership: m}).Post(ctx, "agents/list", struct{}{}, &l); err != nil {
+	if err := (agentapi.Client{Membership: m}).Post(ctx, "agents/list", struct{}{}, &l); err != nil {
 		return nil
 	}
 	return l.Agents

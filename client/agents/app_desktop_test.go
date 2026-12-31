@@ -4,11 +4,11 @@ import (
 	"net/url"
 	"testing"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 func TestDesktopURL(t *testing.T) {
-	link, err := desktopURL(pool.Claude, "/work/my app", "fix the build & push")
+	link, err := desktopURL(agentapi.Claude, "/work/my app", "fix the build & push")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestDesktopURL(t *testing.T) {
 		t.Fatalf("claude query = %v", q)
 	}
 
-	link, err = desktopURL(pool.Codex, "/work/app", "")
+	link, err = desktopURL(agentapi.Codex, "/work/app", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestDesktopURL(t *testing.T) {
 		t.Fatalf("codex link = %s", link)
 	}
 
-	if _, err := desktopURL(pool.Pi, "/work", ""); err == nil {
+	if _, err := desktopURL(agentapi.Pi, "/work", ""); err == nil {
 		t.Fatal("pi has no desktop app")
 	}
 }

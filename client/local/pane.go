@@ -4,23 +4,23 @@ import (
 	"context"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
-func (s Shared) Peek(ctx context.Context, in pool.PeekRequest) (pool.PeekResult, error) {
+func (s Shared) Peek(ctx context.Context, in agentapi.PeekRequest) (agentapi.PeekResult, error) {
 	if err := s.admit(ctx, in.ID); err != nil {
-		return pool.PeekResult{}, err
+		return agentapi.PeekResult{}, err
 	}
-	p, ok := s.Local.(pool.PaneControl)
+	p, ok := s.Local.(agentapi.PaneControl)
 	if !ok {
-		return pool.PeekResult{}, pool.Errorf("unsupported", "%s cannot read agent screens", s.Machine)
+		return agentapi.PeekResult{}, agentapi.Errorf("unsupported", "%s cannot read agent screens", s.Machine)
 	}
 	return p.Peek(ctx, in)
 }
 
-func (s Shared) Keys(ctx context.Context, in pool.LocalKeys) error {
-	if err := pool.ValidatePaneKey(in.Key); err != nil {
-		return pool.Errorf("bad_request", "%v", err)
+func (s Shared) Keys(ctx context.Context, in agentapi.LocalKeys) error {
+	if err := agentapi.ValidatePaneKey(in.Key); err != nil {
+		return agentapi.Errorf("bad_request", "%v", err)
 	}
 	if err := s.authorizeStart(in.Origin, "send keys to"); err != nil {
 		return err
@@ -28,9 +28,9 @@ func (s Shared) Keys(ctx context.Context, in pool.LocalKeys) error {
 	if err := s.admit(ctx, in.ID); err != nil {
 		return err
 	}
-	p, ok := s.Local.(pool.PaneControl)
+	p, ok := s.Local.(agentapi.PaneControl)
 	if !ok {
-		return pool.Errorf("unsupported", "%s cannot send keys to agents", s.Machine)
+		return agentapi.Errorf("unsupported", "%s cannot send keys to agents", s.Machine)
 	}
 	return p.Keys(ctx, in)
 }
@@ -38,8 +38,8 @@ func (s Shared) Keys(ctx context.Context, in pool.LocalKeys) error {
 // paneSession takes a new snapshot: a previous report may still list an agent whose pane has since
 // gone to a different process. Match only the exact registered ID, never a pane or a prefix.
 func (m Machine) paneSession(ctx context.Context, id string) (*agents.Env, agents.Session, error) {
-	if !pool.ValidSessionID(id) {
-		return nil, agents.Session{}, pool.Errorf("bad_request", "expected an exact local coding agent ID")
+	if !agentapi.ValidSessionID(id) {
+		return nil, agents.Session{}, agentapi.Errorf("bad_request", "expected an exact local coding agent ID")
 	}
 	env, _, idx, err := m.discover(ctx)
 	if err != nil {
@@ -54,24 +54,24 @@ func (m Machine) paneSession(ctx context.Context, id string) (*agents.Env, agent
 			continue
 		}
 		if (s.PID > 0 && other.PID == s.PID) || (s.TTY != "" && other.TTY == s.TTY) {
-			return nil, agents.Session{}, pool.Errorf("no_pane", "%s shares its terminal with another session", id)
+			return nil, agents.Session{}, agentapi.Errorf("no_pane", "%s shares its terminal with another session", id)
 		}
 	}
 	return env, s, nil
 }
 
-func (m Machine) Peek(ctx context.Context, in pool.PeekRequest) (pool.PeekResult, error) {
+func (m Machine) Peek(ctx context.Context, in agentapi.PeekRequest) (agentapi.PeekResult, error) {
 	env, s, err := m.paneSession(ctx, in.ID)
 	if err != nil {
-		return pool.PeekResult{}, err
+		return agentapi.PeekResult{}, err
 	}
 	screen, err := agents.Peek(ctx, env, s, in.Lines.Count())
-	return pool.PeekResult{Screen: screen}, err
+	return agentapi.PeekResult{Screen: screen}, err
 }
 
-func (m Machine) Keys(ctx context.Context, in pool.LocalKeys) error {
-	if err := pool.ValidatePaneKey(in.Key); err != nil {
-		return pool.Errorf("bad_request", "%v", err)
+func (m Machine) Keys(ctx context.Context, in agentapi.LocalKeys) error {
+	if err := agentapi.ValidatePaneKey(in.Key); err != nil {
+		return agentapi.Errorf("bad_request", "%v", err)
 	}
 	env, s, err := m.paneSession(ctx, in.ID)
 	if err != nil {

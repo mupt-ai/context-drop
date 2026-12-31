@@ -168,12 +168,12 @@ variable "database_version" {
 }
 
 variable "bucket" {
-  description = "The globally unique GCS bucket drops and console photos are stored in."
+  description = "The globally unique GCS bucket uploaded files and console photos are stored in."
   type        = string
 }
 
 variable "bucket_location" {
-  description = "Where the drops bucket is."
+  description = "Where the file storage bucket is."
   type        = string
   default     = "US"
 }

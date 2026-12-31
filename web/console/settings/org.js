@@ -1,5 +1,4 @@
-// The org's Settings page, which only owners have: its photo and name, who opens its file links, how its
-// agents write to people, and deleting it.
+// Owners can change the org name, photo and file link access here, or delete the org.
 
 import { $, el, show } from "../../shared/dom.js";
 import { api } from "../api.js";
@@ -19,8 +18,7 @@ export function drawOrgSettings() {
   $("org-photo-change").textContent = state.org_photo ? "Replace" : "Upload";
   show("org-photo-remove", !!state.org_photo);
   show("delete-org", true); // not while the page is loading
-  drawDropPolicy();
-  drawStyle();
+  drawFilePolicy();
 }
 
 export function loadingOrgSettings() {
@@ -72,50 +70,24 @@ $("org-name-form").addEventListener("submit", async (e) => {
 
 // ———— Who opens its file links ————
 
-const dropForm = $("drop-form");
-const dropChanged = () => { $("drop-save").disabled = dropForm.elements.policy.value === dropForm.dataset.saved; };
+const fileForm = $("file-form");
+const fileChanged = () => { $("file-save").disabled = fileForm.elements.policy.value === fileForm.dataset.saved; };
 
-function drawDropPolicy() {
-  show("drop-settings", !!state.drop_policy);
-  if (dropForm.dataset.saved === state.drop_policy) return;
-  dropForm.dataset.saved = state.drop_policy;
-  dropForm.elements.policy.value = state.drop_policy;
-  $("drop-save").disabled = true;
+function drawFilePolicy() {
+  show("file-settings", !!state.file_policy);
+  if (fileForm.dataset.saved === state.file_policy) return;
+  fileForm.dataset.saved = state.file_policy;
+  fileForm.elements.policy.value = state.file_policy;
+  $("file-save").disabled = true;
 }
 
-dropForm.addEventListener("change", dropChanged);
+fileForm.addEventListener("change", fileChanged);
 
-dropForm.addEventListener("submit", async (e) => {
+fileForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  await changeSetting({ button: $("drop-save"), errorID: "drop-error" }, () => api("PUT", inOrg("org/drop-policy"), { policy: dropForm.elements.policy.value }), refresh);
-  dropChanged();
+  await changeSetting({ button: $("file-save"), errorID: "file-error" }, () => api("PUT", inOrg("org/file-policy"), { policy: fileForm.elements.policy.value }), refresh);
+  fileChanged();
 });
-
-// ———— How its agents write to people ————
-
-// An empty style is the default, which the box shows as its placeholder. The page redraws as the org
-// changes, so only a box that still holds the style it last showed, one nobody typed in, follows it.
-let styleShown = "";
-
-function drawStyle() {
-  const box = $("style-input"), style = state.style || "";
-  box.placeholder = state.style_default || "";
-  if (box.value === styleShown && box.value !== style) box.value = style;
-  styleShown = style;
-  show("style-reset", !!style);
-}
-
-const saveStyle = (button, text) => changeSetting({ button, errorID: "style-error", nextID: "style-input" }, () => api("PUT", inOrg("org/style"), { text }), () => {
-  $("style-input").value = styleShown; // untouched again, so the redraw shows what was saved
-  return refresh();
-});
-
-$("style-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  saveStyle($("style-save"), $("style-input").value.trim());
-});
-
-$("style-reset").addEventListener("click", (e) => saveStyle(e.currentTarget, ""));
 
 // ———— Deleting it ————
 

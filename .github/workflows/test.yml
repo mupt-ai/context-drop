@@ -68,7 +68,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./server/... ./cloud/... ./mods/... ./extensions/...
+        run: go test -race -count=1 ./services/server/... ./cloud/... ./services/mods/... ./mods/... ./extensions/...
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 
@@ -93,13 +93,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: hires/package-lock.json
+          cache-dependency-path: services/hires/package-lock.json
 
       - run: npm ci --ignore-scripts
-        working-directory: hires
+        working-directory: services/hires
 
       - run: npm run check
-        working-directory: hires
+        working-directory: services/hires
 
       - run: npm test
-        working-directory: hires
+        working-directory: services/hires

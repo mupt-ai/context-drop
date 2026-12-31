@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 )
 
 // Providers returns every built-in provider.
@@ -47,10 +47,10 @@ func Discover(ctx context.Context, env *Env, providers []Provider) Index {
 	for i := range idx.Sessions {
 		s := &idx.Sessions[i]
 		if s.ID == "" {
-			s.ID = pool.MakeID(s.Agent, s.NativeID)
+			s.ID = agentapi.MakeID(s.Agent, s.NativeID)
 		}
 		if s.Status == "" {
-			s.Status = pool.StatusUnknown
+			s.Status = agentapi.StatusUnknown
 		}
 	}
 	idx.Sessions = addHosted(env, providers, idx.Sessions)
@@ -104,7 +104,7 @@ func isAskRun(procs map[int]Process, pid int) bool {
 // CLICommands are the CLI's own commands, by name: the words that, after `cdrop`, are never a program
 // to start an agent through. The CLI's tests hold this to the commands it has.
 var CLICommands = []string{
-	"setup", "list", "ls", "read", "keys", "ask", "send", "start", "stop", "inbox", "reply", "link", "group", "style", "upload", "share", "unshare", "invite", "web",
+	"setup", "list", "ls", "read", "keys", "ask", "send", "start", "stop", "inbox", "reply", "link", "group", "upload", "share", "unshare", "invite", "web",
 	"machines", "join", "init", "daemon", "leave", "extension", "ext", "extensions", "deploy", "mods", "call", "update",
 	"hire", "uninstall", "version", "whoami", "approvals", "mcp", "briefing", "help", "completion",
 }
@@ -117,10 +117,10 @@ func LauncherKind(command string) (kind string, ok bool) {
 	if len(words) < 2 || commandBase(command) != "cdrop" {
 		return "", false
 	}
-	if slices.Contains(pool.Kinds, words[1]) {
+	if slices.Contains(agentapi.Kinds, words[1]) {
 		return words[1], true
 	}
-	if len(words) > 2 && slices.Contains(pool.Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(CLICommands, words[1]) {
+	if len(words) > 2 && slices.Contains(agentapi.Kinds, words[2]) && !strings.HasPrefix(words[1], "-") && !slices.Contains(CLICommands, words[1]) {
 		return words[2], true
 	}
 	return "", false
@@ -130,7 +130,7 @@ func LauncherKind(command string) (kind string, ok bool) {
 // session's subagents directly after it.
 func sortSessions(sessions []Session) {
 	rank := map[string]int{}
-	for i, k := range pool.Kinds {
+	for i, k := range agentapi.Kinds {
 		rank[k] = i
 	}
 	parentKey := func(s Session) string {
@@ -178,17 +178,17 @@ func Send(ctx context.Context, env *Env, providers []Provider, idx Index, s Sess
 	}
 	text = opts.withSender(text)
 	if asleep(s) {
-		sent, err := delivery(pool.DeliveryT3Prompt, "", sendT3(ctx, env, s, text))
+		sent, err := delivery(agentapi.DeliveryT3Prompt, "", sendT3(ctx, env, s, text))
 		return s, sent, err
 	}
 	// A raw web prompt can become a command or an empty Enter when pasted
 	// into a terminal. Claude checks its own multiline paste in typeClaude.
-	if opts.RequireDirect && (s.Agent == pool.Antigravity || s.Agent == pool.Pi && s.socket == "") {
-		if line := pasteLine(text); line == "" || pool.RunsCommand(line) {
+	if opts.RequireDirect && (s.Agent == agentapi.Antigravity || s.Agent == agentapi.Pi && s.socket == "") {
+		if line := pasteLine(text); line == "" || agentapi.RunsCommand(line) {
 			return s, Delivery{}, fmt.Errorf("cannot type this message safely into %s", s.ID)
 		}
 	}
-	if s.Subagent && s.Agent == pool.Claude {
+	if s.Subagent && s.Agent == agentapi.Claude {
 		parent, ok := idx.Parent(s)
 		if !ok {
 			return s, Delivery{}, fmt.Errorf("parent session of %s is not live", s.ID)
@@ -263,7 +263,7 @@ func followSession(idx Index, target Session) (Session, bool) {
 // Unsettled reports whether s has an ID that will change: a Pi session started without the Context
 // Drop extension is named by its process ("pid-…") until its first message makes it write a session file.
 func Unsettled(s Session) bool {
-	return s.Agent == pool.Pi && strings.HasPrefix(s.NativeID, "pid-")
+	return s.Agent == agentapi.Pi && strings.HasPrefix(s.NativeID, "pid-")
 }
 
 // Settle returns s as it is once its ID is stable. A Pi session started
@@ -343,8 +343,8 @@ func WaitForReply(ctx context.Context, newEnv func() (*Env, error), providers []
 				for _, m := range fresh[1:] {
 					replied = replied || m.Role == "assistant"
 				}
-				settled := current.Status == pool.StatusIdle || current.Status == pool.StatusBlocked ||
-					(current.Status == pool.StatusUnknown && stableCount >= 3)
+				settled := current.Status == agentapi.StatusIdle || current.Status == agentapi.StatusBlocked ||
+					(current.Status == agentapi.StatusUnknown && stableCount >= 3)
 				if replied && settled {
 					return fresh, current, nil
 				}

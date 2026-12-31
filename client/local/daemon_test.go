@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -28,7 +28,7 @@ func runDaemon(t *testing.T, handle func(w http.ResponseWriter, r *http.Request,
 	done, stopped := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(stopped)
-		done <- Daemon{Membership: pool.Membership{Server: srv.URL, Org: "lab", Machine: "laptop", Credential: "cdm_x"}, Local: &machineStub{}}.Run(ctx)
+		done <- Daemon{Membership: agentapi.Membership{Server: srv.URL, Org: "lab", Machine: "laptop", Credential: "cdm_x"}, Local: &machineStub{}}.Run(ctx)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -68,12 +68,12 @@ func TestADaemonTheServerRemovedStops(t *testing.T) {
 		if err != nil {
 			return
 		}
-		conn.Close(pool.CloseRemoved, "Ada Lovelace removed it")
+		conn.Close(agentapi.CloseRemoved, "Ada Lovelace removed it")
 	})
 	select {
 	case err := <-done:
-		var removed *pool.RemovedError
-		if !errors.As(err, &removed) || !errors.Is(err, pool.ErrRevoked) || removed.Reason != "Ada Lovelace removed it" {
+		var removed *agentapi.RemovedError
+		if !errors.As(err, &removed) || !errors.Is(err, agentapi.ErrRevoked) || removed.Reason != "Ada Lovelace removed it" {
 			t.Fatalf("the daemon stopped with %v", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -90,9 +90,9 @@ func TestADaemonCountsTheCallsItIsAnswering(t *testing.T) {
 			return
 		}
 		ctx := r.Context()
-		wsjson.Write(ctx, conn, pool.Frame{Type: "call", ID: "1", Name: "read", Input: json.RawMessage(`{"id":"cc-00000001"}`)})
+		wsjson.Write(ctx, conn, agentapi.Frame{Type: "call", ID: "1", Name: "read", Input: json.RawMessage(`{"id":"cc-00000001"}`)})
 		for {
-			var f pool.Frame
+			var f agentapi.Frame
 			if wsjson.Read(ctx, conn, &f) != nil {
 				return
 			}
@@ -104,7 +104,7 @@ func TestADaemonCountsTheCallsItIsAnswering(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		Daemon{Membership: pool.Membership{Server: srv.URL, Org: "lab", Machine: "laptop", Credential: "cdm_x"}, Local: local, Answering: &answering}.Run(ctx)
+		Daemon{Membership: agentapi.Membership{Server: srv.URL, Org: "lab", Machine: "laptop", Credential: "cdm_x"}, Local: local, Answering: &answering}.Run(ctx)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -115,13 +115,66 @@ func TestADaemonCountsTheCallsItIsAnswering(t *testing.T) {
 	waitFor(t, func() bool { return answering.Load() == 0 }, "the answered call to be uncounted")
 }
 
+func TestADaemonLeavesAConnectionThatWentSilent(t *testing.T) {
+	const ping = 200 * time.Millisecond
+	var tries atomic.Int32
+	again := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		try := tries.Add(1)
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if try == 1 {
+			// Nothing reads the first connection, so no ping on it is answered, and it stays open.
+			select {
+			case <-again:
+			case <-ctx.Done():
+			}
+			return
+		}
+		if try == 2 {
+			close(again)
+		}
+		for {
+			var f agentapi.Frame
+			if wsjson.Read(r.Context(), conn, &f) != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		Daemon{Membership: agentapi.Membership{Server: srv.URL, Org: "lab", Machine: "laptop", Credential: "cdm_x"}, Local: &machineStub{},
+			Heartbeat: time.Hour, PingEvery: ping}.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	select {
+	case <-again:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the daemon stayed on a connection that went silent")
+	}
+	// Longer than a ping, its answer and the wait before reconnecting take together.
+	time.Sleep(2*ping + 1500*time.Millisecond)
+	if n := tries.Load(); n != 2 {
+		t.Fatalf("the daemon connected %d times, leaving a connection that answers its pings", n)
+	}
+}
+
 // blockingRead answers a read once release is closed.
 type blockingRead struct {
 	*machineStub
 	release chan struct{}
 }
 
-func (b *blockingRead) Read(ctx context.Context, in pool.LocalRead) (pool.ReadResult, error) {
+func (b *blockingRead) Read(ctx context.Context, in agentapi.LocalRead) (agentapi.ReadResult, error) {
 	<-b.release
 	return b.machineStub.Read(ctx, in)
 }

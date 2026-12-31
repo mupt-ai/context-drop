@@ -1,14 +1,14 @@
 // Package example is a minimal compiled-in Context Drop extension.
 //
 // Add it to any server binary (including one in an external Go module) with a
-// single blank import alongside contextdrop.dev/context-drop/server:
+// single blank import alongside contextdrop.dev/context-drop/services/server:
 //
 //	package main
 //
 //	import (
 //		_ "contextdrop.dev/context-drop/extensions/example"
 //
-//		"contextdrop.dev/context-drop/server"
+//		"contextdrop.dev/context-drop/services/server"
 //	)
 //
 //	func main() {

@@ -14,22 +14,23 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/core/pool"
+	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 )
 
 // ── finding people and channels ─────────────────────────────────────────────
 
 var (
-	userID    = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
-	channelID = regexp.MustCompile(`^[CGD][A-Z0-9]{6,}$`)
+	slackTimestamp = regexp.MustCompile(`^[0-9]{1,20}\.[0-9]{6}$`)
+	userID         = regexp.MustCompile(`^[UW][A-Z0-9]{6,}$`)
+	channelID      = regexp.MustCompile(`^[CGD][A-Z0-9]{6,}$`)
 )
 
 // findUser resolves "@handle", "@email", or a user ID to a user ID and display name.
 func (e *Ext) findUser(ctx context.Context, cl Client, org, who string) (id, name string, err error) {
 	who = strings.TrimPrefix(strings.TrimSpace(who), "@")
 	if who == "" {
-		return "", "", pool.Errorf("bad_request", "name a Slack user: @handle, @email, or a user ID")
+		return "", "", agentapi.Errorf("bad_request", "name a Slack user: @handle, @email, or a user ID")
 	}
 	if userID.MatchString(who) {
 		return who, e.userName(ctx, cl, org, who), nil
@@ -80,7 +81,7 @@ func (e *Ext) findUser(ctx context.Context, cl Client, org, who string) (id, nam
 			}
 		}
 		if cursor = page.Metadata.NextCursor; cursor == "" {
-			return "", "", pool.Errorf("not_found", "no Slack user named %s", who)
+			return "", "", agentapi.Errorf("not_found", "no Slack user named %s", who)
 		}
 	}
 }
@@ -159,7 +160,7 @@ func (e *Ext) findChannel(ctx context.Context, cl Client, org, name string) (str
 			}
 		}
 		if cursor = page.Metadata.NextCursor; cursor == "" {
-			return "", pool.Errorf("not_found", "no Slack channel #%s the app can see (invite it, or check the name)", name)
+			return "", agentapi.Errorf("not_found", "no Slack channel #%s the app can see (invite it, or check the name)", name)
 		}
 	}
 }
@@ -216,7 +217,7 @@ func (e *Ext) resolveFor(ctx context.Context, cl Client, org, target, app string
 	case strings.HasPrefix(target, "slack:"):
 		ch, ts, _ := strings.Cut(strings.TrimPrefix(target, "slack:"), "/")
 		if !channelID.MatchString(ch) {
-			return conversation{}, pool.Errorf("bad_request", "%q is not a Slack thread like slack:C0123ABCD/1700000000.000100", target)
+			return conversation{}, agentapi.Errorf("bad_request", "%q is not a Slack thread like slack:C0123ABCD/1700000000.000100", target)
 		}
 		return conversation{channel: ch, thread: ts, dm: strings.HasPrefix(ch, "D")}, nil
 	case strings.HasPrefix(target, "@"):
@@ -258,11 +259,11 @@ const iconVersion = "1"
 // agentIcon is the picture an agent posts under: its harness's, so people see at a glance which kind of
 // agent wrote, or its machine's photo for a harness with no picture here. It is "" for no agent.
 func (e *Ext) agentIcon(ctx context.Context, org, agent string) string {
-	machine, session, ok := pool.SplitID(agent)
+	machine, session, ok := agentapi.SplitID(agent)
 	if !ok {
 		return ""
 	}
-	if icon := e.iconURL(pool.KindOf(session)); icon != "" {
+	if icon := e.iconURL(agentapi.KindOf(session)); icon != "" {
 		return icon
 	}
 	return e.host.MachinePhoto(org, machine)
@@ -289,12 +290,12 @@ const maxUsername = 80
 // agent with no name goes by its harness and session. A hire's address already names it, so
 // it gets no machine.
 func agentUsername(name, agent string) string {
-	machine, session, ok := pool.SplitID(agent)
+	machine, session, ok := agentapi.SplitID(agent)
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" {
-		name = strings.TrimSpace(pool.KindOf(session) + " " + session)
+		name = strings.TrimSpace(agentapi.KindOf(session) + " " + session)
 	}
-	if ok && !pool.IsAgentMachine(machine) && !strings.HasSuffix(name, "("+machine+")") {
+	if ok && !agentapi.IsAgentMachine(machine) && !strings.HasSuffix(name, "("+machine+")") {
 		suffix := " (" + machine + ")"
 		if r := []rune(name); len(r)+len([]rune(suffix)) > maxUsername {
 			name = strings.TrimSpace(string(r[:max(0, maxUsername-len([]rune(suffix)))]))
@@ -397,20 +398,20 @@ func (e *Ext) AppTarget(target string, isPerson bool) string {
 
 // Send posts a message for people. When an agent sends, replies in the thread it starts (or
 // continues), and in a DM it opens, are routed back to that agent.
-func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyTo string) (pool.SendResult, *pool.Error) {
+func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyTo string) (agentapi.SendResult, *agentapi.Error) {
 	if b, tok, ok := e.botFor(c.Org, replyTo); ok {
 		return e.sendAsBot(ctx, c.Org, c.Recipient, b, tok, target, text, replyTo)
 	}
 	cl, inst, perr := e.client(c.Org)
 	if perr != nil {
-		return pool.SendResult{}, perr
+		return agentapi.SendResult{}, perr
 	}
 	conv, err := e.resolve(ctx, cl, c.Org, target)
 	if err != nil {
-		return pool.SendResult{}, asPoolError(err)
+		return agentapi.SendResult{}, asPoolError(err)
 	}
 	if err := e.host.MayReach(c.Org, c.Machine, reachOf(conv, false)); err != nil {
-		return pool.SendResult{}, pool.Errorf("forbidden", "%v", err)
+		return agentapi.SendResult{}, agentapi.Errorf("forbidden", "%v", err)
 	}
 	said := text
 	args := map[string]any{"channel": conv.channel, "text": text, "unfurl_links": false, "unfurl_media": false}
@@ -438,7 +439,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 	}
 	at, err := post(ctx, cl, args)
 	if err != nil {
-		return pool.SendResult{}, asPoolError(err)
+		return agentapi.SendResult{}, asPoolError(err)
 	}
 	e.clearTypingSend(ctx, c.Org, "", cl, conv.channel, conv.thread, conv.dm, replyTo)
 	root := cmp.Or(conv.thread, at.TS)
@@ -454,7 +455,7 @@ func (e *Ext) Send(ctx context.Context, c sdk.Caller, target, text, from, replyT
 		e.rememberParent(ctx, cl, c.Org, inst.TeamID, inst.AppID, replyTo, conv, at, said)
 		e.echo(ctx, c.Org, at.Channel, conv.thread, at.TS, replyTo, said, "")
 	}
-	return pool.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil
+	return agentapi.SendResult{ID: ref(at.Channel, root), Delivered: true, Via: Name, TS: at.TS}, nil
 }
 
 type message struct {
@@ -473,6 +474,7 @@ type ReadRequest struct {
 	Limit  int    `json:"limit,omitempty"`
 	// Oldest keeps messages after this Slack timestamp.
 	Oldest string `json:"oldest,omitempty"`
+	before string // exclusive upper bound supplied by read_slack
 }
 
 // ReadMessage is one message read from Slack.
@@ -516,7 +518,7 @@ func (e *Ext) handleRead(w http.ResponseWriter, r *http.Request, c sdk.Caller) {
 func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller, in ReadRequest, bot *botClient) (ReadResult, error) {
 	org := c.Org
 	target := strings.TrimSpace(in.Target)
-	isHire := pool.IsAgentMachine(c.Machine)
+	isHire := agentapi.IsAgentMachine(c.Machine)
 	var (
 		conv   conversation
 		err    error
@@ -524,7 +526,7 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 	)
 	if isHire && strings.HasPrefix(target, "@") {
 		if c.Requester == "" {
-			return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+			return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
 		}
 		dmCl, dmApp, dmBotUser := cl, "", inst.BotUserID
 		if bot != nil {
@@ -535,14 +537,14 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 			return ReadResult{}, uerr
 		}
 		if e.host.LinkedPerson(org, "@"+uid) != c.Requester {
-			return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+			return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
 		}
 		conv, err = e.resolveFor(ctx, dmCl, org, "@"+uid, dmApp)
 		if err != nil {
 			return ReadResult{}, err
 		}
 		if !e.dmWith(ctx, dmCl, org, conv.channel, c.Requester) {
-			return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+			return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
 		}
 		cl, inst.BotUserID = dmCl, dmBotUser
 	} else {
@@ -562,14 +564,14 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 				cl, inst.BotUserID = bot.cl, bot.botUserID
 			case (bot == nil || cl.Token != bot.cl.Token) && e.dmWith(ctx, cl, org, conv.channel, c.Requester):
 			default:
-				return ReadResult{}, pool.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
+				return ReadResult{}, agentapi.Errorf("forbidden", "a hire reads a DM only on a message from the person it is with")
 			}
 		}
 	}
 	reach := reachOf(conv, true)
 	reach.Member = member
 	if err := e.host.MayReach(org, c.Machine, reach); err != nil {
-		return ReadResult{}, pool.Errorf("forbidden", "%v", err)
+		return ReadResult{}, agentapi.Errorf("forbidden", "%v", err)
 	}
 	limit := in.Limit
 	if limit <= 0 || limit > 200 {
@@ -578,6 +580,10 @@ func (e *Ext) read(ctx context.Context, cl Client, inst Workspace, c sdk.Caller,
 	q := url.Values{"channel": {conv.channel}, "limit": {strconv.Itoa(limit)}}
 	if in.Oldest != "" {
 		q.Set("oldest", in.Oldest)
+	}
+	if in.before != "" {
+		q.Set("latest", in.before)
+		q.Set("inclusive", "false")
 	}
 	method := "conversations.history"
 	if conv.thread != "" {
