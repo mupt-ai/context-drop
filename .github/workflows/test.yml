@@ -33,6 +33,7 @@ jobs:
           deno-version: v2.x
 
       - run: make lint-labels
+      - run: make test-modkit
 
       - name: Multi-binary stack end to end
         run: make e2e-stack

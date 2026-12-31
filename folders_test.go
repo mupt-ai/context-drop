@@ -22,6 +22,7 @@ const module = "contextdrop.dev/context-drop"
 // to it: a test may import anything, since a server test that drives a real client is how the two are
 // tested together. A new folder needs a row here, or a place in exempt.
 var mayUse = map[string][]string{
+	"modkit":               {},
 	"shared":               {},
 	"client":               {"shared", "mods/agents/agentapi", "mods/hires/hireapi", "mods", "extensions/sdk"},
 	"services/server":      {"shared", "mods/agents/agentapi", "mods/hires/hireapi", "mods", "services/mods", "extensions/sdk", "web", "."},
@@ -148,7 +149,7 @@ func TestCdropHoldsNoServerCode(t *testing.T) {
 // The core knows no extension by name: neither its code nor its tests are built with a first-party
 // extension, only with the contract in extensions/sdk.
 func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
-	core := []string{"-test", "./client/...", "./shared/...", "./mods/...", "./services/server/...", "./services/mods/...", "./cmd/cdrop", "./cmd/context-drop-server", "./cmd/context-drop-mods"}
+	core := []string{"-test", "./client/...", "./shared/...", "./modkit/...", "./mods/...", "./services/server/...", "./services/mods/...", "./cmd/cdrop", "./cmd/context-drop-server", "./cmd/context-drop-mods"}
 	for _, p := range goList(t, core...) {
 		for _, dep := range p.Deps {
 			if name, ours := inModule(dep); ours && under(name, "extensions") && !under(name, "extensions/sdk") {
@@ -162,7 +163,7 @@ func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
 // The managed entrypoint assembles extensions. Tests can exercise real providers.
 func TestCoreHasNoSlackDependenciesInSource(t *testing.T) {
 	provider := regexp.MustCompile(`(?i)(^|[^a-z0-9])slack([^a-z0-9]|$)`)
-	for _, root := range []string{"client", "core", "shared", "services/server", "services/mods", "extensions/sdk", "web/console", "web/shared", "services/hires/src", "cmd/cdrop", "cmd/context-drop-server", "cmd/context-drop-mods"} {
+	for _, root := range []string{"client", "core", "shared", "modkit", "services/server", "services/mods", "extensions/sdk", "web/console", "web/shared", "services/hires/src", "cmd/cdrop", "cmd/context-drop-server", "cmd/context-drop-mods"} {
 		err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

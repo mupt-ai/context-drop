@@ -3,7 +3,7 @@ PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
 
-.PHONY: lint-labels build install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
+.PHONY: test-modkit lint-labels build install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
 
 build:
 	cd core && go build -o ../bin/context-drop-relay ./cmd/context-drop-relay
@@ -46,7 +46,10 @@ race:
 lint-labels:
 	deno test --allow-read=web,extensions --lock=web/deno.lock --frozen web/labels_test.js
 
-validate: lint-labels fmt test race
+test-modkit:
+	deno test --lock=modkit/deno.lock --frozen modkit/mod_test.ts
+
+validate: lint-labels test-modkit fmt test race
 
 coverage:
 	cd core && go test -race -cover ./...
@@ -54,7 +57,7 @@ coverage:
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w client cmd core shared e2e extensions mods services/mods services/server web
+	gofmt -s -w client cmd core shared e2e extensions modkit mods services/mods services/server web
 
 tidy:
 	cd core && go mod tidy
