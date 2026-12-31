@@ -39,12 +39,13 @@ jobs:
   # The org server's tests run one at a time and take minutes, so three runners share them. On one runner they slow each
   # other down until some time out.
   postgres:
+    name: ${{ matrix.part == 'rest' && 'Other server tests' || format('Org server tests, part {0} of 3', matrix.part) }}
     runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, rest]
+        part: [1, 2, 3, rest]
 
     env:
       CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
@@ -66,15 +67,15 @@ jobs:
         with:
           cache: race
 
-      - name: Org server, a third of the tests
+      - name: Org server tests
         if: matrix.part != 'rest'
         shell: bash # with pipefail, so that finding no tests fails
         run: |
           names=$(grep -hoE '^func (Test|Example|Fuzz)\w*' services/server/orgserver/*_test.go | cut -c6- |
-            awk 'NR % 3 == ${{ matrix.part }}' | paste -sd '|' -)
+            awk 'NR % 3 == ${{ matrix.part }} % 3' | paste -sd '|' -)
           go test -race -count=1 -run "^($names)\$" ./services/server/orgserver
 
-      - name: Everything else on the server
+      - name: Other server tests
         if: matrix.part == 'rest'
         shell: bash
         run: |
