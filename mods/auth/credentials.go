@@ -203,3 +203,23 @@ func ByIdentity(ctx context.Context, h *modkit.Host, identityID string) (Credent
 	})
 	return c, err
 }
+
+// Registered resolves a grant subject without requiring a browser session.
+// People must still have both a linked account and a directory entry.
+func Registered(ctx context.Context, h *modkit.Host, id string) bool {
+	person, ok := strings.CutPrefix(id, "person:")
+	if !ok {
+		_, err := ByIdentity(ctx, h, id)
+		return err == nil
+	}
+	if !uuid.MatchString(person) {
+		return false
+	}
+	return h.Service(ctx, api.Name, func(c modkit.Context) error {
+		if _, err := one[string](c, "member", args{"person": person}); err != nil {
+			return err
+		}
+		_, err := people.Get(c, person)
+		return err
+	}) == nil
+}
