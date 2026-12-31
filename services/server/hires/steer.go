@@ -34,25 +34,19 @@ func (c hire) takesIn(t, w job) bool {
 	return t.OpenUntil.IsZero() || time.Now().Before(t.OpenUntil) || c.inChat(t, w, nil)
 }
 
-// fits reports whether the files of w may join the turn too. The worker writes what joins in one round to the log at once,
-// and an entry of it takes no more than one message's worth (see maxLogEntry). One that does not fit waits for its own turn.
+// The worker may re-encode images larger than they arrived. At its IMAGE_CAP (1.5 MiB in base64),
+// eight files take at most 12 MiB in the one log entry for a round (maxLogEntry is 16 MiB).
 func (c hire) fits(w job) bool {
-	size := func(j job) (n int64) {
-		for _, f := range j.Files {
-			n += cmp.Or(f.Size, maxAttachmentBytes)
-		}
-		return min(n, maxAttachedBytes)
-	}
-	total := size(w)
-	if c.steered(w) || total == 0 {
+	if c.steered(w) || len(w.Files) == 0 {
 		return true
 	}
+	files := len(w.Files)
 	for _, j := range c.Pending {
 		if c.steered(j) {
-			total += size(j)
+			files += len(j.Files)
 		}
 	}
-	return total <= maxAttachedBytes
+	return files <= 2*maxAttachments
 }
 
 // sameChat reports whether two messages are from one conversation with the hire: the same person in the same place, or

@@ -409,14 +409,17 @@ func TestWhatJoinsATurn(t *testing.T) {
 	}
 }
 
-// What joins a turn brings no more than one message's worth of images, which is what an entry of the log has room for. The
-// rest waits, and keeps no answer in its chat waiting with it.
+// Even small images can grow when re-encoded. A full round still lets a stop through,
+// and files waiting for the next turn do not hold up the answer.
 func TestImagesThatJoinATurnAreBounded(t *testing.T) {
-	image := func(size int64) []agentapi.Attachment { return []agentapi.Attachment{{Size: size}} }
-	ada := func(id string, files []agentapi.Attachment) job {
+	ada := func(id string, count int) job {
+		files := make([]agentapi.Attachment, count)
+		for i := range files {
+			files[i].Size = 700 << 10
+		}
 		return job{ID: id, Requester: "ada", MemberSince: "1", Sender: "website", Files: files}
 	}
-	h := hire{Turn: "a", Pending: []job{ada("a", image(maxAttachedBytes)), ada("b", image(6<<20)), ada("c", image(5<<20)), ada("d", nil), ada("e", image(4<<20)), ada("f", image(1))}}
+	h := hire{Turn: "a", Pending: []job{ada("a", 4), ada("b", 4), ada("c", 4), ada("d", 1), ada("stop", 0)}}
 	t0 := &h.Pending[0]
 	t0.Scope, t0.Policy = orgScope, h.baseInputScope(*t0)
 	got, _, err := h.steer("a", nil, maxPending, nil)
@@ -425,8 +428,8 @@ func TestImagesThatJoinATurnAreBounded(t *testing.T) {
 	for _, j := range got {
 		ids = append(ids, j.ID)
 	}
-	requiretest.Slice(t, ids, []string{"b", "d", "e"})
-	requiretest.Slice(t, h.unseenSteers([]string{"b"}), []string{"d", "e"})
+	requiretest.Slice(t, ids, []string{"b", "c", "stop"})
+	requiretest.Slice(t, h.unseenSteers([]string{"b"}), []string{"c", "stop"})
 	requiretest.Equal(t, len(h.unseenSteers(ids)), 0)
 }
 
