@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"contextdrop.dev/context-drop/mods/hires/api"
 	"contextdrop.dev/context-drop/sdk"
 	"contextdrop.dev/context-drop/server"
+	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -119,6 +121,42 @@ func TestWorkerRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The caller cannot assume that a failed storage response means rollback.
+	// Force an update error and require the same socket fence as on success.
+	dialWorker := func() *websocket.Conn {
+		t.Helper()
+		ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + old}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		if _, _, err := ws.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+	closed := func(ws *websocket.Conn) {
+		t.Helper()
+		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if _, _, err := ws.Read(wait); err == nil || wait.Err() != nil {
+			t.Fatal("worker socket survived rotation", err)
+		}
+	}
+	ws := dialWorker()
+	if _, err := conn.Exec(ctx, `CREATE FUNCTION fail_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN RAISE EXCEPTION 'synthetic update failure'; END $$;
+	CREATE TRIGGER interrupt_rotation AFTER UPDATE OF digest ON `+table+` FOR EACH ROW EXECUTE FUNCTION fail_rotation()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.RotateWorkerKey(inv, h.ID, old); err == nil {
+		t.Fatal("rotation did not fail")
+	}
+	closed(ws)
+	if _, err := conn.Exec(ctx, "DROP TRIGGER interrupt_rotation ON "+table); err != nil {
+		t.Fatal(err)
+	}
+	ws = dialWorker()
 	results := make(chan string, 2)
 	for range 2 {
 		go func() { token, _ := api.RotateWorkerKey(inv, h.ID, old); results <- token }()
@@ -127,6 +165,7 @@ func TestWorkerRotation(t *testing.T) {
 	if (a == "") == (b == "") {
 		t.Fatal("expected exactly one rotation")
 	}
+	closed(ws)
 	key := a + b
 	rejected := func(k string) {
 		if _, err := connect(k).Discover(ctx); !errors.Is(err, sdk.ErrUnauthorized) {

@@ -51,14 +51,13 @@ func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateW
 	commit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	token, err := auth.RotateWorker(commit, s.host, cred, in.CurrentDigest)
-	if err != nil {
-		return "", err
-	}
+	// A storage error can follow a committed update. Fence sockets even
+	// if the result is ambiguous. A valid worker can reconnect on rollback.
 	// Wait for any authentication using the old digest to finish binding.
 	// The principal and credential ID survive rotation. Keep in-flight HTTP
 	// calls active so a dispatched tool can still commit its receipt.
 	s.credentials.Lock()
 	s.sockets.revoke(cred.ID)
 	s.credentials.Unlock()
-	return token, nil
+	return token, err
 }

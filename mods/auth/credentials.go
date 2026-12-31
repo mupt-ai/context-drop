@@ -230,7 +230,7 @@ func Registered(ctx context.Context, h *modkit.Host, id string) bool {
 }
 
 // RotateWorker replaces a live bearer after the server verifies the hire
-// binding. The caller must invalidate existing connections on success.
+// binding. The caller must invalidate existing connections even on an ambiguous result.
 func RotateWorker(ctx context.Context, h *modkit.Host, c Credential, current string) (string, error) {
 	if c.Kind != "agent" || !uuid.MatchString(c.ID) || !uuid.MatchString(c.Label) || !uuid.MatchString(c.PersonID) || len(current) != 43 {
 		return "", denied
