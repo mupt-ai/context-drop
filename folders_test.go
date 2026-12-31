@@ -25,7 +25,7 @@ var mayUse = map[string][]string{
 	"core":            {"extensions/sdk"},
 	"client":          {"core", "mods", "extensions/sdk"},
 	"services/server": {"core", "mods", "services/mods", "extensions/sdk", "web", "."},
-	"mods":            {},                          // types and client
+	"mods":            {"core"},                    // types and client
 	"services/mods":   {"mods", "services/server"}, // runs mods, on the server's database
 	"web":             {},
 	"extensions/sdk":  {},

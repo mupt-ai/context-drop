@@ -85,14 +85,17 @@ func NewRootCommand(build BuildInfo) *cobra.Command {
 		cmd.AddCommand(commands...)
 	}
 	section("Start here", newSetupCommand())
-	section("Agents", newListCommand(), newReadCommand(), newAskCommand(), newSendCommand(), newStartCommand(), newStopCommand(),
+	section("Agents", newStartCommand(), newStopCommand(),
 		newApprovalsCommand(), newWhoamiCommand())
 	section("Hires", hireCommand(machineHireEnv))
-	section("People", newInboxCommand(), newReplyCommand(), newLinkCommand(), newGroupCommand(), newUploadCommand())
+	section("People", newInboxCommand(), newLinkCommand(), newGroupCommand(), newUploadCommand())
 	section("Org", newShareCommand(), newUnshareCommand(), newWebCommand(), newMachinesCommand(), newInitCommand(), newDaemonCommand())
 	section("Integrations", extensionCommands()...)
 	section("Mods", newModsCommand(), newCallCommand())
 	section("More", newUpdateCommand(build), newUninstallCommand())
+	for _, mod := range communications().Commands() {
+		cmd.AddCommand(mod)
+	}
 	cmd.SetHelpCommandGroupID("more")
 	// Cobra's usage template lists a command named help whatever it is told; `--help` is enough.
 	cmd.SetUsageTemplate(strings.ReplaceAll(cmd.UsageTemplate(), `(or .IsAvailableCommand (eq .Name "help"))`, `.IsAvailableCommand`))

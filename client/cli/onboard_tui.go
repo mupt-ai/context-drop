@@ -1184,7 +1184,9 @@ func (s *setupPages) pickAgents(bool) (nav, error) {
 const tryQuestion = "In one short line: what are you working on?"
 
 // askAgent is a seam for tests.
-var askAgent = localAsk
+var askAgent = func(ctx context.Context, id, question, from string) (string, error) {
+	return communications().LocalAsk(ctx, id, question, from)
+}
 
 // try ends the setup of someone alone in a new org by reaching one of the agents running here: it asks
 // the agent what it is working on, and shows the answer. The agent answers from a copy of itself, so

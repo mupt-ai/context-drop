@@ -1,7 +1,6 @@
 package orgserver
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,24 +67,6 @@ func byLastActive(list []agentapi.Agent) []agentapi.Agent {
 		out = append(out, kids...)
 	}
 	return out
-}
-
-func (s *Server) handleList(w http.ResponseWriter, r *http.Request, c caller) {
-	if !allowed(w, c, "list") {
-		return
-	}
-	var sel agentapi.Selector
-	if !decode(w, r, &sel) {
-		return
-	}
-	out := []agentapi.Listed{}
-	owner := s.ownerOf(c.org)
-	for _, a := range s.agents(c.org) {
-		if sel.Matches(a) {
-			out = append(out, agentapi.Listed{Agent: a, Owner: owner(a)})
-		}
-	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 // handleListView answers `cdrop list`: the members its view keeps, so a large org sends only those. The
@@ -157,67 +138,6 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request, c caller) {
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{"open": s.linksPage(r, c.org)})
 	}
-}
-
-func (s *Server) handleRead(w http.ResponseWriter, r *http.Request, c caller) {
-	if !allowed(w, c, "read") {
-		return
-	}
-	var in struct {
-		ID string `json:"id"`
-		agentapi.ReadOptions
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	_, machine, session, err := s.resolveAgent(c.org, in.ID)
-	if err != nil {
-		writeAgentError(w, err)
-		return
-	}
-	// A mod reads as nobody in particular.
-	origin := &agentapi.Origin{}
-	if c.mod == nil {
-		origin = &agentapi.Origin{Machine: c.machine, Sender: c.machineSource(), Owner: s.store.Owner(c.org, c.machine)}
-	}
-	out, perr := s.call(r.Context(), c.org, machine, "read", agentapi.LocalRead{ID: session, ReadOptions: in.ReadOptions, Origin: origin})
-	if perr != nil {
-		fail(w, perr)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(out)
-}
-
-// handleAsk has a copy of one agent answer a question, on the machine that runs it. It reads the
-// agent's context and changes nothing, so it needs the same capability as read.
-func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request, c caller) {
-	if !allowed(w, c, "read") {
-		return
-	}
-	var in agentapi.AskRequest
-	if !decode(w, r, &in) {
-		return
-	}
-	if strings.TrimSpace(in.Question) == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "question is empty")
-		return
-	}
-	id, machine, session, err := s.resolveAgent(c.org, in.ID)
-	if err != nil {
-		writeAgentError(w, err)
-		return
-	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(agentapi.AskWait + time.Minute))
-	a := s.author(r, c, in.From, in.Agent)
-	answer, perr := s.ask(r.Context(), c.org, machine, Message{From: a.Member, To: s.members(c.org)(id), Text: in.Question},
-		agentapi.LocalAsk{ID: session, Question: in.Question, From: a.from, ReplyTo: a.replyTo, Origin: a.origin(machine)})
-	s.recordMessage(r, c.org, a.logged(), id, "ask", perr)
-	if perr != nil {
-		fail(w, perr)
-		return
-	}
-	writeJSON(w, http.StatusOK, agentapi.AskResult{ID: id, Answer: answer})
 }
 
 // ask has a copy of an agent answer a question. m is the question as it is kept, which shows in the console while
@@ -356,8 +276,9 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, "bad_request", "name an agent ID, or the machine whose agents to stop")
 		return
 	}
-	targets, ok := s.targets(w, c.org, in.Target, replyTo)
-	if !ok {
+	targets, perr := s.targets(c.org, in.Target, replyTo)
+	if perr != nil {
+		fail(w, perr)
 		return
 	}
 	wait := agentapi.StopWaitFor(in.Timeout)
@@ -435,92 +356,14 @@ func sender(label, machine string) string {
 	return label + "@" + machine
 }
 
-// handleSend sends a machine's or a mod's message: to whoever one word names, or to every connected main agent a
-// filter matches.
-func (s *Server) handleSend(w http.ResponseWriter, r *http.Request, c caller) {
-	var in agentapi.SendRequest
-	if !decode(w, r, &in) {
-		return
-	}
-	a, to := s.author(r, c, in.From, in.Agent), cmp.Or(in.To, in.Target.ID)
-	switch {
-	case in.To != "" && !in.Target.IsZero():
-		writeError(w, http.StatusBadRequest, "bad_request", "name who it is for one way: to, or a target")
-		return
-	case to == "" && in.Target.IsZero():
-		writeError(w, http.StatusBadRequest, "bad_request", "name a target: a person, a group, an agent ID, or all, machine, cwd, or kind")
-		return
-	case in.IdempotencyKey != "" && (c.mod != nil || to == ""):
-		writeError(w, http.StatusBadRequest, "bad_request", "an idempotency key is for a message from a machine to whoever one name stands for")
-		return
-	}
-	if to != "" {
-		once := ""
-		if in.IdempotencyKey != "" {
-			once = "machine\x00" + c.machine + "\x00" + in.IdempotencyKey
-		}
-		m := Message{Text: in.Text}
-		if dest, ok := strings.CutPrefix(to, "report:"); ok {
-			hire, route, _ := strings.Cut(dest, ":")
-			machine, _, valid := agentapi.SplitID(hire)
-			if !valid || !agentapi.IsAgentMachine(machine) || route == "" || a.replyTo == "" || c.mod != nil {
-				fail(w, agentapi.Errorf("bad_request", "invalid report address"))
-				return
-			}
-			a.reportRoute = route
-			if once != "" {
-				once += "\x00" + route
-			}
-			to = hire
-		}
-		if strings.HasPrefix(to, webPrefix) {
-			if c.mod != nil || a.replyTo == "" {
-				fail(w, agentapi.Errorf("not_found", "no web message to answer here"))
-				return
-			}
-			id := strings.TrimPrefix(to, webPrefix)
-			if _, perr := s.webReplyUser(c.org, a.replyTo, id); perr != nil {
-				fail(w, perr)
-				return
-			}
-			var perr *agentapi.Error
-			m, perr = webMessage(in.Text, nil)
-			if perr != nil {
-				fail(w, perr)
-				return
-			}
-			m.ReplyTo = id
-			to = ""
-		}
-		sent, perr := s.sendTo(r.Context(), a, to, m, once)
-		if perr != nil {
-			fail(w, perr)
-			return
-		}
-		writeJSON(w, http.StatusOK, sent)
-		return
-	}
-	if !allowed(w, c, "send") {
-		return
-	}
-	if perr := checkText(in.Text); perr != nil {
-		fail(w, perr)
-		return
-	}
-	if ids, ok := s.targets(w, c.org, in.Target, a.replyTo); ok {
-		writeJSON(w, http.StatusOK, agentapi.SendResponse{Results: s.sendEach(r.Context(), a, ids, Message{Text: in.Text})})
-	}
-}
-
 // targets are the agents a request names: one by its ID, or the connected main agents that match, except
-// the one that asks. Subagents hear, and end, through theirs. When not ok, it has answered the request.
-func (s *Server) targets(w http.ResponseWriter, org string, target agentapi.Selector, asker string) (ids []string, ok bool) {
+// the one that asks. Subagents hear, and end, through theirs.
+func (s *Server) targets(org string, target agentapi.Selector, asker string) (ids []string, perr *agentapi.Error) {
 	if target.ID != "" {
 		if _, _, err := splitAgent(target.ID); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-			return nil, false
+			return nil, agentapi.Errorf("bad_request", "%s", err)
 		}
-		return []string{target.ID}, true
+		return []string{target.ID}, nil
 	}
 	for _, a := range s.agents(org) {
 		if a.Role == agentapi.RoleMain && a.Status != agentapi.StatusOffline && a.ID != asker && target.Matches(a) {
@@ -528,8 +371,7 @@ func (s *Server) targets(w http.ResponseWriter, org string, target agentapi.Sele
 		}
 	}
 	if len(ids) == 0 {
-		writeError(w, http.StatusNotFound, "not_found", "no connected agent matches")
-		return nil, false
+		return nil, agentapi.Errorf("not_found", "no connected agent matches")
 	}
-	return ids, true
+	return ids, nil
 }

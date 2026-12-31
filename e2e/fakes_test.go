@@ -438,6 +438,7 @@ func (f *fakeSlackAPI) signEvent(secret, eventID string, event map[string]any) (
 // ── Fake Local Machine (agentapi.Local backed by real local.Daemon WebSocket) ────
 
 type deliveredMessage struct {
+	ReplyTo string
 	Session string
 	Text    string
 	From    string
@@ -491,15 +492,18 @@ func (m *fakeLocalMachine) Send(_ context.Context, in agentapi.LocalSend) (agent
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sent = append(m.sent, deliveredMessage{
-		Session: in.ID,
-		Text:    in.Text,
-		From:    in.From,
-		At:      time.Now(),
+		Session: in.ID, ReplyTo: in.ReplyTo,
+		Text: in.Text,
+		From: in.From,
+		At:   time.Now(),
 	})
 	return agentapi.SendResult{ID: m.name + "/" + in.ID, Delivered: true}, nil
 }
 
 func (m *fakeLocalMachine) Ask(_ context.Context, in agentapi.LocalAsk) (agentapi.AskResult, error) {
+	if strings.HasPrefix(in.Question, "Which queue handles ") {
+		return agentapi.AskResult{ID: in.ID, Answer: "checkout"}, nil
+	}
 	return agentapi.AskResult{ID: in.ID, Answer: "answer to: " + in.Question}, nil
 }
 

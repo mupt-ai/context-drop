@@ -330,7 +330,7 @@ func startRemote(cmd *cobra.Command, m agentapi.Membership, req agentapi.StartRe
 			}
 			return fmt.Errorf("started %s, but its session could not be told from one its arguments resumed, so there is no telling its reply from an earlier one to the same words; read it with `cdrop read %s`", started, res.ID)
 		}
-		if err := orgWaitReply(cmd, agentapi.Client{Membership: m}, res.ID, req.Prompt, "", res.Prior, waitTimeout, cmd.ErrOrStderr()); err != nil {
+		if err := communications().OrgWaitReply(cmd, agentapi.Client{Membership: m}, res.ID, req.Prompt, "", res.Prior, waitTimeout, cmd.ErrOrStderr()); err != nil {
 			return err
 		}
 	}

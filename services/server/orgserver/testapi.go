@@ -23,7 +23,7 @@ func (s *Server) HostMachine(ctx context.Context, org, name string, local agenta
 	return s.hostMachine(ctx, org, name, local)
 }
 
-// ModSendForTest invokes handleSend directly as a mod with the given capabilities.
+// ModSendForTest invokes.baseRPC("send") directly as a mod with the given capabilities.
 func (s *Server) ModSendForTest(org string, can []string, body string) *httptest.ResponseRecorder {
 	grant := mods.Grant{Org: org, Mod: "standup", Can: map[string]bool{}}
 	for _, c := range can {
@@ -31,7 +31,7 @@ func (s *Server) ModSendForTest(org string, can []string, body string) *httptest
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/v1/"+org+"/send", strings.NewReader(body))
-	s.handleSend(w, r, caller{org: org, mod: &grant})
+	s.baseRPC("send")(w, r, caller{org: org, mod: &grant})
 	return w
 }
 

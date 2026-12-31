@@ -14,6 +14,7 @@ import (
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
+	"contextdrop.dev/context-drop/mods"
 	"contextdrop.dev/context-drop/services/server/corehost"
 )
 
@@ -316,28 +317,30 @@ func (s *Server) toolReadAgent(ctx context.Context, c Caller, args json.RawMessa
 
 // toolAskAgent has a copy of an agent answer from its transcript, on its own machine, so asking is a read.
 func (s *Server) toolAskAgent(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
-	var in struct{ ID, Question string }
-	_ = json.Unmarshal(args, &in)
-	id, machine, session, err := s.readable(c, in.ID)
+	base := mods.Base{Ask: func(ctx context.Context, in agentapi.AskRequest) (agentapi.AskResult, error) {
+		id, machine, session, err := s.readable(c, in.ID)
+		if err != nil {
+			return agentapi.AskResult{}, err
+		}
+		raw, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", agentapi.LocalAsk{ID: session, Question: in.Question, From: c.from(),
+			Origin: originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
+		s.logMessage(c, id, "ask", perr)
+		if perr != nil && perr.Code == "timeout" {
+			// Out of time, on the machine or on the way to it; an ask that went wrong says why itself.
+			return agentapi.AskResult{}, fmt.Errorf("%s; read_agent shows its latest messages at once", perr.Message)
+		}
+		if perr != nil {
+			return agentapi.AskResult{}, perr
+		}
+		var out agentapi.AskResult
+		_ = json.Unmarshal(raw, &out)
+		return out, nil
+	}}
+	out, err := base.Call(ctx, "base:ask", args, 0)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(in.Question) == "" {
-		return "", fmt.Errorf("the question is empty")
-	}
-	raw, perr := s.callFor(ctx, askToolWait+askToolGrace, c.Org, machine, "ask", agentapi.LocalAsk{ID: session, Question: in.Question, From: c.from(),
-		Origin: originOf(c, machine), WaitMS: askToolWait.Milliseconds()})
-	s.logMessage(c, id, "ask", perr)
-	if perr != nil && perr.Code == "timeout" {
-		// Out of time, on the machine or on the way to it; an ask that went wrong says why itself.
-		return "", fmt.Errorf("%s; read_agent shows its latest messages at once", perr.Message)
-	}
-	if perr != nil {
-		return "", perr
-	}
-	var out agentapi.AskResult
-	_ = json.Unmarshal(raw, &out)
-	return out.Answer, nil
+	return out.(agentapi.AskResult).Answer, nil
 }
 
 // maxPeerText is the longest message one hire sends another, in bytes.
@@ -473,20 +476,38 @@ const sendAppConsole = "console"
 // toolSend sends a hire's message to whoever to names, as anyone's is sent, where the hire was given leave to send. It
 // learns nothing of a hire that does not take its messages, not even that it is there.
 func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
-	var in struct {
-		Files []webFile `json:"files"`
-		To    string    `json:"to"`
-		App   string    `json:"app"`
-		Text  string    `json:"text"`
-	}
+	var in hireSend
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", err
 	}
 	in.To = strings.TrimSpace(in.To)
-	app := strings.ToLower(strings.TrimSpace(in.App))
 	if in.To == "" {
 		return "", errors.New("name who or where the message is for")
 	}
+	var result string
+	base := mods.Base{Deliver: func(ctx context.Context, d mods.Delivery) (agentapi.SendResponse, error) {
+		var err error
+		result, err = s.deliverHire(ctx, c, in, d)
+		return agentapi.SendResponse{}, err
+	}}
+	raw, err := json.Marshal(agentapi.SendRequest{To: in.To, Text: in.Text})
+	if err != nil {
+		return "", err
+	}
+	_, err = base.Call(ctx, "base:send", raw, 0)
+	return result, err
+}
+
+type hireSend struct {
+	Files []webFile `json:"files"`
+	To    string    `json:"to"`
+	App   string    `json:"app"`
+	Text  string    `json:"text"`
+}
+
+// The host applies the hire's app grants and turn-specific reply provenance.
+func (s *Server) deliverHire(ctx context.Context, c Caller, in hireSend, d mods.Delivery) (string, error) {
+	app := strings.ToLower(strings.TrimSpace(in.App))
 
 	m := Message{Text: in.Text}
 	var may, refused []string
@@ -495,8 +516,8 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 
 	switch {
 	case app == "" || app == sendAppConsole:
-		if strings.HasPrefix(in.To, webPrefix) {
-			id := strings.TrimPrefix(in.To, webPrefix)
+		if d.ReplyID != "" {
+			id := d.ReplyID
 			if c.Keyed {
 				return "", errors.New("this turn cannot answer a web message")
 			}

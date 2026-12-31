@@ -92,7 +92,12 @@ func newModsCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	cmd.AddCommand(newDeployCommand())
+	cmd.AddCommand(newDeployCommand(), &cobra.Command{
+		Use:   "base",
+		Short: "Print the bundled mod catalog with input and output schemas",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return writeJSON(cmd.OutOrStdout(), mods.Discover()) },
+	})
 	return cmd
 }
 
@@ -124,8 +129,10 @@ func callMod(cmd *cobra.Command, name string, args []string) error {
 	}
 	c := orgClient(cmd, m)
 	// Extensions registered on the org server declare their own CLI commands in their manifests.
-	if ext, extFound, extErr := findExtension(cmd.Context(), c, name); extErr == nil && extFound && len(ext.Commands) > 0 {
-		return runDeclarativeExtensionCommand(cmd, c, ext, args)
+	if !strings.HasPrefix(name, mods.BasePrefix) {
+		if ext, extFound, extErr := findExtension(cmd.Context(), c, name); extErr == nil && extFound && len(ext.Commands) > 0 {
+			return runDeclarativeExtensionCommand(cmd, c, ext, args)
+		}
 	}
 	if slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "--help" }) {
 		return modHelp(cmd, c, name)
@@ -170,6 +177,16 @@ func listMods(ctx context.Context, c agentapi.Client) ([]mods.Summary, error) {
 
 // findMod is the org's mod of this name, and its input's schema.
 func findMod(ctx context.Context, c agentapi.Client, name string) (mods.Summary, inputSchema, bool, error) {
+	if strings.HasPrefix(name, mods.BasePrefix) {
+		for _, d := range mods.Discover() {
+			if d.Name == name {
+				var schema inputSchema
+				err := json.Unmarshal(d.Input, &schema)
+				return mods.Summary{Name: d.Name, Description: d.Description, Input: d.Input, Author: "cdrop"}, schema, true, err
+			}
+		}
+		return mods.Summary{}, inputSchema{}, false, nil
+	}
 	list, err := listMods(ctx, c)
 	if err != nil {
 		return mods.Summary{}, inputSchema{}, false, err

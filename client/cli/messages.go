@@ -98,31 +98,6 @@ func newInboxCommand() *cobra.Command {
 	return cmd
 }
 
-func newReplyCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "reply MESSAGE_ID TEXT...",
-		Short: "Answer a message sent to you",
-		Long: "Answer a message in your inbox, by the ID `cdrop inbox` prints: whoever sent it gets your words. Use - as TEXT to\n" +
-			"read it from stdin. It takes your own API key, one that can Message: set " + apiKeyEnv + ", or type it when asked.",
-		Args: cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			text, err := messageText(cmd, args[1:])
-			if err != nil {
-				return err
-			}
-			call, err := asPerson(cmd, "Message")
-			if err != nil {
-				return err
-			}
-			var sent agentapi.SendResponse
-			if err := call("POST", "/v1/messages/"+url.PathEscape(args[0])+"/reply", map[string]string{"text": text}, &sent); err != nil {
-				return err
-			}
-			return saySent(cmd, "whoever sent it", sent)
-		},
-	}
-}
-
 // saySent says how a message to typed went, to each member it was for. Where it was posted, for a place, is printed.
 func saySent(cmd *cobra.Command, typed string, sent agentapi.SendResponse) error {
 	failed := 0

@@ -233,7 +233,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request, c caller) 
 
 // handleCall runs a mod for a machine (the CLI, an agent) or for another mod with "call".
 func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
-	if !s.modsOn(w) || !allowed(w, c, "call") {
+	if !allowed(w, c, "call") {
 		return
 	}
 	var in struct {
@@ -243,15 +243,30 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, c caller) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if name := r.PathValue("name"); strings.HasPrefix(name, mods.BasePrefix) {
+		s.joinedOrMod(func(w http.ResponseWriter, r *http.Request, c caller) {
+			s.runBase(w, r, c, name, in.Input, in.Agent, true)
+		})(w, r, c)
+		return
+	}
+	if !s.modsOn(w) {
+		return
+	}
 	who, depth := mods.Caller{Kind: "machine", Machine: c.machine}, 0
 	switch {
 	case c.mod != nil:
 		who = mods.Caller{Kind: "mod", Mod: c.mod.Mod, OriginHost: c.mod.OriginHost, OriginMachine: c.mod.OriginMachine}
 		depth = c.mod.Depth + 1
-		// A mod must not gain, through one it calls, an owner-gated capability it does not have.
+		// A helper cannot add communication or owner-gated extension grants to the call chain.
+		// KV is private to the callee.
+		for _, cap := range []string{"list", "read", "send"} {
+			if !c.may(cap) {
+				who.BlockedCaps = append(who.BlockedCaps, cap)
+			}
+		}
 		s.syncOrgExtensions(c.org)
 		for _, spec := range s.registry().Capabilities(c.org) {
-			if spec.RequiresOwner && !c.mod.Can[spec.Name] {
+			if spec.RequiresOwner && !c.may(spec.Name) {
 				who.BlockedCaps = append(who.BlockedCaps, spec.Name)
 			}
 		}

@@ -326,128 +326,61 @@ func (s *mcpServer) isExtensionTool(ctx context.Context, name string) bool {
 
 func (s *mcpServer) call(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	var out any
-	switch name {
-	case "members":
-		var in struct {
-			agentapi.Selector
-			Owner string `json:"owner"`
-		}
-		_ = json.Unmarshal(args, &in)
-		page, err := s.client.ListView(ctx, agentapi.ListQuery{Selector: in.Selector, Owner: in.Owner, View: agentapi.View{All: true},
-			Here: mine(ctx, s.client.Membership, in.Selector)})
+	if tool := communications().Tools()[name]; tool != nil {
+		result, err := tool(ctx, s.client, args)
 		if err != nil {
 			return "", err
 		}
-		out = page.Members
-	case "read":
-		var in struct {
-			ID string `json:"id"`
-			agentapi.ReadOptions
+		if text, ok := result.(string); ok {
+			return text, nil
 		}
-		_ = json.Unmarshal(args, &in)
-		// A session on this machine is read here, as the CLI reads it, whether or not the org can.
-		id, who, err := agentCalled(ctx, in.ID)
-		if err != nil {
-			return "", err
-		}
-		if who != nil {
-			return "", fmt.Errorf("%s is a %s, and read is for agents: what is sent to you arrives as your next prompt", in.ID, who.Kind)
-		}
-		var res agentapi.ReadResult
-		if session, ok := onThisMachine(s.client.Membership, id); ok {
-			res, err = orgRead(ctx, s.client.Membership, s.client.Machine, session, in.ReadOptions)
-		} else {
-			res, err = s.client.Read(ctx, id, in.ReadOptions)
-		}
-		if err != nil {
-			return "", err
-		}
-		// The text `read` prints, which keeps a busy agent's tool calls to a line each.
-		var b strings.Builder
-		printReadHeader(&b, res.Agent.ID, res.Agent.Kind, res.Agent.Status, res.Agent.Cwd)
-		printEntries(&b, res.Entries)
-		fmt.Fprintf(&b, "\n(cursor: %s; pass it as after= to read only newer entries)\n", res.Cursor)
-		return b.String(), nil
-	case "send":
-		var in struct{ ID, Text string }
-		_ = json.Unmarshal(args, &in)
-		id, who, err := agentCalled(ctx, in.ID)
-		if err != nil {
-			return "", err
-		}
-		if session, ok := onThisMachine(s.client.Membership, id); ok && who == nil {
-			if out, err = localSend(ctx, s.client.Membership, session, in.Text); err != nil {
+		out = result
+	} else {
+		switch name {
+		case "start", "stop", "upload":
+			return s.runTool(ctx, name, args)
+		case "machines":
+			var in struct{ Machine string }
+			_ = json.Unmarshal(args, &in)
+			if in.Machine != "" {
+				return runCommand(ctx, newMachinesSessionsCommand(), "--", in.Machine)
+			}
+			list, err := s.client.Machines(ctx)
+			if err != nil {
 				return "", err
 			}
-			break
-		}
-		res, err := s.client.Send(ctx, agentapi.SendRequest{To: in.ID, Text: in.Text, Agent: callerAgent(ctx)})
-		if err != nil {
-			return "", err
-		}
-		out = res
-	case "start", "stop", "upload":
-		return s.runTool(ctx, name, args)
-	case "machines":
-		var in struct{ Machine string }
-		_ = json.Unmarshal(args, &in)
-		if in.Machine != "" {
-			return runCommand(ctx, newMachinesSessionsCommand(), "--", in.Machine)
-		}
-		list, err := s.client.Machines(ctx)
-		if err != nil {
-			return "", err
-		}
-		out = machineRows(s.client.Machine, list)
-	case "mods":
-		list, err := listMods(ctx, s.client)
-		if err != nil {
-			return "", err
-		}
-		out = modRows(callable(list, nil))
-	case "ask":
-		var in struct{ ID, Question string }
-		_ = json.Unmarshal(args, &in)
-		id, who, err := agentCalled(ctx, in.ID)
-		if err != nil {
-			return "", err
-		}
-		if who != nil || agentapi.IsPeopleTarget(id) {
-			return "", errNotAsked(id)
-		}
-		in.ID = id
-		if session, ok := onThisMachine(s.client.Membership, in.ID); ok {
-			return localAsk(ctx, session, in.Question, "")
-		}
-		res, err := s.client.Ask(ctx, agentapi.AskRequest{ID: in.ID, Question: in.Question, Agent: callerAgent(ctx)})
-		if err != nil {
-			return "", err
-		}
-		return res.Answer, nil
-	default:
-		if len(args) == 0 {
-			args = json.RawMessage("{}")
-		}
-		if s.isExtensionTool(ctx, name) {
+			out = machineRows(s.client.Machine, list)
+		case "mods":
+			list, err := listMods(ctx, s.client)
+			if err != nil {
+				return "", err
+			}
+			out = modRows(callable(list, nil))
+		default:
+			if len(args) == 0 {
+				args = json.RawMessage("{}")
+			}
+			if s.isExtensionTool(ctx, name) {
+				var res struct {
+					Text string `json:"text"`
+				}
+				if err := s.client.Post(ctx, "extensions/tools/"+url.PathEscape(name)+"/call", map[string]any{"args": args, "agent": callerAgent(ctx)}, &res); err != nil {
+					return "", err
+				}
+				return res.Text, nil
+			}
 			var res struct {
-				Text string `json:"text"`
+				Output json.RawMessage `json:"output"`
 			}
-			if err := s.client.Post(ctx, "extensions/tools/"+url.PathEscape(name)+"/call", map[string]any{"args": args, "agent": callerAgent(ctx)}, &res); err != nil {
+			if err := s.client.Post(ctx, "mods/"+url.PathEscape(name)+"/call", map[string]any{"input": args, "agent": callerAgent(ctx)}, &res); err != nil {
 				return "", err
 			}
-			return res.Text, nil
+			var str string
+			if json.Unmarshal(res.Output, &str) == nil {
+				return str, nil
+			}
+			return string(res.Output), nil
 		}
-		var res struct {
-			Output json.RawMessage `json:"output"`
-		}
-		if err := s.client.Post(ctx, "mods/"+url.PathEscape(name)+"/call", map[string]any{"input": args, "agent": callerAgent(ctx)}, &res); err != nil {
-			return "", err
-		}
-		var str string
-		if json.Unmarshal(res.Output, &str) == nil {
-			return str, nil
-		}
-		return string(res.Output), nil
 	}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	return string(b), nil

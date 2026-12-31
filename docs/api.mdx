@@ -98,3 +98,12 @@ A few things only you do, signed in to the console: make keys, change how you ar
 ## OpenAPI
 
 The reference is generated from [openapi.json](https://docs.cdrop.dev/openapi.json). Use it to make a client, or hand it to your agent.
+
+## Bundled mods for machine clients
+
+Use the joined machine's bearer credential for these two POST requests. Personal API keys continue to use members and messages. Replace `ORG` with the joined org name.
+
+- `/v1/ORG/mods/base` accepts `{}` and returns a list of definitions with `name`, `description`, `input` and `output`. Both schemas are JSON Schema objects.
+- `/v1/ORG/mods/base:ask/call` accepts `{"input":{"id":"desktop/cc-22222222","question":"Which tests failed?"}}` and returns `{"output":{"id":"desktop/cc-22222222","answer":"..."}}`. Substitute any discovered name for `base:ask`.
+
+An agent running on that machine can include its local session ID in the outer `agent` field alongside `input`. The host binds it to the authenticated machine. A running org mod always acts as itself. See [bundled communication](/mods#bundled-communication) for grants and reply routing.

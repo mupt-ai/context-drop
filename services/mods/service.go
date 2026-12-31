@@ -193,7 +193,7 @@ func (s *Service) List(_ context.Context, org string) ([]mods.Summary, error) {
 
 // Call runs a mod, which calls back into the org server at apiBase unless s.APIBase pins another.
 func (s *Service) Call(ctx context.Context, org, name string, input json.RawMessage, caller mods.Caller, depth int, apiBase string, extTypes map[string]string) (json.RawMessage, error) {
-	if depth > 4 {
+	if depth > mods.MaxDepth {
 		return nil, mods.Errorf("bad_request", "mods called each other more than 4 deep")
 	}
 	m, src, err := s.store.Get(org, name)

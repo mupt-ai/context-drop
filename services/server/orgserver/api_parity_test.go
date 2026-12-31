@@ -171,6 +171,7 @@ var apiCallFor = map[string]string{
 
 // noAPICall are the routes with no call in the API, by why.
 var noAPICall = map[string][]string{
+	"the compiled machine RPC catalog describes the local binary too; personal keys use members and messages": {"POST /v1/{org}/mods/base"},
 	"only a person signed in does it themselves, or what holds a key could give itself more": {
 		"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "POST /api/reached/{token}",
 		"GET /api/approval", "POST /api/approval", "GET /api/device", "POST /api/device",

@@ -1,11 +1,41 @@
 ---
 title: "Mods"
-description: "Commands an org adds: one TypeScript file each, run on the org's server."
+description: "Bundled communication commands and TypeScript mods for your org."
 sidebarTitle: "Overview"
 icon: "puzzle-piece"
 ---
 
-A mod is one TypeScript file deployed to the org's server. `cdrop <name>` runs it, agents see it as a tool, and anything with a credential can call it over HTTP. It runs on the server and can do only what its `can` list grants.
+Context Drop ships communication mods with the CLI and server. They work without a deployment or Deno. An org can also deploy TypeScript mods that combine these operations. Extensions connect third-party services.
+
+## Bundled communication
+
+Use the usual commands or discover the JSON input and output schemas.
+
+```bash
+cdrop mods base
+cdrop ask desktop/cc-22222222 "Which tests failed?"
+cdrop call base:ask --id desktop/cc-22222222 --question "Which tests failed?" --print-json
+```
+
+The first command works offline. The familiar commands keep local session lookup, waiting, files and terminal output. Named calls use the joined machine's org. The `base:` prefix keeps bundled names separate from deployed names, including an org mod called `send`.
+
+| Mod | Input | Output | Grant for a deployed caller |
+| --- | --- | --- | --- |
+| `base:list` | Agent selector, such as `{"machine":"desktop"}` | Matching agents | `list` |
+| `base:read` | Agent `id` and optional `last`, `all`, `tools` or `after` | Transcript and cursor | `read` |
+| `base:ask` | Agent `id` and `question` | Agent ID and answer | `read` |
+| `base:send` | `to` or a `target` selector, and `text` | Delivery results | `send` for members, the extension's grant for its destinations |
+| `base:reply` | Original web message `id` and `text` | Delivery results | Only the receiving agent can reply |
+
+To answer another agent, send to the return address it supplied. For a web message, the host checks the original recipient before routing the reply. A person's `cdrop reply` uses their own key and inbox. A deployed mod cannot impersonate either recipient.
+
+A deployed mod can use `await cd.call("base:ask", { id, question })` with `can: ["call", "read"]`. Each named call counts toward the four-level limit. A helper needs its own grants and inherits the caller's restrictions on communication and owner-gated extension access. If an existing helper relies on a capability its caller lacks, grant that capability to the caller before using it. Each mod keeps its own key-value store.
+
+See the [review and triage apps](https://github.com/mupt-ai/context-drop/tree/main/examples/communication) for complete CLI and HTTP consumers.
+
+## Org mods
+
+An org mod is one TypeScript file deployed to the org's server. `cdrop <name>` runs it, agents see it as a tool, and anything with a credential can call it over HTTP. It runs on the server and can do only what its `can` list grants.
 
 ```ts
 // stuck.ts
@@ -79,4 +109,4 @@ cdrop setup agents --mcp
 
 ## How It Runs
 
-Each call runs in its own [Deno](https://deno.com) process with no file, environment, or subprocess access. See [How mods run](/mods/runtime).
+Each deployed mod call runs in its own [Deno](https://deno.com) process with no file, environment, or subprocess access. See [How mods run](/mods/runtime).
