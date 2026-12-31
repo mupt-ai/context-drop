@@ -13,6 +13,9 @@ func Migrations() []string {
 )`}
 }
 
+const inspectSQL = `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(id)
+ WHERE c.digest=$1::jsonb->>'digest' AND c.revoked_at IS NULL AND c.expires_at > now()`
+
 func Statements() map[string]string {
 	return map[string]string{
 		"begin": `WITH cleanup AS (DELETE FROM oauth WHERE expires_at <= now())
@@ -57,8 +60,10 @@ func Statements() map[string]string {
  )
  UPDATE credentials c SET digest=$1::jsonb->>'next', expires_at=clock_timestamp()+interval '1 hour'
  FROM locked WHERE c.id=locked.id AND locked.expires_at>clock_timestamp() RETURNING to_jsonb(c.id)`,
-		"inspect": `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(id)
- WHERE c.digest=$1::jsonb->>'digest' AND c.revoked_at IS NULL AND c.expires_at > now()`,
+		// A socket caches its identity. Wait for any unresolved digest
+		// replacement and recheck the predicate against the committed row.
+		"inspectSocket": inspectSQL + " FOR SHARE OF c",
+		"inspect":       inspectSQL,
 		"identity": `SELECT to_jsonb(m) FROM metadata m WHERE identity_id=$1::jsonb->>'identity'
  AND kind IN ('machine','agent','key') AND revoked_at IS NULL AND expires_at>now()`,
 		"list": `SELECT to_jsonb(m) FROM metadata m WHERE person_id=($1::jsonb->>'person')::uuid

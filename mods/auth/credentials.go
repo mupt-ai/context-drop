@@ -51,10 +51,14 @@ func one[T any](ctx modkit.Context, name string, in args) (T, error) {
 }
 
 func inspect(ctx modkit.Context, token string) (Credential, error) {
+	return inspectWith(ctx, token, "inspect")
+}
+
+func inspectWith(ctx modkit.Context, token, statement string) (Credential, error) {
 	if len(token) != 47 {
 		return Credential{}, denied
 	}
-	c, err := one[Credential](ctx, "inspect", args{"digest": hash(token)})
+	c, err := one[Credential](ctx, statement, args{"digest": hash(token)})
 	if err != nil {
 		return Credential{}, err
 	}
@@ -66,10 +70,19 @@ func inspect(ctx modkit.Context, token string) (Credential, error) {
 
 // Inspect resolves a live bearer without exposing its digest.
 func Inspect(ctx context.Context, h *modkit.Host, token string) (Credential, error) {
+	return resolve(ctx, h, token, "inspect")
+}
+
+// InspectSocket serializes socket admission with pending credential updates.
+func InspectSocket(ctx context.Context, h *modkit.Host, token string) (Credential, error) {
+	return resolve(ctx, h, token, "inspectSocket")
+}
+
+func resolve(ctx context.Context, h *modkit.Host, token, statement string) (Credential, error) {
 	var c Credential
 	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
 		var err error
-		c, err = inspect(call, token)
+		c, err = inspectWith(call, token, statement)
 		return err
 	})
 	return c, err

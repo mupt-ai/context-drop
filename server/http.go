@@ -88,7 +88,12 @@ func authenticationFailure(err error) error {
 func (s *Server) authenticate(ctx context.Context, token string) (core.Identity, error) {
 	s.credentials.RLock()
 	defer s.credentials.RUnlock()
-	c, err := auth.Inspect(ctx, s.host, token)
+	inspect := auth.Inspect
+	l, _ := ctx.Value(leaseKey{}).(*lease)
+	if l != nil {
+		inspect = auth.InspectSocket
+	}
+	c, err := inspect(ctx, s.host, token)
 	if err != nil {
 		return core.Identity{}, authenticationFailure(err)
 	}
@@ -100,7 +105,7 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 	if err := s.initialize(ctx, c, parent); err != nil {
 		return core.Identity{}, authenticationFailure(err)
 	}
-	if l, ok := ctx.Value(leaseKey{}).(*lease); ok {
+	if l != nil {
 		if err := s.sockets.bind(ctx, l, c, parent); err != nil {
 			return core.Identity{}, err
 		}

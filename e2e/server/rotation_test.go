@@ -195,6 +195,50 @@ func TestWorkerRotation(t *testing.T) {
 	if remaining < 59*time.Minute || remaining > time.Hour {
 		t.Fatal("wrong lifetime", remaining)
 	}
+	// Model a rotation whose caller lost the result before COMMIT. A reconnect
+	// has to wait for the transaction, then reject the superseded digest.
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "UPDATE "+table+" SET digest='synthetic-next-generation' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	status := make(chan int, 1)
+	go func(token string) {
+		ws, resp, _ := websocket.Dial(wait, origin+"/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+		if ws != nil {
+			ws.CloseNow()
+		}
+		if resp == nil {
+			status <- 0
+			return
+		}
+		status <- resp.StatusCode
+	}(key)
+	for {
+		var blocked bool
+		if err := tx.QueryRow(wait, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case code := <-status:
+			t.Fatalf("reconnect completed before rotation commit: %d", code)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(wait); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-status; code != http.StatusUnauthorized {
+		t.Fatalf("reconnect returned %d after rotation", code)
+	}
 	if _, err := authapi.Revoke(inv, id); err != nil {
 		t.Fatal(err)
 	}
