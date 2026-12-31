@@ -17,6 +17,7 @@ type lease struct {
 	cancel       context.CancelFunc
 	timer        *time.Timer
 	credentialID string
+	parent       string
 }
 type leaseKey struct{}
 type sockets struct {
@@ -50,19 +51,20 @@ func (s *sockets) revoke(id string) {
 	for l := range s.active {
 		// Authentication holds credentials.RLock from inspection through binding.
 		// Unbound upgrades will inspect the already revoked credential.
-		if l.credentialID == id {
+		if l.credentialID == id || l.parent == id {
 			l.cancel()
 		}
 	}
 }
 
-func (s *sockets) bind(ctx context.Context, l *lease, c auth.Credential) error {
+func (s *sockets) bind(ctx context.Context, l *lease, c auth.Credential, parent string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil || !time.Now().Before(c.ExpiresAt) {
 		return errors.New("expired")
 	}
 	l.credentialID = c.ID
+	l.parent = parent
 	l.timer = time.AfterFunc(time.Until(c.ExpiresAt), l.cancel)
 	return nil
 }
@@ -74,11 +76,16 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 	if err != nil {
 		return core.Identity{}, err
 	}
-	if err := s.initialize(ctx, c); err != nil {
+	parent, err := s.validateMachine(ctx, &c)
+	if err != nil {
+		return core.Identity{}, err
+	}
+	s.policy.Recover(ctx)
+	if err := s.initialize(ctx, c, parent); err != nil {
 		return core.Identity{}, err
 	}
 	if l, ok := ctx.Value(leaseKey{}).(*lease); ok {
-		if err := s.sockets.bind(ctx, l, c); err != nil {
+		if err := s.sockets.bind(ctx, l, c, parent); err != nil {
 			return core.Identity{}, err
 		}
 	}

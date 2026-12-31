@@ -9,7 +9,10 @@ Install Policy.Mod with the permissions storage schema. Set core.Config.Authoriz
 to Policy.Authorize. Call Reload after installation and BootstrapOwner with
 the authenticated founding person's full ID. After an ambiguous write the policy
 denies user requests while it reloads under a separate five-second service
-deadline. If that fails, user requests stay denied until a successful Reload.
+deadline. If that fails, user requests stay denied until recovery succeeds.
+The server calls Recover after authentication to retry a failed reload.
+One request retries at a time. New requests can recover the policy after
+a longer outage without requiring a restart or replaying the mutation.
 
 The owner defines immutable roles containing exact action and method pairs.
 A direct grant can be delegable. Its holder may delegate a subset once.

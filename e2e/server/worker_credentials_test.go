@@ -79,6 +79,20 @@ func testWorkerCredentials(t *testing.T, db, origin string, jar http.CookieJar) 
 		if worker.ID == "" || worker.ExpiresAt.Sub(worker.CreatedAt).Round(time.Second) != time.Hour {
 			t.Fatal("missing one-hour worker")
 		}
+		if cycle == 0 {
+			// A worker is an agent without a machine. Neither its label nor
+			// ownership alone should authenticate it after a lost binding.
+			var hiresTable string
+			if err := conn.QueryRow(ctx, `SELECT format('%I.%I',table_schema,table_name) FROM information_schema.tables WHERE table_name='hires'`).Scan(&hiresTable); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Exec(ctx, "UPDATE "+hiresTable+" SET worker_credential=gen_random_uuid() WHERE id=$1", h.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Discover(ctx); err == nil {
+				t.Fatal("unbound worker authenticated")
+			}
+		}
 		if cycle < 2 {
 			tag, err := conn.Exec(ctx, "UPDATE "+table+" SET expires_at=now()-interval '1 second' WHERE id=$1", worker.ID)
 			if err != nil || tag.RowsAffected() != 1 {

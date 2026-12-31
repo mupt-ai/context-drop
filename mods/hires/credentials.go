@@ -7,6 +7,7 @@ import (
 
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/hires/api"
+	storage "contextdrop.dev/context-drop/mods/storage/api"
 )
 
 // WithCredentials enables owner provisioning in distributions with an
@@ -48,4 +49,27 @@ func WithCredentials(issue func(context.Context, string, string) (string, error)
 		return h, revoke(c, h.Agent)
 	})
 	return d
+}
+
+// BindWorker records the exact credential while workerKey holds its lifecycle lock.
+func BindWorker(ctx context.Context, h *modkit.Host, id, person, credential string) error {
+	return workerBinding(ctx, h, "bindWorker", id, person, credential)
+}
+
+// ValidWorker allows paused hires to keep polling. Fire clears the binding.
+func ValidWorker(ctx context.Context, h *modkit.Host, id, person, credential string) bool {
+	return workerBinding(ctx, h, "validWorker", id, person, credential) == nil
+}
+
+func workerBinding(ctx context.Context, h *modkit.Host, statement, id, person, credential string) error {
+	return h.Service(ctx, api.Name, func(call modkit.Context) error {
+		rows, err := storage.Query[bool](call, statement, args{"id": id, "actor": "person:" + person, "credential": credential})
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || !rows[0] {
+			return &modkit.Error{Code: "denied", Message: "worker credential unavailable"}
+		}
+		return nil
+	})
 }

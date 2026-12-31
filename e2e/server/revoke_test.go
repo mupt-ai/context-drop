@@ -13,9 +13,10 @@ import (
 	agents "contextdrop.dev/context-drop/mods/agents/api"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/jackc/pgx/v5"
 )
 
-func machineRevocation(t *testing.T, origin string, request func(string, string, string, string, int) *http.Response) {
+func machineRevocation(t *testing.T, origin, db string, request func(string, string, string, string, int) *http.Response) map[string]int {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	post := func(path, body string, out any) {
@@ -65,6 +66,20 @@ func machineRevocation(t *testing.T, origin string, request func(string, string,
 		}
 		return d
 	}
+	dial := func(token string) *websocket.Conn {
+		t.Helper()
+		headers := http.Header{"Authorization": {"Bearer " + token}}
+		ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: headers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		var hello core.Response
+		if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Op != "connected" {
+			t.Fatal(err, hello.Op)
+		}
+		return ws
+	}
 	connect := func(d device, managed bool) (string, *websocket.Conn) {
 		t.Helper()
 		body := `{"name":"agents.register","input":{"kind":"codex"}}`
@@ -87,43 +102,82 @@ func machineRevocation(t *testing.T, origin string, request func(string, string,
 		if err := json.Unmarshal(frame.Result, out); err != nil || work.Token == "" {
 			t.Fatal("agent credential", err)
 		}
-		headers := http.Header{"Authorization": {"Bearer " + work.Token}}
-		ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: headers})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { ws.CloseNow() })
-		var hello core.Response
-		if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Op != "connected" {
-			t.Fatal(err, hello.Op)
-		}
-		return work.Token, ws
+		return work.Token, dial(work.Token)
 	}
 	// Same owner and label, distinct machine credentials.
 	other := enroll()
 	live, survivor := connect(other, false)
-	for _, method := range []string{"machines.revoke", "auth.revoke"} {
+	afterRestart := map[string]int{live: 200, other.Credential: 200}
+	conn, err := pgx.Connect(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	// Fail the first cleanup write after the parent commit, leaving the agent
+	// bindings and their credentials untouched through restart.
+	interrupt := func(table string) func() {
+		t.Helper()
+		var relation string
+		if err := conn.QueryRow(ctx, "SELECT oid::regclass::text FROM pg_class WHERE relname=$1 AND relkind='r'", table).Scan(&relation); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(ctx, `CREATE FUNCTION public.interrupt_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'interrupted'; END $$;
+ CREATE TRIGGER interrupt_cleanup BEFORE UPDATE ON `+relation+` FOR EACH STATEMENT EXECUTE FUNCTION public.interrupt_cleanup()`); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if _, err := conn.Exec(ctx, "DROP FUNCTION public.interrupt_cleanup() CASCADE"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct{ method, table string }{
+		{"machines.revoke", ""}, {"auth.revoke", ""},
+		{"machines.revoke", "credentials"}, {"auth.revoke", "agents"},
+	} {
+		method := tc.method
 		d := enroll()
+		machineWS := dial(d.Credential)
 		token, ws := connect(d, false)
 		second, ws2 := connect(d, true)
 		id := d.MachineID
+		var restore func()
+		if tc.table != "" {
+			restore = interrupt(tc.table)
+		}
 		var result core.Response
-		post("/invoke", fmt.Sprintf(`{"name":%q,"input":{"id":%q}}`, method, id), &result)
-		if result.Error != nil {
-			t.Fatal(method, result.Error)
-		}
-		for _, key := range []string{d.Credential, token, second} {
-			bearer(key, "/discover", "", 401)
-		}
-		for _, conn := range []*websocket.Conn{ws, ws2} {
-			if _, _, err := conn.Read(ctx); err == nil || ctx.Err() != nil {
-				t.Fatal(method, "agent socket still open", err)
+		body := fmt.Sprintf(`{"name":%q,"input":{"id":%q}}`, method, id)
+		if restore == nil {
+			post("/invoke", body, &result)
+			if result.Error != nil {
+				t.Fatal(method, result.Error)
+			}
+		} else {
+			r := request("POST", "/invoke", body, origin, 503)
+			if err := json.NewDecoder(r.Body).Decode(&result); err != nil {
+				t.Fatal(err)
+			}
+			restore()
+			if result.Error == nil || result.Error.Code != "unavailable" {
+				t.Fatal(method, "expected interrupted cleanup", result.Error)
 			}
 		}
-		// Both entry points must allow retry after a lost cleanup response.
-		post("/invoke", fmt.Sprintf(`{"name":%q,"input":{"id":%q}}`, method, id), &result)
-		if result.Error != nil {
-			t.Fatal(method, "retry", result.Error)
+		for _, conn := range []*websocket.Conn{machineWS, ws, ws2} {
+			if _, _, err := conn.Read(ctx); err == nil || ctx.Err() != nil {
+				t.Fatal(method, "socket still open", err)
+			}
+		}
+		for _, key := range []string{d.Credential, token, second} {
+			afterRestart[key] = 401
+			bearer(key, "/discover", "", 401)
+		}
+		if restore == nil {
+			// Both entry points must allow retry after a lost cleanup response.
+			post("/invoke", body, &result)
+			if result.Error != nil {
+				t.Fatal(method, "retry", result.Error)
+			}
 		}
 		bearer(other.Credential, "/discover", "", 200)
 		bearer(live, "/discover", "", 200)
@@ -136,4 +190,5 @@ func machineRevocation(t *testing.T, origin string, request func(string, string,
 			t.Fatal(method, err, reply.Error)
 		}
 	}
+	return afterRestart
 }
