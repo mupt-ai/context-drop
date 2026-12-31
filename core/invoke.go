@@ -175,10 +175,10 @@ func (r *Runtime) WithProvider(ctx context.Context, owner Identity, action, name
 	if !owner.Provider || owner.ID == "" || owner.Namespace == "" || fn == nil {
 		return bad
 	}
-	if !r.tryWork() {
+	if !r.tryWork(0) {
 		return busy
 	}
-	defer func() { <-r.work }()
+	defer func() { <-r.work[0] }()
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.Limits.Timeout)
 	defer cancel()
 	stop := context.AfterFunc(r.ctx, cancel)

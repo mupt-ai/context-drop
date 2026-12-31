@@ -37,14 +37,14 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	if !r.tryWork() {
+	if !r.tryWork(0) {
 		w.WriteHeader(503)
 		return
 	}
 	held := true
 	defer func() {
 		if held {
-			<-r.work
+			<-r.work[0]
 		}
 	}()
 	ctx, cancel := context.WithTimeout(req.Context(), r.cfg.Limits.Timeout)
@@ -57,7 +57,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if path == "GET /ws" {
-		<-r.work
+		<-r.work[0]
 		held = false
 		r.socket(w, req, id)
 		return
