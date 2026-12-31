@@ -40,7 +40,7 @@ type Runtime struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	work     chan struct{}
-	handlers chan struct{}
+	handlers []chan struct{}
 	sockets  chan struct{}
 	mu       sync.RWMutex
 	peers    map[*peer]bool
@@ -64,10 +64,15 @@ func New(cfg Config) *Runtime {
 		cfg.Logger = slog.Default()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	// A parent waiting for a nested local method cannot consume its child's slot.
+	handlers := make([]chan struct{}, l.Depth)
+	for i := range handlers {
+		handlers[i] = make(chan struct{}, l.Concurrent)
+	}
 	return &Runtime{
 		cfg: cfg, ctx: ctx, cancel: cancel,
 		work:     make(chan struct{}, l.Concurrent),
-		handlers: make(chan struct{}, l.Concurrent),
+		handlers: handlers,
 		sockets:  make(chan struct{}, l.Connections),
 		peers:    make(map[*peer]bool),
 		methods:  make(map[key]*entry),
