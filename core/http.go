@@ -24,7 +24,7 @@ func (r *Runtime) authenticate(ctx context.Context, req *http.Request) (id Ident
 	}
 	if errors.As(err, &failure) {
 		switch failure.Code {
-		case "busy", "unavailable", "timeout", "internal":
+		case "busy", "unavailable", "timeout", "internal", "canceled":
 			return Identity{}, gone
 		}
 	}

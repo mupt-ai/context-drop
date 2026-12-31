@@ -60,7 +60,10 @@ func (s *sockets) revoke(id string) {
 func (s *sockets) bind(ctx context.Context, l *lease, c auth.Credential, parent string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ctx.Err() != nil || !time.Now().Before(c.ExpiresAt) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !time.Now().Before(c.ExpiresAt) {
 		return errors.New("expired")
 	}
 	l.credentialID = c.ID

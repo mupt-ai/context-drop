@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/mods/auth"
 )
 
@@ -40,4 +41,44 @@ func TestBrowserCredentialExpiry(t *testing.T) {
 			t.Fatal("expired session kept person active after last revocation")
 		}
 	})
+}
+
+func TestWebSocketBindFailureStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"deadline", 503},
+		{"canceled", 503},
+		{"expired", 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sockets sockets
+			req, done := sockets.track(httptest.NewRequest("GET", "/ws", nil))
+			defer done()
+			req.Header.Set("Authorization", "Bearer fixture")
+			relay := core.New(core.Config{Authenticate: func(ctx context.Context, _ string) (core.Identity, error) {
+				cred := auth.Credential{ID: "key", ExpiresAt: time.Now().Add(time.Hour)}
+				switch tc.name {
+				case "deadline":
+					expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+					defer cancel()
+					ctx = expired
+				case "canceled":
+					canceled, cancel := context.WithCancel(ctx)
+					cancel()
+					ctx = canceled
+				case "expired":
+					cred.ExpiresAt = time.Now().Add(-time.Second)
+				}
+				return core.Identity{Namespace: namespace, ID: "key:fixture"}, sockets.bind(ctx, ctx.Value(leaseKey{}).(*lease), cred, "")
+			}})
+			defer relay.Close()
+			res := httptest.NewRecorder()
+			relay.ServeHTTP(res, req)
+			if res.Code != tc.want || res.Body.Len() != 0 {
+				t.Fatalf("got %d with %d body bytes, want empty %d", res.Code, res.Body.Len(), tc.want)
+			}
+		})
+	}
 }

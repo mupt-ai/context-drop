@@ -514,7 +514,7 @@ func TestAuthenticationOutage(t *testing.T) {
 		return alice, &core.Error{Code: token, Message: "private diagnostic"}
 	}
 	s := setup(t, cfg)
-	for _, token := range []string{"unavailable", "busy", "timed", "internal"} {
+	for _, token := range []string{"unavailable", "busy", "timed", "internal", "canceled"} {
 		for _, path := range []string{"/ws", "/discover"} {
 			if got := s.http(token, path, "", 503); got.Error != nil {
 				t.Fatal("authentication detail escaped")
