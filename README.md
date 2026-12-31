@@ -67,3 +67,8 @@ CLI, organization server with embedded console, standalone relay, [hire worker](
 [credential supervisor](cmd/cdrop-hire-supervisor/README.md) and
 [offline organization importer](cmd/cdrop-migrate/README.md). Release and deployment
 automation continue to use the legacy product.
+
+See the [operator cutover checklist](server/README.md#operator-cutover-checklist)
+for reconciliation, rollback and remaining legacy differences. Native hire
+[subscriptions](mods/hires/README.md#background-events) and
+[machine tools](mods/hires/README.md#machine-tools) require explicit setup.

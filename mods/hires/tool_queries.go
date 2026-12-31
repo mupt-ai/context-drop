@@ -38,7 +38,7 @@ var toolStatements = map[string]string{
  jsonb_build_object('method',$1::jsonb->>'method','target',$1::jsonb->>'target','status','uncertain'))
  FROM locked h WHERE ` + stepWhere + `
  AND jsonb_array_length(t.steps)=($1::jsonb->>'step')::int
- AND NOT t.steps @> '[{"status":"uncertain"}]' RETURNING to_jsonb(true)`,
+ AND NOT t.steps @> '[{"status":"uncertain"}]' RETURNING to_jsonb(CASE WHEN t.sender=h.owner THEN h.owner ELSE '' END)`,
 	"recordTool": authorizedStep + `UPDATE turns t SET steps=jsonb_set(t.steps,ARRAY[$1::jsonb->>'step'],
  ` + priorStep + ` || jsonb_build_object('receipt',$1::jsonb->>'receipt','status',$1::jsonb->>'status'))
  FROM locked h WHERE ` + stepWhere + `

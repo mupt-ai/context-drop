@@ -225,7 +225,23 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	m.Domains.Hires[0].Aliases = []string{"deployer"}
 	run(true, "invalid alias")
 	m.Domains.Hires[0].Aliases = []string{"ops"}
+	// Preflight both prior hire schemas before upgrading on apply.
 	for _, apply := range []bool{false, true} {
+		if apply {
+			r := core.New(core.Config{})
+			host := modkit.NewHost(r, "org")
+			previous := "postgres:///" + opts.Database + "?host=" + url.QueryEscape(opts.Socket) + "&port=5432&sslmode=disable"
+			if err := host.Install(storage.Postgres(previous, "org", storage.Schema{Mod: "hires", Migrations: hires.Migrations()[:4]})); err != nil {
+				t.Fatal(err)
+			}
+			host.Close()
+			r.Close()
+			run(false, "")
+			var extra bool
+			if err := conn.QueryRow(ctx, "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_name='hires' AND column_name='subscription')").Scan(&extra); err != nil || extra {
+				t.Fatal("preflight altered subscription schema", err)
+			}
+		}
 		got := run(apply, "")
 		var installed bool
 		if err := conn.QueryRow(ctx, "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_name='hires' AND column_name='tools')").Scan(&installed); err != nil || installed != apply {
@@ -259,6 +275,9 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	setSchema("groups")
 	check("SELECT owner=$1 AND cardinality(members)=2 AND $2=ANY(members) FROM groups", ada, grace)
 	setSchema("hires")
+	exec("UPDATE hires SET subscription='{}'")
+	run(false, "hires conflict")
+	exec("UPDATE hires SET subscription=NULL")
 	exec("UPDATE hires SET tool_epoch=1")
 	run(false, "hires conflict")
 	exec("UPDATE hires SET tool_epoch=0")

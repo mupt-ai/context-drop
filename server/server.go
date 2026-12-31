@@ -116,7 +116,9 @@ func New(c Config) (*Server, error) {
 	for _, b := range c.Bundles {
 		installed = append(installed, b.Definition)
 	}
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), agents.Mod(agentConfig), harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithMail(s.hires(), installed...), console.ForProviders(providers...)}
+	managed := agents.WithHires(agentConfig, s.hireMachine)
+	installed = append(installed, managed)
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithMail(s.hires(), installed...), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.settingsDefinition())
 	}
@@ -232,7 +234,7 @@ func allow(id core.Identity, a core.Access) bool {
 		case "publish":
 			return (id.ID == "messages" || id.ID == "hires") && a.Name == "messages.available"
 		case "invoke":
-			if id.ID == "hires" && (hires.ProviderTool(a.Name) || a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "messages.send") {
+			if id.ID == "hires" && (hires.FeedMethod(a.Name) || hires.MachineTool(a.Name) || hires.ProviderTool(a.Name) || a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "messages.send") {
 				return true
 			}
 			if a.Owner.ID == "groups" && (id.ID == "files" || id.ID == "messages") {

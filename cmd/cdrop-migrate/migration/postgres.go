@@ -242,15 +242,21 @@ func inspect(ctx context.Context, conn *pgx.Conn, batches []batch, m *Manifest, 
 				// Preflight runs before storage migrations. Only the previous
 				// hires schema may omit the v4 checks. Apply always checks them.
 				if name == "hires" {
-					var previous bool
+					var previous, beforeFeed bool
 					if !apply {
 						err := tx.QueryRow(ctx, `SELECT array_agg(version ORDER BY version)=ARRAY[1,2,3]
                         AND NOT EXISTS(SELECT FROM pg_attribute WHERE attrelid='hires'::regclass
                          AND attname IN ('tools','tool_epoch','delegate_epoch','delegate_memory','delegate_revision')
-                         AND NOT attisdropped) FROM _cdrop_migrations`).Scan(&previous)
+                         AND NOT attisdropped),
+                        array_agg(version ORDER BY version) IN (ARRAY[1,2,3],ARRAY[1,2,3,4])
+                        AND NOT EXISTS(SELECT FROM pg_attribute WHERE attrelid='hires'::regclass
+                         AND attname='subscription' AND NOT attisdropped) FROM _cdrop_migrations`).Scan(&previous, &beforeFeed)
 						if err != nil {
 							return err
 						}
+					}
+					if !beforeFeed {
+						b.equal += " AND p.subscription IS NULL"
 					}
 					if !previous {
 						b.equal += `

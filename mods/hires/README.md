@@ -203,3 +203,71 @@ A retry can incur another provider charge.
 With a disposable `CONTEXT_DROP_TEST_POSTGRES` set, run
 `go test -race -count=1 ./cmd/cdrop-hire-worker ./e2e/server` to exercise
 the bundled executable with a loopback provider and synthetic credentials.
+
+## Background events
+
+One active subscription per hire can follow verified webhook deliveries in
+the native provider inbox. The worker polls on its existing idle claim loop.
+There is no separate scheduler. A subscription can incur model costs for
+each matching delivery. Check channel membership, consent to model processing
+and spend limits before enabling one.
+
+1. Connect the provider and check its account ID. The subscription owner
+   needs permission to invoke the provider's feed method. Separately grant
+   the worker principal the same exact method, such as `slack.feed`. A worker
+   bearer can reach the feed only through its own idle claim. A direct feed
+   permission for a human is installation-wide.
+2. As the hire owner call `hires.subscribe` with the hire ID, provider,
+   account-qualified target and exact case-sensitive kind. For example,
+   `{"id":"<hire UUID>","provider":"slack","target":"T123/C123","kind":"message"}`.
+   Use the provider's verified event fields. Linear supports `Comment` for
+   `organization/issue-uuid`. GitHub supports events such as
+   `pull_request.merged` and `check_run.completed` for
+   `installation/owner/repo#number`. There are no wildcard filters.
+3. Use `hires.subscription` with the hire ID to inspect the revision,
+   installation generation and last claimed inbox cursor. A new subscription
+   starts at the current tip. Replacing it discards the previous backlog.
+   A disconnect invalidates its generation even if the same account reconnects.
+4. Read the result in owner history or activity. The trigger sender is
+   `event:<subscription revision>:<cursor>`. Event turns get hire instructions,
+   bounded event text, empty memory and zero tools. Long event text is shortened
+   to fit the turn. No automatic reply is sent. The result never updates
+   owner or delegate memory. Delivery and lease creation commit together.
+   A lost or interrupted event lease fails on the next eligible claim,
+   without another model attempt.
+5. Call `hires.unsubscribe` with the hire ID to stop future delivery.
+   Pausing, a worker outage or a missing feed permission suspends delivery
+   and preserves the cursor. Restoring access can process accumulated events.
+   Unsubscribe before withdrawing access to discard that backlog. Previously
+   dispatched work and stored history remain. Fire removes the subscription.
+
+## Machine tools
+
+Only the hire owner's own messages can use these methods. For each action,
+the organization must grant the worker the exact invoke permission and
+the owner must authorize the same method and literal target in
+`hires.setTools` with their own `person:<uuid>` sender. A delegate cannot use
+the grant. The server checks active machine registration, credential and
+ownership at dispatch. Agent IDs and machine IDs include their prefixes.
+
+| Method | Target | Result |
+| --- | --- | --- |
+| `agents.hireStart` | `machine:<uuid>/codex` or another canonical harness kind | Queued agent ID |
+| `agents.hireRead` | `machine:<uuid>/agent:<uuid>` | Agent state and latest output snapshot |
+| `agents.hireStop` | `machine:<uuid>/agent:<uuid>` | Stop request or final state |
+
+Start accepts a prompt only. The daemon uses the normal noninteractive
+harness adapter, local environment, permissions and working directory.
+An enabled harness can run code, access local data and incur charges. Grant
+start only on a machine prepared for this purpose. A queued receipt does
+not establish execution. To allow follow-up, inspect the issued agent ID in
+activity and configure read or stop separately for a later turn. Output can
+become model input. Removing a grant does not cancel an already queued launch.
+
+## Tool errors
+
+A temporary busy, unavailable or timeout response from a recognized provider
+read, or a read larger than 64 KiB, can return a fixed `read_failed` observation
+without raw diagnostics. The model can explain the limitation or make a
+different permitted read within the same four-step budget. Permission errors,
+cancellation, unknown errors and uncertain writes still end the turn.

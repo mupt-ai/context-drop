@@ -174,43 +174,57 @@ func TestOwnerSession(t *testing.T) {
 	}
 	// Exercise the optional Slack bundle through the signed-in owner session.
 	{
-		var a ext.Authorization
-		ownerCall("slack.connect", struct{}{}, &a)
-		u, err := url.Parse(a.URL)
-		if err != nil || u.Query().Get("state") == "" {
-			t.Fatal("missing state")
+		install := func() {
+			var a ext.Authorization
+			ownerCall("slack.connect", struct{}{}, &a)
+			u, err := url.Parse(a.URL)
+			if err != nil || u.Query().Get("state") == "" {
+				t.Fatal("missing state")
+			}
+			request("GET", "/slack/oauth?code=install&state="+url.QueryEscape(u.Query().Get("state")), "", "", 204)
 		}
-		request("GET", "/slack/oauth?code=install&state="+url.QueryEscape(u.Query().Get("state")), "", "", 204)
+		install()
 		payload := `{"team_id":"T","event_id":"E","type":"event_callback","event":{"type":"message","text":"hello","user":"U","channel":"C","ts":"111"}}`
-		r, err := http.NewRequestWithContext(t.Context(), "POST", origin+"/slack/webhook", strings.NewReader(payload))
-		if err != nil {
-			t.Fatal(err)
+		postEvent := func(payload string) {
+			r, err := http.NewRequestWithContext(t.Context(), "POST", origin+"/slack/webhook", strings.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			stamp := fmt.Sprint(time.Now().Unix())
+			mac := hmac.New(sha256.New, []byte("hook"))
+			fmt.Fprintf(mac, "v0:%s:%s", stamp, payload)
+			r.Header.Set("X-Slack-Request-Timestamp", stamp)
+			r.Header.Set("X-Slack-Signature", fmt.Sprintf("v0=%x", mac.Sum(nil)))
+			resp, err := ts.Client().Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 204 {
+				t.Fatal(resp.Status)
+			}
 		}
-		stamp := fmt.Sprint(time.Now().Unix())
-		mac := hmac.New(sha256.New, []byte("hook"))
-		fmt.Fprintf(mac, "v0:%s:%s", stamp, payload)
-		r.Header.Set("X-Slack-Request-Timestamp", stamp)
-		r.Header.Set("X-Slack-Signature", fmt.Sprintf("v0=%x", mac.Sum(nil)))
-		resp, err := ts.Client().Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != 204 {
-			t.Fatal(resp.Status)
-		}
+		postEvent(payload)
 		var events []ext.Envelope
 		ownerCall("slack.incoming", ext.Cursor{}, &events)
 		if len(events) != 1 || events[0].Event.Text != "hello" {
 			t.Fatal(events)
 		}
 		testProviderHire(t, origin, ownerCall, events[0].ID, posting, releasePost)
+
 		var receipt ext.Receipt
 		ownerCall("slack.reply", ext.ReplyInput{ID: events[0].ID, Text: "response"}, &receipt)
 		if receipt.ID != "222" {
 			t.Fatal(receipt)
 		}
+		t.Run("Feed", func(t *testing.T) {
+			testFeed(t, origin, ownerCall, postEvent, func() {
+				ownerCall("slack.disconnect", struct{}{}, new(ext.Status))
+				install()
+			})
+		})
 	}
+	t.Run("HireMachine", func(t *testing.T) { testHireMachine(t, origin, ownerCall, request) })
 	testHireWorker(t, origin, ownerCall)
 	t.Run("HireTools", func(t *testing.T) { testHireTools(t, origin, ownerCall) })
 	var hire hires.Hire

@@ -85,7 +85,7 @@ wait:
 				break wait
 			}
 			result, err := api.Tool(client, api.ToolInput{ID: id, Lease: work.Lease, Step: step, Method: r.method, Target: r.target, Text: r.text, Poll: r.poll})
-			if result.Status != "waiting" {
+			if err == nil && result.Status != "waiting" {
 				step++
 			}
 			r.reply <- response{result, err}

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	registry "contextdrop.dev/context-drop/mods/machines"
 	"errors"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/modkit"
@@ -45,4 +47,12 @@ func (s *Server) agentConfig() agents.Config {
 			return err
 		},
 	}
+}
+
+func (s *Server) hireMachine(ctx context.Context, machine, owner string) error {
+	cred, err := auth.ByIdentity(ctx, s.host, machine)
+	if err != nil || cred.Kind != "machine" || "person:"+cred.PersonID != owner {
+		return errors.New("machine unavailable")
+	}
+	return registry.CheckCredential(ctx, s.host, strings.TrimPrefix(machine, "machine:"), cred.PersonID, true)
 }

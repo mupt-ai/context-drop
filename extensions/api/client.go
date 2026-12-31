@@ -91,3 +91,17 @@ func (c Client) ReplyTo(ctx modkit.Invoker, in ReplyToInput) (Receipt, error) {
 }
 
 func (in Target) ExpectedAccount() string { return in.Account }
+
+// FeedInput with no Generation establishes a cursor at the current inbox tip.
+type FeedInput struct {
+	Account    string `json:"account"`
+	Target     string `json:"target"`
+	Kind       string `json:"kind"`
+	Generation string `json:"generation,omitempty"`
+	After      int64  `json:"after,omitempty"`
+}
+type Feed struct {
+	Generation string               `json:"generation"`
+	Cursor     int64                `json:"cursor"`
+	Event      *extensions.Incoming `json:"event,omitempty"`
+}

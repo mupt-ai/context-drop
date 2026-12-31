@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/modkit"
+	agents "contextdrop.dev/context-drop/mods/agents/api"
 	"contextdrop.dev/context-drop/mods/hires/api"
 	mail "contextdrop.dev/context-drop/mods/messages/api"
 )
@@ -18,13 +19,17 @@ func WithMail(d modkit.Definition, providers ...modkit.Definition) modkit.Defini
 	for _, def := range providers {
 		for name := range def.Methods {
 			method := def.Name + "." + name
-			if ProviderTool(method) {
+			if ProviderTool(method) || MachineTool(method) || FeedMethod(method) {
 				d.Requires[def.Name] = "*"
 				d.Permissions = append(d.Permissions, method)
 				installed[method] = true
 			}
 		}
 	}
+	d.Methods["subscribe"] = modkit.Handle("Follow one exact provider event stream from now on", subscribe(installed))
+	d.Methods["unsubscribe"] = modkit.Handle("Stop future event delivery", unsubscribe)
+	d.Methods["subscription"] = modkit.Handle("Inspect your hire subscription", byID[api.Subscription]("subscription"))
+	d.Methods["claim"] = modkit.Handle("Lease the next queued turn or verified event", claim)
 	d.Methods["setTools"] = modkit.Handle("Replace explicit sender and target grants", setTools(installed))
 	return d
 }
@@ -43,6 +48,10 @@ func setTools(installed map[string]bool) func(modkit.Context, api.SetToolsInput)
 			switch {
 			case g.Method == api.SendMethod && uuid.MatchString(g.Target) && g.Target != in.ID:
 			case installed[g.Method] && g.Method == mail.SendMethod && principal.MatchString(g.Target):
+			case installed[g.Method] && MachineTool(g.Method):
+				if _, ok := machineTarget(g.Method, g.Target); !ok || g.Sender != c.Caller().ID {
+					return nil, invalid("expected owner and exact machine/harness or machine/agent")
+				}
 			case installed[g.Method] && ProviderTool(g.Method):
 				if _, ok := providerInput(g.Method, g.Target, ""); !ok {
 					return nil, invalid("expected exact account and destination")
@@ -109,15 +118,26 @@ func tool(c modkit.Context, in api.ToolInput) (api.Observation, error) {
 		}
 		return out, err
 	}
-	if ProviderTool(in.Method) && !strings.HasSuffix(in.Method, ".reply_to") {
+	if in.Method == agents.HireRead || in.Method == agents.HireStop || ProviderTool(in.Method) && !strings.HasSuffix(in.Method, ".reply_to") {
 		if in.Text != "" {
 			return empty, invalid("read tools do not accept text")
 		}
 	} else if !validText(in.Text, 8192) {
 		return empty, invalid("expected tool text up to 8192 bytes")
 	}
-	if _, err := one[bool](c, "reserveTool", a); err != nil {
+	owner, err := one[string](c, "reserveTool", a)
+	if err != nil {
 		return empty, err
+	}
+	if MachineTool(in.Method) {
+		out, receipt, err := machineCall(c, in, owner)
+		if err != nil {
+			return empty, err
+		}
+		if _, err = record("uncertain", out.Status, receipt); err != nil {
+			return empty, err
+		}
+		return out, nil
 	}
 	switch in.Method {
 	case api.SendMethod:

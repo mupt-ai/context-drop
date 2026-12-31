@@ -14,7 +14,9 @@ var workerCredential string
 //go:embed migrations/004_tools.sql
 var toolsMigration string
 
-func Migrations() []string { return []string{initial, attempts, workerCredential, toolsMigration} }
+func Migrations() []string {
+	return []string{initial, attempts, workerCredential, toolsMigration, "ALTER TABLE hires ADD COLUMN subscription jsonb"}
+}
 
 const (
 	actor   = "($1::jsonb->>'actor')"
@@ -60,7 +62,7 @@ func Statements() map[string]string {
  WHERE ` + owned + ` AND state='active' RETURNING ` + profile,
 		"resume": `UPDATE hires h SET state='active'
  WHERE ` + owned + ` AND state='paused' RETURNING ` + profile,
-		"fire": `UPDATE hires h SET state='fired', worker_credential=NULL, delegate='',tools='[]',delegate_memory='', lease=NULL, expires_at=NULL, lease_limit=NULL
+		"fire": `UPDATE hires h SET state='fired',subscription=NULL, worker_credential=NULL, delegate='',tools='[]',delegate_memory='', lease=NULL, expires_at=NULL, lease_limit=NULL
  WHERE ` + owned + ` AND state <> 'fired' RETURNING ` + profile,
 		"send": `WITH next AS (
  UPDATE hires h SET submitted=submitted+1
@@ -80,7 +82,7 @@ func Statements() map[string]string {
  AND h.finished<h.submitted AND (h.lease IS NULL OR h.expires_at <= clock_timestamp())
  FOR UPDATE
  ), ready AS (
- SELECT head.*, t AS current_turn, t.steps<>'[]' OR head.attempts>=3 AS abandoned
+ SELECT head.*, t AS current_turn, t.sender LIKE 'event:%' OR t.steps<>'[]' OR head.attempts>=3 AS abandoned
  FROM head JOIN turns t ON t.id=head.id AND t.sequence=head.finished+1 FOR UPDATE OF t
  ), exhausted AS (
  UPDATE hires h SET finished=h.finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL
@@ -126,6 +128,9 @@ func Statements() map[string]string {
  FROM done WHERE t.id=done.id AND t.sequence=done.finished RETURNING to_jsonb(t)`,
 	}
 	for name, sql := range toolStatements {
+		statements[name] = sql
+	}
+	for name, sql := range subscriptionStatements {
 		statements[name] = sql
 	}
 	return statements

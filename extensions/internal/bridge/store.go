@@ -16,11 +16,19 @@ func Migrations() []string {
  CREATE TABLE oauth_pending (digest text PRIMARY KEY, initiator text NOT NULL, expires timestamptz NOT NULL);
  CREATE TABLE delivery (digest text PRIMARY KEY, received timestamptz NOT NULL DEFAULT now());
  CREATE INDEX delivery_age ON delivery(received);
-`, `CREATE TABLE inbox (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, digest text NOT NULL UNIQUE, payload jsonb NOT NULL);`}
+`, `CREATE TABLE inbox (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, digest text NOT NULL UNIQUE, payload jsonb NOT NULL);`, `ALTER TABLE installation ADD COLUMN generation uuid NOT NULL DEFAULT gen_random_uuid(); CREATE INDEX inbox_target_kind ON inbox ((payload->>'Target'),(payload->>'Kind'),id);`}
 }
 
 func Statements() map[string]string {
 	return map[string]string{
+		"feed": `SELECT jsonb_build_object('generation',generation,
+ 'cursor',CASE WHEN NOT ($1::jsonb ? 'generation') THEN (SELECT coalesce(max(id),0) FROM inbox)
+ ELSE coalesce(e.id,($1::jsonb->>'after')::bigint,0) END,'event',e.payload)
+ FROM installation LEFT JOIN LATERAL (
+ SELECT id,payload FROM inbox WHERE $1::jsonb ? 'generation'
+ AND id>coalesce(($1::jsonb->>'after')::bigint,0) AND payload->>'Account'=$1::jsonb->>'account'
+ AND payload->>'Target'=$1::jsonb->>'target' AND payload->>'Kind'=$1::jsonb->>'kind'
+ ORDER BY id LIMIT 1) e ON true WHERE NOT ($1::jsonb ? 'generation') OR generation::text=$1::jsonb->>'generation'`,
 		"receive":  `INSERT INTO inbox(digest,payload) VALUES($1::jsonb->>'digest',$1::jsonb->'payload') ON CONFLICT DO NOTHING`,
 		"event":    `SELECT payload FROM inbox WHERE id=($1::jsonb->>'id')::bigint`,
 		"events":   `SELECT jsonb_build_object('id',id,'event',payload) FROM inbox WHERE id>($1::jsonb->>'after')::bigint AND payload->>'Target'=$1::jsonb->>'target' ORDER BY id LIMIT 1`,

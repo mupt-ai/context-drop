@@ -56,6 +56,7 @@ func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 			return nil
 		},
 		Methods: map[string]modkit.Method{
+			"feed": modkit.Handle("Read a subscription cursor or one matching verified event", b.feed),
 			"events": modkit.Handle("Read the next verified event for an exact target", func(ctx modkit.Context, in api.EventsInput) ([]api.Envelope, error) {
 				if strings.TrimSpace(in.Target) == "" || in.After < 0 {
 					return nil, ErrProvider
@@ -331,4 +332,27 @@ func (b *Bridge) replyAt(ctx modkit.Context, in api.ReplyInput, target, account 
 		return api.Receipt{}, ErrProvider
 	}
 	return b.provider.Send(ctx, b.Client, g, api.Message{Target: e.Target, Thread: e.Thread, Text: in.Text})
+}
+
+// Read under the same lock as inbox appends and disconnect. Reinstalling
+// even the same account requires fresh consent.
+func (b *Bridge) feed(ctx modkit.Context, in api.FeedInput) (api.Feed, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var zero api.Feed
+	if b.Config.Deliver != nil || in.Account == "" || in.Target == "" || in.Kind == "" || in.After < 0 {
+		return zero, ErrProvider
+	}
+	g, err := b.load(ctx)
+	if err != nil || g.Account != in.Account {
+		return zero, ErrProvider
+	}
+	rows, err := storage.Query[api.Feed](ctx, "feed", in)
+	if err != nil {
+		return zero, err
+	}
+	if len(rows) != 1 {
+		return zero, ErrProvider
+	}
+	return rows[0], nil
 }
