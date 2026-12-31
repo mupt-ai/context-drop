@@ -183,3 +183,21 @@ func (cfg Config) presence(ctx context.Context, m api.Machine) api.Machine {
 	}
 	return m
 }
+
+// ValidCredential checks the directory independently of auth cleanup. A new
+// device may authenticate before registration, but cannot yet parent agents.
+func ValidCredential(ctx context.Context, h *modkit.Host, id, owner string, requireRegistered bool) bool {
+	return h.Service(ctx, api.Name, func(call modkit.Context) error {
+		rows, err := storage.Query[api.Machine](call, "credential", args{ID: id})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 && !requireRegistered {
+			return nil
+		}
+		if len(rows) != 1 || rows[0].RevokedAt != nil || rows[0].OwnerID != owner {
+			return denied()
+		}
+		return nil
+	}) == nil
+}

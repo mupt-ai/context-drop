@@ -25,6 +25,11 @@ import (
 // when the operator moves the public URL.
 const namespace = "org"
 
+type activity struct {
+	expiry time.Time
+	parent string
+}
+
 type Server struct {
 	origin      string
 	relay       *core.Runtime
@@ -32,7 +37,7 @@ type Server struct {
 	policy      *permissions.Policy
 	sockets     sockets
 	activityMu  sync.RWMutex
-	active      map[string]map[string]time.Time // principal -> credential -> expiry
+	active      map[string]map[string]activity // principal -> credential -> activity
 	credentials sync.RWMutex
 	bootstrap   sync.Mutex
 	initialized bool
@@ -88,30 +93,30 @@ func (s *Server) isActive(id string) bool {
 	s.activityMu.RLock()
 	defer s.activityMu.RUnlock()
 	now := time.Now()
-	for _, expiry := range s.active[id] {
-		if now.Before(expiry) {
+	for _, a := range s.active[id] {
+		if now.Before(a.expiry) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Server) activate(id, credentialID string, expiry time.Time) {
+func (s *Server) activate(id, credentialID string, expiry time.Time, parent string) {
 	s.activityMu.Lock()
 	defer s.activityMu.Unlock()
 	if s.active == nil {
-		s.active = make(map[string]map[string]time.Time)
+		s.active = make(map[string]map[string]activity)
 	}
 	if s.active[id] == nil {
-		s.active[id] = make(map[string]time.Time)
+		s.active[id] = make(map[string]activity)
 	}
 	now := time.Now()
-	for key, until := range s.active[id] {
-		if !now.Before(until) {
+	for key, a := range s.active[id] {
+		if !now.Before(a.expiry) {
 			delete(s.active[id], key)
 		}
 	}
-	s.active[id][credentialID] = expiry
+	s.active[id][credentialID] = activity{expiry, parent}
 }
 
 func (s *Server) deactivate(id, credentialID string) {
@@ -127,11 +132,26 @@ func (s *Server) revoke(id, credentialID string) {
 	s.credentials.Lock()
 	defer s.credentials.Unlock()
 	s.deactivate(id, credentialID)
+	// Invalidate all children before attempting any fallible cleanup.
+	if strings.HasPrefix(id, "machine:") {
+		s.activityMu.Lock()
+		for principal, entries := range s.active {
+			for key, a := range entries {
+				if a.parent == credentialID {
+					delete(entries, key)
+				}
+			}
+			if len(entries) == 0 {
+				delete(s.active, principal)
+			}
+		}
+		s.activityMu.Unlock()
+	}
 	s.sockets.revoke(credentialID)
 }
 
-func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
-	s.activate(c.IdentityID, c.ID, c.ExpiresAt)
+func (s *Server) initialize(ctx context.Context, c auth.Credential, parent string) error {
+	s.activate(c.IdentityID, c.ID, c.ExpiresAt, parent)
 	if !c.Owner {
 		return nil
 	}
@@ -144,7 +164,7 @@ func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
 	// A non-session credential may bootstrap its owner, but should not
 	// keep the person active after their last browser session ends.
 	if owner != c.IdentityID {
-		s.activate(owner, c.ID, c.ExpiresAt)
+		s.activate(owner, c.ID, c.ExpiresAt, "")
 		defer s.deactivate(owner, c.ID)
 	}
 	if err := s.policy.BootstrapOwner(ctx, s.host, owner); err != nil {
@@ -158,7 +178,7 @@ func allow(id core.Identity, a core.Access) bool {
 	if id.Provider {
 		switch a.Action {
 		case "service":
-			return id.ID == "auth" || id.ID == "agents"
+			return id.ID == "auth" || id.ID == "agents" || id.ID == "machines"
 		case "http":
 			return id.ID == "auth"
 		case "publish":
@@ -226,5 +246,13 @@ func (s *Server) authorize(ctx context.Context, id core.Identity, a core.Access)
 	return s.policy.Authorize(ctx, id, a)
 }
 func (s *Server) registered(ctx context.Context, id string) bool {
+	if strings.HasPrefix(id, "machine:") || strings.HasPrefix(id, "agent:") {
+		c, err := auth.ByIdentity(ctx, s.host, id)
+		if err != nil {
+			return false
+		}
+		_, err = s.validateMachine(ctx, &c)
+		return err == nil
+	}
 	return auth.Registered(ctx, s.host, id)
 }
