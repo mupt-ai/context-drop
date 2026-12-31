@@ -11,8 +11,8 @@ import (
 	machines "contextdrop.dev/context-drop/mods/machines/api"
 )
 
-func (s *Server) agents() modkit.Definition {
-	return agents.Mod(agents.Config{
+func (s *Server) agentConfig() agents.Config {
+	return agents.Config{
 		MachineOwner: func(ctx modkit.Context, id string) (string, error) {
 			m, err := machines.Get(ctx, id)
 			var failure *modkit.Error
@@ -21,6 +21,14 @@ func (s *Server) agents() modkit.Definition {
 			}
 			if err != nil || m.RevokedAt != nil {
 				return "", errors.New("machine unavailable")
+			}
+			// auth.revoke can invalidate a device independently of its directory row.
+			cred, err := auth.ByIdentity(ctx, s.host, "machine:"+id)
+			if err != nil && !(errors.As(err, &failure) && failure.Code == "denied") {
+				return "", &modkit.Error{Code: "unavailable", Message: "machine credential lookup unavailable"}
+			}
+			if err != nil || cred.PersonID != m.OwnerID {
+				return "", errors.New("machine credential unavailable")
 			}
 			return m.OwnerID, nil
 		},
@@ -36,5 +44,5 @@ func (s *Server) agents() modkit.Definition {
 			}
 			return err
 		},
-	})
+	}
 }

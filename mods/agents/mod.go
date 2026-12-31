@@ -185,8 +185,32 @@ func (c Config) poll(ctx modkit.Context, in api.PollInput) (api.PollResult, erro
 	}
 	return api.PollResult{Work: &work}, nil
 }
+
+// RevokeMachine drains both registered and worker-managed agents.
+func (c Config) RevokeMachine(ctx context.Context, h *modkit.Host, machine string) error {
+	return h.Service(ctx, api.Name, func(call modkit.Context) error {
+		for {
+			rows, err := storage.Query[row](call, "revokeMachine", map[string]string{"machine_id": machine})
+			if err != nil || len(rows) == 0 {
+				return err
+			}
+			for _, r := range rows {
+				if _, err := c.finish(call, r, nil); err != nil {
+					return err
+				}
+			}
+		}
+	})
+}
+
 func (c Config) issue(ctx modkit.Context, r row) (api.Work, error) {
 	a := r.Agent
+	// Revocation may have completed before the starting row was visible.
+	// Once visible, a concurrent cleanup prevents bind or sees the credential.
+	if owner, err := c.owner(ctx, a.MachineID); err != nil || owner != a.PersonID {
+		_, _ = one[api.Agent](ctx, "fail", api.ByID{ID: a.ID})
+		return api.Work{}, unavailable
+	}
 	token, id, err := c.Issue(ctx, strings.TrimPrefix(a.PersonID, "person:"), strings.TrimPrefix(a.ID, "agent:"), 24*time.Hour)
 	if err == nil && token != "" && id != "" {
 		bound, bindErr := one[api.Agent](ctx, "bind", map[string]string{"id": a.ID, "credential_id": id})

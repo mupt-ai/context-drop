@@ -7,8 +7,9 @@ nested calls. Keep them local and nonblocking.
 
 Install Policy.Mod with the permissions storage schema. Set core.Config.Authorize
 to Policy.Authorize. Call Reload after installation and BootstrapOwner with
-the authenticated founding person's full ID. Reload again after a failed
-write. A missing snapshot denies user requests.
+the authenticated founding person's full ID. After an ambiguous write the policy
+denies user requests while it reloads under a separate five-second service
+deadline. If that fails, user requests stay denied until a successful Reload.
 
 The owner defines immutable roles containing exact action and method pairs.
 A direct grant can be delegable. Its holder may delegate a subset once.

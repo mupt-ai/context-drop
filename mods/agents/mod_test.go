@@ -33,6 +33,7 @@ func TestStopDuringIssue(t *testing.T) {
 	ctx := &interruptedBind{Context: t.Context()}
 	var revoked string
 	cfg := Config{
+		MachineOwner: func(modkit.Context, string) (string, error) { return "p", nil },
 		Issue: func(_ context.Context, p, a string, ttl time.Duration) (string, string, error) {
 			if p != "p" || a != "a" || ttl != 24*time.Hour {
 				t.Fatal("wrong scope")
@@ -41,7 +42,7 @@ func TestStopDuringIssue(t *testing.T) {
 		},
 		Revoke: func(_ context.Context, id string) error { revoked = id; return nil },
 	}
-	work, err := cfg.issue(ctx, row{Agent: api.Agent{ID: "agent:a", PersonID: "person:p"}})
+	work, err := cfg.issue(ctx, row{Agent: api.Agent{ID: "agent:a", PersonID: "person:p", MachineID: "machine:m"}})
 	if err != unavailable || work.Token != "" || revoked != "fake-id" || strings.Join(ctx.calls, ",") != "bind,fail" {
 		t.Fatal("lost bind did not clean up", err, ctx.calls)
 	}
@@ -73,5 +74,20 @@ func TestTransientOwnerFailure(t *testing.T) {
 		if _, err := c.owner(nil, "machine:test"); err != tc.want {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestMachineRevokedBeforeIssue(t *testing.T) {
+	ctx := &interruptedBind{Context: t.Context()}
+	cfg := Config{
+		MachineOwner: func(modkit.Context, string) (string, error) { return "", denied },
+		Issue: func(context.Context, string, string, time.Duration) (string, string, error) {
+			t.Fatal("issued a credential after machine revocation")
+			return "", "", nil
+		},
+	}
+	work, err := cfg.issue(ctx, row{Agent: api.Agent{ID: "agent:a", PersonID: "person:p", MachineID: "machine:m"}})
+	if err != unavailable || work.Token != "" || strings.Join(ctx.calls, ",") != "fail" {
+		t.Fatal("stale registration was not failed", err, ctx.calls)
 	}
 }
