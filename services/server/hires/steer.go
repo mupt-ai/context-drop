@@ -62,6 +62,20 @@ func (c hire) inTurn(t job, seen []string) []job {
 	return out
 }
 
+// senders returns one message of each sender of turn t, its own first. The turn works for them all, and nothing tells
+// what it does for one from the rest, so it stops when any of them may no longer have it done.
+func (c hire) senders(t job) []job {
+	var out []job
+	for _, j := range c.inTurn(t, nil) {
+		if !slices.ContainsFunc(out, func(o job) bool {
+			return o.Requester == j.Requester && o.MemberSince == j.MemberSince && o.OrgKey == j.OrgKey
+		}) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
 // inChat reports whether w is from a chat the turn already has a message of.
 func (c hire) inChat(t, w job, seen []string) bool {
 	return slices.ContainsFunc(c.inTurn(t, seen), func(j job) bool { return sameChat(j, w) })
@@ -92,30 +106,35 @@ func (c hire) unseenSteers(seen []string) []string {
 
 // askedFrom is the chat what the model does now is for: the one place all it has in the turn came from, or empty when that
 // is several. A website message has an address of its own, so there the latest of the same person stands for the chat.
-func (c hire) askedFrom(t job, seen []string) string {
-	at := t
+func (c hire) askedFrom(t job, seen []string) chat {
+	at, last := t.chat(), t
 	for _, j := range c.inTurn(t, seen)[1:] {
-		switch {
-		case j.Address == at.Address:
-		case j.Sender == "website" && sameChat(j, at):
-			at = j
+		switch asked := j.chat(); {
+		case asked.same(at):
+			if asked.asker != at.asker {
+				at.asker = asker{} // several people in one place
+			}
+		case j.Sender == "website" && sameChat(j, last):
+			at, last = asked, j
 		default:
-			return ""
+			return chat{}
 		}
 	}
-	return at.Address
+	return at
 }
 
 // steer offers the turn the messages that may join it, marking them, and returns up to limit of those the worker
-// does not have yet. may, if set, has the last word on each. changed is set when it marked any.
+// does not have yet. may, if set, has the last word on each. changed is set when it marked any. Those offered already
+// are offered again to a worker that starts over, also once the hire was given another model and takes no more in.
 func (c *hire) steer(turn string, have []string, limit int, may func(job) (bool, error)) (out []job, changed bool, err error) {
-	if !c.opensSteering(turn) {
+	now := c.turnJob()
+	if now == nil || turn != c.Turn || !c.turnScopeValid(*now) {
 		return nil, false, nil
 	}
-	t := *c.turnJob()
+	t, open := *now, c.opensSteering(turn)
 	for i := range c.Pending {
 		j := &c.Pending[i]
-		if slices.Contains(have, j.ID) || !c.joins(t, *j) || !c.takesIn(t, *j) {
+		if j.ID == t.ID || slices.Contains(have, j.ID) || !c.steered(*j) && !(open && c.joins(t, *j) && c.takesIn(t, *j)) {
 			continue
 		}
 		if may != nil {
@@ -170,10 +189,12 @@ func (r *runner) steerOffers(ctx context.Context, ch hire, token, turn string, h
 				}
 				return held.Current(cmp.Or(j.KeyOwner, j.Requester), j.MemberSince, j.OrgKey)
 			}
-			if member, err := current(*t); err != nil {
-				return err
-			} else if !member {
-				return errNoAgent
+			for _, j := range p.senders(*t) {
+				if member, err := current(j); err != nil {
+					return err
+				} else if !member {
+					return errNoAgent
+				}
 			}
 			var changed bool
 			ok, changed, err = p.steer(turn, have, maxPending, func(j job) (bool, error) {

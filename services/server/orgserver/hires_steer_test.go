@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -224,6 +225,130 @@ func TestSteeringRechecksMembership(t *testing.T) {
 	})
 	tookNoSteer(t, w)
 	requiretest.Equal(t, len(w.Given()), 1)
+}
+
+// asTurn calls a tool, or commits to the log, as the worker does in the middle of turn.
+func asTurn(t *testing.T, l lab, turn workerTurn, tool string, args any) (code int, text string) {
+	t.Helper()
+	log := &workertest.Log{API: l.srv.URL, Org: "lab", Token: turn.Token}
+	var out struct{ Text string }
+	code, err := log.Call("tool", map[string]any{"tool": tool, "args": args, "turn": turn.ID, "scope": turn.Scope}, &out)
+	if err != nil {
+		return code, err.Error()
+	}
+	return code, out.Text
+}
+
+// A hire given another model in the middle of a turn ends the turn on the one it began with, tools and all. What comes
+// after the change waits for the next turn, which is on the new model. Its key was not taken away, nor was anything else.
+func TestATurnEndsOnTheModelItBeganWith(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	sonnet := hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}
+	opus := hireapi.Model{Provider: "anthropic", Model: "claude-opus-5-5"}
+	labCall(t, l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right", Model: hireapi.Model{Provider: "anthropic"}}, nil, 200)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", KeySaved: true, Model: sonnet}).Agent
+	stalledOn(t, w, func() { consoleSend(t, l.ada, "ops", "stall once") })
+	consoleSend(t, l.bob, "ops", "before the change")
+	tookSteer(t, w, "before the change")
+
+	labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", Key: "sk-ant-right-too", Model: opus}, nil, 200)
+	consoleSend(t, l.ada, "ops", "after the change")
+	tookNoSteer(t, w)
+	code, text := asTurn(t, l, w.Given()[0], "members", map[string]any{})
+	requiretest.That(t, code == http.StatusOK, "the turn lost its tools: %d %s", code, text)
+
+	close(w.Resume)
+	waitFor(t, "every message to be answered", func() bool { return consoleAgents(t, l.ada)["ops"].Waiting == 0 })
+	for _, text := range []string{"stall once", "before the change", "after the change"} {
+		requiretest.That(t, fixtureHandledOnce(t, l.org, "lab", ops, text), "expected one answer to %q", text)
+	}
+	turns := w.Given()
+	requiretest.Equal(t, len(turns), 2)
+	requiretest.That(t, turns[0].Model.Model == sonnet.Model && turns[0].Key == "sk-ant-right", "first turn: %+v", turns[0])
+	requiretest.That(t, turns[1].Model.Model == opus.Model && turns[1].Key == "sk-ant-right-too", "second turn: %+v", turns[1])
+	requiretest.Equal(t, consoleAgents(t, l.ada)["ops"].Failed, "")
+}
+
+// Taking something away stops the turn at once, also after the hire was given another model: a tool, or the saved key
+// the turn began with, which the hire itself is no longer on.
+func TestTakingAwayStopsTheTurnAfterAChangeOfModel(t *testing.T) {
+	for what, take := range map[string]func(l lab){
+		"tool": func(l lab) {
+			labCall(t, l.ada, "PUT", "agents/ops", map[string][]string{"deny": {"bash"}}, nil, 200)
+		},
+		"saved key": func(l lab) {
+			labCall(t, l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right-again", Model: hireapi.Model{Provider: "anthropic"}}, nil, 200)
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			ext, w := steeringAgents(t)
+			l := newLab(t, ext)
+			labCall(t, l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right", Model: hireapi.Model{Provider: "anthropic"}}, nil, 200)
+			makeHire(t, l.ada, hireapi.Settings{Name: "ops", KeySaved: true, Model: hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}})
+			stalledOn(t, w, func() { consoleSend(t, l.ada, "ops", "stall once") })
+			defer close(w.Resume)
+			labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", Key: "sk-ant-right-too", Model: hireapi.Model{Provider: "anthropic", Model: "claude-opus-5-5"}}, nil, 200)
+			turn := w.Given()[0]
+			code, text := asTurn(t, l, turn, "members", map[string]any{})
+			requiretest.That(t, code == http.StatusOK, "the change of model stopped the turn: %d %s", code, text)
+			take(l)
+			code, _ = asTurn(t, l, turn, "members", map[string]any{})
+			requiretest.Equal(t, code, http.StatusForbidden)
+		})
+	}
+}
+
+// Someone removed from the org has no more done for them by a turn their message joined. The turn stops, their message
+// is refused, and the hire goes on with what comes next.
+func TestATurnStopsWhenSomeoneWhoseMessageJoinedLeaves(t *testing.T) {
+	ext, w := steeringAgents(t)
+	l := newLab(t, ext)
+	ops := makeHire(t, l.ada, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}).Agent
+	stalledOn(t, w, func() { consoleSend(t, l.ada, "ops", "stall once") })
+	consoleSend(t, l.bob, "ops", "do this")
+	tookSteer(t, w, "do this")
+	turn := w.Given()[0]
+	code, text := asTurn(t, l, turn, "members", map[string]any{})
+	requiretest.That(t, code == http.StatusOK, "the turn has no tools: %d %s", code, text)
+
+	labCall(t, l.ada, "DELETE", "people/"+l.bob.me().User.ID, nil, nil, http.StatusNoContent)
+	code, _ = asTurn(t, l, turn, "members", map[string]any{})
+	requiretest.Equal(t, code, http.StatusForbidden)
+	log := &workertest.Log{API: l.srv.URL, Org: "lab", Token: turn.Token}
+	code, _ = log.Call("log/open", map[string]any{"turn": turn.ID, "scope": turn.Scope}, nil)
+	requiretest.Equal(t, code, http.StatusConflict)
+
+	close(w.Resume)
+	waitFor(t, "the turn to be given up", func() bool { return consoleAgents(t, l.ada)["ops"].Waiting == 0 })
+	requiretest.That(t, !fixtureHandledOnce(t, l.org, "lab", ops, "do this"), "a removed person's message was answered")
+	consoleSend(t, l.ada, "ops", "what comes next")
+	waitFor(t, "the next message to be answered", func() bool { return fixtureHandledOnce(t, l.org, "lab", ops, "what comes next") })
+}
+
+// A website message its sender pays for is answered where it was sent, and at no other website address.
+func TestAPaidWebsiteMessageIsAnsweredThere(t *testing.T) {
+	ext, w := steeringAgents(t)
+	ext.SenderPlans = true
+	s := newFakeSubs()
+	w.subs = s
+	l := newLab(t, ext)
+	made := makeHire(t, l.ada, hireapi.Settings{Name: "team", SenderPlan: true})
+	signIn(t, l.ada, s)
+	plan := agentapi.WebPlan{Agent: made.Agent, Provider: subChatGPT, Model: subAstra, At: item(*credentials(t, l.ada).Mine, subChatGPT).At}
+	ask := func(text string) string {
+		var sent agentapi.SendResponse
+		labCall(t, l.ada, "POST", "messages", map[string]any{"to": made.Agent, "plan": &plan, "text": text}, &sent, 200)
+		return sent.Results[0].Message
+	}
+	var paid string
+	stalledOn(t, w, func() { paid = ask("stall once") })
+	defer close(w.Resume)
+	other := ask("another one")
+	code, text := asTurn(t, l, w.Given()[0], "send", map[string]any{"to": webPrefix + other, "text": "misplaced"})
+	requiretest.That(t, code == http.StatusUnprocessableEntity, "answered at another address: %d %s", code, text)
+	code, text = asTurn(t, l, w.Given()[0], "send", map[string]any{"to": webPrefix + paid, "text": "the answer"})
+	requiretest.That(t, code == http.StatusOK, "not answered where it was sent: %d %s", code, text)
 }
 
 // An outbound send tool call checks committed pending messages directly from the store before delivering:

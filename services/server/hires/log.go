@@ -149,7 +149,8 @@ func machineSource(source string) bool {
 	return ok && name != "" && joined != ""
 }
 
-// turnLog is the log of the message the hire is working on, while whoever sent it still may have it answered.
+// turnLog is the log of the message the hire is working on, while whoever sent it, or one that joined it, still may have
+// it answered.
 func (c hire) turnLog(st orgState, a logAccess, write bool, member func(user, since, key string) error) (string, error) {
 	j := c.turnJob()
 	if a.Scope == "" || j == nil || j.ID != a.Turn || j.Scope != a.Scope || !c.turnScopeValid(*j) ||
@@ -166,6 +167,13 @@ func (c hire) turnLog(st orgState, a logAccess, write bool, member func(user, si
 	if since != "" && (j.Grant == nil || write) {
 		if err := member(cmp.Or(j.KeyOwner, j.Requester), since, j.OrgKey); err != nil {
 			return "", err
+		}
+	}
+	for _, p := range c.senders(*j)[1:] {
+		if p.MemberSince != "" {
+			if err := member(cmp.Or(p.KeyOwner, p.Requester), p.MemberSince, p.OrgKey); err != nil {
+				return "", err
+			}
 		}
 	}
 	return c.scopedLog(a.Scope), nil

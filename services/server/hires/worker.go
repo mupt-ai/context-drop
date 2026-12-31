@@ -53,6 +53,8 @@ type turnRequest struct {
 	inputSpec
 	// Replay are the messages offered to the turn before, which its conversation may hold already.
 	Replay []string `json:"replay,omitempty"`
+	// Older is what was said in the org's old chats, to be written down before the message (see older.go).
+	Older []olderLine `json:"older,omitempty"`
 	// Scope is the conversation the message belongs to (see scope.go).
 	Scope      string `json:"scope,omitempty"`
 	SenderPlan bool   `json:"sender_plan,omitempty"`

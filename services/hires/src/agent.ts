@@ -4,6 +4,7 @@ import * as pi from "@earendil-works/pi-durable";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import { inputOf } from "./input.ts";
+import { bringIn } from "./older.ts";
 import type { Swap } from "./refused.ts";
 import { fencedModels } from "./session.ts";
 import { registryFor } from "./tools.ts";
@@ -174,6 +175,9 @@ export class Conversation {
 							...(input === req ? { onAbort: "keep" as const } : { whenIdle: "reject" as const }),
 						}, ctx);
 					};
+					// Only ahead of the message: one that is in the log already was started without, and a later turn brings it in.
+					const bring = !!req.older?.length && !(await storage.submissionByRequest(pi.ROOT_CONVERSATION_ID, requestId, ctx));
+					if (bring) await bringIn(root, storage, req.older!);
 					const first = await submit(req, requestId);
 					this.ready.resolve(async (input) => {
 						if (joined.has(input.id)) return;
@@ -187,7 +191,7 @@ export class Conversation {
 					await root.waitForIdle(ctx);
 					await this.stopInputs();
 					signal.throwIfAborted();
-					return await receipt(storage, await first.wait(ctx), joined, harness);
+					return { ...(await receipt(storage, await first.wait(ctx), joined, harness)), ...(bring && { brought_in: true }) };
 				} finally {
 					signal.removeEventListener("abort", pause);
 					await close();

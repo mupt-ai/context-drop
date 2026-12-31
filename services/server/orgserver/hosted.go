@@ -259,6 +259,15 @@ func (h host) Member(org, userID string) (name, since string, ok bool, err error
 	return name, since, err == nil, err
 }
 
+func (h host) Members(org string) (map[string]string, error) {
+	people, err := h.s.store.People(org)
+	out := map[string]string{}
+	for _, p := range people {
+		out[p.ID] = p.AddedAt
+	}
+	return out, err
+}
+
 func (h host) KeySince(org, userID, keyID string) (string, error) {
 	return speaksSince(h.s.store.db, org, userID, keyID, "")
 }

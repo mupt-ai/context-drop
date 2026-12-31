@@ -370,7 +370,7 @@ func (e *Ext) subKey(kind, label string, given json.RawMessage, models []string)
 
 // subFresh is how long what the provider gave must still last for a message to be served with it as it is:
 // the longest a message runs, and a little more.
-func (e *Ext) subFresh() time.Duration { return e.turnTimeout() + 5*time.Minute }
+func (e *Ext) subFresh() time.Duration { return 2*e.turnTimeout() + 5*time.Minute }
 
 // subAgain is how a hire's subscription is signed in to again, as its messages say.
 const subAgain = "sign in again under Credentials in the console, or with `cdrop hire credentials connect`"
@@ -525,8 +525,8 @@ func (c hire) matchesPlan(k *savedKey) bool {
 
 // planUnchanged reports whether the sign-in mind is on is still there as it was.
 func planUnchanged(st *orgState, mind thinking) bool {
-	at, ok := planSignIn(st.Creds[mind.fromWho], mind.model)
-	return ok && at.Equal(mind.planAt)
+	at, ok := planSignIn(st.Creds[mind.From], mind.Model)
+	return ok && at.Equal(mind.PlanAt)
 }
 
 // subItem is a subscription among a person's saved credentials, as it is shown.

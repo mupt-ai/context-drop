@@ -11,10 +11,11 @@ import (
 func TestReportsGoBackToTheChatThatAsked(t *testing.T) {
 	const child, source = "mini/cx-12345678", "machine/mini/2026-01-01T00:00:00Z"
 	c := hire{Machines: []string{"mini"}}
-	c.delegate("console", child, source)
+	at := func(address string) chat { return chat{address, asker{"bob", "epoch"}} }
+	c.delegate(at("console"), child, source)
 	follow := func(address string) string {
 		t.Helper()
-		route, err := c.followUp(job{ID: "follow", Requester: "bob", MemberSince: "epoch"}, address, child)
+		route, err := c.followUp(job{ID: "follow", Requester: "bob", MemberSince: "epoch"}, at(address), child)
 		requiretest.NoError(t, err)
 		return route
 	}
@@ -44,7 +45,7 @@ func TestReportsGoBackToTheChatThatAsked(t *testing.T) {
 		got, known := reported(change)
 		requiretest.That(t, !known && got == "", "%s: a report was taken for a chat's: %q", name, got)
 	}
-	if _, err := c.followUp(job{ID: "app", OrgKey: "key", App: &agentapi.App{}}, "", child); err == nil {
+	if _, err := c.followUp(job{ID: "app", OrgKey: "key", App: &agentapi.App{}}, chat{}, child); err == nil {
 		t.Fatal("an app's conversation reused the org's agent")
 	}
 
@@ -63,7 +64,15 @@ func TestAskedFrom(t *testing.T) {
 	follow.ID, follow.Address, follow.Steer = "follow", "web:second", turn.ID
 	other.ID, other.Requester, other.Address, other.Steer = "other", "bob", "web:third", turn.ID
 	c := hire{Turn: turn.ID, Pending: []job{turn, follow, other}}
-	requiretest.Equal(t, c.askedFrom(turn, []string{}), "web:first")
-	requiretest.Equal(t, c.askedFrom(turn, []string{"follow"}), "web:second")
-	requiretest.Equal(t, c.askedFrom(turn, []string{"follow", "other"}), "")
+	ada := asker{Person: "ada"}
+	requiretest.Equal(t, c.askedFrom(turn, []string{}), chat{"web:first", ada})
+	requiretest.Equal(t, c.askedFrom(turn, []string{"follow"}), chat{"web:second", ada})
+	requiretest.Equal(t, c.askedFrom(turn, []string{"follow", "other"}), chat{})
+
+	// A thread is one place whoever writes there. The console is one for each person.
+	for address, want := range map[string]chat{"slack:C1/1": {Address: "slack:C1/1"}, "console": {}} {
+		first, second := job{ID: "turn", Requester: "ada", Address: address}, job{ID: "other", Requester: "bob", Address: address, Steer: "turn"}
+		c := hire{Turn: "turn", Pending: []job{first, second}}
+		requiretest.Equal(t, c.askedFrom(first, []string{"other"}), want)
+	}
 }

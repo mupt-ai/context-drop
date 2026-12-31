@@ -178,4 +178,17 @@ test("a reader of the org's log gets their own messages, and the work of turns t
 	assert.deepEqual(await read({ person: "bob", since: "2" }), []);
 	assert.deepEqual(await read(machine), ["a report", "for the machine"]);
 	assert.deepEqual(await read({}), []);
+
+	// An agent on Ada's machine reports on what Bob asked of it: that is Bob's to read, and the machine's, but not Ada's.
+	await turn("m2", "a report for bob", { ...ada, ...machine, for: { person: "bob", since: "1" } });
+	assert.equal((await read({ person: "bob", since: "1", to: "console" })).at(0), "a report for bob");
+	assert.ok(!(await read({ person: "ada", since: "1" })).includes("a report for bob"));
+	assert.deepEqual(await read({ person: "ada", since: "1", ...machine }), ["a report for bob", "for the machine"]);
+
+	// A worker from before kept no sender with a message. What it did about one is not shown as the reader's before it.
+	for (const e of org.log) e.data = e.data.replaceAll(/"kind":"context-drop\/message","data":\{"person":"bob"[^}]*\}/g, '"kind":"pi.user"');
+	assert.ok(org.holds("pi.user"));
+	w.forget("acme-readers", "ops");
+	assert.deepEqual(await read({ person: "ada", since: "1" }), ["ada asks", "for ada", "ada asks again", "list_agents"]);
+	assert.deepEqual(await read({ person: "bob", since: "1" }), ["a report for bob", "for the machine"]);
 });

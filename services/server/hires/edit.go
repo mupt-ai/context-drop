@@ -77,7 +77,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		if !planStands(in, st, mind) {
 			return errChanged
 		}
-		if (hireapi.IsSub(ch.Provider) || hireapi.IsSub(mind.model.Provider)) && ch.thinking() != mind &&
+		if (hireapi.IsSub(ch.Provider) || hireapi.IsSub(mind.Model.Provider)) && ch.thinking() != mind &&
 			(len(ch.Pending) != 0 || ch.Turn != "" || ch.Unsettled != "") {
 			return errBusy
 		}
@@ -150,7 +150,7 @@ func losesRepo(old, next []string) bool {
 // planStands reports whether the sign-in the settings put a hire on is still the one that was confirmed.
 func planStands(in hireapi.Settings, st *orgState, mind thinking) bool {
 	chosen := in.Model != (hireapi.Model{}) || in.KeySaved
-	return !chosen || !hireapi.IsSub(mind.model.Provider) || planUnchanged(st, mind)
+	return !chosen || !hireapi.IsSub(mind.Model.Provider) || planUnchanged(st, mind)
 }
 
 // computerMoves reports whether draft is on another E2B account than cur. The computer cur has does not move with it,

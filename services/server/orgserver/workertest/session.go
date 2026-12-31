@@ -21,6 +21,10 @@ type By struct {
 	Since  string `json:"since,omitempty"`
 	Sender string `json:"sender,omitempty"`
 	To     string `json:"to,omitempty"`
+	For    *struct {
+		Person string `json:"person,omitempty"`
+		Since  string `json:"since,omitempty"`
+	} `json:"for,omitempty"`
 }
 
 // WorkerSession delivers real socket frames directly to the test model.

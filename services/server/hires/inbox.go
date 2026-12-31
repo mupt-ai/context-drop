@@ -1,6 +1,7 @@
 package hires
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,6 +37,8 @@ type sentBy struct {
 	Sender string `json:"sender,omitempty"`
 	// To is the chat it was sent in, or answers.
 	To string `json:"to,omitempty"`
+	// For is whom a report is for, where Person is who the agent is of.
+	For *asker `json:"for,omitempty"`
 }
 
 // inputAttempt is one start of a turn on a message.
@@ -44,6 +47,7 @@ type inputAttempt struct {
 	request turnRequest
 	with    thinking // what the hire thinks with for it
 	hold    string   // the hold on its computer's time, where the org is billed for it
+	older   *olderChats
 }
 
 // workerInputFrame is the worker's receipt for a turn.
@@ -54,6 +58,8 @@ type workerInputFrame struct {
 	Result struct {
 		Steered []string `json:"accepted"`
 		Failed  string   `json:"failed"`
+		// BroughtIn confirms that the old chats the turn came with are in the log.
+		BroughtIn bool `json:"brought_in"`
 		// ComputerSeconds is how long a metered computer ran for the turn.
 		ComputerSeconds *int64 `json:"computer_seconds"`
 	} `json:"result"`
@@ -64,7 +70,11 @@ func inboxTopic(org, name string) string { return "hires/" + org + "/" + name }
 
 // input is a message with the files it came with.
 func (r *runner) input(ctx context.Context, j job) inputSpec {
-	s := inputSpec{ID: j.ID, Text: j.reportHeader() + j.Prefix + j.Text, By: sentBy{Person: j.Requester, Since: j.MemberSince, Sender: j.Sender, To: j.Address}}
+	name := ""
+	if j.For != nil && j.Address == "console" {
+		name, _, _, _ = r.e.host.Member(r.org, j.For.Person)
+	}
+	s := inputSpec{ID: j.ID, Text: j.reportHeader(name) + j.Prefix + j.Text, By: sentBy{Person: j.Requester, Since: j.MemberSince, Sender: j.Sender, To: j.Address, For: j.For}}
 	if len(j.Files) > 0 {
 		var notes []string
 		s.Images, notes = r.e.attached(ctx, r.org, r.id(), j)
@@ -170,17 +180,22 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 
 // deliver gives the worker a turn, offers it the messages that may join, and finishes it by the worker's receipt.
 func (r *runner) deliver(parent context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt) error {
-	ctx, cancel := context.WithTimeout(parent, r.e.turnTimeout())
+	// A message that joins has as long from then as it would on a turn of its own, up to twice the time in all.
+	limit := r.e.turnTimeout()
+	ctx, cancel := context.WithDeadline(parent, time.Now().Add(2*limit))
 	defer cancel()
+	ctx, cutOff := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(limit, func() { cutOff(context.DeadlineExceeded) })
+	defer timer.Stop()
 	settled := false
 	defer func() {
 		if !settled {
 			r.settleComputer(a.hold, nil)
 		}
 	}()
-	receipt, sent, err := r.runTurn(ctx, token, conn, wake, a)
+	receipt, sent, err := r.runTurn(ctx, token, conn, wake, a, func() { timer.Reset(limit) })
 	if err != nil {
-		return err
+		return cmp.Or(context.Cause(ctx), err)
 	}
 	j := a.job
 	switch {
@@ -197,15 +212,15 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 	if a.request.SenderPlan && failed != "" {
 		failed = senderTurnFailed
 	}
-	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered})
+	r.finish(parent, j, turnResult{failed: failed, with: &a.with, confirmedSender: a.request.SenderPlan, steered: receipt.Result.Steered, older: a.older, broughtIn: receipt.Result.BroughtIn})
 	r.busyNow(true)
 	return nil
 }
 
 // runTurn sends the worker a turn and then, each time the hire is signalled, the messages that may join it, until the
-// worker answers: with its receipt, and the messages it was offered. It stops when the hire is no longer this server's, or no longer
-// on the turn.
-func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt) (workerInputFrame, []string, error) {
+// worker answers: with its receipt, and the messages it was offered. It calls joined when it offers any, and stops when
+// the hire is no longer this server's, or no longer on the turn.
+func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt, joined func()) (workerInputFrame, []string, error) {
 	write := func(frame any) error {
 		ctx, stop := context.WithTimeout(ctx, 15*time.Second)
 		defer stop()
@@ -242,6 +257,9 @@ func (r *runner) runTurn(ctx context.Context, token string, conn *websocket.Conn
 				return none, nil, err
 			}
 			sent = append(sent, offer.ID)
+		}
+		if len(offers) > 0 {
+			joined()
 		}
 		select {
 		case <-ctx.Done():

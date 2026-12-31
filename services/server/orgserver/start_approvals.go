@@ -508,7 +508,7 @@ func (s *Server) notifyStartAgent(base context.Context, org string, run pendingS
 		s.log.Warn("start approval notice not delivered", "org", org, "agent", run.ReplyTo, "err", err)
 		return
 	}
-	msg := agentapi.LocalSend{ID: session, Text: text, From: from, Origin: &agentapi.Origin{Requester: run.Requester}}
+	msg := agentapi.LocalSend{ID: session, Text: text, From: from, Origin: &agentapi.Origin{Requester: run.Requester, Org: true}}
 	if _, perr := s.call(ctx, org, machine, "send", msg); perr != nil {
 		s.log.Warn("start approval notice not delivered", "org", org, "agent", run.ReplyTo, "err", perr)
 	}

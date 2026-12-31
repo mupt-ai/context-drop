@@ -170,7 +170,9 @@ func (e *Ext) call(ctx context.Context, auth, org string, ch hire, in tool) (str
 		}
 		return e.host.CallTool(ctx, org, caller, in.Tool, in.Args)
 	case sendTool:
-		if strings.HasPrefix(strings.TrimSpace(a.To), "web:") && (j == nil || !j.ofOrg()) {
+		// One a person pays for themself is answered where they sent it, and nowhere else on the website.
+		to, paid := strings.TrimSpace(a.To), j != nil && j.Grant != nil
+		if strings.HasPrefix(to, "web:") && (j == nil || !j.ofOrg()) && !(paid && j.Sender == "website" && to == "web:"+j.WebMessage) {
 			return "", errors.New("a web address reaches someone in the org, and this message is not from there")
 		}
 		caller := e.toolCaller(org, ch, in.Seen)

@@ -40,6 +40,8 @@ type FakeWorker struct {
 	turnGate             chan struct{}
 	Steers, RefuseSteers atomic.Bool
 	TookSteer            chan string
+	OldWorker            atomic.Bool  // brings in no old chats, as a worker from before did not
+	BreakReads           atomic.Int32 // how many reads of old chats fail
 	Subscriptions        func(string, string, string, json.RawMessage) (int, any)
 }
 
@@ -133,6 +135,8 @@ type Entry struct {
 
 	By    By   `json:"by,omitzero"`
 	First bool `json:"first,omitempty"` // the message its turn began with
+
+	Older *Older `json:"older,omitempty"`
 }
 
 // ownEntries is reader's part of a log that holds everyone's, as services/hires/src/transcript.ts gives it.
@@ -140,7 +144,11 @@ func ownEntries(entries []Entry, reader By) (out []Entry) {
 	alone := false
 	for _, e := range entries {
 		if e.Role == "user" {
-			mine := e.By.Person == reader.Person && e.By.Since == reader.Since
+			person, since := e.By.Person, e.By.Since
+			if e.By.For != nil && reader.Sender == "" {
+				person, since = e.By.For.Person, e.By.For.Since
+			}
+			mine := person == reader.Person && since == reader.Since
 			switch {
 			case reader.Sender != "":
 				mine = mine && e.By.Sender == reader.Sender
@@ -297,6 +305,10 @@ func (f *FakeWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusOK, map[string]string{"status": status})
 	case "/v1/read":
 		log.Reader, log.ReaderSince, log.ReaderSource = in.Reader, in.ReaderSince, in.ReaderSource
+		if in.Said > 0 && f.BreakReads.Add(-1) >= 0 {
+			send(http.StatusInternalServerError, map[string]string{"error": "the log cannot be read"})
+			return
+		}
 		f.Reads.Add(1)
 		f.Mu.Lock()
 		gate := f.held
@@ -324,6 +336,9 @@ func (f *FakeWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var out []readEntry
 		for _, e := range entries {
+			if in.Said > 0 && e.Role != "user" && e.Role != "assistant" && (e.Name != "send" || e.Failed) {
+				continue
+			}
 			if e.Role == "user" || e.Role == "assistant" || e.Role == "tool" || e.Role == "compacted" || e.Role == "error" {
 				out = append(out, readEntry{Time: e.At, Role: e.Role, Text: e.Text, Name: e.Name, Input: e.Input, Result: e.Result, Failed: e.Failed, Own: in.Own != nil})
 			}
@@ -352,6 +367,15 @@ type workerInput struct {
 	Computer        *computer
 	Images          []WorkerImage
 	Replay          []string `json:"replay"`
+	Older           []Older  `json:"older"`
+	Said            int      `json:"said"`
+}
+
+// Older is something said in an old chat, which the worker brings into the org's memory.
+type Older struct {
+	At           time.Time
+	In, To, Text string
+	You          bool
 }
 
 func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan Offer) (int, any) {
@@ -380,6 +404,19 @@ func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan
 	if f.Steers.Load() {
 		steering = f.steer(ctx, offers, len(in.Replay))
 	}
+	broughtIn := len(in.Older) > 0 && !f.OldWorker.Load()
+	if broughtIn {
+		if err := log.load(); err != nil {
+			return http.StatusInternalServerError, map[string]string{"error": err.Error()}
+		}
+		if !slices.ContainsFunc(log.entries, func(e Entry) bool { return e.Role == "older" }) {
+			for _, l := range in.Older {
+				if code, err := log.add(Entry{Role: "older", Text: l.Text, Older: &l}); err != nil {
+					return code, map[string]string{"error": err.Error()}
+				}
+			}
+		}
+	}
 	failed, code, err := f.turn(ctx, log, in.ID, in.Text, in.Tools, in.Computer, in.Images, in.By)
 	if n := len(log.entries); n > 0 && log.entries[n-1].Role == "assistant" {
 		f.Mu.Lock()
@@ -403,9 +440,9 @@ func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan
 		if strings.Contains(in.Text, "run: ") {
 			ran = MeteredSeconds
 		}
-		return http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "accepted": steered}
+		return http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "accepted": steered, "brought_in": broughtIn}
 	default:
-		return http.StatusOK, map[string]any{"failed": failed, "accepted": steered}
+		return http.StatusOK, map[string]any{"failed": failed, "accepted": steered, "brought_in": broughtIn}
 	}
 }
 
@@ -553,7 +590,7 @@ func (f *FakeWorker) turn(ctx context.Context, log *Log, id, text string, tools 
 	case said == "recall":
 		var prior []string
 		for _, e := range log.entries[:at] {
-			if e.Role == "user" {
+			if e.Role == "user" || e.Role == "older" {
 				prior = append(prior, e.Text)
 			}
 		}

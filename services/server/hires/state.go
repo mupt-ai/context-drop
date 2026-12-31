@@ -18,19 +18,25 @@ import (
 
 // thinking is what a hire thinks with: its model, and the key or the saved credentials it is on.
 type thinking struct {
-	model           hireapi.Model
-	sealed, fromWho string
-	planAt          time.Time
+	Model  hireapi.Model `json:"model,omitzero"`
+	Sealed string        `json:"sealed,omitempty"`
+	From   string        `json:"from,omitempty"`
+	PlanAt time.Time     `json:"plan_at,omitzero"`
 }
 
 func (c hire) thinking() thinking {
 	return thinking{c.Model, c.KeySealed, c.ModelFrom, c.PlanAt}
 }
 
+// is reports whether t is what o is. The time of a sign-in is compared as a time: it is read from the record.
+func (t thinking) is(o thinking) bool {
+	return t.Model == o.Model && t.Sealed == o.Sealed && t.From == o.From && t.PlanAt.Equal(o.PlanAt)
+}
+
 func (c hire) consoleEnabled() bool { return !c.ConsoleDisabled }
 
 func (c *hire) think(t thinking) {
-	c.Model, c.KeySealed, c.ModelFrom, c.PlanAt = t.model, t.sealed, t.fromWho, t.planAt
+	c.Model, c.KeySealed, c.ModelFrom, c.PlanAt = t.Model, t.Sealed, t.From, t.PlanAt
 }
 
 // orgState is what the extension saves for an org: its hires, by name, and the credentials saved
@@ -55,8 +61,8 @@ type hire struct {
 	TriggerAccounts map[string]string                `json:"trigger_accounts,omitempty"`
 	Triggers        map[string]bool                  `json:"triggers,omitempty"`
 	RecentEvents    []string                         `json:"recent_events,omitempty"`
-	// scopePolicy is bindPolicy's, from the same state the record was read in. It is never stored.
-	scopePolicy string
+	// scopePolicy and turnPolicy are bindPolicy's, from the same state the record was read in. They are never stored.
+	scopePolicy, turnPolicy string
 
 	Name  string   `json:"name"`
 	Names []string `json:"names,omitempty"` // Preferred name first, then all previous addresses.
@@ -84,6 +90,10 @@ type hire struct {
 	Unsettled      string   `json:"unsettled,omitempty"`
 	UnsettledScope string   `json:"unsettled_scope,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
+	// BroughtIn is set once what was said in the org's old chats is in its one memory, and OlderTries counts the turns
+	// that could not read it all (see older.go).
+	BroughtIn  bool `json:"brought_in,omitempty"`
+	OlderTries int  `json:"older_tries,omitempty"`
 	// ScopeGeneration points from a journal an older server retired to the input that ended it.
 	ScopeGeneration map[string]string `json:"scope_generation,omitempty"`
 	// Preserve archives written by older servers.
@@ -169,12 +179,14 @@ type job struct {
 	// asked for in (see delegation.go).
 	Address string `json:"address,omitempty"`
 	Prefix  string `json:"prefix,omitempty"`
-	// Unknown is set for a message whose author an extension described and the server cannot name.
-	Unknown bool         `json:"unknown,omitempty"`
-	Grant   *senderGrant `json:"sender_grant,omitempty"`
-	ID      string       `json:"id"`
-	Text    string       `json:"text"`
-	At      time.Time    `json:"at"`
+	// For is whom a report is for: whoever asked for the work, nobody in particular when that was several.
+	For *asker `json:"for,omitempty"`
+	// Org is set for the org's own word, which no person or machine sent (see agentapi.Origin).
+	Org   bool         `json:"org,omitempty"`
+	Grant *senderGrant `json:"sender_grant,omitempty"`
+	ID    string       `json:"id"`
+	Text  string       `json:"text"`
+	At    time.Time    `json:"at"`
 	// Direct marks a person's own log, which their direct messages went to before the org's shared memory.
 	Direct bool `json:"direct,omitempty"`
 	// Steer names the turn this message was offered to, until it settles.
@@ -183,6 +195,8 @@ type job struct {
 	Scope string `json:"scope,omitempty"`
 	// Policy is what the hire was set up as when this turn was claimed, in the org's log, whose name does not say.
 	Policy string `json:"policy,omitempty"`
+	// Thinks is what the hire thought with when this turn was claimed: a turn ends on the model it started with.
+	Thinks *thinking `json:"thinks,omitempty"`
 	// TurnAccess records the machine access active when this turn was claimed (see machine_access.go).
 	TurnAccess *turnMachineAccess `json:"turn_access,omitempty"`
 	// OpenUntil is when this turn stops taking in chats it has nothing from yet (see steer.go).

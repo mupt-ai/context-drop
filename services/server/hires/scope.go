@@ -19,11 +19,11 @@ import (
 // orgScope is the scope of everything from the org.
 const orgScope = "org"
 
-// ofOrg reports whether j belongs in the org's memory: the server knows whom in the org it is from, or it has no author
-// outside, as with an agent's report, a mod's message or a notice of the server's.
+// ofOrg reports whether j belongs in the org's memory: the server knows whom in the org it is from, a person, a machine
+// there, or the org itself (agentapi.Origin.Org). A message of which it knows nothing is taken to be from outside.
 func (j job) ofOrg() bool {
-	return j.Grant == nil && j.App == nil && j.OrgKey == "" && !j.Unknown &&
-		(j.Requester != "" || !strings.HasPrefix(j.Sender, "extension/"))
+	return j.Grant == nil && j.App == nil && j.OrgKey == "" &&
+		(j.Requester != "" || j.Org || strings.HasPrefix(j.Sender, "machine/") || strings.HasPrefix(j.Sender, "isolated/"))
 }
 
 func hashBytes(b []byte) string {
@@ -59,11 +59,17 @@ func (c hire) advanceArchiveScope(scope string) string {
 
 // unchanged reports whether the hire is set up as it was when turn j was claimed.
 func (c hire) unchanged(j job) bool {
-	return j.Scope != "" && c.setUpAs(j, c.Machines, c.MachineAccess)
+	return j.Scope != "" && (j.Thinks == nil || j.Thinks.is(c.thinking())) && c.setUpAs(j, c.Machines, c.MachineAccess)
 }
 
-// setUpAs reports whether turn j was claimed with the settings the hire has now, had it this machine access.
+// setUpAs reports whether turn j was claimed with the settings the hire has now, had it this machine access. The hire
+// may have been given another model since: the turn ends on the one it started with, for as long as the key or plan it
+// uses there still stands (see bindPolicy).
 func (c hire) setUpAs(j job, machines []string, access map[string]machineAccessPolicy) bool {
+	if j.Thinks != nil {
+		c.think(*j.Thinks)
+		c.scopePolicy = c.turnPolicy
+	}
 	now := c.baseInputScopeWith(j, machines, access)
 	if j.Scope == orgScope {
 		return now == j.Policy
@@ -71,16 +77,16 @@ func (c hire) setUpAs(j job, machines []string, access map[string]machineAccessP
 	return c.advanceArchiveScope(now) == j.Scope
 }
 
-// turnScopeValid reports whether an in-flight turn j may go on: the hire is set up as it was when j was claimed. If only
-// machine access expanded since (every machine permission active when j started is still authorized, and no non-machine
-// policy changed), j may finish while its tool calls remain capped to j.TurnAccess. Any revocation, narrowing,
-// legacy-to-scoped replacement, or non-machine change fences immediately. A message in the org's log is then claimed
-// again under the new settings.
+// turnScopeValid reports whether an in-flight turn j may go on: the hire is set up as it was when j was claimed, but for
+// the model, which may be another one since. If only machine access expanded since (every machine permission active when
+// j started is still authorized, and no non-machine policy changed), j may finish while its tool calls remain capped to
+// j.TurnAccess. Any revocation, narrowing, legacy-to-scoped replacement, or non-machine change fences immediately. A
+// message in the org's log is then claimed again under the new settings.
 func (c hire) turnScopeValid(j job) bool {
-	if c.unchanged(j) {
-		return true
+	if j.Scope == "" {
+		return false
 	}
-	return j.Scope != "" && j.TurnAccess != nil && c.setUpAs(j, j.TurnAccess.Machines, j.TurnAccess.MachineAccess) && c.stillAllowsMachineAccess(j.TurnAccess)
+	return c.setUpAs(j, c.Machines, c.MachineAccess) || j.TurnAccess != nil && c.setUpAs(j, j.TurnAccess.Machines, j.TurnAccess.MachineAccess) && c.stillAllowsMachineAccess(j.TurnAccess)
 }
 
 func (c hire) baseInputScope(j job) string {
@@ -136,8 +142,18 @@ func (c hire) computerName(scope string) string {
 }
 
 // bindPolicy sets scopePolicy: what the hire's scopes depend on that its own record does not hold, the server's
-// settings and the credentials it is on, as st has them.
+// settings and the credentials it is on, as st has them. turnPolicy is the same for what its turn was claimed with.
 func (e *Ext) bindPolicy(st orgState, c *hire) {
+	c.scopePolicy = e.policyOf(st, *c)
+	c.turnPolicy = c.scopePolicy
+	if j := c.turnJob(); j != nil && j.Thinks != nil {
+		was := *c
+		was.think(*j.Thinks)
+		c.turnPolicy = e.policyOf(st, was)
+	}
+}
+
+func (e *Ext) policyOf(st orgState, c hire) string {
 	policy := []any{e.E2BTemplate}
 	switch {
 	case c.ModelFrom == senderPlan || c.KeySealed != "":
@@ -160,5 +176,5 @@ func (e *Ext) bindPolicy(st orgState, c *hire) {
 			policy = append(policy, cr.Since, cr.E2BAt, cr.E2B)
 		}
 	}
-	c.scopePolicy = hashJSON(policy)
+	return hashJSON(policy)
 }

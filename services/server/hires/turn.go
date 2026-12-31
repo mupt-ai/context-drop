@@ -21,11 +21,14 @@ const (
 // could not be found out, so it is tried again. A message its sender pays for is marked as the hire's unsettled one
 // last, once all else stands.
 func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string) (a inputAttempt, refused string, err error) {
+	if j.Thinks != nil {
+		st.think(*j.Thinks)
+	}
 	a.job, a.with = j, st.thinking()
 	if !st.turnScopeValid(j) {
 		return a, "the input’s authorization context changed", nil
 	}
-	if ok, err := r.e.currentMember(r.org, j); err != nil {
+	if ok, err := r.e.currentSenders(r.org, st, j); err != nil {
 		return a, "", err
 	} else if !ok && j.App != nil {
 		return a, keyRevoked, nil
@@ -48,6 +51,10 @@ func (r *runner) prepareInput(ctx context.Context, st hire, j job, token string)
 	a.request = turnRequest{
 		inputSpec: r.input(ctx, j), Scope: j.Scope, SenderPlan: sender, Org: r.org, Agent: st.workerKey(),
 		API: r.e.api(), Token: token, Model: workerModel(model), Key: key, Tools: r.e.toolsFor(ctx, r.org, tools),
+	}
+	if j.Scope == orgScope && !st.BroughtIn {
+		a.older = r.older(ctx, st, token)
+		a.request.Older = a.older.lines
 	}
 	if st.Sandbox {
 		a.request.Computer, a.hold = r.computer(ctx, st, j, tools)
@@ -85,7 +92,7 @@ func (r *runner) recheck(ctx context.Context, st hire, j job, sender bool) (refu
 		return "", r.markSenderTurn(ctx, j)
 	}
 	if j.MemberSince != "" && st.Sandbox {
-		if ok, err := r.e.currentMember(r.org, j); err != nil {
+		if ok, err := r.e.currentSenders(r.org, st, j); err != nil {
 			return "", err
 		} else if !ok {
 			return membershipChanged, nil

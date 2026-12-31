@@ -52,7 +52,7 @@ type author struct {
 // same credential its person does.
 func (s *Server) author(r *http.Request, c caller, label, agent string) author {
 	a := author{org: c.org, from: c.sender(label), caller: c.ext(), request: r, via: viaCdrop,
-		origin: func(string) *agentapi.Origin { return &agentapi.Origin{} }}
+		origin: func(string) *agentapi.Origin { return &agentapi.Origin{Org: true} }}
 	if c.mod != nil {
 		a.Member = Member{ID: a.from, Name: a.from, Kind: kindMod}
 		return a

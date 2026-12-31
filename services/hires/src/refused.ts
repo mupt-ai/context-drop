@@ -3,6 +3,7 @@
 import type { AssistantMessage, ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
+import { OLDER } from "./older.ts";
 
 type Given = Extract<Message, { role: "user" | "toolResult" }>;
 type Said = Given | AssistantMessage;
@@ -27,6 +28,9 @@ const note = (text: string): TextContent => ({ type: "text", text });
 // the last thing to leave out.
 const isSummary = (m: Message) => m.role === "user" && /^The conversation history before this point was compacted/.test(parts(m)[0]?.type === "text" ? (parts(m)[0] as TextContent).text : "");
 
+// What was brought in from older chats is no message to answer, and is as old as anything the model has seen.
+const isOlder = (m: Message) => m.role === "user" && parts(m).some((p) => p.type === "text" && p.text.startsWith(OLDER));
+
 export const applied = (messages: readonly Message[], left: readonly Swap[]): Message[] => {
 	const to = new Map<Message, Message>(left.map((s) => [s.from, s.to]));
 	return messages.map((m) => to.get(m) ?? m);
@@ -50,6 +54,7 @@ function withoutAll(m: Said, why: string, isNew: boolean): Said {
 	}
 	if (m.role === "toolResult") return { ...m, isError: true, content: [note(`[This result is not shown: ${why}.]`)] };
 	if (isSummary(m)) return { ...m, content: [note(`[The summary of your older messages is not shown: ${why}.]`)] };
+	if (isOlder(m)) return { ...m, content: [note(`[A part of what was said in your older chats is not shown: ${why}.]`)] };
 	const text = parts(m).find((p) => p.type === "text")?.text ?? "";
 	const tag = /^<(message|agent_report)\b[^>]*>/.exec(text);
 	const tell = isNew ? " Tell its sender you could not read it, and why." : "";
@@ -62,7 +67,7 @@ const lastAnswer = (messages: readonly Message[]) => messages.findLastIndex((m) 
 export async function askWithout<T extends Answer>(messages: readonly Message[], ask: Ask<T>): Promise<Found<T>> {
 	const last = lastAnswer(messages);
 	// This model mostly took everything up to its last answer before, so what is refused is likely newer.
-	const newer = messages.slice(last + 1).filter((m) => !isSummary(m));
+	const newer = messages.slice(last + 1).filter((m) => !isSummary(m) && !isOlder(m));
 	const fresh = [...newer.filter((m) => m.role === "user"), ...newer.filter((m) => m.role === "toolResult")];
 	const images = fresh.filter(hasImage).map((from) => ({ from, to: withoutImages(from, true) }));
 	const all = fresh.map((from) => ({ from, to: withoutAll(from, REFUSED, true) }));
@@ -78,7 +83,7 @@ export async function askWithout<T extends Answer>(messages: readonly Message[],
 
 	// It is older: the provider is another one now, or its rules are, or it is the summary. Without anything at all to
 	// refuse, the provider says whether it is about a message, and its answer is kept in case nothing less will do.
-	const older = messages.slice(0, last + 1).filter((m): m is Said => m.role !== "system" && !isSummary(m));
+	const older = messages.filter((m, i): m is Said => (i <= last || isOlder(m)) && m.role !== "system" && !isSummary(m));
 	const summary = messages.filter(isSummary).map((m) => ({ from: m as Given, to: withoutAll(m as Given, REFUSED, false) }));
 	const olds = older.map((from) => ({ from, to: withoutAll(from, REFUSED, false) }));
 	if (!olds.length && !summary.length) return;
@@ -111,7 +116,7 @@ export function canCompact(messages: readonly Message[]): boolean {
 /** Ask again without the longest messages, one more each time, until the rest fits. Undefined when it never does. */
 export async function askShorter<T extends Answer>(messages: readonly Message[], ask: Ask<T>): Promise<Found<T>> {
 	const last = lastAnswer(messages);
-	const longest = messages.map((m, i) => ({ m, isNew: i > last, size: estimateMessageTokens(m) }))
+	const longest = messages.map((m, i) => ({ m, isNew: i > last && !isOlder(m), size: estimateMessageTokens(m) }))
 		.filter((x): x is typeof x & { m: Given } => isGiven(x.m) && !isSummary(x.m)).sort((a, b) => b.size - a.size);
 	const until = Date.now() + LOOK_MS;
 	const left: Swap[] = [];

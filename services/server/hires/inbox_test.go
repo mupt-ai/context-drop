@@ -100,6 +100,7 @@ type inboxWorker struct {
 	url  string
 	done chan error
 	wake chan struct{}
+	ext  *Ext
 	*websocket.Conn
 }
 
@@ -107,11 +108,11 @@ func newInboxWorker(t *testing.T, jobs ...job) *inboxWorker {
 	const token = "fake-lease"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
-	h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), Pending: jobs}}
+	h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), BroughtIn: true, Pending: jobs}}
 	e := &Ext{host: h, Key: "fake-key", API: "http://synthetic.invalid", Default: hireapi.Model{Provider: "custom", Model: "fake"}, TurnTimeout: 300 * time.Millisecond}
 	e.bindPolicy(orgState{}, &h.agent)
 	r := &runner{e: e, org: "test", name: "team", session: "session", token: token}
-	w := &inboxWorker{inboxHost: h, t: t, ctx: ctx, done: make(chan error, 1), wake: make(chan struct{}, 1)}
+	w := &inboxWorker{inboxHost: h, t: t, ctx: ctx, done: make(chan error, 1), wake: make(chan struct{}, 1), ext: e}
 	srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 		c, err := websocket.Accept(res, req, nil)
 		if err == nil {
@@ -167,7 +168,7 @@ func (w *inboxWorker) receipt(id string, status int, joined ...string) {
 
 func TestInboxDeliveryAndRecovery(t *testing.T) {
 	t.Run("reconnects keep replay without retry budget", func(t *testing.T) {
-		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "beta"}, job{ID: "next", Sender: "extension/x"})
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"}, job{ID: "offer", Sender: "machine/beta"}, job{ID: "next", Sender: "extension/x"})
 		for i := range 8 {
 			w.dial()
 			in := w.read("input", "primary")
@@ -190,8 +191,25 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 		requiretest.That(t, len(w.agent.Pending) == 0 && w.agent.Turn == "", "receipt did not settle inputs")
 	})
 
+	t.Run("a message that joins has its full time", func(t *testing.T) {
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"})
+		w.ext.TurnTimeout = 600 * time.Millisecond
+		w.dial()
+		w.read("input", "primary")
+		time.Sleep(200 * time.Millisecond)
+		w.mu.Lock()
+		w.agent.Pending = append(w.agent.Pending, job{ID: "offer", Sender: "machine/beta"})
+		w.mu.Unlock()
+		w.wake <- struct{}{}
+		w.read("input", "offer")
+		time.Sleep(500 * time.Millisecond)
+		w.receipt("primary", 200, "offer")
+		requiretest.NoError(t, w.wait())
+		requiretest.Equal(t, len(w.agent.Pending), 0)
+	})
+
 	t.Run("reconnect after mid-turn machine grant resumes the turn", func(t *testing.T) {
-		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "follow", Sender: "alpha"})
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"}, job{ID: "follow", Sender: "machine/alpha"})
 		w.mu.Lock()
 		w.agent.Machines = []string{"mini"}
 		w.mu.Unlock()
@@ -221,7 +239,7 @@ func TestInboxDeliveryAndRecovery(t *testing.T) {
 	})
 
 	t.Run("locked receipt fails its message and the log goes on", func(t *testing.T) {
-		w := newInboxWorker(t, job{ID: "primary", Sender: "alpha"}, job{ID: "offer", Sender: "beta"}, job{ID: "outside", Sender: "extension/x"})
+		w := newInboxWorker(t, job{ID: "primary", Sender: "machine/alpha"}, job{ID: "offer", Sender: "machine/beta"}, job{ID: "outside", Sender: "extension/x"})
 		w.dial()
 		in := w.read("input", "primary")
 		w.read("input", "offer")
@@ -304,7 +322,7 @@ func TestSenderRecovery(t *testing.T) {
 		t.Run("reconcile/"+http.StatusText(status), func(t *testing.T) {
 			const token = "fake-lease"
 			j := job{ID: "alpha", Tries: 1, Scope: "alpha-scope", Grant: &senderGrant{}}
-			h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, UnsettledScope: j.Scope, Pending: []job{j, {ID: "beta"}}}}
+			h := &inboxHost{agent: hire{Name: "team", Session: "session", Host: hostOf(token), ModelFrom: senderPlan, Turn: j.ID, Unsettled: j.ID, UnsettledScope: j.Scope, Pending: []job{j, {ID: "beta", Org: true}}}}
 			var calls int
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				calls++
@@ -351,15 +369,16 @@ func TestWhatJoinsATurn(t *testing.T) {
 		{"the same chat", ada, job{Requester: "ada", MemberSince: "1", Sender: "website"}, true},
 		{"another person", ada, job{Requester: "bob", MemberSince: "1", Sender: "extension/slack/D1"}, true},
 		{"another agent", job{ID: "a", Sender: "machine/a"}, job{Sender: "machine/b"}, true},
-		{"nobody in particular", ada, job{}, true},
-		{"someone unknown", ada, job{Sender: "extension/slack/C1", Unknown: true}, false},
+		{"the org itself", ada, job{Org: true}, true},
+		{"nobody the server knows of", ada, job{}, false},
+		{"someone unknown", ada, job{Sender: "extension/slack/C1"}, false},
 		{"an API key", ada, job{Requester: "ada", MemberSince: "1", OrgKey: "key", KeyOwner: "ada"}, false},
 		{"an app", ada, job{OrgKey: "key", App: app}, false},
 		{"an app's own thread", job{ID: "a", OrgKey: "key", App: app}, job{OrgKey: "key", App: app}, false},
 		{"one its sender pays for", ada, job{Requester: "ada", MemberSince: "1", Grant: &senderGrant{}}, false},
 		{"one started before", ada, job{Requester: "ada", MemberSince: "1", Tries: 1}, false},
-		{"the same outsider", job{ID: "a", Sender: "extension/x", Unknown: true}, job{Sender: "extension/x", Unknown: true}, true},
-		{"another outsider", job{ID: "a", Sender: "extension/x", Unknown: true}, job{Sender: "extension/y", Unknown: true}, false},
+		{"the same outsider", job{ID: "a", Sender: "extension/x"}, job{Sender: "extension/x"}, true},
+		{"another outsider", job{ID: "a", Sender: "extension/x"}, job{Sender: "extension/y"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.wait.ID = "b"
@@ -391,10 +410,10 @@ func TestWhatJoinsATurn(t *testing.T) {
 
 func TestLegacyParkedRestart(t *testing.T) {
 	w := newInboxWorker(t)
-	first := job{ID: "first", Sender: "alpha", LegacyParked: true, Tries: 1}
+	first := job{ID: "first", Sender: "machine/alpha", LegacyParked: true, Tries: 1}
 	first.Scope = w.agent.ownScope(first)
-	other := w.agent.inputScope(job{Sender: "beta"})
-	w.agent.Pending = []job{first, {ID: "offer", Steer: first.ID, Scope: first.Scope}, {ID: "legacy", LegacyParked: true}, {ID: "next", Sender: "alpha"}}
+	other := w.agent.inputScope(job{Sender: "machine/beta"})
+	w.agent.Pending = []job{first, {ID: "offer", Steer: first.ID, Scope: first.Scope}, {ID: "legacy", LegacyParked: true}, {ID: "next", Sender: "machine/alpha"}}
 	w.agent.Unsettled, w.agent.UnsettledScope = first.ID, first.Scope
 	for range 2 {
 		data, err := json.Marshal(orgState{Agents: map[string]*hire{"team": &w.agent}})
@@ -405,7 +424,7 @@ func TestLegacyParkedRestart(t *testing.T) {
 		w.agent = *state.Agents["team"]
 		w.agent.scopePolicy = policy
 		requiretest.That(t, len(w.agent.Pending) == 1 && w.agent.Pending[0].ID == "next" && w.agent.Unsettled == "" && w.agent.Failed == uncertainFailure && len(w.agent.Recent) == 2, "restart lost or replayed work: %+v", w.agent.Pending)
-		requiretest.Equal(t, w.agent.inputScope(job{Sender: "beta"}), other)
+		requiretest.Equal(t, w.agent.inputScope(job{Sender: "machine/beta"}), other)
 	}
 	w.dial()
 	next := w.read("input", "next")

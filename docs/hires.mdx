@@ -241,7 +241,7 @@ cdrop hire create ops --machines laptop --start-here
 - Old `agent-NAME` entries cover only the hire that had the name then.
 - An `org` grant allows every hire. A `mine` grant covers none. Removing a hire takes it off the list of the machine it is removed from.
 
-**Follow-ups while it works.** Any message from the org joins the work in progress, whoever sent it and wherever: another person's, another thread's, an agent's report. pi-durable takes the ones that arrived, in order, after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts a new one in the same memory. A run stops taking in new chats after ten minutes, so that it ends; more from the chats it is on still joins. Before it sends an answer, the hire reads anything newer from the chat it is answering. Messages that are [not from the org](#one-memory) wait for a run of their own.
+**Follow-ups while it works.** Any message from the org joins the work in progress, whoever sent it and wherever: another person's, another thread's, an agent's report. pi-durable takes the ones that arrived, in order, after the current tool round and before its next model request. Parallel calls from one model response form one round: the hire cannot take a message between siblings, or change a request it already sent. If the message misses that boundary, it can join a later one. If the run has already ended, it starts a new one in the same memory. A run stops taking in new chats after ten minutes, so that it ends; more from the chats it is on still joins. A run ends 20 minutes after the last message joined it, and after 40 at the latest; what it was given then counts as failed. If someone whose message is in the run leaves the org, the run stops: what it had read counts as failed, since some of the work may be done, and the rest goes to the next run. Before it sends an answer, the hire reads anything newer from the chat it is answering. Messages that are [not from the org](#one-memory) wait for a run of their own.
 
 **Whose request it is.** The server binds each turn to the sender from how they reached it (console account, linked Slack account, API key that can Start, or the calling agent's starter or machine owner), never from message text.
 
@@ -339,6 +339,8 @@ Hires run on pi-durable, Pi's durable agent harness. The server stores each hire
 
 A hire has one memory for its whole org: DMs, channels, website chats, other hires, and reports from coding agents all go into it. What you tell it in one place, it knows in the others and can use when it works for someone else, so tell it only what the org may know. In the console you see only your own chats and the work done for them.
 
+**Older chats.** A hire from before it had one memory brings its older chats into it, once, with its next message from the org: DMs, channels and console chats of everyone who is in the org now, and what everyone in the org could read before. It takes what people wrote and what the hire answered, with the time and place, not what its tools returned, up to 1 MB with the latest kept. Chats of people who left, of people the server cannot name, and those started by API keys or triggers stay out. If an old chat cannot be read, the hire answers without them and tries again with later messages; after five tries it goes on without that one.
+
 The memory stays when you change the hire's model, prompt, tools, machines or repositories. Two things follow:
 
 - A new model's provider is sent all of it, DMs included.
@@ -348,7 +350,7 @@ To make a hire forget, [remove it](#commands) and make a new one.
 
 These never go into it, and never join a run for the org. Each keeps a history of its own:
 
-- Messages from a Slack account that is not linked to someone in the org, and Linear comments, whose author the server cannot verify.
+- Messages whose author the server cannot verify, such as one from a Slack account not linked to someone in the org, or a Linear comment.
 - Events from triggers, such as GitHub activity, by repository.
 - Messages sent with an [API key](/agent-api): a person's, by key, and an app's, by thread.
 - Messages the sender pays for with their own subscription, each on its own.
@@ -356,7 +358,9 @@ These never go into it, and never join a run for the org. Each keeps a history o
 ### What Else It Keeps
 
 - **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
-- **Refused messages.** If the AI provider refuses a message, an image or a tool result, the hire leaves it out and goes on with its other work. It tells the sender, in the chat they wrote in. Activity keeps the original and the provider's reason.
+- **Refused messages.** If the AI provider refuses a message, an image or a tool result, or one is too long for the model, the hire leaves it out and goes on with its other work. It tells the sender of a new message, in the chat they wrote in. Activity keeps the original and the provider's reason.
+- **Long memories.** When the memory gets too long for the model, the hire sums up the older part. If that is too long for one request, or the summary fails, it does so in parts. A part that still cannot be summed up is left out of what the model sees, and the model is told.
+- **A change of model** takes effect with the next run. The one under way ends on the model it began with, and messages sent meanwhile wait for the next. Taking something away, such as a tool, a machine, a key or a plan, stops the run at once.
 - **Interrupted work** resumes from the last commit. If the outcome of a model call is unknown, the message fails, with the follow-ups the model had read by then. The next message goes on in the same memory. Check for completed actions before resending. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
 

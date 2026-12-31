@@ -32,6 +32,8 @@ func TestAHireOnAModsMessageActsForNobody(t *testing.T) {
 	requiretest.That(t, sent.Code == http.StatusOK, "the mod's message: %d %s", sent.Code, sent.Body)
 	requiretest.Contains(t, toolSaid(t, o, ops, "start_agent", 1), "mini is Ada's machine and nobody Context Drop knows asked for it, so Ada approves this start first")
 	requiretest.Equal(t, mini.starts(), 0)
+	entries := scopedEntries(t, o.org, "acme", ops)
+	requiretest.That(t, len(entries) > 0 && entries[0].Scope == "org", "a mod is the org's own, and its message joins the org's memory: %+v", entries)
 }
 
 // A hire that was one person's alone goes on as the org's, on their machines by name. Nothing it said before is shown to

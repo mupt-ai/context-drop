@@ -1,7 +1,7 @@
 // An agent's conversation as people read it back.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
-import type { By, Line } from "./types.ts";
+import type { By, Line, ReadRequest } from "./types.ts";
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: unknown };
 const partText = (content: string | Part[] | undefined) =>
@@ -28,12 +28,16 @@ type Sent = By & { id: string; turn: string };
 export const MessageEntry = durable.defineEntry<Sent>("context-drop/message");
 /** What the provider refused, or was too long, is left out of what the model is given from here on. */
 export const LeftOutEntry = durable.defineEntry<{ why: string; earlier?: boolean }>("context-drop/left-out");
+/** What was said in the org's old chats. It is everyone's, so no reader is shown it, and it says how far it got. */
+export const OlderEntry = durable.defineEntry<{ until: string }>("context-drop/older-chats");
 
 // How far back a reader's own part of a log that holds everyone's is looked for.
 const OWN_ENTRIES = 4000;
 
 function isBy(sent: Sent, reader: By): boolean {
-	if (sent.person !== reader.person || sent.since !== reader.since) return false;
+	// To a person, a report belongs with who asked for it, and to a machine, with the agent on it that wrote it.
+	const whose = (!reader.sender && sent.for) || sent;
+	if (whose.person !== reader.person || whose.since !== reader.since) return false;
 	if (reader.sender) return sent.sender === reader.sender;
 	return !!reader.person && (reader.to ? sent.to === reader.to : !!sent.to);
 }
@@ -98,10 +102,19 @@ function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 	return out;
 }
 
+// The hire speaks through its send tool. What it writes besides is for itself.
+const isSaid = (l: Line) => l.role === "user" || l.role === "assistant" || (l.role === "tool" && l.name === "send" && !l.failed);
+
 // transcript turns a conversation's latest entries, or own's part of them, into what `cdrop read` shows.
-export async function transcript(storage: durable.Storage, limit?: number, own?: By): Promise<Line[]> {
+export async function transcript(storage: durable.Storage, { limit, own, said }: Pick<ReadRequest, "limit" | "own" | "said">): Promise<Line[]> {
 	const conversationId = durable.ROOT_CONVERSATION_ID;
 	if (!(await storage.conversation(conversationId, ctx))) return [];
+	if (said) {
+		const { items } = await storage.scanEntries({ conversationId }, Number.MAX_SAFE_INTEGER, undefined, ctx);
+		const lines = renderEntries(items.toReversed()).filter(isSaid);
+		let left = said;
+		return lines.slice(lines.findLastIndex((l) => (left -= (l.text ?? l.input ?? "").length) < 0) + 1);
+	}
 	const cap = Math.min(limit ?? 400, 2000);
 	const page = await storage.scanEntries({ conversationId }, own ? OWN_ENTRIES : cap, undefined, ctx);
 	const entries = [...page.items].reverse();

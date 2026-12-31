@@ -154,7 +154,7 @@ export function read(req: ReadRequest): Promise<Line[]> {
 	const key = `read\0${keyOf(req.org, req.agent)}\0${reader}\0${req.scope ?? ""}`;
 	return exclusive(key, async () => {
 		const copy = await openCopy(logClient(req), take(key));
-		const lines = await transcript(copy.memory, req.limit, req.own);
+		const lines = await transcript(copy.memory, req);
 		keep(key, copy);
 		return lines;
 	});

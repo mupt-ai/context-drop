@@ -186,9 +186,19 @@ func TestAHireHasOneMemoryForItsOrg(t *testing.T) {
 	requiretest.NoError(t, err)
 	requiretest.Slice(t, asked(laptopRead.Entries), []string{"recall"})
 
-	// An account nobody linked and an API key do not.
+	// A message an extension hands on without saying whose it is, an account nobody linked and an API key do not.
+	if perr := (host{s: l.server, ext: "mailbridge"}).Deliver(context.Background(), "lab", ops, "recall", "stranger@example.com by email"); perr != nil {
+		t.Fatal(perr)
+	}
+	tNameless := waitTurnCount(t, w, 10)
+	requiretest.That(t, tNameless.Scope != tDM1.Scope && !strings.Contains(tNameless.Said, "hello from"), "a stranger's email shares the org's memory: %+v", tNameless)
+	// What another of the org's agents posted is the org's own, though the extension that hands it on names nobody.
+	if perr := (host{s: l.server, ext: "chat"}).Deliver(sdk.WithRelay(context.Background()), "lab", ops, "recall", "lead on Chat"); perr != nil {
+		t.Fatal(perr)
+	}
+	requiretest.Equal(t, waitTurnCount(t, w, 11).Scope, tDM1.Scope)
 	deliverChat("", "T1/U_NEW/D_NEW/", "@U_NEW", "D_NEW", "chat:D_NEW", "recall")
-	tUnlinked := waitTurnCount(t, w, 10)
+	tUnlinked := waitTurnCount(t, w, 12)
 	requiretest.That(t, tUnlinked.Scope != tDM1.Scope && !strings.Contains(tUnlinked.Said, "hello from"), "unlinked DM shares the org's memory: %+v", tUnlinked)
 
 	key := l.makeKeyTo(l.ada, "ci-key", canMessage).Key
@@ -200,16 +210,16 @@ func TestAHireHasOneMemoryForItsOrg(t *testing.T) {
 	requiretest.NoError(t, err)
 	apiResp.Body.Close()
 	requiretest.Equal(t, apiResp.StatusCode, http.StatusOK)
-	tKey := waitTurnCount(t, w, 11)
+	tKey := waitTurnCount(t, w, 13)
 	requiretest.That(t, tKey.Scope != tDM1.Scope && !strings.Contains(tKey.Said, "hello from"), "API key shares the org's memory: %+v", tKey)
 
 	// 5. The memory outlasts a change of settings, and Ada's leaving, though she is then no longer shown it.
 	labCall(t, l.ada, "PUT", "agents/ops", map[string][]string{"deny": {"bash"}}, nil, http.StatusOK)
 	consoleSend(t, l.ada, "ops", "recall")
-	remembers(waitTurnCount(t, w, 12))
+	remembers(waitTurnCount(t, w, 14))
 	rejoined(t, l, "Ada Lovelace", "2099-01-01T00:00:00Z")
 	consoleSend(t, l.ada, "ops", "recall")
-	remembers(waitTurnCount(t, w, 13))
+	remembers(waitTurnCount(t, w, 15))
 	requiretest.Slice(t, asked(consoleReadHire(t, l.ada, ops).Entries), []string{"recall"})
 }
 
@@ -307,15 +317,31 @@ func TestReportsNameTheChatThatAsked(t *testing.T) {
 		requiretest.That(t, !strings.Contains(e.Text, "console child finished"), "Ada console callback leaked to Bob: %q", e.Text)
 	}
 
+	// The console is a chat for each person: what Bob asks the same agent for from his comes back to him alone.
+	mini2.mu.Lock()
+	mini2.agents = append(mini2.agents, agentapi.Agent{ID: child2, Role: agentapi.RoleMain})
+	mini2.mu.Unlock()
+	consoleSend(t, l.bob, "ops", fmt.Sprintf(`call send {"to":%q,"text":"for bob"}`, child2))
+	requiretest.Contains(t, waitTurnCount(t, w, 7).Said, "Delivered to "+child2)
+	mini2.mu.Lock()
+	bobs := mini2.sent[len(mini2.sent)-1].ReplyTo
+	mini2.mu.Unlock()
+	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{To: bobs, Text: "bob's numbers", Agent: child2Sess})
+	requiretest.NoError(t, err)
+	requiretest.Contains(t, waitTurnCount(t, w, 8).Text, `report_to="console" asked_by="Bob"`)
+	shownTo := func(b *browser) string { raw, _ := json.Marshal(consoleReadHire(t, b, ops)); return string(raw) }
+	requiretest.Contains(t, shownTo(l.bob), "bob's numbers")
+	requiretest.That(t, !strings.Contains(shownTo(l.ada), "bob's numbers"), "Ada is shown Bob's report")
+
 	// 4. A report on what the website asked for can be answered there.
 	var webOrigin agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "start claude on mini2 as Web Task: web task"}, &webOrigin, http.StatusOK)
-	_ = waitTurnCount(t, w, 7)
+	_ = waitTurnCount(t, w, 9)
 	_, child3Sess, _ := agentapi.SplitID(mini2.ids[2])
 	webArgs, _ := json.Marshal(map[string]any{"to": webPrefix + webOrigin.Results[0].Message, "text": "web task done"})
 	_, err = mini2Client.Send(context.Background(), agentapi.SendRequest{Target: agentapi.Selector{ID: ops}, Text: "call send " + string(webArgs), Agent: child3Sess})
 	requiretest.NoError(t, err)
-	tWebCB := waitTurnCount(t, w, 8)
+	tWebCB := waitTurnCount(t, w, 10)
 	requiretest.Contains(t, tWebCB.Text, `report_to="`+webPrefix+webOrigin.Results[0].Message+`"`)
 	requiretest.That(t, !strings.Contains(tWebCB.Said, "refused:"), "web reply to a report failed: %s", tWebCB.Said)
 
@@ -334,22 +360,22 @@ func TestReportsNameTheChatThatAsked(t *testing.T) {
 		return mini2.sent[len(mini2.sent)-1].ReplyTo
 	}
 	consoleSend(t, l.ada, "ops", sendChild)
-	consoleRoute := replyAddress(9)
+	consoleRoute := replyAddress(11)
 	var webReuse agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": sendChild}, &webReuse, http.StatusOK)
-	webRoute := replyAddress(10)
+	webRoute := replyAddress(12)
 	report := func(n int, to, body, address string) {
 		t.Helper()
 		sent, err := mini2Client.Send(t.Context(), agentapi.SendRequest{To: to, Text: body, Agent: child1Sess})
 		requiretest.NoError(t, err)
 		requiretest.That(t, len(sent.Results) == 1 && sent.Results[0].Delivered, "report failed: %+v", sent)
 		turn := waitTurnCount(t, w, n)
-		requiretest.Contains(t, turn.Text, `<agent_report agent="`+child1+`" report_to="`+address+`">`)
+		requiretest.Contains(t, turn.Text, `<agent_report agent="`+child1+`" report_to="`+address+`"`)
 	}
 	spoof, err := mini2Client.Send(t.Context(), agentapi.SendRequest{To: webRoute, Text: "wrong child", Agent: child2Sess})
 	requiretest.That(t, err != nil || len(spoof.Results) == 1 && spoof.Results[0].Error != nil, "another child used the web route")
 	webID := webReuse.Results[0].Message
-	report(11, webRoute, fmt.Sprintf(`call send {"to":%q,"text":"web reuse finished"}`, webPrefix+webID), webPrefix+webID)
+	report(13, webRoute, fmt.Sprintf(`call send {"to":%q,"text":"web reuse finished"}`, webPrefix+webID), webPrefix+webID)
 	var page messagesPage
 	path := "messages?conv=" + conversationID(ada, ops) + "&after=" + webID
 	labCall(t, l.ada, "GET", path, nil, &page, http.StatusOK)
@@ -357,9 +383,9 @@ func TestReportsNameTheChatThatAsked(t *testing.T) {
 	requiretest.Equal(t, page.Messages[0].ReplyTo, webID)
 	requiretest.Equal(t, page.Messages[0].Text, "web reuse finished")
 	labCall(t, l.bob, "GET", "messages/"+page.Messages[0].ID, nil, nil, http.StatusNotFound)
-	report(12, consoleRoute, "console reuse progress", "console")
-	report(13, ops, "original DM finished", "chat:D_ADA")
-	report(14, consoleRoute, "console reuse finished", "console")
+	report(14, consoleRoute, "console reuse progress", "console")
+	report(15, ops, "original DM finished", "chat:D_ADA")
+	report(16, consoleRoute, "console reuse finished", "console")
 	var shown []string
 	for _, entry := range consoleReadHire(t, l.ada, ops).Entries {
 		shown = append(shown, entry.Text)
@@ -369,7 +395,7 @@ func TestReportsNameTheChatThatAsked(t *testing.T) {
 
 	// 5. A change of settings before the report comes changes nothing in where it belongs.
 	labCall(t, l.ada, "PUT", "agents/ops", map[string][]string{"deny": {"bash"}}, nil, http.StatusOK)
-	report(15, consoleRoute, "after the change", "console")
+	report(17, consoleRoute, "after the change", "console")
 }
 
 // Messages from everywhere join the turn that is running, each headed with where its answer goes.

@@ -191,15 +191,25 @@ func (e *Ext) currentMember(org string, j job) (bool, error) {
 	return ok && since == epoch, err
 }
 
-// mayGoOn reports whether the hire may go on with j, the message it is on: whoever sent it is still in the org, and has
-// not disconnected the plan they pay for it with.
+// mayGoOn reports whether the hire may go on with j, the message it is on: whoever sent it, or one that joined it, is
+// still in the org, and has not disconnected the plan they pay for it with.
 func (e *Ext) mayGoOn(org string, c hire, j job) (bool, error) {
 	if j.Grant != nil {
 		if st, err := e.all(org); err != nil || !st.hasSenderGrant(c, j) {
 			return false, err
 		}
 	}
-	return e.currentMember(org, j)
+	return e.currentSenders(org, c, j)
+}
+
+// currentSenders reports whether everyone turn j has a message of is still in the org (see currentMember).
+func (e *Ext) currentSenders(org string, c hire, j job) (bool, error) {
+	for _, p := range c.senders(j) {
+		if ok, err := e.currentMember(org, p); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // lookAgain has a hire's turn see at once that what it rests on was taken away. Its computer is reached without the
@@ -232,6 +242,10 @@ func (r *runner) claim() (hire, error) {
 				c.Scopes = append(c.Scopes, j.Scope)
 			}
 		}
+		if j.Scope == orgScope || j.Thinks == nil {
+			thinks := c.thinking()
+			j.Thinks, c.turnPolicy = &thinks, c.scopePolicy
+		}
 		if j.Scope == orgScope {
 			// The org's log goes on whatever the hire is set up as, and so does a message in it.
 			j.Policy, j.TurnAccess = c.baseInputScope(*j), c.snapshotMachineAccess()
@@ -256,6 +270,9 @@ type turnResult struct {
 	confirmedSender bool
 	// steered are the messages that joined the turn (see steer.go).
 	steered []string
+	// older are the old chats the turn brought in, if it was to, and broughtIn is set when the worker confirmed them.
+	older     *olderChats
+	broughtIn bool
 }
 
 // finish takes a message off the queue, with those that joined its turn, and notes how the hire's model fared.
@@ -291,6 +308,7 @@ func (c *hire) finish(j job, res turnResult) error {
 	if res.confirmedSender && res.failed == "" {
 		c.recordPaidHistory(*input)
 	}
+	c.broughtIn(res.older, res.broughtIn)
 	before := len(c.Pending)
 	c.settle(j.ID, res.steered)
 	summary := activitySummary{At: time.Now().UTC(), Messages: 1 + before - len(c.Pending), Failed: res.failed != ""}
@@ -489,8 +507,7 @@ func (r *runner) Send(ctx context.Context, in agentapi.LocalSend) (agentapi.Send
 }
 
 // bindSender notes who a message is from, as the server knows them, and the membership or API key they sent it under:
-// the message is worked on only while that stands. A machine's own message, from nobody in the org, is kept apart from
-// every other.
+// the message is worked on only while that stands.
 func (r *runner) bindSender(j *job, o *agentapi.Origin) error {
 	if o == nil {
 		return nil
@@ -520,7 +537,7 @@ func (r *runner) bindSender(j *job, o *agentapi.Origin) error {
 	if o.Machine != "" && j.Sender == "" && j.OrgKey == "" {
 		j.Sender = "isolated/" + j.ID
 	}
-	j.Unknown = o.Message != nil && o.Machine == "" && o.APIKey == "" && j.Requester == ""
+	j.Org = o.Org
 	return nil
 }
 

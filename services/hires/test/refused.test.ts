@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type Body, orgServer, PNG, scriptedModel, workerFixture } from "./fakes.ts";
+import { OLDER } from "../src/older.ts";
 import { applied, askWithout } from "../src/refused.ts";
 
 const w = await workerFixture("shared");
@@ -180,7 +181,7 @@ test("a provider that quotes what it refuses does not get it back in the note", 
 	assert.ok(lines.some((l) => l.role === "error" && /invalid input: BROKEN/.test(l.text)), "Activity says why");
 });
 
-test("the hire's own summary is left out only when nothing else will do", async () => {
+test("the hire's own summary, and its older chats, are left out only when nothing else will do", async () => {
 	const user = (content: string) => ({ role: "user" as const, content, timestamp: 1 });
 	const summary = user("The conversation history before this point was compacted into the following summary:\n\n<summary>\nCODEWORD\n</summary>");
 	const ask = (messages: ReturnType<typeof user>[], bad: RegExp) => askWithout(messages, async (left) => {
@@ -190,6 +191,7 @@ test("the hire's own summary is left out only when nothing else will do", async 
 	const kept = async (messages: ReturnType<typeof user>[], bad: RegExp) => { const found = await ask(messages, bad); return found && applied(messages, found.left).map((m) => !/not shown/.test(JSON.stringify(m))); };
 	assert.deepEqual(await kept([summary, user("BROKEN"), user("fine")], /BROKEN/), [true, false, true]);
 	assert.deepEqual(await kept([summary, user("BROKEN"), user("BROKEN")], /BROKEN/), [true, false, false]);
+	assert.deepEqual(await kept([summary, user(`${OLDER}\nold`), user("BROKEN"), user("BROKEN")], /BROKEN/), [true, true, false, false]);
 	assert.deepEqual(await kept([summary, user("fine")], /CODEWORD/), [false, true]);
 	assert.deepEqual(await kept([summary, user("BROKEN")], /CODEWORD|BROKEN/), [false, false]);
 	assert.deepEqual(await kept([summary, user("fine")], /./), undefined);

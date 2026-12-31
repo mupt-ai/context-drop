@@ -64,7 +64,8 @@ type Ext struct {
 	API string
 	// HTTP is the client for calls to the worker (default http.DefaultClient).
 	HTTP *http.Client
-	// TurnTimeout bounds the work one message sets off (default 20 minutes).
+	// TurnTimeout bounds the work one message sets off (default 20 minutes). One that joins a turn starts it again, up to
+	// twice the time in all.
 	TurnTimeout time.Duration
 	// Retry is how long a message waits to be tried again after the worker failed it, times the tries so
 	// far (default 10 seconds).
