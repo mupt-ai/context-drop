@@ -211,6 +211,9 @@ func (s *Server) handleMachines(w http.ResponseWriter, r *http.Request, c caller
 		storeError(w, err)
 		return
 	}
+	if s.cloud.Enabled(c.org) {
+		list = append(list, agentapi.MachineInfo{Name: "cloud", Online: true, Startable: !cloudName.MatchString(c.machine) && s.store.Owner(c.org, c.machine) != ""})
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 

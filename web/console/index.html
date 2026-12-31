@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="/console/components/transcript.css">
 <link rel="stylesheet" href="/console/screens/screens.css">
 <link rel="stylesheet" href="/console/agents/agents.css">
+<link rel="stylesheet" href="/console/agents/cloud.css">
 <link rel="stylesheet" href="/console/people.css">
 <link rel="stylesheet" href="/console/activity.css">
 <link rel="stylesheet" href="/console/connections/connections.css">
@@ -320,12 +321,13 @@
     <div id="unreached" class="notice warning" hidden>Agents can't reach you yet. <a href="#links">Set It Up</a></div>
 
     <section id="v-agents" class="page" hidden>
+      <div id="cloud" hidden></div>
       <div class="page-head">
         <div class="heading page-title">
           <h1>Agents</h1>
           <p class="page-sub">Coding agents running on the org's machines, with their status and latest messages.</p>
         </div>
-        <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label">Add a Machine</span></button></div>
+        <div class="page-actions"><a href="#agents/cloud" class="btn sm" id="cloud-open" hidden>Cloud Pi</a><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label">Add a Machine</span></button></div>
       </div>
       <dl class="tiles">
         <div class="tile"><dt>Agents</dt><dd id="t-agents"></dd><div class="detail" id="t-agents-d"></div></div>

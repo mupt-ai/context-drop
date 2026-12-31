@@ -88,3 +88,32 @@ func TestPiIgnoresRegistryOfReusedPID(t *testing.T) {
 		t.Fatalf("sessions = %+v", idx.Sessions)
 	}
 }
+
+func TestPiOwnerDecision(t *testing.T) {
+	h := newFakeHost(t)
+	socket := filepath.Join(shortSocketDir(t), "pi.sock")
+	h.procs[123] = Process{PID: 123, Command: "pi"}
+	reg, _ := json.Marshal(piRegistry{PID: 123, Socket: socket, SessionID: "session", Status: "blocked", UpdatedAt: time.Now().UnixMilli(), Decision: &Approval{ID: "new", Prompt: "Continue?"}})
+	h.write(".context-drop/pi/123.json", string(reg))
+	env := h.env()
+	s := Discover(t.Context(), env, []Provider{piProvider{}}).Sessions[0]
+	a, err := PendingApproval(t.Context(), env, s)
+	if err != nil || s.Status != agentapi.StatusBlocked || a == nil || a.Prompt != "Continue?" {
+		t.Fatal(a, err, s.Status)
+	}
+	if err := Decide(t.Context(), env, s, "old", true, ""); err != ErrNotAsking {
+		t.Fatal(err)
+	}
+	got := serveOnce(t, socket, `{"ok":true}`)
+	if err := Decide(t.Context(), env, s, "new", false, "wait"); err != nil {
+		t.Fatal(err)
+	}
+	if lines := <-got; len(lines) != 1 || lines[0] != `{"allow":false,"id":"new","reason":"wait","session":"session","type":"decision"}` {
+		t.Fatal(lines)
+	}
+	got = serveOnce(t, socket, `{"ok":false,"stale":true}`)
+	if err := Decide(t.Context(), env, s, "new", true, ""); err != ErrNotAsking {
+		t.Fatal(err)
+	}
+	<-got
+}

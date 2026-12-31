@@ -242,7 +242,12 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, c apiCalle
 			ask(delay)
 		case <-look.C:
 			if time.Since(keyAt) > apiKeyLook {
-				if _, ok, err := s.store.apiKey(key); err == nil && !ok {
+				if c.key == "" {
+					u, ok, _ := s.webSessionOf(w, r)
+					if !ok || u.user == nil || u.user.ID != c.user || s.store.Role(c.org, c.user) == "" {
+						return
+					}
+				} else if _, ok, err := s.store.apiKey(key); err == nil && !ok {
 					return
 				}
 				keyAt = time.Now()

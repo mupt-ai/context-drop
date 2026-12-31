@@ -157,7 +157,7 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 	e.mu.Lock()
 	cached := e.tokens[key]
 	e.mu.Unlock()
-	if time.Now().Before(cached.expires) {
+	if profile != "cloud" && time.Now().Before(cached.expires) {
 		return cached.token, nil
 	}
 	jwt, err := e.App.jwt(time.Now())
@@ -177,6 +177,13 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 			if agent == "" {
 				return "", errors.New("missing clone identity")
 			}
+		case "cloud":
+			permissions["contents"] = "write"
+			permissions["pull_requests"] = "write"
+			permissions["issues"] = "read"
+			permissions["checks"] = "read"
+			permissions["statuses"] = "read"
+			permissions["actions"] = "read"
 		case "issue", "comment":
 			permissions["issues"] = "write"
 		case "close_pr", "rebase_pr":
@@ -229,6 +236,9 @@ func (e *Ext) mint(ctx context.Context, org string, i install, agent string, nam
 	if out.Token == "" || !expiry.After(now) {
 		return "", errors.New("GitHub returned an expired installation token")
 	}
+	if profile == "cloud" {
+		return out.Token, nil
+	}
 	e.mu.Lock()
 	for k, t := range e.tokens {
 		if !now.Before(t.expires) {
@@ -275,4 +285,23 @@ func (e *Ext) Setup(ctx context.Context, org, agent string, scope []string) ([]s
 		setup = append(setup, sdk.Setup{Script: cloneScript, Env: map[string]string{"BASE": "https://github.com", "REPOS": strings.Join(batch, " "), "TOKEN": token}})
 	}
 	return setup, nil
+}
+
+// CloudRepositoryToken mints a fresh credential only for the exact installation
+// delegated in the server's cloud grant. A linked personal token cannot stand in.
+func (e *Ext) CloudRepositoryToken(ctx context.Context, org string, app int64, repo string) (string, error) {
+	denied := errors.New("cloud repository grant unavailable")
+	name, err := RepoName(repo)
+	if err != nil || app <= 0 || org == "" || e.host == nil {
+		return "", denied
+	}
+	i, err := e.load(org)
+	if err != nil || i.ID != app {
+		return "", denied
+	}
+	owner, ok, err := e.host.Owner(Name, strconv.FormatInt(app, 10))
+	if err != nil || !ok || owner != org {
+		return "", denied
+	}
+	return e.mint(ctx, org, i, "", []string{name}, "cloud")
 }

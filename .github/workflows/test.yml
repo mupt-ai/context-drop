@@ -25,6 +25,17 @@ jobs:
       # `coverage` runs every test; `make test` after it would run them all a second time.
       - run: make coverage
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Cloud guest and E2B provider (offline)
+        run: |
+          (cd cloud/guest && python3 -B -m unittest)
+          cd cloud/e2b
+          npm ci --ignore-scripts
+          node --test
+          node build.mjs cdrop-pi --offline
+
       - name: Multiplexers end to end (tmux)
         run: sudo apt-get install -y --no-install-recommends tmux && make e2e
 
@@ -57,7 +68,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Org server against Postgres
-        run: go test -race -count=1 ./services/server/... ./services/mods/... ./mods/... ./extensions/...
+        run: go test -race -count=1 ./services/server/... ./cloud/... ./services/mods/... ./mods/... ./extensions/...
         env:
           CONTEXT_DROP_TEST_POSTGRES: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
 

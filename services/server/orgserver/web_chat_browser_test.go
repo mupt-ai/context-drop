@@ -9,7 +9,11 @@ import (
 	"contextdrop.dev/context-drop/core/agentapi"
 )
 
-func TestWebChatBrowser(t *testing.T) {
+func TestWebChatBrowser(t *testing.T) { runChatBrowser(t, "testdata/chat.cjs") }
+
+func TestWebCloudBrowser(t *testing.T) { runChatBrowser(t, "../../../cloud/console/cloud.cjs") }
+
+func runChatBrowser(t *testing.T, script string) {
 	if os.Getenv("CHAT_PLAYWRIGHT") == "" {
 		t.Skip("set CHAT_PLAYWRIGHT to a Playwright module with Chromium installed")
 	}
@@ -22,7 +26,7 @@ func TestWebChatBrowser(t *testing.T) {
 	var sent agentapi.SendResponse
 	labCall(t, l.ada, "POST", "messages", map[string]string{"to": ops, "text": "first message"}, &sent, 200)
 	u, _ := url.Parse(l.ada.base)
-	cmd := exec.Command("node", "testdata/chat.cjs", u.String())
+	cmd := exec.Command("node", script, u.String())
 	cmd.Env = os.Environ()
 	for _, c := range l.ada.c.Jar.Cookies(u) {
 		cmd.Env = append(cmd.Env, "CHAT_COOKIE="+c.Name+"="+c.Value)

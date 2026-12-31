@@ -111,6 +111,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_AGENTS_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
   CONTEXT_DROP_E2B_KEY               an E2B API key for hires' computers, for orgs that bring none
                                      (unset: an agent has a computer only with its org's own key)
+  CDROP_CLOUD_E2B_TEMPLATE          dedicated Cloud Pi template, enables provisioning with CONTEXT_DROP_E2B_KEY
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
   CONTEXT_DROP_BILLING_URL           the billing service (services/billing/); set, those computers run only for orgs that
                                      pay for them, and are billed by the second

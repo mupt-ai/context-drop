@@ -14,6 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"contextdrop.dev/context-drop/cloud"
+	"contextdrop.dev/context-drop/cloud/vm"
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
@@ -24,6 +26,7 @@ import (
 
 // Server serves the org endpoints.
 type Server struct {
+	cloud      cloud.Service
 	store      *Store
 	adminToken string
 	log        *slog.Logger
@@ -150,6 +153,12 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 		log = slog.Default()
 	}
 	s := &Server{store: store, adminToken: adminToken, log: log, machines: map[key]*machine{}, ID: newID(), MessagesKept: DefaultMessagesKept, Push: pushClient()}
+	if m, err := cloudvm.FromEnv(store.db); err != nil {
+		s.log.Error("invalid cloud VM configuration")
+	} else if m != nil {
+		s.cloud.Manager = m
+	}
+	s.connectCloud()
 	s.relay.s = s
 	if store.db.PG {
 		s.relay.dsn = store.db.DSN
@@ -161,6 +170,7 @@ func New(store *Store, adminToken string, log *slog.Logger) *Server {
 // Run keeps this server's presence alive, relays calls from other servers, samples each org's counts
 // for its trend, and sweeps old rows, until ctx ends; then it marks its machines offline.
 func (s *Server) Run(ctx context.Context) {
+
 	s.mu.Lock()
 	s.bgCtx = ctx
 	s.bgStopping = false
@@ -183,6 +193,9 @@ func (s *Server) Run(ctx context.Context) {
 	// Run returns once its extensions and background tasks have stopped what they were doing.
 	var background sync.WaitGroup
 	defer background.Wait()
+	if s.cloud.Manager != nil {
+		background.Go(func() { s.cloud.Run(ctx) })
+	}
 	stopBG := func() {
 		s.mu.Lock()
 		s.bgStopping = true
@@ -505,6 +518,13 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, caller)) http
 			if !bound {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "this credential works only from the tailnet device "+m.Name+" joined from, while its person is in org "+m.Org)
 				return
+			}
+			if cloudName.MatchString(m.Name) {
+				switch r.Pattern {
+				case "POST /v1/{org}/invite", "POST /v1/{org}/leave", "POST /v1/{org}/machines/remove":
+					writeError(w, 403, "forbidden", "guest agents cannot change machine membership")
+					return
+				}
 			}
 			h(w, r, caller{org: m.Org, machine: m.Name, node: m.Node, joinedAt: m.JoinedAt})
 			return

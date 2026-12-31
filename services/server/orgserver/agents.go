@@ -277,6 +277,18 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, c caller) {
 // records who started the agent, for the starts that agent asks for in turn: requester when the server
 // knows whose request it is (a hire's turn), else the person behind the asking agent.
 func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester string, origin *agentapi.Origin, in agentapi.StartRequest, scope *agentapi.AuthorizedHireStart) (json.RawMessage, *agentapi.Error) {
+	if in.Machine == "cloud" && s.cloud.Enabled(org) {
+		if requester == "" {
+			requester = s.store.Owner(org, asker)
+		}
+		return s.cloud.Launch(ctx, org, requester, asker, replyTo, in, in.Repo, in.Model)
+	}
+	if cloudName.MatchString(in.Machine) {
+		return nil, agentapi.Errorf("forbidden", "start a new agent on cloud")
+	}
+	return s.startDaemon(ctx, org, asker, replyTo, requester, origin, in, scope)
+}
+func (s *Server) startDaemon(ctx context.Context, org, asker, replyTo, requester string, origin *agentapi.Origin, in agentapi.StartRequest, scope *agentapi.AuthorizedHireStart) (json.RawMessage, *agentapi.Error) {
 	method := agentapi.CallStart
 	var repos []string
 	if in.Worktree != nil && agentapi.IsAgentMachine(asker) {
@@ -299,7 +311,7 @@ func (s *Server) startOn(ctx context.Context, org, asker, replyTo, requester str
 		method = agentapi.CallHireStart
 	}
 	began := time.Now()
-	out, perr := s.callFor(ctx, agentapi.StartWaitFor(in.AppearWithin()), org, in.Machine, method, agentapi.LocalStart{
+	out, perr := s.callDaemon(ctx, agentapi.StartWaitFor(in.AppearWithin()), org, in.Machine, method, agentapi.LocalStart{
 		Kind: in.Kind, Dir: in.Dir, Name: in.Name, Prompt: in.Prompt, Trust: in.Trust,
 		ReplyTo: replyTo, Origin: origin, AllowedRepos: repos, HireScope: scope, StartOptions: in.StartOptions,
 	})

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	contextdrop "contextdrop.dev/context-drop"
+	"contextdrop.dev/context-drop/cloud"
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/web"
 )
@@ -133,6 +134,9 @@ func handleWebFile(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/")
 	ext := path.Ext(name)
 	data, err := web.Files.ReadFile(name)
+	if name == "console/agents/cloud.css" || name == "console/agents/cloud.js" {
+		data, err = cloud.Assets.ReadFile("console/" + path.Base(name))
+	}
 	if err != nil || webTypes[ext] == "" {
 		http.NotFound(w, r)
 		return

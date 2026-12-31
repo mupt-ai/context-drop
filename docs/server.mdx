@@ -201,6 +201,7 @@ Outside Docker, with `CONTEXT_DROP_MODS_URL` unset and `deno` available, the ser
 |---|---|---|
 | `CONTEXT_DROP_AGENTS_WORKER`, `_WORKER_TOKEN`, `_API` | unset | The [hires worker](/hires#the-worker), its secret, and the address it reaches this server at. Without a worker, no hires run |
 | `CONTEXT_DROP_AGENTS_KEY`, `_PROVIDER`, `_MODEL`, `_BASE_URL` | unset | [Model for hires](/hires#on-the-server) of orgs with no key |
+| `CDROP_CLOUD_E2B_TEMPLATE` | unset | Dedicated [Cloud Pi template](https://github.com/mupt-ai/context-drop/blob/main/cloud/vm/README.md), uses the server E2B key and requires scoped grants |
 | `CONTEXT_DROP_E2B_KEY`, `CONTEXT_DROP_E2B_TEMPLATE` | unset, `base` | [E2B](https://e2b.dev) account and template for hires' computers |
 | `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | Billing service (`services/billing/`) and shared secret. Server-account computers then run only for Team plan orgs, billed by the second past included hours. The URL must be public: the console's Billing page calls it from the browser |
 | `CONTEXT_DROP_LINEAR_CLIENT_ID`, `_CLIENT_SECRET`, `_WEBHOOK_SECRET` | unset | [Linear](/linear) OAuth app. Without it, orgs use an API key |

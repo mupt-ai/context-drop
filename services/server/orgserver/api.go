@@ -28,6 +28,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	// The API has a mux of its own, since a machine's /v1/{org}/... would claim some of the same paths: a call that
 	// carries a key comes here from there too (authed).
 	s.mux, s.api = mux, http.NewServeMux()
+	s.registerSessionAPI(mux)
 	mux.Handle("/v1/", s.api)
 	for pattern, h := range map[string]http.HandlerFunc{
 		"GET /v1/members":                          s.apiAuthed(canRead, s.handleAPIMembers),
@@ -224,6 +225,9 @@ func (s *Server) handleAPIMachines(w http.ResponseWriter, _ *http.Request, c api
 		count[a.Machine]++
 	}
 	out := []apiMachine{}
+	if s.cloud.Enabled(c.org) {
+		out = append(out, apiMachine{ID: "cloud", Status: "online"})
+	}
 	for _, m := range list {
 		if agentapi.IsAgentMachine(m.Name) {
 			continue // a hire's is not a computer

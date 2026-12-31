@@ -122,7 +122,9 @@ var builtinTools = []map[string]any{
 			"harness": map[string]any{"type": "string", "description": "claude, codex, pi, opencode, or agy"},
 			"cwd":     map[string]any{"type": "string", "description": "absolute directory to start it in (default: this session's; on another machine, its home folder)"},
 			"prompt":  map[string]any{"type": "string", "description": "its first message: the whole briefing"},
-			"machine": map[string]any{"type": "string", "description": "start it on this machine of the org instead of here"},
+			"machine": map[string]any{"type": "string", "description": "start on this machine, or cloud for an isolated Pi session"},
+			"repo":    map[string]any{"type": "string", "description": "owner/repository for cloud Pi"},
+			"model":   map[string]any{"type": "string", "description": "provider/model for cloud Pi"},
 			"session": map[string]any{"type": "string", "description": "the session to open it in, by its label or ID: a rex or tmux session, or a herdr workspace, which has to exist (machines with machine= lists them). " +
 				"Left out, rex opens it in the session labelled like the folder it starts in (or a folder above it, or its git worktree's repository), else in your own session here, or in the one called context-drop on another machine; tmux always uses context-drop"},
 			"command": map[string]any{"type": "string", "description": "command line that starts the agent instead of its bare executable, like \"wrapper {agent}\"; leave out for the machine's own"},

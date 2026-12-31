@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -301,5 +302,34 @@ func TestWorktreeStartRejectsEffectiveApp(t *testing.T) {
 	}
 	if strings.Contains(f.commands(), "open ") {
 		t.Fatal(f.commands())
+	}
+}
+
+func TestStartCloudPiForwardsRepoAndModel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CONTEXT_DROP_HOME", home)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/start") {
+			http.NotFound(w, r)
+			return
+		}
+		var req agentapi.StartRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if req.Machine != "cloud" || req.Kind != agentapi.Pi || req.Repo != "acme/project" || req.Model != "provider/model" || req.Prompt != "fix tests" {
+			t.Errorf("unexpected cloud start request: %+v", req)
+		}
+		json.NewEncoder(w).Encode(agentapi.StartResult{ID: "cloud-0123456789abcdef0123/pi-12345678", Sent: true, Status: agentapi.LaunchRegistered})
+	}))
+	defer srv.Close()
+	if err := agentapi.SaveMembership(home, agentapi.Membership{Server: srv.URL, Org: "acme", Machine: "laptop", Credential: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := executeRoot(t, "start", "pi", "--machine", "cloud", "--name", "Fix Tests", "--repo", "acme/project", "--model", "provider/model", "--prompt", "fix tests")
+	if err != nil || strings.TrimSpace(id) != "cloud-0123456789abcdef0123/pi-12345678" {
+		t.Fatalf("cloud start returned %q, %v", id, err)
 	}
 }

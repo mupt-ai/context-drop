@@ -39,7 +39,7 @@ func joinName(name string) error {
 	if !agentapi.ValidMachineName(name) {
 		return ErrBadName
 	}
-	if agentapi.IsAgentMachine(name) {
+	if agentapi.IsAgentMachine(name) || cloudName.MatchString(name) {
 		return reservedName(name)
 	}
 	return nil

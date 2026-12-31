@@ -33,14 +33,15 @@ type piProvider struct{ fileTranscript }
 func (piProvider) Kind() string { return agentapi.Pi }
 
 type piRegistry struct {
-	PID         int    `json:"pid"`
-	SessionID   string `json:"sessionId"`
-	SessionFile string `json:"sessionFile"`
-	Cwd         string `json:"cwd"`
-	Name        string `json:"name"`
-	Socket      string `json:"socket"`
-	Status      string `json:"status"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	Decision    *Approval `json:"decision,omitempty"`
+	PID         int       `json:"pid"`
+	SessionID   string    `json:"sessionId"`
+	SessionFile string    `json:"sessionFile"`
+	Cwd         string    `json:"cwd"`
+	Name        string    `json:"name"`
+	Socket      string    `json:"socket"`
+	Status      string    `json:"status"`
+	UpdatedAt   int64     `json:"updatedAt"`
 }
 
 // PiExtensionPath is where `cdrop setup pi` installs the extension.
@@ -58,6 +59,9 @@ func (e *Env) PiBriefingPath() string {
 }
 
 func (e *Env) piSessionsDir() string {
+	if dir := e.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" {
+		return dir
+	}
 	dir := e.Getenv("PI_CODING_AGENT_DIR")
 	if dir == "" {
 		dir = e.path(".pi", "agent")
@@ -109,7 +113,7 @@ func (piProvider) Discover(ctx context.Context, env *Env) ([]Session, error) {
 		s := Session{
 			Agent: agentapi.Pi, NativeID: reg.SessionID, Name: reg.Name, Cwd: reg.Cwd, PID: reg.PID, TTY: proc.TTY,
 			StartedAt: proc.Start, UpdatedAt: latest(millis(float64(reg.UpdatedAt)), modTime(reg.SessionFile)),
-			Transcript: reg.SessionFile, Status: piStatus(reg.Status), socket: reg.Socket,
+			Transcript: reg.SessionFile, Status: piStatus(reg.Status), socket: reg.Socket, piDecision: reg.Decision,
 			Delivery: "pi extension socket",
 		}
 		s.Title = piTitle(reg.SessionFile)
@@ -184,6 +188,8 @@ func newestPiSession(env *Env, cwd string, since time.Time) string {
 
 func piStatus(status string) string {
 	switch status {
+	case "blocked":
+		return agentapi.StatusBlocked
 	case "working":
 		return agentapi.StatusWorking
 	case "idle":
@@ -229,6 +235,9 @@ func (piProvider) Send(ctx context.Context, env *Env, s Session, text string, _ 
 }
 
 func sendPiSocket(ctx context.Context, s Session, text string) error {
+	return piFrame(ctx, s, map[string]string{"type": "user", "text": text})
+}
+func piFrame(ctx context.Context, s Session, frame any) error {
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "unix", s.socket)
 	if err != nil {
@@ -236,7 +245,7 @@ func sendPiSocket(ctx context.Context, s Session, text string) error {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	line, _ := json.Marshal(map[string]string{"type": "user", "text": text})
+	line, _ := json.Marshal(frame)
 	if _, err := conn.Write(append(line, '\n')); err != nil {
 		return err
 	}
@@ -245,11 +254,15 @@ func sendPiSocket(ctx context.Context, s Session, text string) error {
 		return fmt.Errorf("pi session %s did not acknowledge the message: %w", s.ID, err)
 	}
 	var resp struct {
+		Stale bool   `json:"stale"`
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(reply, &resp); err != nil {
 		return fmt.Errorf("pi session %s: bad reply %q", s.ID, oneLine(string(reply), 200))
+	}
+	if resp.Stale {
+		return ErrNotAsking
 	}
 	if !resp.OK {
 		return fmt.Errorf("pi session %s refused the message: %s", s.ID, resp.Error)

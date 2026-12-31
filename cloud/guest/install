@@ -1,0 +1,13 @@
+#!/bin/sh
+# E2B template based on Node 24 on Debian.
+set -eu
+cd "$(dirname "$0")"
+test -x /usr/local/bin/cdrop
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends git gh lsof tmux python3 procps ca-certificates chromium fonts-liberation curl util-linux
+npm install -g @earendil-works/pi-coding-agent@1.12.0
+useradd --no-create-home --home-dir /run/cdrop/home --shell /bin/bash pi
+install -m755 guest.py /usr/local/bin/cdrop-guest
+install -m755 cdrop-inspect /usr/local/bin/
+install -d -m755 /workspace /run/cdrop

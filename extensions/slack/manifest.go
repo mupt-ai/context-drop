@@ -44,6 +44,7 @@ func ExtensionManifest() sdk.Manifest {
 			Format:     "Slack mrkdwn",
 		},
 		Features: []sdk.Feature{
+			sdk.FeatureBackground,
 			sdk.FeatureSend,
 			sdk.FeatureTools,
 			sdk.FeatureCapabilities,

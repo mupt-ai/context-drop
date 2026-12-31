@@ -205,6 +205,13 @@ func (s *Server) apiNamed(w http.ResponseWriter, r *http.Request, c apiCaller) (
 
 func (s *Server) handleAPIMember(w http.ResponseWriter, r *http.Request, c apiCaller) {
 	if m, ok := s.apiNamed(w, r, c); ok {
+		if m.Agent != nil && cloudName.MatchString(m.Agent.Machine) && s.store.Owns(c.org, c.user, m.Agent.Machine) {
+			writeJSON(w, http.StatusOK, struct {
+				apiMember
+				cloudView
+			}{m, s.inspectCloud(r.Context(), c, m)})
+			return
+		}
 		writeJSON(w, http.StatusOK, m)
 	}
 }

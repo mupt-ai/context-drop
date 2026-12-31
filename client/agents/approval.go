@@ -78,6 +78,9 @@ func (state *pendingPrompt) expire(id string) {
 func PendingApproval(ctx context.Context, env *Env, s Session) (*Approval, error) {
 	state := lockPrompt(s.ID)
 	defer state.Unlock()
+	if s.Agent == agentapi.Pi && !s.Subagent {
+		return s.piDecision, nil
+	}
 	a, term, err := promptOf(ctx, env, s)
 	if term != nil {
 		term.close()
@@ -116,6 +119,12 @@ var afterDenial = 1500 * time.Millisecond
 func Decide(ctx context.Context, env *Env, s Session, id string, allow bool, reason string) error {
 	state := lockPrompt(s.ID)
 	defer state.Unlock()
+	if s.Agent == agentapi.Pi {
+		if s.Subagent || s.piDecision == nil || id == "" || id != s.piDecision.ID {
+			return ErrNotAsking
+		}
+		return piFrame(ctx, s, map[string]any{"type": "decision", "id": id, "session": s.NativeID, "allow": allow, "reason": reason})
+	}
 	a, term, err := promptOf(ctx, env, s)
 	if term != nil {
 		defer term.close()

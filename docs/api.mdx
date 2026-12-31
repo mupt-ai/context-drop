@@ -98,3 +98,15 @@ A few things only you do, signed in to the console: make keys, change how you ar
 ## OpenAPI
 
 The reference is generated from [openapi.json](https://docs.cdrop.dev/openapi.json). Use it to make a client, or hand it to your agent.
+
+## Local and cloud coding sessions
+
+A Start key can launch an isolated Pi session with `POST /v1/members` and `{"kind":"agent","machine":"cloud","harness":"pi","repo":"owner/project","prompt":"Fix the parser test"}` when the server lists the cloud target. Use the returned ID with the existing member, message, event and approval calls. A message wakes a sleeping agent. Owner deletion with `?force=true` permanently removes its workspace and snapshots.
+
+| Member request | Behavior |
+| --- | --- |
+| `POST /v1/members/{id}/steer` | Send `{"text":"Run the parser suite first"}` with a Message key. Delivery uses the harness's normal steering or queue behavior. |
+| `POST /v1/members/{id}/interrupt` | A Start key sends Escape to an authorized terminal. |
+| `POST /v1/members/{id}/decision` | An owner key with Approve answers the current decision using its `id` and an `approved` boolean. |
+
+See the [cloud setup and API guide](https://github.com/mupt-ai/context-drop/blob/main/cloud/README.md) for grants, E2B configuration and testing.
