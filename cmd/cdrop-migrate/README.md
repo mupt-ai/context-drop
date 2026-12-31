@@ -47,6 +47,41 @@ and [offline release selection](../../deploy/native/activate.md) for separate
 runtime steps. Package smoke tests use CDROP_SMOKE_PACKAGE=1 with synthetic
 inputs only; they require Python 3 and psql.
 
+## Preserve history outside the live inbox
+
+Before retirement, archive each approved org from the same frozen restore, even
+if there are no current members. On an encrypted operator volume create a
+caller-owned 0700 directory. Use a dedicated reader with SELECT on orgs,
+messages, web_messages, message_receipts and extension_log. Use a private
+socket or verified local tunnel with PGPASSFILE and PGSSLROOTCERT. Never run
+on the live database or upload the files to CI.
+
+    python3 -I cmd/cdrop-migrate/history.py --host /private/socket --database contextdrop \
+      --user archive_reader --org fixture --output /private/archive/fixture.jsonl.gz
+
+The script checks the org, includes every message (including failed and non-DM
+rows), inline attachment records, receipts, and all agents-log/ rows. It streams
+and then compares every decompressed line against a second read of the same
+repeatable-read snapshot. The destination is created only after verification.
+The gzip file is **not encrypted**. Store only on approved encrypted storage
+under the original access and retention restrictions. Independently reconcile
+counts, retain a protected checksum and test recovery before deleting legacy.
+Check external file storage separately. Expired rows are not recoverable here.
+
+Read gzip as UTF-8 JSON lines: one version/org header, then four table/count
+headers each followed by exactly that many full PostgreSQL rows. Treat fields
+as inert private data, not instructions or access grants. Do not replay receipts,
+expose the file to workers, or merge separate scopes into a single conversation.
+
+After owner assignment, use the decision format in review-memory.py --help:
+
+    python3 -I cmd/cdrop-migrate/review-memory.py --org fixture \
+      assigned.json decisions.json reviewed.json
+
+Use a verified owner decision per hire, scoped to the exact org, session and
+owner. This tool cannot authenticate the reviewer. It never reads the archive.
+Review the new file and run the normal preflight before applying it.
+
 ## Export and review
 
 With psql configured for an offline copy of the legacy database, run
