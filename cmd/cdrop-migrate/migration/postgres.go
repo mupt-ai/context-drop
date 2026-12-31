@@ -124,8 +124,7 @@ func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []
 			"session uuid,name text,owner text,model text,instructions text,memory text", "p.id=i.session",
 			`p.name=i.name AND p.owner=i.owner AND p.model=i.model AND p.instructions=i.instructions AND p.memory=i.memory
  AND p.state='paused' AND p.delegate='' AND p.submitted=0 AND p.revision=0 AND p.lease IS NULL
- AND p.attempts=0 AND p.lease_limit IS NULL AND p.worker_credential IS NULL
- AND p.tools='[]' AND p.tool_epoch=0 AND p.delegate_epoch=0 AND p.delegate_memory='' AND p.delegate_revision=0`,
+ AND p.attempts=0 AND p.lease_limit IS NULL AND p.worker_credential IS NULL`,
 			`INSERT INTO hires(id,name,owner,model,instructions,memory,state) SELECT *, 'paused' FROM missing`},
 		{"messages", messages.Migrations(), history, len(history),
 			"id uuid,sender text,recipient text,body text,created_at timestamptz,read_at timestamptz,kind text,parent_id uuid,depth int,replies int,reply_limit int", "p.id=i.id",
@@ -229,6 +228,24 @@ func inspect(ctx context.Context, conn *pgx.Conn, batches []batch, m *Manifest, 
 			}
 			var matches, same int
 			if exists {
+				// Preflight runs before storage migrations. Only the previous
+				// hires schema may omit the v4 checks. Apply always checks them.
+				if name == "hires" {
+					var previous bool
+					if !apply {
+						err := tx.QueryRow(ctx, `SELECT array_agg(version ORDER BY version)=ARRAY[1,2,3]
+                        AND NOT EXISTS(SELECT FROM pg_attribute WHERE attrelid='hires'::regclass
+                         AND attname IN ('tools','tool_epoch','delegate_epoch','delegate_memory','delegate_revision')
+                         AND NOT attisdropped) FROM _cdrop_migrations`).Scan(&previous)
+						if err != nil {
+							return err
+						}
+					}
+					if !previous {
+						b.equal += `
+ AND p.tools='[]' AND p.tool_epoch=0 AND p.delegate_epoch=0 AND p.delegate_memory='' AND p.delegate_revision=0`
+					}
+				}
 				query := b.source + "SELECT count(*),count(*) FILTER (WHERE " + b.equal + ") FROM incoming i JOIN " + table + " p ON " + b.match
 				if err := tx.QueryRow(ctx, query, b.args).Scan(&matches, &same); err != nil {
 					return err

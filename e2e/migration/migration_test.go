@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,11 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/cmd/cdrop-migrate/migration"
+	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/e2e/internal/harness"
+	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/hires"
+	"contextdrop.dev/context-drop/mods/storage"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -122,6 +127,17 @@ func TestOfflineImport(t *testing.T) {
 		t.Fatal(got)
 	}
 	execSQL("TRUNCATE people, imported")
+	// Simulate an existing #503 server. Dry-run must work before migration
+	// 004, without modifying its schema. Only apply may install the new columns.
+	relay := core.New(core.Config{})
+	host := modkit.NewHost(relay, "org")
+	previous := "postgres:///" + db + "?host=" + url.QueryEscape(cfg.Host) + "&port=5432&sslmode=disable"
+	if err := host.Install(storage.Postgres(previous, "org", storage.Schema{Mod: "hires", Migrations: hires.Migrations()[:3]})); err != nil {
+		t.Fatal(err)
+	}
+	host.Close()
+	relay.Close()
+	count("SELECT count(*) FROM information_schema.columns WHERE table_name='hires' AND column_name='tools'", 0)
 	testSnapshot(t, conn, migration.Options{Org: "fixture", Socket: cfg.Host, Database: db})
 }
 
@@ -211,6 +227,10 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	m.Domains.Hires[0].Aliases = []string{"ops"}
 	for _, apply := range []bool{false, true} {
 		got := run(apply, "")
+		var installed bool
+		if err := conn.QueryRow(ctx, "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_name='hires' AND column_name='tools')").Scan(&installed); err != nil || installed != apply {
+			t.Fatal("unexpected schema migration", installed, err)
+		}
 		if got.Inserts != 11 || got.Domains["messages"].Inserts != 2 || got.Domains["files"].Inserts != 1 || got.Domains["provenance"].Inserts != 4 || got.Applied != apply || *got.Excluded != *m.Excluded {
 			t.Fatal(got)
 		}
@@ -239,6 +259,9 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	setSchema("groups")
 	check("SELECT owner=$1 AND cardinality(members)=2 AND $2=ANY(members) FROM groups", ada, grace)
 	setSchema("hires")
+	exec("UPDATE hires SET tool_epoch=1")
+	run(false, "hires conflict")
+	exec("UPDATE hires SET tool_epoch=0")
 	check("SELECT owner=$1 AND name='deployer' AND state='paused' AND memory='reviewed' AND instructions='review' AND delegate='' AND submitted=0 FROM hires", grace)
 	exec("UPDATE hires SET worker_credential=gen_random_uuid()")
 	run(false, "hires conflict")
