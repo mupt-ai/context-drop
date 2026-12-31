@@ -23,8 +23,8 @@ const orgScope = "org"
 // there, or the org itself (agentapi.Origin.Org). A message of which it knows nothing is taken to be from outside, and so
 // is what another hire passes on from there.
 func (j job) ofOrg() bool {
-	return j.Grant == nil && j.App == nil && j.OrgKey == "" && !j.Outside &&
-		(j.Requester != "" || j.Org || strings.HasPrefix(j.Sender, "machine/") || strings.HasPrefix(j.Sender, "isolated/"))
+	return j.Grant == nil && j.App == nil && j.OrgKey == "" &&
+		(j.Org || strings.HasPrefix(j.Sender, "machine/") || j.Requester != "" && !strings.HasPrefix(j.Sender, "isolated/"))
 }
 
 func hashBytes(b []byte) string {

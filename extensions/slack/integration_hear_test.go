@@ -385,3 +385,52 @@ func TestOverhearDropReasonLoggingAndRateLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestHirePostKeepsItsOriginWhenRelayed(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ownBot=%t", own), func(t *testing.T) {
+			agents := newAgents(t, "")
+			o := staffedOrg(t, agents)
+			ops, w := o.ops(t), fakeWorkerOf(t, agents)
+			help := o.create(t, o.c, hireapi.Settings{Name: "help", Machines: []string{hireapi.All}})
+			var app string
+			if own {
+				o.post(t, "slack/setup", slack.SetupRequest{Refresh: "xoxe-refresh-1"}, nil)
+				var out struct{ Apps []hireapi.HireApp }
+				o.post(t, "agents/app", map[string]any{"name": "ops"}, &out)
+				o.installOAuth(t, out.Apps[0].InstallURL)
+				app = bots(t, o.c, slack.BotsRequest{Op: "list"}).Bots[0].AppID
+			}
+			for _, name := range []string{"help", "ops"} {
+				o.post(t, "agents/edit", hireapi.Settings{Name: name, Channels: []string{"C0000DEP"}}, nil)
+			}
+			out, err := o.c.Send(t.Context(), agentapi.SendRequest{To: "#deploys", Text: "Ready?", Agent: "cc-00000001"})
+			requiretest.NoError(t, err)
+			thread := out.Results[0].ID
+			o.sendTo(t, help, "remember the launch code")
+			o.sendTo(t, help, "post in "+thread+": here")
+			o.waitSettled(t)
+			check := func(text string, org bool) {
+				t.Helper()
+				waitFor(t, "echo of "+text, func() bool {
+					for _, turn := range w.Given() {
+						if strings.Contains(turn.Text, "Slack message from agent") && strings.Contains(turn.Text, ops) && strings.HasSuffix(turn.Text, "\n\n"+text) && turn.Said != "" {
+							requiretest.That(t, (turn.Scope == "org") == org && (org || !strings.Contains(turn.Said, "launch code")), "unexpected echo: %+v", turn)
+							return true
+						}
+					}
+					return false
+				})
+			}
+			o.sendTo(t, ops, "post in "+thread+": org post")
+			check("org post", true)
+			ev := threadEvent("U0000XYZ", "C0000DEP", strings.TrimPrefix(thread, "slack:C0000DEP/"), "post in "+thread+": recall", "1700000060.000000")
+			if own {
+				o.botEvent(t, app, "own-signing", "E1", ev)
+			} else {
+				o.slackEvent(t, "E1", ev)
+			}
+			check("recall", false)
+		})
+	}
+}

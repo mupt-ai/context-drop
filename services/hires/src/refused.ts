@@ -113,7 +113,7 @@ export function canCompact(messages: readonly Message[]): boolean {
 	return (cut < 0 ? said.findLastIndex((m) => m.role !== "toolResult") : cut) > 0;
 }
 
-/** Ask again without the longest messages, one more each time, until the rest fits. Undefined when it never does. */
+/** Ask again without the longest messages, until the rest fits. After ten seconds try powers of two and the last. Undefined when it never does. */
 export async function askShorter<T extends Answer>(messages: readonly Message[], ask: Ask<T>): Promise<Found<T>> {
 	const last = lastAnswer(messages);
 	const longest = messages.map((m, i) => ({ m, isNew: i > last && !isOlder(m), size: estimateMessageTokens(m) }))
@@ -122,7 +122,7 @@ export async function askShorter<T extends Answer>(messages: readonly Message[],
 	const left: Swap[] = [];
 	for (const [i, { m, isNew }] of longest.entries()) {
 		left.push({ from: m, to: withoutAll(m, TOO_LONG, isNew) });
-		if (i < longest.length - 1 && Date.now() >= until) continue;
+		if (i < longest.length - 1 && Date.now() >= until && (i & (i + 1)) !== 0) continue;
 		const answer = await ask(left);
 		if (!answer.tooLong) return { answer, left };
 	}

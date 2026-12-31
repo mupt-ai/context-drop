@@ -116,7 +116,7 @@ func originOf(c Caller, machine string) *agentapi.Origin {
 	o := &agentapi.Origin{Machine: c.hire()}
 	if agentapi.IsAgentMachine(machine) {
 		// A hire binds whoever the caller acts for to the turn the message starts.
-		o.Requester, o.Outside = c.Requester, c.Outside
+		o.Requester, o.Org = c.Requester, !c.Outside
 	}
 	return o
 }
@@ -651,6 +651,10 @@ func (s *Server) toolSend(ctx context.Context, c Caller, args json.RawMessage) (
 	from.Name = c.from()
 	caller := sdk.NewCaller(c.Org, c.hire(), "", nil)
 	caller.ReplyTo = c.ReplyTo
+	// Extensions may relay this post to other hires, including when posting with the hire's own bot.
+	if c.Outside {
+		ctx = context.WithValue(ctx, outsidePost{}, true)
+	}
 	a := author{org: c.Org, Member: from, from: c.from(), replyTo: c.ReplyTo, caller: caller, recipients: recipients, via: viaTools,
 		origin: func(machine string) *agentapi.Origin { return originOf(c, machine) }}
 	var said []string

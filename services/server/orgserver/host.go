@@ -121,6 +121,8 @@ func (h host) Deliver(ctx context.Context, org, agent, text, from string) *agent
 	return h.DeliverWatched(ctx, org, agent, text, from, sdk.Watch{})
 }
 
+type outsidePost struct{}
+
 // DeliverWatched implements sdk.Host. Who it is from is the server's to say, whatever the extension calls them:
 // a person's own words are the ones that came from the console, or from an account they linked.
 func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string, w sdk.Watch, files ...agentapi.Attachment) *agentapi.Error {
@@ -143,7 +145,7 @@ func (h host) DeliverWatched(ctx context.Context, org, agent, text, from string,
 	trigger, _ := ctx.Value(triggerKey{}).(triggerDelivery)
 	// What a hire or an agent posted is the org's own, but not when it comes with someone's question that it answers.
 	_, asked := sdk.MessageDetailsOf(ctx)
-	origin := &agentapi.Origin{Human: human, Org: sdk.Relayed(ctx) && !asked && sdk.SenderOf(ctx) == "", Trigger: trigger.read, TriggerFilter: trigger.filter}
+	origin := &agentapi.Origin{Human: human, Org: sdk.Relayed(ctx) && ctx.Value(outsidePost{}) == nil && !asked && sdk.SenderOf(ctx) == "", Trigger: trigger.read, TriggerFilter: trigger.filter}
 	if agentapi.IsAgentMachine(machine) {
 		if d, ok := sdk.MessageDetailsOf(ctx); ok {
 			d.Source = h.ext

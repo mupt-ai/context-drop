@@ -537,7 +537,7 @@ func (r *runner) bindSender(j *job, o *agentapi.Origin) error {
 	if o.Machine != "" && j.Sender == "" && j.OrgKey == "" {
 		j.Sender = "isolated/" + j.ID
 	}
-	j.Org, j.Outside = o.Org, o.Outside
+	j.Org = o.Org
 	return nil
 }
 

@@ -116,3 +116,14 @@ func TestOldChatsAreReadAsOneTimeline(t *testing.T) {
 	got, _ = olderFrom(t, hire{Name: "team"}, map[string][]transcriptEntry{"": long})
 	requiretest.That(t, len(got.lines) == 17 && got.lines[16].At.Equal(at(39)), "%d lines", len(got.lines))
 }
+
+func TestUnmarkedOrgEntriesArePrivate(t *testing.T) {
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte(`{"entries":[{"role":"user","text":"unknown"},{"role":"user","text":"mine","own":true}]}`))
+	}))
+	defer worker.Close()
+	e := &Ext{host: &inboxHost{}, Worker: worker.URL, API: "http://synthetic.invalid", Key: "k", Default: hireapi.Model{Provider: "custom", Model: "fake"}}
+	entries, err := (&runner{e: e, org: "test"}).readLog(t.Context(), hire{Name: "team"}, "token", job{Requester: "ada", MemberSince: "1"}, orgScope, 10)
+	requiretest.NoError(t, err)
+	requiretest.That(t, len(entries) == 1 && entries[0].Text == "mine", "got %+v", entries)
+}

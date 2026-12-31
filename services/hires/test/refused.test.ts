@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type Body, orgServer, PNG, scriptedModel, workerFixture } from "./fakes.ts";
 import { OLDER } from "../src/older.ts";
-import { applied, askWithout } from "../src/refused.ts";
+import { applied, askShorter, askWithout } from "../src/refused.ts";
 
 const w = await workerFixture("shared");
 const tag = (who: string) => `<message source="slack" sender="${who}" reply_to="slack:${who}"></message>\n`;
@@ -195,4 +195,31 @@ test("the hire's own summary, and its older chats, are left out only when nothin
 	assert.deepEqual(await kept([summary, user("fine")], /CODEWORD/), [false, true]);
 	assert.deepEqual(await kept([summary, user("BROKEN")], /CODEWORD|BROKEN/), [false, false]);
 	assert.deepEqual(await kept([summary, user("fine")], /./), undefined);
+});
+
+test("slow refusals of long requests still leave room for short messages", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"] });
+	const messages = Array.from({ length: 20 }, (_, i) => ({ role: "user" as const, content: i < 6 ? "long ".repeat(100) : "short", timestamp: i }));
+	const sizes: number[] = [];
+	await askShorter(messages, async (left) => {
+		sizes.push(left.length);
+		t.mock.timers.tick(4000);
+		const tooLong = left.length < 6;
+		return { ok: !tooLong, refused: false, tooLong };
+	});
+	assert.deepEqual(sizes, [1, 2, 3, 4, 8]);
+});
+
+test("a refusal quoting Bob's earlier words keeps them out of Ada's activity", async (t) => {
+	const org = await orgServer(t, {}, { pageSize: 1000 });
+	const model = await scriptedModel(t, [{ say: "ok" }, (b) => /private phrase/.test(sent(b)) ? { refuse: [400, { error: { message: "refused private phrase" } }] } : { say: "done" }]);
+	const base = { org: "quoted", scope: "org", model: { provider: "dari", model: "dari/routing", base_url: model.url } };
+	t.after(() => w.forget(base.org, "ops"));
+	for (const [person, text] of [["bob", "private phrase"], ["ada", "hello"]] as const) {
+		const res = await w.turn(w.req(org, model, { ...base, id: person, text, by: { person, since: "1", to: "console" } }), t);
+		assert.equal(res.body.failed, "");
+	}
+	const res = await w.post("/v1/read", { ...base, agent: "ops", api: org.url, token: "cdh_test", own: { person: "ada", since: "1" } });
+	assert.match(JSON.stringify(res.body.entries), /something from earlier/);
+	assert.doesNotMatch(JSON.stringify(res.body.entries), /private phrase/);
 });

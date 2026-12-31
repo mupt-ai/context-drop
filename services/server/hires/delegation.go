@@ -79,7 +79,7 @@ func (c *hire) followUp(j job, asked chat, agent string) (string, error) {
 		if !j.ofOrg() {
 			return "", errors.New("this agent belongs to a different conversation")
 		}
-		if asked.same(d.chat) {
+		if asked == d.chat {
 			return "", nil
 		}
 		route := newID()

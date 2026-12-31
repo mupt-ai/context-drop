@@ -369,6 +369,7 @@ func TestWhatJoinsATurn(t *testing.T) {
 		{"the same chat", ada, job{Requester: "ada", MemberSince: "1", Sender: "website"}, true},
 		{"another person", ada, job{Requester: "bob", MemberSince: "1", Sender: "extension/slack/D1"}, true},
 		{"another agent", job{ID: "a", Sender: "machine/a"}, job{Sender: "machine/b"}, true},
+		{"an older hire without an org mark", ada, job{Sender: "isolated/b", Requester: "ada", MemberSince: "1"}, false},
 		{"the org itself", ada, job{Org: true}, true},
 		{"nobody the server knows of", ada, job{}, false},
 		{"someone unknown", ada, job{Sender: "extension/slack/C1"}, false},

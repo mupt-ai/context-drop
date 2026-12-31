@@ -92,3 +92,15 @@ func TestARunActsForNobodyOnceAReportForAnotherJoins(t *testing.T) {
 		requiretest.That(t, got.Requester == tc.acts && got.Several == (tc.acts == ""), "a report for %+v joined: %+v", tc.answers, got)
 	}
 }
+
+func TestFollowUpInOneThreadByAnotherPerson(t *testing.T) {
+	const child, source = "mini/cx-12345678", "machine/mini/1"
+	ada := chat{"chat:C1/100", asker{"ada", "1"}}
+	bob := chat{ada.Address, asker{"bob", "1"}}
+	var c hire
+	c.delegate(ada, child, source)
+	route, err := c.followUp(job{Requester: "bob", MemberSince: "1"}, bob, child)
+	requiretest.NoError(t, err)
+	report := job{Requester: "ada", MemberSince: "1", ReplyAgent: child, Sender: source, ReportRoute: route}
+	requiretest.That(t, c.report(&report) && report.chat() == bob && report.actsFor() == (asker{}), "Bob's follow-up used Ada's rights: %+v", report)
+}

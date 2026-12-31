@@ -103,8 +103,8 @@ func (f *FakeWorker) Given() []WorkerTurn {
 }
 
 type computer struct {
-	Key, Template, Error string
-	Metered              bool
+	ID, Key, Template, Error string
+	Metered                  bool
 }
 
 const MeteredSeconds = 7

@@ -31,7 +31,7 @@ func (c hire) joins(t, w job) bool {
 // takesIn reports whether turn t still takes in w. A turn that everyone's messages kept joining would run into the time
 // limit, so after a while it takes only those of the chats it is already on: more of what it works on, or word to stop.
 func (c hire) takesIn(t, w job) bool {
-	return c.steered(w) || t.OpenUntil.IsZero() || time.Now().Before(t.OpenUntil) || c.inChat(t, w, nil)
+	return t.OpenUntil.IsZero() || time.Now().Before(t.OpenUntil) || c.inChat(t, w, nil)
 }
 
 // fits reports whether the files of w may join the turn too. The worker writes what joins in one round to the log at once,
