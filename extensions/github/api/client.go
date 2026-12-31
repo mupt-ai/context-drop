@@ -8,6 +8,8 @@ const (
 	ConnectMethod    = Name + ".connect"
 	StatusMethod     = Name + ".status"
 	DisconnectMethod = Name + ".disconnect"
+	IncomingMethod   = Name + ".incoming"
+	ReplyMethod      = Name + ".reply"
 	SendMethod       = Name + ".send"
 	ReadMethod       = Name + ".read"
 )

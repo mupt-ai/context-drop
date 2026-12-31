@@ -61,6 +61,7 @@ func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 			"connect":    modkit.Handle("Start organization authorization", b.connect),
 			"status":     modkit.Handle("Show the connected account", b.status),
 			"disconnect": modkit.Handle("Forget credentials and pending authorizations", b.disconnect),
+			"reply":      modkit.Handle("Reply to a verified event in its original conversation", b.reply),
 			"send":       modkit.Handle("Post a message or issue comment", b.send),
 			"read":       modkit.Handle("Read a channel or issue", b.read),
 		},
@@ -105,6 +106,16 @@ func (b *Bridge) callback(ctx modkit.Context, w http.ResponseWriter, r *http.Req
 	g, err := b.provider.Install(ctx, b.Client, x, q)
 	if err != nil || g.Account == "" {
 		w.WriteHeader(403)
+		return
+	}
+	// Switching accounts requires an explicit disconnect to clear the inbox.
+	previous, err := b.load(ctx)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	if previous.Account != "" && previous.Account != g.Account {
+		w.WriteHeader(409)
 		return
 	}
 	g.By = rows[0]
@@ -191,6 +202,10 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(204)
 		return
 	}
+	if b.Config.Deliver == nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+	}
 	g, err := b.load(ctx)
 	if err != nil {
 		w.WriteHeader(503)
@@ -229,4 +244,27 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 	w.WriteHeader(204)
+}
+
+// The caller cannot substitute a channel, issue or thread for a stored event.
+func (b *Bridge) reply(ctx modkit.Context, in api.ReplyInput) (api.Receipt, error) {
+	if in.ID <= 0 || strings.TrimSpace(in.Text) == "" {
+		return api.Receipt{}, errors.New("event id and text required")
+	}
+	rows, err := storage.Query[extensions.Incoming](ctx, "event", api.ReplyInput{ID: in.ID})
+	if err != nil {
+		return api.Receipt{}, err
+	}
+	if len(rows) != 1 {
+		return api.Receipt{}, ErrProvider
+	}
+	e := rows[0]
+	g, err := b.grant(ctx)
+	if err != nil {
+		return api.Receipt{}, err
+	}
+	if e.Account != g.Account || e.Provider != ctx.Self().ID || e.Target == "" {
+		return api.Receipt{}, ErrProvider
+	}
+	return b.provider.Send(ctx, b.Client, g, api.Message{Target: e.Target, Thread: e.Thread, Text: in.Text})
 }

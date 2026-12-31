@@ -6,12 +6,17 @@ import (
 	local "contextdrop.dev/context-drop/client"
 	"contextdrop.dev/context-drop/cmd/cdrop-migrate/migration"
 	"contextdrop.dev/context-drop/e2e/internal/harness"
+	"contextdrop.dev/context-drop/extensions"
+	ext "contextdrop.dev/context-drop/extensions/api"
+	"contextdrop.dev/context-drop/extensions/slack"
 	agents "contextdrop.dev/context-drop/mods/agents/api"
 	hires "contextdrop.dev/context-drop/mods/hires/api"
 	"contextdrop.dev/context-drop/mods/hires/worker"
 	machines "contextdrop.dev/context-drop/mods/machines/api"
 	messages "contextdrop.dev/context-drop/mods/messages/api"
 	"contextdrop.dev/context-drop/sdk"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
@@ -19,6 +24,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +53,17 @@ func TestOwnerSession(t *testing.T) {
 	}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/slack-token":
+			if r.FormValue("code") != "install" || r.FormValue("client_secret") != "local" {
+				t.Error("invalid exchange")
+			}
+			fmt.Fprint(w, `{"ok":true,"access_token":"bot","team":{"id":"T"},"bot_user_id":"B"}`)
+		case "/api/chat.postMessage":
+			var m map[string]string
+			if r.Header.Get("Authorization") != "Bearer bot" || json.NewDecoder(r.Body).Decode(&m) != nil || m["channel"] != "C" || m["thread_ts"] != "111" || m["text"] != "response" {
+				t.Error("unexpected post")
+			}
+			fmt.Fprint(w, `{"ok":true,"ts":"222"}`)
 		case "/token":
 			fmt.Fprint(w, `{"access_token":"synthetic"}`)
 		case "/who":
@@ -61,7 +78,9 @@ func TestOwnerSession(t *testing.T) {
 	login.UserURL = provider.URL + "/who"
 	ts := httptest.NewUnstartedServer(nil)
 	origin := "http://" + ts.Listener.Addr().String()
-	app, err := server.New(server.Config{PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
+	cfgSlack := extensions.Config{AuthorizeURL: provider.URL + "/install", TokenURL: provider.URL + "/slack-token", APIURL: provider.URL + "/api", RedirectURL: origin + "/slack/oauth", ClientID: "app", ClientSecret: "local", WebhookSecret: "hook", Key: bytes.Repeat([]byte("k"), 32)}
+	bundle := server.Bundle{Definition: slack.Mod(cfgSlack), Migrations: slack.Migrations(), Statements: slack.Statements()}
+	app, err := server.New(server.Config{Bundles: []server.Bundle{bundle}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +142,44 @@ func TestOwnerSession(t *testing.T) {
 		}
 		if err := json.Unmarshal(r.Result, out); err != nil {
 			t.Fatal(err)
+		}
+	}
+	// Exercise the optional Slack bundle through the signed-in owner session.
+	{
+		var a ext.Authorization
+		ownerCall("slack.connect", struct{}{}, &a)
+		u, err := url.Parse(a.URL)
+		if err != nil || u.Query().Get("state") == "" {
+			t.Fatal("missing state")
+		}
+		request("GET", "/slack/oauth?code=install&state="+url.QueryEscape(u.Query().Get("state")), "", "", 204)
+		payload := `{"team_id":"T","event_id":"E","type":"event_callback","event":{"type":"message","text":"hello","user":"U","channel":"C","ts":"111"}}`
+		r, err := http.NewRequestWithContext(t.Context(), "POST", origin+"/slack/webhook", strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamp := fmt.Sprint(time.Now().Unix())
+		mac := hmac.New(sha256.New, []byte("hook"))
+		fmt.Fprintf(mac, "v0:%s:%s", stamp, payload)
+		r.Header.Set("X-Slack-Request-Timestamp", stamp)
+		r.Header.Set("X-Slack-Signature", fmt.Sprintf("v0=%x", mac.Sum(nil)))
+		resp, err := ts.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 204 {
+			t.Fatal(resp.Status)
+		}
+		var events []ext.Envelope
+		ownerCall("slack.incoming", ext.Cursor{}, &events)
+		if len(events) != 1 || events[0].Event.Text != "hello" {
+			t.Fatal(events)
+		}
+		var receipt ext.Receipt
+		ownerCall("slack.reply", ext.ReplyInput{ID: events[0].ID, Text: "response"}, &receipt)
+		if receipt.ID != "222" {
+			t.Fatal(receipt)
 		}
 	}
 	var hire hires.Hire

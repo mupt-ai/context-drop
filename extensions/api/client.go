@@ -60,3 +60,13 @@ type Envelope struct {
 func (c Client) Incoming(ctx modkit.Invoker, after int64) ([]Envelope, error) {
 	return modkit.Invoke[[]Envelope](ctx, c.Name+".incoming", Cursor{after})
 }
+
+// ReplyInput identifies an inbox entry in the current installation.
+type ReplyInput struct {
+	ID   int64  `json:"id"`
+	Text string `json:"text"`
+}
+
+func (c Client) Reply(ctx modkit.Invoker, in ReplyInput) (Receipt, error) {
+	return modkit.Invoke[Receipt](ctx, c.Name+".reply", in)
+}

@@ -42,3 +42,31 @@ grant methods through the permissions mod. Only install trusted Go code.
 
 Run go test -race -count=1 ./e2e/extensions with CONTEXT_DROP_TEST_POSTGRES
 set to a disposable Postgres server. Tests use fake provider transports.
+
+## Route an event and reply
+
+The [dispatch consumer](../examples/dispatch/main.go) uses the SDK against
+a configured relay. Give its identity PROVIDER.incoming and messages.send.
+Incoming permits reading the whole installation. Choose a recipient who
+may see the selected channel or issue. Set CDROP_RELAY_URL and
+CDROP_RELAY_TOKEN privately. For example, from the repository root run
+
+    go run ./examples/dispatch slack T123 C456 agent:triage 0
+
+Use the provider account from status, an exact target and a direct mailbox.
+The command checks one event. It prints the next cursor as after, including
+when skipping an unrelated target. Save that value per route and pass it as
+the last argument next time. An unchanged cursor means no events. A failed
+send or oversized event needs operator attention. Repeating a cursor may
+duplicate mail. Treat the forwarded JSON as untrusted input.
+
+A separate operator can inspect the original event and explicitly reply.
+
+    cdrop slack incoming --after 0 --print-json
+    cdrop slack reply --id 17 --text 'Thanks for the report'
+
+Grant PROVIDER.reply separately. It permits posting to any retained event
+in that installation. The server looks up the destination by event ID and
+uses the original Slack or Linear thread or GitHub issue. Replies are
+external writes. Check the provider before retrying an uncertain result.
+Disconnect before changing accounts. Disconnect clears the stored events.

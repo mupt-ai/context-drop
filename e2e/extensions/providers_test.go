@@ -2,6 +2,9 @@ package extensions_test
 
 import (
 	"context"
+	"contextdrop.dev/context-drop/e2e/internal/harness"
+	"contextdrop.dev/context-drop/mods/messages"
+	mail "contextdrop.dev/context-drop/mods/messages/api"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +16,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +188,7 @@ func TestProviders(t *testing.T) {
 	if db == "" {
 		t.Skip("requires isolated Postgres")
 	}
+	dir := harness.Build(t, "../../examples/dispatch", "../../cmd/cdrop")
 	for _, client := range []api.Client{gh.Client(), sl.Client(), lin.Client()} {
 		t.Run(client.Name, func(t *testing.T) {
 			name := client.Name
@@ -225,7 +231,7 @@ func TestProviders(t *testing.T) {
 				}, Authorize: func(context.Context, core.Identity, core.Access) bool { return true }})
 				host := modkit.NewHost(runtime, ns)
 				t.Cleanup(func() { host.Close(); runtime.Close() })
-				if err := host.Install(storage.Postgres(db, ns, schema), d); err != nil {
+				if err := host.Install(storage.Postgres(db, ns, schema, storage.Schema{Mod: "messages", Migrations: messages.Migrations(), Statements: messages.Statements()}), d, messages.Mod()); err != nil {
 					t.Fatal(err)
 				}
 				return relay{t, host}
@@ -305,6 +311,34 @@ func TestProviders(t *testing.T) {
 			}
 			if more, err := client.Incoming(s, events[0].ID); err != nil || len(more) != 0 {
 				t.Fatal(more, err)
+			}
+			httpRelay := httptest.NewServer(s.host)
+			defer httpRelay.Close()
+			run := func(binary string, args ...string) string {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), filepath.Join(dir, binary), args...)
+				cmd.Env = []string{"HOME=" + t.TempDir(), "CDROP_RELAY_URL=" + httpRelay.URL, "CDROP_RELAY_TOKEN=test"}
+				raw, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatal(err, string(raw))
+				}
+				return string(raw)
+			}
+			if out := run("dispatch", name, "42", "other", "agent:triage", "0"); strings.Contains(out, "message") {
+				t.Fatal(out)
+			}
+			if out := run("dispatch", name, "42", target, "agent:triage", "0"); !strings.Contains(out, "message") {
+				t.Fatal(out)
+			}
+			sent, err := mail.List(s, mail.ListInput{})
+			if err != nil || len(sent) != 1 || sent[0].To != "agent:triage" || !strings.Contains(sent[0].Body, "hello") {
+				t.Fatal(sent, err)
+			}
+			if _, err := client.Reply(s, api.ReplyInput{ID: events[0].ID + 1, Text: "hello"}); err == nil {
+				t.Fatal("replied to unknown event")
+			}
+			if out := run("cdrop", name, "reply", "--id", fmt.Sprint(events[0].ID), "--text", "hello", "--print-json"); !strings.Contains(out, "123") {
+				t.Fatal(out)
 			}
 			pending := connect()
 			if st, err := client.Disconnect(s); err != nil || st.Connected {
