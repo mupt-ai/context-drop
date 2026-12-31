@@ -130,30 +130,48 @@ func TestOwnerSession(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	headers := http.Header{"Origin": {origin}}
-	for _, cookie := range jar.Cookies(res.Request.URL) {
-		headers.Add("Cookie", cookie.String())
+	connect := func() *websocket.Conn {
+		t.Helper()
+		next, err := request("GET", "/auth/google/start", "", "", 302).Location()
+		if err != nil {
+			t.Fatal(err)
+		}
+		request("GET", "/auth/google/callback?code=fake&state="+next.Query().Get("state"), "", "", 302)
+		request("POST", "/invoke", "{}", "https://other.example", 403)
+		res := request("GET", "/discover", "", origin, 200)
+		data, _ := io.ReadAll(res.Body)
+		if !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
+			t.Fatalf("unexpected owner discovery %.200s", data)
+		}
+		headers := http.Header{"Origin": {origin}}
+		for _, cookie := range jar.Cookies(res.Request.URL) {
+			headers.Add("Cookie", cookie.String())
+		}
+		ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: headers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		var hello core.Response
+		if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Op != "connected" {
+			t.Fatal(err, hello.Op)
+		}
+		return ws
 	}
-	ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: headers})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	var hello core.Response
-	if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Op != "connected" {
-		t.Fatal(err, hello.Op)
-	}
-	q := core.Request{ID: "1", Op: "invoke", Name: "people.list", Input: json.RawMessage("{}")}
-	if err := wsjson.Write(ctx, ws, q); err != nil {
-		t.Fatal(err)
-	}
-	var out core.Response
-	if err := wsjson.Read(ctx, ws, &out); err != nil || !bytes.Contains(out.Result, []byte("Test Owner")) {
-		t.Fatal(err, out.Error)
-	}
+	survivor := connect()
+	ws := connect()
 	request("POST", "/auth/logout", "", origin, 204)
 	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatal("logout did not disconnect socket", err)
 	}
 	request("GET", "/discover", "", origin, 401)
+	// No reauthentication should be necessary on the first session.
+	q := core.Request{ID: "1", Op: "invoke", Name: "people.list", Input: json.RawMessage("{}")}
+	if err := wsjson.Write(ctx, survivor, q); err != nil {
+		t.Fatal(err)
+	}
+	var out core.Response
+	if err := wsjson.Read(ctx, survivor, &out); err != nil || !bytes.Contains(out.Result, []byte("Test Owner")) {
+		t.Fatal(err, out.Error)
+	}
 }
