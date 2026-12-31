@@ -13,7 +13,7 @@ WITH members AS (
     WHERE n.org=:'org' AND left(n.member,6)='group_'
     GROUP BY n.org,n.member,n.name
 ), workers AS (
-    SELECT e.org, h->>'session' AS session, h->>'name' AS name,
+    SELECT e.org, h->>'session' AS session, coalesce(h->'names'->>0,h->>'name') AS name,
            '' AS owner, coalesce(h->>'model','') AS model,
            coalesce(h->>'prompt','') AS instructions, '' AS memory
     FROM extension_state e

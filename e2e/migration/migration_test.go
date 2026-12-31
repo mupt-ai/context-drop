@@ -173,6 +173,9 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 		}
 		return got
 	}
+	if got := m.Domains.Hires[0].Name; got != "deployer" {
+		t.Fatalf("exported hire name %q, want current name deployer", got)
+	}
 	run(true, "groups row")
 	m.Domains.Groups[0].Owner = m.Domains.People[0].ID
 	run(true, "hires row")
@@ -208,7 +211,7 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	setSchema("groups")
 	check("SELECT owner=$1 AND cardinality(members)=2 AND $2=ANY(members) FROM groups", ada, grace)
 	setSchema("hires")
-	check("SELECT owner=$1 AND state='paused' AND memory='reviewed' AND instructions='review' AND delegate='' AND submitted=0 FROM hires", grace)
+	check("SELECT owner=$1 AND name='deployer' AND state='paused' AND memory='reviewed' AND instructions='review' AND delegate='' AND submitted=0 FROM hires", grace)
 	exec("UPDATE hires SET worker_credential=gen_random_uuid()")
 	run(false, "hires conflict")
 	exec("UPDATE hires SET worker_credential=NULL")

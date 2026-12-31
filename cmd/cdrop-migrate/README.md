@@ -30,6 +30,7 @@ For v2, complete these fields in the private snapshot before preflight.
   empty and unresolved rosters are excluded as a unit. Groups larger than
   16 cannot be used for native message fan-out.
 * Set each hire's blank `owner` to an explicitly approved legacy person ID.
+  The export uses the current preferred name and omits historical aliases.
   A creator or credential holder does not establish ownership. Check
   `model` and fill in a native model label if absent. Review the exported
   prompt in `instructions` (16 KiB limit). Leave `memory` empty or supply
