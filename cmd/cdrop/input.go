@@ -14,8 +14,34 @@ type inputSchema struct {
 }
 
 type inputField struct {
-	Type  string          `json:"type"`
+	Type  fieldType       `json:"type"`
 	Items json.RawMessage `json:"items"`
+}
+
+// Optional Go fields can advertise a scalar and null. Use the scalar for
+// flags. More general unions require explicit JSON to avoid guessing.
+type fieldType string
+
+func (typ *fieldType) UnmarshalJSON(b []byte) error {
+	var single string
+	if err := json.Unmarshal(b, &single); err == nil {
+		*typ = fieldType(single)
+		return nil
+	}
+	var types []string
+	if err := json.Unmarshal(b, &types); err != nil {
+		return err
+	}
+	for _, value := range types {
+		if value == "null" {
+			continue
+		}
+		if *typ != "" {
+			return errors.New("ambiguous field type")
+		}
+		*typ = fieldType(value)
+	}
+	return nil
 }
 
 // modInput turns CLI arguments into a mod's input, coercing flag values to the schema's types.

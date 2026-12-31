@@ -33,6 +33,7 @@ means absent. Stored JSON null has a revision. Compare-and-swap retries avoid
 lost increments. This example has no durability, expiration or quotas. Restarting
 the demo resets its state. For persistent counters, set `DATABASE_URL` to a
 development database and start `bin/modkit-demo -postgres -port 18787`.
+Postgres mode also installs the [people directory](../mods/people/README.md).
 The [storage guide](../mods/storage/README.md) covers migration ownership,
 named SQL statements and atomic batches.
 
@@ -40,9 +41,8 @@ Setting `CDROP_RELAY_URL` selects relay discovery and calls for `cdrop mods` and
 the generic mod command. Use `cdrop call MOD.METHOD` to avoid command-name
 collisions. Object inputs accept the usual schema flags. Use `--json VALUE`
 for other input shapes and `--print-json` for raw output. The CLI uses a separate
-`CDROP_RELAY_TOKEN` and accepts HTTPS or an HTTP loopback IP. Normal org commands
-and the existing deployed mod service keep their previous interfaces when these
-variables are unset. The existing product server does not install this demo.
+`CDROP_RELAY_TOKEN` and accepts HTTPS or an HTTP loopback IP. For existing org commands, use
+[the legacy CLI](../legacy/README.md).
 
 ## Define
 

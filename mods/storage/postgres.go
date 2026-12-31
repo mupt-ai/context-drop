@@ -12,6 +12,7 @@ import (
 
 	"contextdrop.dev/context-drop/modkit"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -220,6 +221,11 @@ func (p *postgres) transaction(ctx modkit.Context, q batch) ([][]json.RawMessage
 		}
 		return nil
 	})
+	// Report a constraint conflict without exposing SQL, table names or values.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return nil, &modkit.Error{Code: "conflict", Message: "duplicate value"}
+	}
 	if err != nil {
 		return nil, err
 	}

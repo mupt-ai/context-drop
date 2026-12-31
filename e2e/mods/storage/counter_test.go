@@ -6,13 +6,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"contextdrop.dev/context-drop/e2e/mods/internal/demo"
 )
 
 func TestMemoryCounter(t *testing.T) {
-	host := start(t, build(t), "")
+	host := demo.Start(t, demo.Build(t), "", "demo")
 	run := func(ok bool, args ...string) string {
 		t.Helper()
-		out, err := host.cli(t, args...)
+		out, err := host.CLI(t, args...)
 		if (err == nil) != ok {
 			t.Fatalf("%v: %v %s", args, err, out)
 		}
@@ -40,9 +42,9 @@ func TestMemoryCounter(t *testing.T) {
 
 // Use separate CLI processes to contend on one key through the real relay.
 func TestPostgresCounter(t *testing.T) {
-	db := freshDatabase(t)
-	dir := build(t)
-	host := start(t, dir, db)
+	db := demo.FreshDatabase(t)
+	dir := demo.Build(t)
+	host := demo.Start(t, dir, db, "demo")
 	const n = 16
 	results := make([]int, n)
 	var wg sync.WaitGroup
@@ -50,7 +52,7 @@ func TestPostgresCounter(t *testing.T) {
 	for i := range n {
 		wg.Go(func() {
 			<-gate
-			out, err := host.cli(t, "counter", "increment")
+			out, err := host.CLI(t, "counter", "increment")
 			if err != nil {
 				t.Errorf("increment: %v %s", err, out)
 				return
@@ -71,9 +73,9 @@ func TestPostgresCounter(t *testing.T) {
 			t.Fatalf("expected one of each value from 1 through %d, got %v", n, results)
 		}
 	}
-	host.stop()
-	restarted := start(t, dir, db)
-	if out, err := restarted.cli(t, "counter", "increment"); err != nil || out != strconv.Itoa(n+1) {
+	host.Stop()
+	restarted := demo.Start(t, dir, db, "demo")
+	if out, err := restarted.CLI(t, "counter", "increment"); err != nil || out != strconv.Itoa(n+1) {
 		t.Fatalf("after restart: got %q, %v, want %d", out, err, n+1)
 	}
 }

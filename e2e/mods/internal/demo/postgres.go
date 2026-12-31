@@ -1,4 +1,4 @@
-package storage
+package demo
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 )
 
 // Only provisioning uses the driver. Assertions go through the CLI.
-func freshDatabase(t *testing.T) string {
+func FreshDatabase(t *testing.T) string {
 	t.Helper()
 	base := os.Getenv("CONTEXT_DROP_TEST_POSTGRES")
 	if base == "" {

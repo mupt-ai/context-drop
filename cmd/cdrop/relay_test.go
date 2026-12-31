@@ -58,3 +58,19 @@ func TestRelayRefusesPlainHTTPAndRedirects(t *testing.T) {
 		t.Fatal("redirect succeeded")
 	}
 }
+
+func TestNullableFlags(t *testing.T) {
+	schema := json.RawMessage(`{"properties":{"count":{"type":["integer","null"]},"name":{"type":["null","string"]}}}`)
+	got, _, err := relayInput(schema, []string{"--count", "4", "--name="})
+	b, _ := json.Marshal(got)
+	if err != nil || string(b) != `{"count":4,"name":""}` {
+		t.Fatal(string(b), err)
+	}
+	union := json.RawMessage(`{"properties":{"value":{"type":["integer","string"]}}}`)
+	if _, _, err := relayInput(union, []string{"--value", "4"}); err == nil {
+		t.Fatal("ambiguous union should require JSON")
+	}
+	if _, _, err := relayInput(union, []string{"--json", `{"value":"4"}`}); err != nil {
+		t.Fatal(err)
+	}
+}

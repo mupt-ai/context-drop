@@ -68,7 +68,7 @@ jobs:
 
       - name: Org server against Postgres
         run: |
-          go test -race -count=1 ./mods/... ./e2e/mods/storage
+          go test -race -count=1 ./mods/... ./e2e/mods/...
           cd legacy
           go test -race -count=1 ./services/server/... ./modsserver/... ./mods/... ./agentapi/... ./hireapi/... ./bundled/... ./e2e/... ./extensions/...
         env:

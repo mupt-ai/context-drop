@@ -11,9 +11,10 @@ make fmt
 ```
 
 Run `go test -count=1 ./e2e/core` for the standalone relay. Each native mod
-gets its own directory under `e2e/mods/`. The [storage suite](e2e/mods/storage/README.md)
-uses `CONTEXT_DROP_TEST_POSTGRES` for persistence and restart tests. The
-shared process helpers live in `e2e/internal/harness/`.
+gets its own directory under `e2e/mods/`. The [storage](e2e/mods/storage/README.md) and [people](mods/people/README.md#verify) suites
+use `CONTEXT_DROP_TEST_POSTGRES` for persistence and restart tests. The
+shared process helpers live in `e2e/internal/harness/`. Mod tests share the CLI,
+demo host and database setup in `e2e/mods/internal/demo/`.
 
 The [Go mod guide](modkit/README.md) describes the invocation contract.
 The root module uses a local replacement for [core](core/README.md).

@@ -5,6 +5,8 @@ organization. Use a stable ID so renaming the organization preserves its data.
 
 ```go
 host := modkit.NewHost(relay, orgID)
+peopleMod := people.Mod()
+peopleSchema := storage.Schema{Mod: peopleMod.Name, Migrations: people.Migrations(), Statements: people.Statements()}
 db := storage.Postgres(os.Getenv("DATABASE_URL"), orgID, peopleSchema)
 if err := host.Install(db, peopleMod); err != nil {
     return err
@@ -37,25 +39,8 @@ revision returned by `get` to update atomically. See [counter](../counter/counte
 ## Relational storage
 
 Each mod owns its migrations and named statements. The distribution supplies
-these to storage at startup. For example, a future people mod could provide
-the following SQL.
-
-```go
-peopleSchema := storage.Schema{
-    Mod: "people",
-    Migrations: []string{
-        `CREATE TABLE people (id uuid PRIMARY KEY, name text NOT NULL)`,
-        `CREATE INDEX people_name ON people (name)`,
-    },
-    Statements: map[string]string{
-        "create": `INSERT INTO people (id, name)
-                   VALUES (gen_random_uuid(), $1::jsonb->>'name')
-                   RETURNING to_jsonb(people)`,
-        "find": `SELECT to_jsonb(p) FROM people p
-                 WHERE id = ($1::jsonb->>'id')::uuid`,
-    },
-}
-```
+these to storage at startup. See the [people migration](../people/migrations/001_people.sql)
+and [registered SQL](../people/queries.go) for a working example.
 
 Require storage version `1.1.0` and declare `storage.query` or
 `storage.transaction` in the calling mod's permissions. Relay policy must
