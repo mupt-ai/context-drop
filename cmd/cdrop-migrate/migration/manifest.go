@@ -20,12 +20,16 @@ import (
 
 const maxBytes = 8 << 20
 
-// Manifest contains only the projected users joined to org_members.
+// Manifest v2 adds reviewed, organization-scoped records.
 type Manifest struct {
-	Version int    `json:"version"`
-	Org     string `json:"org"`
-	Domains struct {
-		People []Member `json:"people"`
+	Version  int       `json:"version"`
+	Org      string    `json:"org"`
+	Excluded *Excluded `json:"excluded,omitzero"`
+	Domains  struct {
+		People   []Member  `json:"people"`
+		Groups   []Group   `json:"groups,omitzero"`
+		Messages []Message `json:"messages,omitzero"`
+		Hires    []Hire    `json:"hires,omitzero"`
 	} `json:"domains"`
 }
 
@@ -42,7 +46,11 @@ var userID = regexp.MustCompile("^u_[0-9a-f]{24}$")
 // PersonID returns the bare directory UUID. Use "person:"+id for a principal.
 // UUIDv8 with a domain-separated SHA-256 payload, framed by the org length.
 func PersonID(org, legacyID string) string {
-	b := sha256.Sum256([]byte(fmt.Sprintf("cdrop/people/v1/%d:%s%s", len(org), org, legacyID)))
+	return stableID("people", org, legacyID)
+}
+
+func stableID(domain, org, legacyID string) string {
+	b := sha256.Sum256([]byte(fmt.Sprintf("cdrop/%s/v1/%d:%s%s", domain, len(org), org, legacyID)))
 	b[6] = b[6]&15 | 0x80
 	b[8] = b[8]&63 | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:16])
@@ -79,7 +87,7 @@ func uniqueKeys(d *json.Decoder) error {
 	return err
 }
 
-func profiles(r io.Reader, org string) ([]people.Person, error) {
+func parse(r io.Reader, org string) (*Manifest, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil || len(data) > maxBytes || !utf8.Valid(data) || uniqueKeys(json.NewDecoder(bytes.NewReader(data))) != nil {
 		return nil, errors.New("invalid, duplicate-key or oversized manifest")
@@ -87,12 +95,24 @@ func profiles(r io.Reader, org string) ([]people.Person, error) {
 	var m Manifest
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if d.Decode(&m) != nil || d.Decode(new(any)) != io.EOF || m.Version != 1 || len(m.Domains.People) == 0 {
-		return nil, errors.New("expected one v1 manifest with nonempty people and no unsupported fields")
+	if d.Decode(&m) != nil || d.Decode(new(any)) != io.EOF || (m.Version != 1 && m.Version != 2) || len(m.Domains.People) == 0 {
+		return nil, errors.New("expected one v1 or v2 manifest with nonempty people and no unsupported fields")
 	}
 	if org == "" || strings.TrimSpace(org) != org || strings.ContainsFunc(org, unicode.IsControl) || org != m.Org {
 		return nil, errors.New("manifest must match explicit org")
 	}
+	if m.Version == 1 && (m.Excluded != nil || m.Domains.Groups != nil || m.Domains.Messages != nil || m.Domains.Hires != nil) {
+		return nil, errors.New("additional domains require v2")
+	}
+	if m.Version == 2 && (m.Excluded == nil || m.Domains.Groups == nil ||
+		m.Domains.Messages == nil || m.Domains.Hires == nil) {
+		return nil, errors.New("v2 requires all domain arrays and exclusion counts")
+	}
+	return &m, nil
+}
+
+func (m *Manifest) profiles() ([]people.Person, error) {
+	org := m.Org
 	seen := map[string]bool{}
 	rows := make([]people.Person, 0, len(m.Domains.People))
 	for i, u := range m.Domains.People {

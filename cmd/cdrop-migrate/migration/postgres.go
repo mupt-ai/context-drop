@@ -15,10 +15,14 @@ import (
 
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/groups"
+	groupapi "contextdrop.dev/context-drop/mods/groups/api"
+	"contextdrop.dev/context-drop/mods/hires"
+	"contextdrop.dev/context-drop/mods/messages"
 	directory "contextdrop.dev/context-drop/mods/people"
-	people "contextdrop.dev/context-drop/mods/people/api"
+	peopleapi "contextdrop.dev/context-drop/mods/people/api"
 	store "contextdrop.dev/context-drop/mods/storage"
-	storage "contextdrop.dev/context-drop/mods/storage/api"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -27,11 +31,17 @@ type Options struct {
 	Apply                 bool
 }
 
+type Counts struct {
+	Inserts   int `json:"inserts"`
+	Unchanged int `json:"unchanged"`
+}
 type Report struct {
-	Org       string `json:"org"`
-	Applied   bool   `json:"applied"`
-	Inserts   int    `json:"inserts"`
-	Unchanged int    `json:"unchanged"`
+	Domains   map[string]Counts `json:"domains"`
+	Excluded  *Excluded         `json:"excluded,omitempty"`
+	Org       string            `json:"org"`
+	Applied   bool              `json:"applied"`
+	Inserts   int               `json:"inserts"`
+	Unchanged int               `json:"unchanged"`
 }
 
 var dbName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,63}$")
@@ -39,7 +49,11 @@ var dbName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,63}$")
 // Run validates the whole source before opening a local connection. Only apply
 // starts storage, since its startup migrations commit independently of imports.
 func Run(ctx context.Context, r io.Reader, o Options) (Report, error) {
-	rows, err := profiles(r, o.Org)
+	manifest, err := parse(r, o.Org)
+	if err != nil {
+		return Report{}, err
+	}
+	batches, err := manifest.batches()
 	if err != nil {
 		return Report{}, err
 	}
@@ -47,116 +61,188 @@ func Run(ctx context.Context, r io.Reader, o Options) (Report, error) {
 		return Report{}, errors.New("specify a local socket directory and target database")
 	}
 	dsn := "postgres:///" + o.Database + "?host=" + url.QueryEscape(o.Socket) + "&port=5432&sslmode=disable&passfile=/dev/null&connect_timeout=5"
-	args, err := json.Marshal(rows)
-	if err != nil {
-		return Report{}, errors.New("cannot encode people")
-	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	unchanged, err := check(ctx, dsn, "org", args)
-	if err != nil {
-		return Report{}, err
-	}
-	report := Report{Org: o.Org, Applied: o.Apply, Inserts: len(rows) - unchanged, Unchanged: unchanged}
-	if o.Apply {
-		count, err := apply(ctx, dsn, "org", args)
-		if err != nil {
-			return Report{}, err
-		}
-		report.Inserts, report.Unchanged = count, len(rows)-count
-	}
-	return report, nil
-}
-
-const incoming = `WITH incoming AS (
- SELECT * FROM jsonb_to_recordset($1::jsonb)
- AS i(id uuid, name text, email text, created_at timestamptz, updated_at timestamptz)
-) `
-
-const identical = `p.id=i.id AND p.name=i.name AND p.email=i.email AND p.avatar_url IS NULL
- AND p.created_at=i.created_at AND p.updated_at=i.updated_at`
-
-const inspect = incoming + `SELECT count(*),count(*) FILTER (WHERE ` + identical + `)
- FROM incoming i JOIN people p ON p.id=i.id OR p.email=i.email`
-
-// Repeat the comparison inside the write statement. Changed profiles hit
-// the primary key or email constraint and abort the whole transaction.
-const insert = incoming + `, added AS (
- INSERT INTO people(id,name,email,created_at,updated_at)
- SELECT i.* FROM incoming i
- WHERE NOT EXISTS (SELECT FROM people p WHERE ` + identical + `)
- RETURNING id,email
-), marked AS (INSERT INTO imported(id,email) SELECT * FROM added RETURNING id) SELECT to_jsonb(count(*)) FROM marked`
-
-var conflict = errors.New("people conflict: target ID or email has different profile data")
-
-func check(ctx context.Context, dsn, org string, args []byte) (int, error) {
-	failed := errors.New("cannot inspect target database or people schema")
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		return 0, failed
+		return Report{}, errors.New("cannot connect to target database")
 	}
-	defer conn.Close(ctx)
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
-	if err != nil {
-		return 0, failed
+	defer conn.Close(context.Background())
+	report, err := inspect(ctx, conn, batches, manifest, false)
+	if err != nil || !o.Apply {
+		return report, err
 	}
-	defer tx.Rollback(ctx)
-	// Mirror storage.schemaName only for read-only preflight. Storage owns all DDL and writes.
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(org), org, people.Name)))
-	schema := fmt.Sprintf("cdrop_%x", sum[:24])
-	var exists bool
-	if tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_namespace WHERE nspname=$1)", schema).Scan(&exists) != nil {
-		return 0, failed
+
+	// Let storage verify and install the native migrations. No RPC is exposed.
+	// A single offline transaction then spans the independent module schemas.
+	relay := core.New(core.Config{})
+	defer relay.Close()
+	host := modkit.NewHost(relay, "org")
+	defer host.Close()
+	var schemas []store.Schema
+	for _, b := range batches {
+		schemas = append(schemas, b.schema)
 	}
-	if !exists {
-		return 0, nil
+	if err := host.Install(store.Postgres(dsn, "org", schemas...)); err != nil {
+		return Report{}, errors.New("cannot initialize storage or verify migrations")
 	}
-	if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+schema+", pg_temp"); err != nil {
-		return 0, failed
-	}
-	var matches, same int
-	if tx.QueryRow(ctx, inspect, args).Scan(&matches, &same) != nil {
-		return 0, failed
-	}
-	if matches != same {
-		return 0, conflict
-	}
-	return same, nil
+	return inspect(ctx, conn, batches, manifest, true)
 }
 
-func apply(ctx context.Context, dsn, org string, args []byte) (int, error) {
-	owner := core.Identity{Namespace: org, ID: people.Name, Provider: true}
-	relay := core.New(core.Config{
-		Limits: core.Limits{Bytes: 4 * maxBytes, Timeout: time.Minute},
-		Authorize: func(_ context.Context, _ core.Identity, a core.Access) bool {
-			return a.Caller == owner && (a.Name == "people.import" || a.Name == storage.TransactionMethod)
-		},
-	})
-	defer relay.Close()
-	host := modkit.NewHost(relay, org)
-	defer host.Close()
-	schema := store.Schema{Mod: people.Name, Migrations: directory.Migrations(), Statements: map[string]string{"import": insert}}
-	if err := host.Install(store.Postgres(dsn, org, schema)); err != nil {
-		return 0, errors.New("cannot initialize storage or verify migrations")
+// All identifiers and SQL fragments are constants owned by the importer.
+type batch struct {
+	schema                      store.Schema
+	source, match, equal, write string
+	args                        []byte
+	size                        int
+}
+
+func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []Hire, history []dm) ([]batch, error) {
+	var batches []batch
+	for _, spec := range []struct {
+		name                         string
+		migrations                   []string
+		rows                         any
+		size                         int
+		columns, match, equal, write string
+	}{
+		{"migration", []string{`CREATE TABLE migration (id boolean PRIMARY KEY CHECK(id), org text NOT NULL)`}, nil, 0, "", "", "", ""},
+		{"people", directory.Migrations(), people, len(people),
+			"id uuid,name text,email text,created_at timestamptz,updated_at timestamptz",
+			"p.id=i.id OR lower(p.email)=i.email",
+			`p.id=i.id AND p.name=i.name AND p.email=i.email AND p.avatar_url IS NULL
+ AND p.created_at=i.created_at AND p.updated_at=i.updated_at
+ AND EXISTS (SELECT FROM imported a WHERE a.id=i.id AND a.email=i.email)`,
+			`, added AS (INSERT INTO people(id,name,email,created_at,updated_at) SELECT * FROM missing RETURNING id,email)
+ INSERT INTO imported SELECT * FROM added`},
+		{"groups", groups.Migrations(), rosters, len(rosters),
+			"id uuid,name text,owner text,members text[]", "p.id=i.id",
+			"p.name=i.name AND p.owner=i.owner AND p.members=i.members",
+			"INSERT INTO groups(id,name,owner,members) SELECT * FROM missing"},
+		{"hires", hires.Migrations(), workers, len(workers),
+			"session uuid,name text,owner text,model text,instructions text,memory text", "p.id=i.session",
+			`p.name=i.name AND p.owner=i.owner AND p.model=i.model AND p.instructions=i.instructions AND p.memory=i.memory
+ AND p.state='paused' AND p.delegate='' AND p.submitted=0 AND p.revision=0 AND p.lease IS NULL`,
+			`INSERT INTO hires(id,name,owner,model,instructions,memory,state) SELECT *, 'paused' FROM missing`},
+		{"messages", messages.Migrations(), history, len(history),
+			"id uuid,sender text,recipient text,body text,created_at timestamptz,read_at timestamptz", "p.id=i.id",
+			`p.kind='send' AND p."from"=i.sender AND p.invoker=i.sender AND p."to"=i.recipient AND p.body=i.body
+ AND p.created_at=i.created_at AND p.read_at IS NOT DISTINCT FROM i.read_at
+ AND p.delivered_at IS NULL AND p.parent_id IS NULL AND p.depth=0 AND p.max_replies=1 AND p.reply_count=0`,
+			`INSERT INTO messages(id,kind,"from",invoker,"to",body,created_at,read_at)
+ SELECT id,'send',sender,sender,recipient,body,created_at,read_at FROM missing ORDER BY created_at,ordinality`},
+	} {
+		b := batch{schema: store.Schema{Mod: spec.name, Migrations: spec.migrations}, match: spec.match, equal: spec.equal, write: spec.write}
+		if spec.rows != nil {
+			if spec.size == 0 {
+				continue
+			}
+			args, err := json.Marshal(spec.rows)
+			if err != nil {
+				return nil, errors.New("cannot encode input")
+			}
+			b.size = spec.size
+			b.args = args
+			b.source = "WITH incoming AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS i(" + spec.columns + ")) "
+			if spec.name == "messages" {
+				b.source = "WITH incoming AS (SELECT * FROM ROWS FROM(jsonb_to_recordset($1::jsonb) AS (" + spec.columns + ")) WITH ORDINALITY) "
+			}
+		}
+		batches = append(batches, b)
 	}
-	var count int
-	err := relay.WithProvider(ctx, owner, "invoke", "people.import", func(call *core.Call) error {
-		result, err := storage.Transaction(call, storage.Statement{Name: "import", Args: args})
-		if err != nil {
-			return err
+	return batches, nil
+}
+
+// Mirror storage.schemaName for the native distribution's fixed namespace.
+func schemaName(mod string) string {
+	sum := sha256.Sum256([]byte("3:org" + mod))
+	return fmt.Sprintf("cdrop_%x", sum[:24])
+}
+
+func inspect(ctx context.Context, conn *pgx.Conn, batches []batch, m *Manifest, apply bool) (Report, error) {
+	opts := pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}
+	if apply {
+		opts = pgx.TxOptions{IsoLevel: pgx.Serializable}
+	}
+	report := Report{Org: m.Org, Applied: apply, Domains: map[string]Counts{}, Excluded: m.Excluded}
+	failed := errors.New("cannot inspect target database or schema")
+	if apply {
+		failed = errors.New("import failed; verify target with a dry run")
+	}
+	if m.Version == 2 {
+		for _, name := range []string{"groups", "messages", "hires"} {
+			report.Domains[name] = Counts{}
 		}
-		if len(result) != 1 || len(result[0]) != 1 {
-			return errors.New("unexpected import result")
+	}
+	var conflict error
+	err := pgx.BeginTxFunc(ctx, conn, opts, func(tx pgx.Tx) error {
+		for _, b := range batches {
+			name := b.schema.Mod
+			schema := schemaName(name)
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_namespace WHERE nspname=$1)", schema).Scan(&exists); err != nil {
+				return err
+			}
+			if apply && !exists {
+				return failed
+			}
+			if exists {
+				if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+schema+", pg_temp"); err != nil {
+					return err
+				}
+			}
+			if name == "migration" {
+				if !exists {
+					continue
+				}
+				if apply {
+					if _, err := tx.Exec(ctx, "INSERT INTO migration VALUES(true,$1) ON CONFLICT DO NOTHING", m.Org); err != nil {
+						return err
+					}
+				}
+				var mismatch bool
+				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM migration WHERE org<>$1)", m.Org).Scan(&mismatch); err != nil {
+					return err
+				}
+				if mismatch {
+					conflict = errors.New("org conflict: database already bound to another source")
+					return conflict
+				}
+				continue
+			}
+			var matches, same int
+			if exists {
+				query := b.source + "SELECT count(*),count(*) FILTER (WHERE " + b.equal + ") FROM incoming i JOIN " + name + " p ON " + b.match
+				if err := tx.QueryRow(ctx, query, b.args).Scan(&matches, &same); err != nil {
+					return err
+				}
+				if matches != same {
+					conflict = fmt.Errorf("%s conflict: existing data differs", name)
+					return conflict
+				}
+			}
+			counts := Counts{b.size - same, same}
+			report.Domains[name] = counts
+			report.Inserts += counts.Inserts
+			report.Unchanged += same
+			if apply && counts.Inserts > 0 {
+				query := b.source + ", missing AS (SELECT i.* FROM incoming i WHERE NOT EXISTS (SELECT FROM " + name + " p WHERE " + b.match + ")) " + b.write
+				tag, err := tx.Exec(ctx, query, b.args)
+				if err != nil {
+					return err
+				}
+				if tag.RowsAffected() != int64(counts.Inserts) {
+					return failed
+				}
+			}
 		}
-		return json.Unmarshal(result[0][0], &count)
+		return nil
 	})
+	if conflict != nil {
+		return Report{}, conflict
+	}
 	if err != nil {
-		var e *core.Error
-		if errors.As(err, &e) && e.Code == "conflict" {
-			return 0, conflict
-		}
-		return 0, errors.New("people import failed; verify target with a dry run")
+		return Report{}, failed
 	}
-	return count, nil
+	return report, nil
 }

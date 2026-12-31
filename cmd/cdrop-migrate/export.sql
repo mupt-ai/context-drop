@@ -1,11 +1,47 @@
--- psql -XAt -v ON_ERROR_STOP=1 -v org=fixture -f export.sql
-SELECT json_build_object(
-    'version', 1,
-    'org', :'org',
-    'domains', json_build_object('people', coalesce(json_agg(json_build_object(
-        'org', m.org, 'id', u.id, 'name', u.name, 'email', u.email, 'created_at', u.created_at
-    ) ORDER BY u.id), '[]'::json))
+-- One statement, one snapshot. Project only allowlisted fields.
+WITH members AS (
+    SELECT m.org, u.id, u.name, u.email, u.created_at
+    FROM users u JOIN org_members m ON m.user_id=u.id
+    WHERE m.org=:'org'
+), rosters AS (
+    SELECT n.org, n.member AS id, n.name, '' AS owner,
+           array_agg(g.member ORDER BY g.member) AS members,
+           count(g.member)>0 AND count(g.member)=count(p.id) AS eligible
+    FROM names n
+    LEFT JOIN group_members g ON g.org=n.org AND g.group_id=n.member
+    LEFT JOIN members p ON p.id=g.member
+    WHERE n.org=:'org' AND left(n.member,6)='group_'
+    GROUP BY n.org,n.member,n.name
+), workers AS (
+    SELECT e.org, h->>'session' AS session, h->>'name' AS name,
+           '' AS owner, coalesce(h->>'model','') AS model,
+           coalesce(h->>'prompt','') AS instructions, '' AS memory
+    FROM extension_state e
+    CROSS JOIN LATERAL jsonb_each(e.data::jsonb->'agents') AS a(k,h)
+    WHERE e.org=:'org' AND e.name='agents'
+), dms AS (
+    SELECT m.org,m.id,m.sender,m.recipient,m.body,m.at,m.read_at
+    FROM messages m JOIN web_messages w ON w.org=m.org AND w.message_id=m.id
+    JOIN members s ON s.id=m.sender JOIN members r ON r.id=m.recipient
+    WHERE m.org=:'org' AND m.kind='send' AND m.human
+      AND m.sender_kind='person' AND m.recipient_kind='person'
+      AND m.reader=m.sender AND m.other_reader=m.recipient
+      AND m.error_code='' AND m.error='' AND m.answer=''
+      AND w.metadata::jsonb IN ('null'::jsonb,'[]'::jsonb)
+      AND w.payload::jsonb IN ('null'::jsonb,'[]'::jsonb)
 )
-FROM users u
-JOIN org_members m ON m.user_id=u.id
-WHERE m.org=:'org';
+SELECT json_build_object(
+    'version',2,'org',:'org',
+    'domains',json_build_object(
+        'people',coalesce((SELECT json_agg(p ORDER BY id) FROM members p),'[]'),
+        'groups',coalesce((SELECT json_agg(to_jsonb(g)-'eligible' ORDER BY id) FROM rosters g WHERE eligible),'[]'),
+        'hires',coalesce((SELECT json_agg(h ORDER BY session) FROM workers h WHERE session ~ '^pi-[a-f0-9]{8}$'),'[]'),
+        'messages',coalesce((SELECT json_agg(d ORDER BY at,id) FROM dms d),'[]')
+    ),
+    'excluded',json_build_object(
+        'groups',(SELECT count(*) FROM rosters WHERE NOT eligible),
+        'hires',(SELECT count(*) FROM workers WHERE session IS NULL OR session !~ '^pi-[a-f0-9]{8}$'),
+        'hire_log_entries',(SELECT count(*) FROM extension_log WHERE org=:'org' AND name LIKE 'agents-log/%'),
+        'messages',(SELECT count(*) FROM messages WHERE org=:'org')-(SELECT count(*) FROM dms)
+    )
+);

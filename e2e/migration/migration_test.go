@@ -121,4 +121,122 @@ func TestOfflineImport(t *testing.T) {
 	if got := run("", "--apply"); got.Inserts != 2 {
 		t.Fatal(got)
 	}
+	execSQL("TRUNCATE people, imported")
+	testSnapshot(t, conn, migration.Options{Org: "fixture", Socket: cfg.Host, Database: db})
+}
+
+func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
+	t.Helper()
+	ctx := t.Context()
+	read := func(path string) string {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	exec := func(sql string) {
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(read("testdata/legacy.sql"))
+	export := strings.ReplaceAll(read("../../cmd/cdrop-migrate/export.sql"), ":'org'", "'fixture'")
+	var raw string
+	if err := conn.QueryRow(ctx, export).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, `"excluded"`) && strings.Count(raw, "excluded") != 1 {
+		t.Fatal("excluded data exported", raw)
+	}
+	var m migration.Manifest
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Domains.People) != 2 || len(m.Domains.Hires) != 1 || len(m.Domains.Groups) != 1 || len(m.Domains.Messages) != 2 || *m.Excluded != (migration.Excluded{Messages: 3, Groups: 1, Hires: 1, LogEntries: 1}) {
+		t.Fatal(raw)
+	}
+	run := func(apply bool, failure string) migration.Report {
+		t.Helper()
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Apply = apply
+		got, err := migration.Run(ctx, strings.NewReader(string(data)), opts)
+		if failure != "" {
+			if err == nil || !strings.Contains(err.Error(), failure) {
+				t.Fatalf("want %s got %v", failure, err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	run(true, "groups row")
+	m.Domains.Groups[0].Owner = m.Domains.People[0].ID
+	run(true, "hires row")
+	m.Domains.Hires[0].Owner = m.Domains.People[1].ID
+	m.Domains.Hires[0].Memory = "reviewed"
+	for _, apply := range []bool{false, true} {
+		got := run(apply, "")
+		if got.Inserts != 6 || got.Domains["messages"].Inserts != 2 || got.Applied != apply || *got.Excluded != *m.Excluded {
+			t.Fatal(got)
+		}
+	}
+	for _, apply := range []bool{false, true} {
+		if got := run(apply, ""); got.Unchanged != 6 || got.Inserts != 0 {
+			t.Fatal(got)
+		}
+	}
+	setSchema := func(name string) {
+		var schema string
+		if err := conn.QueryRow(ctx, "SELECT schemaname FROM pg_tables WHERE tablename=$1 AND schemaname LIKE 'cdrop_%'", name).Scan(&schema); err != nil {
+			t.Fatal(err)
+		}
+		exec("SET search_path TO " + pgx.Identifier{schema}.Sanitize() + ",pg_temp")
+	}
+	ada := "person:" + migration.PersonID("fixture", m.Domains.People[0].ID)
+	grace := "person:" + migration.PersonID("fixture", m.Domains.People[1].ID)
+	check := func(query string, args ...any) {
+		t.Helper()
+		var ok bool
+		if err := conn.QueryRow(ctx, query, args...).Scan(&ok); err != nil || !ok {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	setSchema("groups")
+	check("SELECT owner=$1 AND cardinality(members)=2 AND $2=ANY(members) FROM groups", ada, grace)
+	setSchema("hires")
+	check("SELECT owner=$1 AND state='paused' AND memory='reviewed' AND instructions='review' AND delegate='' AND submitted=0 FROM hires", grace)
+	setSchema("messages")
+	check(`SELECT bool_and("from"=$1 AND invoker=$1 AND "to"=$2) AND array_agg(body ORDER BY seq)=ARRAY['hello1','hello2'] AND count(read_at)=1 AND max(read_at)=to_timestamp(1700000000.010) FROM messages`, ada, grace)
+	m.Domains.Messages[0].Body = "changed"
+	run(false, "messages conflict")
+	run(true, "messages conflict")
+	m.Domains.Messages[0].Body = "hello1"
+	exec(`TRUNCATE messages;
+ CREATE FUNCTION reject_message() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'reject %',NEW.body; END $$;
+ CREATE CONSTRAINT TRIGGER reject_message AFTER INSERT ON messages DEFERRABLE INITIALLY DEFERRED
+ FOR EACH ROW EXECUTE FUNCTION reject_message()`)
+	for _, name := range []string{"groups", "hires", "people"} {
+		setSchema(name)
+		exec("TRUNCATE " + name + " CASCADE")
+	}
+	run(true, "import failed")
+	if got := run(false, ""); got.Inserts != 6 || got.Unchanged != 0 {
+		t.Fatal(got)
+	}
+	m.Org = "other"
+	opts.Org = m.Org
+	m.Domains.People = m.Domains.People[:1]
+	m.Domains.People[0].Org = m.Org
+	m.Domains.People[0].Email = "other@example.org"
+	m.Version = 1
+	m.Domains.Hires = nil
+	m.Domains.Messages = nil
+	m.Domains.Groups = nil
+	m.Excluded = nil
+	run(true, "org conflict")
 }

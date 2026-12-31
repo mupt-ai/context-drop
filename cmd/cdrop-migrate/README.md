@@ -1,32 +1,77 @@
-# Offline people import
+# Offline organization import
 
-Use one trusted legacy snapshot and one dedicated native database per
-organization. Keep the destination offline and backed up. Use the exact
-legacy organization ID for both export and import. The source ID determines
-stable profile UUIDs. The native distribution uses the fixed namespace org.
-Never reuse the same target database for another organization.
+Use one trusted legacy PostgreSQL snapshot and one dedicated, backed-up
+native database per organization. Keep the target offline. The distribution
+uses the fixed namespace `org`. The importer uses the exact legacy org ID to
+derive stable UUIDs and binds the database to that source on first apply.
+It cannot detect prior use of a database by a server or older importer
+without that marker. Verify the destination independently.
 
-With psql configured for an offline copy of the legacy database, export
-the directory. Treat the result as private data.
+## Export and review
+
+With psql configured for an offline copy of the legacy database, run
 
     umask 077
-    psql -XAt -v ON_ERROR_STOP=1 -v org=fixture -f cmd/cdrop-migrate/export.sql > people.json
+    psql -XAt -v ON_ERROR_STOP=1 -v org=fixture -f cmd/cdrop-migrate/export.sql > snapshot.json
 
-Point the importer at the target server's local Postgres socket, port 5432.
-Run the read-only preflight first. Check the membership count and the owner
-address. Use --apply only when ready to import.
+Protect the snapshot like the original data. Messages and prompts can contain
+sensitive text. Review the organization, people, addresses, retention
+requirements and all four `excluded` counts before applying. The counts
+describe rows omitted by the export query and are reported as supplied.
+They do not cover unrelated tables. Never pass a raw extension dump.
 
-    bin/cdrop-migrate --manifest people.json --org fixture --socket /var/run/postgresql --database cdrop
-    bin/cdrop-migrate --manifest people.json --org fixture --socket /var/run/postgresql --database cdrop --apply
+Version 2 requires nonempty `people` and arrays for `groups`, `messages`
+and `hires` (empty arrays are valid). Version 1 remains people-only.
+For v2, complete these fields in the private snapshot before preflight.
 
-The importer rejects unknown domains, invalid or duplicate profiles, files
-over 8 MiB and conflicting IDs or email addresses. Schema creation can
-commit independently. Profile insertion and import markers commit together.
-Reapplying identical data before cutover is safe. Later profile edits can
-produce conflicts. Restore the backup to roll back.
+* Set each group's blank `owner` to one of its legacy member IDs (`u_…`).
+  Legacy groups have no owner. The native owner can edit and delete the
+  group. Only groups entirely made up of current people qualify. Mixed,
+  empty and unresolved rosters are excluded as a unit. Groups larger than
+  16 cannot be used for native message fan-out.
+* Set each hire's blank `owner` to an explicitly approved legacy person ID.
+  A creator or credential holder does not establish ownership. Check
+  `model` and fill in a native model label if absent. Review the exported
+  prompt in `instructions` (16 KiB limit). Leave `memory` empty or supply
+  an approved summary (64 KiB limit) safe for the new owner and worker.
+  Legacy working memory spans scoped conversation journals. The exporter
+  counts `agents-log/` entries without copying any of them. Hires without
+  a stable pi session are excluded. Imported hires start paused with no
+  delegate, queue, credentials or leases. Review before enabling them.
+* Keep message order and participant IDs intact. Only successful human
+  web sends between current people with matching reader IDs, no files and
+  no answer qualify. The exporter counts all other message rows as excluded.
+  Text (up to 8192 bytes), sender, recipient, creation time and read time
+  transfer. The sender becomes the invoker. Unread messages enter the
+  recipient's inbox. Messages become independent sends ordered by time
+  then legacy ID. Delivery time remains unknown. Native retention may differ.
 
-OAuth sign-in can link imported identities by verified email under the
-server's normal admission rules. Check OWNER_EMAIL before starting.
-No role, credential, membership policy, agent, hire, conversation, file or
-provider installation is transferred. Keep the old deployment and data
-available until you have accounted for those separately.
+## Preflight and apply
+
+Use the target server's local Postgres socket on port 5432. Compare total
+and per-domain inserts and unchanged counts with the reviewed snapshot.
+Run the second command only when ready.
+
+    bin/cdrop-migrate --manifest snapshot.json --org fixture --socket /var/run/postgresql --database cdrop
+    bin/cdrop-migrate --manifest snapshot.json --org fixture --socket /var/run/postgresql --database cdrop --apply
+
+Preflight is read-only. Unknown fields, duplicate keys, invalid references,
+duplicate records and manifests over 8 MiB fail validation. Schema creation
+can commit independently. Source binding, profiles, email markers, groups,
+hires and messages commit together after a second conflict check. Repeat
+preflight before cutover and expect zero inserts. Reapplying the same
+snapshot is safe. Rows absent from the snapshot are never deleted.
+Subsequent edits or receipts can cause conflicts. Restore the backup to
+roll back. Keep the legacy data until exclusions have been reconciled.
+
+## Other unsupported data
+
+OAuth can link imported identities by verified email under normal admission
+rules. Check OWNER_EMAIL before startup. Handles, roles, membership policy,
+provider identities, login sessions, keys, machines, agent sessions,
+permissions, files, provider installations, extension data outside the
+listed projection and audit history stay behind. Message threads, reply
+links, conversation IDs, batches, transport details, historical display
+names and original receipt metadata do not transfer. Hire aliases, provider
+settings, tools, triggers, access grants, jobs, transcripts and runtime
+state also stay behind.

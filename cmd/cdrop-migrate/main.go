@@ -13,7 +13,7 @@ import (
 
 func main() {
 	var options migration.Options
-	file := flag.String("manifest", "", "v1 legacy JSON snapshot")
+	file := flag.String("manifest", "", "v1 or v2 legacy JSON snapshot")
 	flag.StringVar(&options.Org, "org", "", "expected server org ID")
 	flag.StringVar(&options.Socket, "socket", "", "absolute local Postgres socket directory")
 	flag.StringVar(&options.Database, "database", "", "target database name")
