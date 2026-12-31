@@ -5,6 +5,7 @@ import (
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/auth"
 	"contextdrop.dev/context-drop/mods/hires"
+	"contextdrop.dev/context-drop/mods/hires/api"
 	"errors"
 	"time"
 )
@@ -31,5 +32,28 @@ func (s *Server) hires() modkit.Definition {
 			return err
 		}
 		return auth.Revoke(ctx, s.host, cred.ID)
-	})
+	}, s.rotateWorker)
+}
+
+func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateWorkerKeyInput) (string, error) {
+	cred, err := auth.ByIdentity(ctx, s.host, "agent:"+in.ID)
+	if err != nil {
+		return "", err
+	}
+	if cred.PersonID != person {
+		return "", &modkit.Error{Code: "denied", Message: "worker owner mismatch"}
+	}
+	if err := hires.CheckWorker(ctx, s.host, in.ID, person, cred.ID); err != nil {
+		return "", err
+	}
+	// A disconnected supervisor must not cancel socket invalidation
+	// after a committed rotation.
+	commit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	token, err := auth.RotateWorker(commit, s.host, cred, in.CurrentDigest)
+	if err != nil {
+		return "", err
+	}
+	s.revoke(cred.IdentityID, cred.ID)
+	return token, nil
 }

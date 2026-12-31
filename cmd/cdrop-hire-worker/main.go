@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"contextdrop.dev/context-drop/cmd/internal/workerkey"
+	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/hires/worker"
 	"contextdrop.dev/context-drop/sdk"
 )
@@ -29,9 +32,28 @@ func run(ctx context.Context, get func(string) string) error {
 	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(id) {
 		return errors.New("expected a hire UUID in HIRE_ID")
 	}
-	relay, err := sdk.New(get("SERVER_URL"), get("HIRE_WORKER_KEY"))
+	if get("HIRE_OWNER_SESSION") != "" {
+		return errors.New("keep the owner session separate from the worker")
+	}
+	var relay modkit.Invoker
+	endpoint, key, path := get("SERVER_URL"), get("HIRE_WORKER_KEY"), get("HIRE_WORKER_KEY_FILE")
+	if path != "" {
+		if key != "" {
+			return errors.New("configure only one worker key source")
+		}
+		var err error
+		key, err = workerkey.Read(path)
+		if err != nil {
+			return err
+		}
+	}
+	client, err := sdk.New(endpoint, key)
 	if err != nil {
 		return err
+	}
+	relay = client.Invoker(ctx)
+	if path != "" {
+		relay = fileRelay{ctx, endpoint, path}
 	}
 	model, err := newModel(get("HIRE_MODEL_URL"), get("HIRE_MODEL"), get("HIRE_MODEL_KEY"))
 	if err != nil {
@@ -39,7 +61,7 @@ func run(ctx context.Context, get func(string) string) error {
 	}
 	var delay time.Duration
 	for ctx.Err() == nil {
-		turn, err := worker.RunOne(ctx, relay.Invoker(ctx), id, model)
+		turn, err := worker.RunOne(ctx, relay, id, model)
 		var failure *sdk.Error
 		switch {
 		case ctx.Err() != nil:
@@ -73,4 +95,42 @@ func run(ctx context.Context, get func(string) string) error {
 		}
 	}
 	return nil
+}
+
+type fileRelay struct {
+	ctx            context.Context
+	endpoint, path string
+}
+
+// Reopen even between claim and finish. Retry only a pre-dispatch 401
+// with a different generation, never a possibly committed relay call.
+func (r fileRelay) Invoke(name string, input json.RawMessage) (json.RawMessage, error) {
+	token, err := workerkey.Read(r.path)
+	if err != nil {
+		return nil, sdk.ErrUnauthorized
+	}
+	client, err := sdk.New(r.endpoint, token)
+	if err != nil {
+		return nil, err
+	}
+	out, err := client.Invoke(r.ctx, name, input)
+	if !errors.Is(err, sdk.ErrUnauthorized) {
+		return out, err
+	}
+	for range 20 {
+		select {
+		case <-r.ctx.Done():
+			return nil, r.ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		next, err := workerkey.Read(r.path)
+		if err == nil && next != token {
+			client, err := sdk.New(r.endpoint, next)
+			if err != nil {
+				return nil, err
+			}
+			return client.Invoke(r.ctx, name, input)
+		}
+	}
+	return nil, sdk.ErrUnauthorized
 }

@@ -48,6 +48,15 @@ func Statements() map[string]string {
  INSERT INTO credentials(person_id,kind,label,digest,expires_at)
  SELECT ($1::jsonb->>'person')::uuid,$1::jsonb->>'kind',$1::jsonb->>'label',$1::jsonb->>'digest',
  now()+($1::jsonb->>'ttl')::bigint * interval '1 second' FROM (SELECT count(*) FROM expired) AS completed RETURNING to_jsonb(id)`,
+		// Compare after acquiring the row lock, including when a wait
+		// crossed expiry. Keep the revocation handle stable across rotations.
+		"rotateAgent": `WITH locked AS (
+ SELECT id,expires_at FROM credentials WHERE id=($1::jsonb->>'id')::uuid
+ AND person_id=($1::jsonb->>'person')::uuid AND kind='agent' AND label=$1::jsonb->>'label'
+ AND digest=$1::jsonb->>'current' AND revoked_at IS NULL FOR UPDATE
+ )
+ UPDATE credentials c SET digest=$1::jsonb->>'next', expires_at=clock_timestamp()+interval '1 hour'
+ FROM locked WHERE c.id=locked.id AND locked.expires_at>clock_timestamp() RETURNING to_jsonb(c.id)`,
 		"inspect": `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(id)
  WHERE c.digest=$1::jsonb->>'digest' AND c.revoked_at IS NULL AND c.expires_at > now()`,
 		"identity": `SELECT to_jsonb(m) FROM metadata m WHERE identity_id=$1::jsonb->>'identity'

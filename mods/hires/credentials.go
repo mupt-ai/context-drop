@@ -12,7 +12,7 @@ import (
 
 // WithCredentials enables owner provisioning in distributions with an
 // identity service. The worker receives only the assigned hire's identity.
-func WithCredentials(issue func(context.Context, string, string) (string, error), revoke func(context.Context, string) error) modkit.Definition {
+func WithCredentials(issue func(context.Context, string, string) (string, error), revoke func(context.Context, string) error, rotate func(context.Context, string, api.RotateWorkerKeyInput) (string, error)) modkit.Definition {
 	d := Mod()
 	// The native server runs one host per database. Hold the read lock
 	// through issuance so fire cannot miss an in-flight credential. Once
@@ -29,6 +29,20 @@ func WithCredentials(issue func(context.Context, string, string) (string, error)
 			return "", &modkit.Error{Code: "denied", Message: "active hire owner required"}
 		}
 		return issue(c, strings.TrimPrefix(h.Owner, "person:"), h.ID)
+	})
+	d.Methods["rotateWorkerKey"] = modkit.Handle("Rotate a live worker credential as its owner", func(c modkit.Context, in api.RotateWorkerKeyInput) (string, error) {
+		lifecycle.RLock()
+		defer lifecycle.RUnlock()
+		h, err := byID[api.Hire]("get")(c, api.ByID{ID: in.ID})
+		if err != nil {
+			return "", err
+		}
+		person, ok := strings.CutPrefix(c.Caller().ID, "person:")
+		if !ok || c.Caller() != c.Invoker() || h.Owner != c.Caller().ID || h.State == "fired" {
+			return "", &modkit.Error{Code: "denied", Message: "hire owner required"}
+		}
+		// Paused workers may continue polling, but cannot acquire a lease.
+		return rotate(c, person, in)
 	})
 	d.Methods["fire"] = modkit.Handle("Retire a hire and revoke its worker", func(c modkit.Context, in api.ByID) (api.Hire, error) {
 		lifecycle.Lock()
