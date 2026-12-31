@@ -19,7 +19,7 @@ import (
 
 // The pages `cdrop hire create` and `cdrop hire edit` ask with when a person runs them at a terminal and
 // leaves the rest unsaid: a name, whom it is for, its model, the machines it reaches, and an E2B key for its
-// computer where the server has no account.
+// computer when the org has no saved key.
 // Each is a list to choose from, so nobody needs to know a flag or a model's ID. Flags still say all of it
 // for a script, and a command given flags asks nothing.
 
@@ -365,10 +365,10 @@ func askMachines(ctx context.Context, w wizardPages, c agentapi.Client) ([]strin
 	}
 }
 
-// needsE2B is what the E2B key page says to someone making an agent on a server with no E2B account, and
+// needsE2B is what the E2B key page says to someone making an agent, and
 // movesE2B to someone changing the key of an agent that has a computer.
 const (
-	needsE2B = "Every hire has a computer of its own: a Linux sandbox on E2B, where it runs commands and keeps files between messages. This server has no E2B account, so it runs in yours. Keys are made at e2b.dev."
+	needsE2B = "Every hire has a computer of its own: a Linux sandbox on E2B, where it runs commands and keeps files between messages. Keys are made at e2b.dev."
 	movesE2B = "The key of the E2B account its computer runs in. Keys are made at e2b.dev."
 )
 
@@ -623,13 +623,11 @@ func makeWithWizard(cmd *cobra.Command, w wizardPages, c agentapi.Client, in hir
 	case in.E2BKey != "":
 	case savedComputer != "" || in.E2BSaved:
 		w.Done("Computer", cmp.Or(savedComputer, "an E2B sandbox, on the saved E2B key"))
-	case !l.ServerSandbox:
+	default:
 		if in.E2BKey, err = askE2B(w, needsE2B); err != nil {
 			return hireapi.Status{}, err
 		}
 		settled(w, "Computer", "an E2B sandbox, in your E2B account", "E2B API Key")
-	default:
-		w.Done("Computer", "an E2B sandbox, in this server's account")
 	}
 	asked := time.Now()
 	// Reuse only with explicit consent and the server's owner approval.

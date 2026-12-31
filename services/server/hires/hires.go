@@ -32,16 +32,6 @@ import (
 // Name is the extension's name and the start of its routes.
 const Name = "agents"
 
-// Computers counts the time hires' computers on the server's E2B account run. Each message
-// that may use one holds its time under an ID of its own first; Hold's error, which the agent's model is
-// told, says why it may not. Once the message ends, the hold is settled at the seconds the computer ran,
-// or charged in full when that is not known.
-type Computers interface {
-	Hold(ctx context.Context, org, id string) error
-	Settle(ctx context.Context, org, id string, seconds int64) error
-	Charge(ctx context.Context, org, id string) error
-}
-
 // Ext runs the hires of every org.
 type Ext struct {
 	// SenderPlans enables the experimental authenticated console path. Off by default.
@@ -50,13 +40,8 @@ type Ext struct {
 	// key, every org brings its own.
 	Default hireapi.Model
 	Key     string
-	// E2BKey is the E2B account hires' computers are made in, for orgs that bring no E2B key; empty
-	// when the server has none. E2BTemplate is the template they are made from; empty is E2B's base image.
-	E2BKey, E2BTemplate string
-	// Computers, set, counts the time computers on the server's E2B account run, for a server that bills
-	// orgs for it: each message holds its time first, and is refused its computer when the org may not
-	// have it. Nil, those computers are free to the org.
-	Computers Computers
+	// E2BTemplate defaults to the base image.
+	E2BTemplate string
 	// Worker is the address of the hires' worker, which runs their conversations on pi-durable (see
 	// worker.go), and WorkerToken the secret it takes calls with. Without one, this server runs no hires.
 	Worker, WorkerToken string

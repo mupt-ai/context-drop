@@ -346,7 +346,7 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 		requiretest.That(t, len(a.Sources) == 1 && a.Sources[0].Kind == slack.Name, "%s's sources: %+v, want Slack", name, a.Sources)
 		return a.Sources[0].Apps
 	}
-	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "triage", Key: "sk-ant-right"}, nil), http.StatusCreated)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{E2BKey: "e2b-test-key", Name: "triage", Key: "sk-ant-right"}, nil), http.StatusCreated)
 	if got := apps("triage"); len(got) != 1 || got[0].Name != "triage" || got[0].Installed || approvalOf(t, got[0].InstallURL).Query().Get("client_id") != "own-cid" {
 		t.Fatalf("triage's bots: %+v, want one named for it, waiting to be approved in Slack", got)
 	}
@@ -354,6 +354,6 @@ func TestAnAgentMadeInTheConsoleGetsItsOwnBot(t *testing.T) {
 	fs.mu.Lock()
 	fs.revoked, fs.spent = "xoxe.xoxp-rotated", true
 	fs.mu.Unlock()
-	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, nil), http.StatusCreated)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Key: "sk-ant-right"}, nil), http.StatusCreated)
 	requiretest.Equal(t, len(apps("scout")), 0)
 }

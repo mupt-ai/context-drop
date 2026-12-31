@@ -4,9 +4,8 @@ import { el } from "../../shared/dom.js";
 import { api } from "../api.js";
 import { actions, errorBox, field, showError, slug, submitButton, textInput } from "../components/controls.js";
 import { cancelButton, closeDialog, dialogOpen, openDialog } from "../components/dialog.js";
-import { dropdown } from "../components/select.js";
 import { inOrg } from "../session.js";
-import { keyOf, tick } from "./cards.js";
+import { tick } from "./cards.js";
 import { defaultKey, orgSandbox, plans, provider } from "./catalog.js";
 import { credentialsLink, credentialsWait } from "./credentials-wait.js";
 import { payerName } from "./model-choice.js";
@@ -46,8 +45,6 @@ function hireForm(name) {
   const sender = tick(SENDERS, false), senderField = checked(sender, SENDERS + " · Console only");
   const share = tick(SHARE, false), shareField = checked(share, SHARE);
   const sandbox = el("div", { class: "muted", role: "status" });
-  const account = el("select", { "aria-label": "E2B Account", onchange: update });
-  const picker = dropdown(account);
   const prompt = el("textarea", { class: "input new-hire-prompt", rows: "4", maxlength: roster.max_prompt, placeholder: "What it does and how. It can be given later.", "aria-label": "Prompt" });
   const error = errorBox("hire-note");
   const go = submitButton("primary", "Make Agent");
@@ -65,30 +62,11 @@ function hireForm(name) {
     fields.start();
   }
 
-  let sandboxKey;
   function refreshSandbox() {
     if (!creds) return sandbox.replaceChildren(credentialsWait());
-    const saved = orgSandbox(), previous = account.options.length ? account.value : null;
-    const label = saved && (saved.label || "Organization’s Saved E2B Key");
-    const key = keyOf([label, roster.server_sandbox]);
-    // Keep the highlighted option while the menu is open across a roster refresh.
-    if (picker.parentNode && key === sandboxKey) return;
-    sandboxKey = key;
-    const options = [];
-    if (label) options.push(el("option", { value: "org" }, label));
-    if (roster.server_sandbox) options.push(el("option", { value: "server" }, "The Server’s E2B Account"));
-    if (!options.length) {
-      account.replaceChildren();
-      return sandbox.replaceChildren("No organization sandbox credential is saved. Add one in ", credentialsLink(closeDialog), ".");
-    }
-    // A refresh must not silently move the hire to another account.
-    const selected = options.find(option => option.value === previous);
-    if (selected) selected.selected = true;
-    else if (previous !== null) {
-      options.unshift(el("option", { value: "", hidden: "" }, "Choose an E2B account"));
-    }
-    account.replaceChildren(...options);
-    if (!picker.parentNode) sandbox.replaceChildren(picker);
+    const saved = orgSandbox();
+    if (saved) sandbox.replaceChildren(saved.label || "Organization’s Saved E2B Key");
+    else sandbox.replaceChildren("No organization sandbox credential is saved. Add one in ", credentialsLink(closeDialog), ".");
   }
 
   function selection() {
@@ -106,7 +84,7 @@ function hireForm(name) {
     sharing = shareable;
     shareField.hidden = !shareable;
     go.textContent = busy ? "Making Hire…" : sub && body.plan_at ? "Make Hire · Use " + payerName(body) + " Subscription" : "Make Agent";
-    go.disabled = busy || !roster.can_make || !creds || credsLoading() || !account.value || (!sender.checked && !fields.canPay());
+    go.disabled = busy || !roster.can_make || !creds || credsLoading() || !orgSandbox() || (!sender.checked && !fields.canPay());
   }
 
   async function make() {
@@ -117,8 +95,7 @@ function hireForm(name) {
     if (chosen && !body.model && !provider(chosen).router) return showError(error, "Choose a model or enter its ID");
     if (chosen && !body.key && !body.plan_at && !body.key_saved) return showError(error, "Enter an API key or select a saved credential");
     body.name = name.value.trim();
-    if (account.value === "org") body.e2b_saved = true;
-    else body.e2b_server = true;
+    body.e2b_saved = true;
     if (prompt.value.trim()) body.prompt = prompt.value;
     const open = () => node.isConnected && dialogOpen();
     error.hidden = true;

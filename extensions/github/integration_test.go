@@ -200,7 +200,7 @@ func TestNewHireGitHubGrants(t *testing.T) {
 	o := orgtest.NewOrg(t, p, &github.Ext{})
 	c := o.Join(&orgtest.FakeMachine{Name: "desk"})
 	var st hireapi.Status
-	requiretest.NoError(t, c.Post(t.Context(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st))
+	requiretest.NoError(t, c.Post(t.Context(), "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right", Repos: []string{"octo/docs"}}, &st))
 	var state struct {
 		Agents map[string]struct{ Host string }
 	}
@@ -253,7 +253,7 @@ func TestHireToolAvailabilityFollowsRepositoryGrants(t *testing.T) {
 		hireapi.Status
 		Unavailable []string `json:"unavailable_tools"`
 	}
-	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &hire), 201)
+	requiretest.Equal(t, l.Ada.Call("POST", "agents?org=lab", true, hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, &hire), 201)
 	requiretest.Equal(t, slices.Contains(hire.Unavailable, "github_list"), true)
 	grant := hireapi.Settings{Repos: []string{"octo/docs"}}
 	requiretest.Equal(t, l.Bob.Call("PUT", "agents/ops?org=lab", true, grant, nil), 403)

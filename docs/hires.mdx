@@ -12,8 +12,8 @@ cdrop hire create ops              # no machine access
 cdrop hire create sam --machines laptop
 ```
 
-- With no name, at a terminal, `create` asks for a name, model (a [subscription](#bring-your-own-subscription) or provider key), machines, [start access](#starting-agents), an E2B key if the server has no account, and Slack setup. `cdrop hire edit NAME` with no flags asks the same way. With flags, nothing is asked.
-- With [saved credentials](#saved-credentials) or a server model, a name is enough.
+- With no name, at a terminal, `create` asks for a name, model (a [subscription](#bring-your-own-subscription) or provider key), machines, [start access](#starting-agents), an E2B key if the org has no saved key, and Slack setup. `cdrop hire edit NAME` with no flags asks the same way. With flags, nothing is asked.
+- A name is enough when the org has a [saved E2B key](#saved-credentials) and either a saved model key or a server model.
 - Model keys are tested first, then stored sealed.
 
 **Slack.** Each hire gets its own bot, made with the token from `slack setup`; approve its install link once. People @mention, DM and invite it. `cdrop hire app NAME` adds a bot, reopens its install link, or removes it (`--remove`). The org's Slack app forwards replies to agents that reached out first.
@@ -122,7 +122,7 @@ The server offers what its [worker](#the-worker) can sign in to by code through 
 
 ### Differences from SelfBench
 
-Context Drop does not import credentials or sign-ins. It only offers credentials a hire can actually use. Claude Code’s sign-in is limited to Claude Code; Amazon Bedrock (including IAM role and key-pair auth), Modal, Daytona and Vercel sandboxes are not supported here. Hires use one shared E2B account per org; evaluation/build concurrency, sandbox resource discovery and limits, Dari Link’s legacy workspace connections, and custom authorization headers are not part of this vault. Context Drop still supports Dari router keys directly.
+Context Drop does not import credentials or sign-ins. It only offers credentials a hire can actually use. Claude Code’s sign-in is limited to Claude Code; Amazon Bedrock (including IAM role and key-pair auth), Modal, Daytona and Vercel sandboxes are not supported here. Each org can save one shared E2B key; evaluation/build concurrency, sandbox resource discovery and limits, Dari Link’s legacy workspace connections, and custom authorization headers are not part of this vault. Context Drop still supports Dari router keys directly.
 
 ## Its Computer
 
@@ -132,7 +132,8 @@ Each hire has its own [E2B](https://e2b.dev) Linux sandbox with internet, git, P
 - Created on first use, paused after 10 idle minutes, resumed with its files.
 - It holds no server or model keys. Put anything it needs there yourself.
 - Deleted when the hire is removed, loses its computer, or changes E2B account. If E2B loses it, the hire gets an empty new one.
-- It uses the server's E2B account unless the hire has `--e2b-key`. With neither, `create` makes no hire.
+- A new hire requires an org key or its own `--e2b-key`. The console uses the saved org key.
+- Before upgrading, copy any files you need from hosted computers and retire those sandboxes in the original account. After upgrading, existing hires on that account have no computer access until you run `cdrop hire edit NAME --e2b-key saved` or supply a key. Files do not transfer between accounts.
 
 ## Its Tools
 
@@ -347,15 +348,13 @@ Try it locally: `cd services/hires && npm ci && AGENTS_WORKER_TOKEN=secret node 
 | `CONTEXT_DROP_AGENTS_KEY` | unset | Model key for orgs with none. Unset, each hire brings its own |
 | `CONTEXT_DROP_AGENTS_PROVIDER`, `_MODEL` | from the key | Its provider and model |
 | `CONTEXT_DROP_AGENTS_BASE_URL` | unset | OpenAI-compatible endpoint for the key, instead of a provider |
-| `CONTEXT_DROP_E2B_KEY` | unset | E2B key for hires with none |
 | `CONTEXT_DROP_E2B_TEMPLATE` | `base` | Computer template |
-| `CONTEXT_DROP_BILLING_URL`, `_TOKEN` | unset | Billing service and secret. Server-account computers then run only for paying orgs, billed by the second. Org E2B keys are not billed |
 
 A server with a worker keeps its hires up (on Cloud Run, CPU is always allocated). On a [tailnet](/server#on-a-tailnet), hires need no device or invite; Slack still needs Funnel. [Terraform](https://github.com/mupt-ai/context-drop/tree/main/deploy/terraform) deploys the worker as its own Cloud Run service.
 
 ## Limits
 
+- With `CONTEXT_DROP_AGENTS_KEY` set, messages to an org’s Slack app can spend the server’s model key. Limit access with `cdrop slack access restricted`.
 - A hire does not answer `cdrop ask`.
 - Older DM routes and thread replies keep their previous destinations.
-- **With `CONTEXT_DROP_AGENTS_KEY` or `CONTEXT_DROP_E2B_KEY` set, anyone who can message an org's Slack app spends the server's keys.** Limit this with `cdrop slack access restricted`.
 - A cold worker replays the whole log, so very long histories start slower.

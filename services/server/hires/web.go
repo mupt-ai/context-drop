@@ -42,11 +42,9 @@ type webList struct {
 	SenderPlans bool `json:"sender_plans,omitempty"`
 	// Off is set on a server with no worker, which runs none.
 	Off bool `json:"off"`
-	// ServerModel is whether the server has a model for agents that bring no key, and ServerSandbox an
-	// E2B account for their computers.
-	ServerModel   bool `json:"server_model"`
-	ServerSandbox bool `json:"server_sandbox"`
-	CanMake       bool `json:"can_make"`
+	// ServerModel indicates whether a default model is available.
+	ServerModel bool `json:"server_model"`
+	CanMake     bool `json:"can_make"`
 	// Tools are every tool an agent can be given, SandboxTools the ones that run on its computer, and
 	// Providers whose keys it can think with, each with the models offered for it.
 	Tools          []string      `json:"tools"`
@@ -178,7 +176,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 			providers = append(providers, p)
 		}
 	}
-	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", CanMake: mayEdit(c) && !e.off(),
+	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", CanMake: mayEdit(c) && !e.off(),
 		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: hireapi.MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, st, *a, tools))

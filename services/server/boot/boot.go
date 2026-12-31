@@ -23,7 +23,6 @@ import (
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
 	modsserver "contextdrop.dev/context-drop/services/mods"
-	"contextdrop.dev/context-drop/services/server/billing"
 	"contextdrop.dev/context-drop/services/server/db"
 	"contextdrop.dev/context-drop/services/server/files"
 	"contextdrop.dev/context-drop/services/server/hires"
@@ -109,12 +108,7 @@ Configuration is provided with environment variables:
   CONTEXT_DROP_AGENTS_PROVIDER        whose key that is, when the key does not show it
   CONTEXT_DROP_AGENTS_MODEL           the model for it (default: the provider's usual one)
   CONTEXT_DROP_AGENTS_BASE_URL        an OpenAI-compatible endpoint the key is for, instead of a provider
-  CONTEXT_DROP_E2B_KEY               an E2B API key for hires' computers, for orgs that bring none
-                                     (unset: an agent has a computer only with its org's own key)
   CONTEXT_DROP_E2B_TEMPLATE          the E2B template their computers are made from (default base)
-  CONTEXT_DROP_BILLING_URL           the billing service (services/billing/); set, those computers run only for orgs that
-                                     pay for them, and are billed by the second
-  CONTEXT_DROP_BILLING_TOKEN         the secret this server and the billing service share
   CONTEXT_DROP_POSTHOG_KEY           a PostHog project key: sends the console's screens, signups, a few
                                      activity-log events and message counts (needs CONTEXT_DROP_TOKEN_KEY).
                                      Hosted signup alerts contain no email or person identifier.
@@ -344,11 +338,7 @@ func newOrgServer(ctx context.Context, cfg config.ServerConfig, fileStore storag
 		return s, stopMods, nil
 	}
 	s.Loopback = loopback(cfg.Addr)
-	agents := newAgents(cfg)
-	if err := bill(cfg, st, s, agents); err != nil {
-		return nil, stopMods, err
-	}
-	s.Extensions = append(built, agents)
+	s.Extensions = append(built, newAgents(cfg))
 	return s, stopMods, nil
 }
 
@@ -405,32 +395,8 @@ func connectMods(cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Serv
 // newAgents is the extension that runs orgs' hires, which an org has none of until it makes one.
 func newAgents(cfg config.ServerConfig) *hires.Ext {
 	return &hires.Ext{Worker: cfg.AgentsWorker, WorkerToken: cfg.AgentsWorkerToken, API: cmp.Or(cfg.AgentsAPI, cfg.BaseURL),
-		Key: cfg.AgentsKey, E2BKey: cfg.E2BKey, E2BTemplate: cfg.E2BTemplate,
+		Key: cfg.AgentsKey, E2BTemplate: cfg.E2BTemplate,
 		Default: hireapi.Model{Provider: cfg.AgentsProvider, Model: cfg.AgentsModel, BaseURL: cfg.AgentsBaseURL}}
-}
-
-// bill has the server bill orgs for hires' computers on its E2B account, when it has a billing
-// service: each message holds its computer time against what the org paid for, and the time is sent on.
-func bill(cfg config.ServerConfig, st *orgserver.Store, s *orgserver.Server, agents *hires.Ext) error {
-	if (cfg.BillingURL == "") != (cfg.BillingToken == "") {
-		return fmt.Errorf("billing needs both CONTEXT_DROP_BILLING_URL and CONTEXT_DROP_BILLING_TOKEN")
-	}
-	if cfg.BillingURL == "" {
-		return nil
-	}
-	computers, err := billing.New(st.DB(), &billing.Client{URL: cfg.BillingURL, Token: cfg.BillingToken}, st.OrgCreated, slog.Default())
-	if err != nil {
-		return fmt.Errorf("billing: %w", err)
-	}
-	agents.Computers = computers
-	s.BillingToken, s.BillingURL = cfg.BillingToken, cfg.BillingURL
-	// A deleted org's time not yet sent is kept with its deletion, which billing is told of soon after.
-	s.OrgDeleting = computers.OrgDeleting
-	s.OrgDeleted = func(string) { computers.Kick() }
-	// The sender runs with the org server, so it stops, and is waited for, when the server is told to.
-	s.Tasks = append(s.Tasks, computers.Run)
-	slog.Info("hires' computers on the server's E2B account are billed", "billing", cfg.BillingURL)
-	return nil
 }
 
 // logins are the ways people sign in to the dashboard: the OAuth apps the config names, or none.

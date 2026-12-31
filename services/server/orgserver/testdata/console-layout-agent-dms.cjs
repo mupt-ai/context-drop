@@ -88,7 +88,7 @@ async function runSuite(browser, mobile) {
         for (const a of liveCoders) dms[a.id] = map[a.id];
         return {
           org: "demo", org_name: "Demo", role: "owner", keeps_agents: true, message_days: 30,
-          file_policy: filePolicy, billing: true, mods_on: true,
+          file_policy: filePolicy, mods_on: true,
           people: [ada, bob], handles: { [ada.id]: "ada", [bob.id]: "bob" }, groups: [],
           agents: [
             { id: opsMember.id, preferred: "agent-ops", kind: "pi", role: "main", status: "idle" },
@@ -124,11 +124,9 @@ async function runSuite(browser, mobile) {
         filePolicy = body.policy;
         return {};
       }
-      if (file === "billing/assertion") return { url: "https://console.invalid/api/billing", assertion: "tok" };
-      if (file === "billing/v1/owner/status") return { subscribed: true, state: "active", fee_cents: 2000, cost_cents: 0, free_seconds: 360000, used_seconds: 3600, limit_cents: 5000, max_limit_cents: 50000, until: "2027-01-01T00:00:00Z" };
       if (file === "read") {
         readCalls.push(body.id);
-        if (body.id === coderA.id) return { entries: coderATrace, prompt };
+        if (body.id === coderA.id) return { entries: coderATrace, prompt, asking: prompt && "test-request" };
         if (body.id === coderB.id) return { entries: coderBTrace };
         if (body.id === lockedCoder.id) return { entries: lockedTrace };
         if (body.id === subCoder.id) return { entries: subTrace };
@@ -300,10 +298,11 @@ async function runSuite(browser, mobile) {
   await queued.waitFor();
   assert.equal(await thread.getByText("Run the tests", { exact: true }).count(), 1);
   prompt = "Bash command\n npm test\nDo you want to proceed?";
-  await thread.getByText(/Do you want to proceed/).waitFor();
-  assert.equal(await thread.locator(".chat-permission").textContent(), prompt);
+  const permission = page.locator("#chat-reply .chat-permission");
+  await permission.waitFor();
+  assert.equal(await permission.textContent(), prompt);
   prompt = undefined;
-  await thread.locator(".chat-permission").waitFor({ state: "detached" });
+  await permission.waitFor({ state: "detached" });
   coderATrace.push({ type: "user", text: "Run the tests", time: new Date().toISOString() });
   await thread.locator(".chat-trace").getByText("Run the tests").waitFor();
   await queued.waitFor({ state: "detached" });

@@ -25,7 +25,6 @@ import (
 )
 
 const workerSecret = workertest.WorkerSecret
-const meteredSeconds = workertest.MeteredSeconds
 
 type workerTurn = workertest.WorkerTurn
 type workerModel = workertest.WorkerModel
@@ -54,8 +53,7 @@ type staffed struct {
 func newAgents(t *testing.T, _ string) *hires.Ext {
 	w := newFakeWorker(t)
 	fakeWorkers.Store(w.URL, w)
-	// Every hire has a computer, so the server here has an E2B account for them, as a hosted one does.
-	return &hires.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: w.URL, WorkerToken: workerSecret, E2BKey: "e2b-server-key"}
+	return &hires.Ext{Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Worker: w.URL, WorkerToken: workerSecret}
 }
 
 // fakeWorkers are the stand-ins newAgents made, by address.
@@ -84,6 +82,9 @@ func staffedOrg(t *testing.T, exts ...*hires.Ext) *staffed {
 // waits until it is listed.
 func (o *staffed) create(t *testing.T, c agentapi.Client, in hireapi.Settings) string {
 	t.Helper()
+	if in.E2BKey == "" && !in.E2BSaved {
+		in.E2BKey = "e2b-test-key"
+	}
 	if in.Machines == nil {
 		in.Machines = []string{hireapi.All}
 	}
@@ -139,11 +140,10 @@ func (o *staffed) people(t *testing.T) (desk *fakeMachine, c agentapi.Client) {
 	return desk, c
 }
 
-// On a server with no E2B account, a hire is made only with a key for its computer, and the
+// A hire is made only with a key for its computer, and the
 // refusal has a code of its own so the CLI asks for one.
 func TestAHireIsNotMadeWithoutAComputer(t *testing.T) {
 	ext := newAgents(t, t.TempDir())
-	ext.E2BKey = ""
 	o := staffedOrg(t, ext)
 	// A key E2B will not take is refused here, not when the agent first runs a command.
 	for key, why := range map[string]string{"": "", "e2b-wrong": "Invalid API key"} {
@@ -164,6 +164,10 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 		t.Helper()
 		tell(t, o.c, front, "run: "+what)
 		said(t, o.c, front, "tool bash: ran "+what+" in "+key)
+		worker.Mu.Lock()
+		defer worker.Mu.Unlock()
+		computer := worker.Turns[len(worker.Turns)-1].Computer
+		requiretest.That(t, computer != nil && computer.Key == key, "wrong computer account")
 	}
 	// The worker finds its computer by its name and session: one made again under the name finds none of its.
 	_, session, _ := agentapi.SplitID(front)
@@ -177,15 +181,13 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 		defer worker.Mu.Unlock()
 		requiretest.Slice(t, worker.Killed, want)
 	}
-	// Made with none of the org's own, it is in the server's account.
-	ran("echo one", "e2b-server-key")
-	// Moved to the org's own account, the one in the server's is thrown away.
+	ran("echo one", "e2b-test-key")
 	must(t, o.c, "agents/edit", hireapi.Settings{Name: "ops", E2BKey: "e2b-org-key"}, nil)
-	killed("e2b-server-key")
+	killed("e2b-test-key")
 	ran("echo two", "e2b-org-key")
 	// It goes with the hire when it is removed.
 	must(t, o.c, "agents/remove", map[string]string{"name": "ops"}, nil)
-	killed("e2b-server-key", "e2b-org-key")
+	killed("e2b-test-key", "e2b-org-key")
 	// It is not listed afterwards, not even as an offline agent.
 	waitFor(t, "the removed hire to leave the org's agent list", func() bool {
 		list, err := o.server.store.Agents("acme")
@@ -196,13 +198,13 @@ func TestAHiresComputerIsInTheAccountItWasGivenAndThrownAwayWithIt(t *testing.T)
 func TestMakingAHireTriesTheModelAndKeepsTheKeySealed(t *testing.T) {
 	o := staffedOrg(t)
 	ctx := context.Background()
-	err := o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-wrong"}, nil)
+	err := o.c.Post(ctx, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-wrong"}, nil)
 	requiretest.That(t, err != nil && strings.Contains(err.Error(), "invalid x-api-key"), "a key its provider refuses made a hire, or did not say why: %v", err)
 	var l hireapi.List
 	must(t, o.c, "agents/list", struct{}{}, &l)
 	requiretest.Equal(t, len(l.Agents), 0)
 	// With no key, and none of the server's, the org is asked for one.
-	requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops"}, nil)), "key_required")
+	requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops"}, nil)), "key_required")
 	o.ops(t)
 	var saved string
 	requiretest.NoError(t, o.server.store.db.QueryRow(`SELECT data FROM extension_state WHERE name = 'agents' AND org = 'acme'`).Scan(&saved))
@@ -214,7 +216,7 @@ func TestMakingAHireTriesTheModelAndKeepsTheKeySealed(t *testing.T) {
 func TestAHireThinksWithADariRouter(t *testing.T) {
 	o := staffedOrg(t)
 	var st hireapi.Status
-	must(t, o.c, "agents/create", hireapi.Settings{Name: "ops", Key: "dari_right"}, &st)
+	must(t, o.c, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "dari_right"}, &st)
 	requiretest.Equal(t, st.Model, (hireapi.Model{Provider: "dari", Model: "dari/routing"}))
 	const router = "https://routing.dari.dev/rtr_abc/v1"
 	must(t, o.c, "agents/edit", hireapi.Settings{Name: "ops", Model: hireapi.Model{BaseURL: router}, Key: "dari_right"}, &st)
@@ -227,7 +229,7 @@ func TestAHireThinksWithADariRouter(t *testing.T) {
 func staff(t *testing.T, c agentapi.Client) string {
 	t.Helper()
 	var st hireapi.Status
-	must(t, c, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &st)
+	must(t, c, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, &st)
 	return st.Agent
 }
 
@@ -370,7 +372,7 @@ func TestAHireAnswersAfterItsWorkerWasDownAndAfterItsModelFailed(t *testing.T) {
 func TestAServerWithNoWorkerRunsNoHiresAndSaysWhy(t *testing.T) {
 	o := newOrg(t, &hires.Ext{Every: 20 * time.Millisecond})
 	c := o.join(&fakeMachine{name: "laptop"})
-	err := c.Post(context.Background(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil)
+	err := c.Post(context.Background(), "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, nil)
 	if code(err) != "no_worker" || !strings.Contains(err.Error(), "CONTEXT_DROP_AGENTS_WORKER") {
 		t.Fatalf("making a hire with no worker: %v, want no_worker, naming the setting", err)
 	}
@@ -637,7 +639,7 @@ func TestMachineCreateAddsSourceAppsAndReturnsPendingInstallURLs(t *testing.T) {
 	pending, installed, unready := source("chat", "TeamChat", true, false), source("desk", "HelpDesk", true, true), source("pager", "Pager", false, false)
 	c := newOrg(t, newAgents(t, ""), pending, installed, unready).join(&fakeMachine{name: "laptop"})
 	var st hireapi.Status
-	must(t, c, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, &st)
+	must(t, c, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, &st)
 	if want := []string{"ops"}; !slices.Equal(pending.addedApps, want) || !slices.Equal(installed.addedApps, want) || len(unready.addedApps) != 0 {
 		t.Fatalf("apps added: %v, %v and, where not ready, %v", pending.addedApps, installed.addedApps, unready.addedApps)
 	}

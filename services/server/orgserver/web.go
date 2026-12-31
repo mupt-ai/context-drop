@@ -13,7 +13,6 @@ import (
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/services/server/db"
 )
 
 // The dashboard is a page over an org. On a server with sign-in (see login.go), people sign in and see
@@ -716,22 +715,10 @@ func (s *Server) deleteOrg(w http.ResponseWriter, r *http.Request, org, actor st
 		}
 		s.invalidateModsCache(org)
 	}
-	created, _, err := s.store.OrgCreated(org)
+	machines, err := s.store.DeleteOrg(org)
 	if err != nil {
 		storeError(w, err)
 		return false
-	}
-	var also []func(tx *db.Tx, org string) error
-	if s.OrgDeleting != nil && !created.IsZero() {
-		also = append(also, func(tx *db.Tx, org string) error { return s.OrgDeleting(tx, org, created) })
-	}
-	machines, err := s.store.DeleteOrg(org, also...)
-	if err != nil {
-		storeError(w, err)
-		return false
-	}
-	if s.OrgDeleted != nil {
-		s.OrgDeleted(org)
 	}
 	for _, name := range machines {
 		s.disconnect(org, name, actor+" deleted the org")
@@ -821,8 +808,6 @@ type webState struct {
 	// Handles are the names people go by, by user ID, and Groups the names that stand for several members.
 	Handles map[string]string `json:"handles,omitempty"`
 	Groups  []Group           `json:"groups"`
-	// Billing is whether the server bills orgs for its agents' computers, for an owner, who manages it.
-	Billing bool `json:"billing,omitempty"`
 	// KeepsAgents is whether the server keeps agents of its own, hires, which have a page in
 	// the console: the page's place in the sidebar is drawn from this, with everything else there.
 	KeepsAgents bool `json:"keeps_agents,omitempty"`
@@ -856,7 +841,7 @@ func (s *Server) handleWebState(w http.ResponseWriter, r *http.Request, c webCal
 	out := webState{Org: org, Machine: c.machine, Role: role, People: people,
 		InstallCommand: installCommand(s.origin(r)), AgentPrompt: agentPrompt(s.origin(r)), JoinCommand: joinCommand(s.origin(r), ""), Machines: machines, Agents: agents, Integrations: []sdk.Summary{}, ExtensionsOff: s.ExtensionsOff, ModsOn: s.Mods != nil,
 		MessageDays: max(0, int(s.MessagesKept/(24*time.Hour))), OrgPhoto: orgPhotoURL(org, s.store.orgPhotoVersions([]string{org})[org]), OrgName: s.store.orgName(org),
-		Billing: role == roleOwner && s.billingOrigin() != "", KeepsAgents: s.keeper() != nil}
+		KeepsAgents: s.keeper() != nil}
 	if role == roleOwner {
 		if out.FilePolicy, _, err = s.FilePolicy(org); err != nil {
 			storeError(w, err)

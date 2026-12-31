@@ -50,7 +50,7 @@ var productEvents = map[string]productEvent{
 // consoleViews are the console's screens, as router.js names them: its pages, and the one-off screens of
 // someone signed in.
 var consoleViews = []string{"agents", "hires", "messages", "inbox", "machines", "people", "connections", "credentials", "activity", "mods",
-	"org-settings", "billing", "api-keys", "settings", "create", "join", "reach", "device", "approve", "message"}
+	"org-settings", "api-keys", "settings", "create", "join", "reach", "device", "approve", "message"}
 
 // Each address may send the console's views and errors this often an hour.
 const (

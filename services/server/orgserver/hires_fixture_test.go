@@ -31,6 +31,9 @@ func tell(t *testing.T, c agentapi.Client, agent, text string) {
 // makeHire has b make a hire in the lab's console.
 func makeHire(t *testing.T, b *browser, in hireapi.Settings) (made consoleAgent) {
 	t.Helper()
+	if in.E2BKey == "" && !in.E2BSaved {
+		in.E2BKey = "e2b-test-key"
+	}
 	requiretest.Equal(t, b.call("POST", "agents?org=lab", true, in, &made), http.StatusCreated)
 	return made
 }

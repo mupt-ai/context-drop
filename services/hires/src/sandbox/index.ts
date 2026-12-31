@@ -15,31 +15,17 @@ function configured(): Provider {
 	return provider;
 }
 
-export interface Use { tried?: boolean; since?: number }
-
 const RUN_DEFAULT = 120;
 const RUN_MAX = 600;
 const READ_MAX = 32 << 20;
 
-function open(who: Who, aliveMs: number, use?: Use): Promise<Sandbox> {
+function open(who: Who, aliveMs: number): Promise<Sandbox> {
 	if (who.error) return Promise.reject(new Error(`your computer is not available: ${who.error}`));
 	return exclusive(keyOf(who), async () => {
-		const asked = Date.now();
-		if (use) use.tried = true;
 		const box = await configured().open(who, aliveMs);
-		if (use) use.since ??= asked;
 		if (who.setup) await prepare(box, who.setup);
 		return box;
 	});
-}
-
-// Pause a metered sandbox after a turn and return billed whole seconds (0 if open never succeeded).
-export async function done(who: Who, use: Use): Promise<number> {
-	if (!use.tried) return 0;
-	await exclusive(keyOf(who), () => configured().pause(who)).catch((error) =>
-		process.stderr.write(`${JSON.stringify({ severity: "WARNING", message: `a computer was not paused: ${messageOf(error)}`, org: who.org })}\n`),
-	);
-	return use.since === undefined ? 0 : Math.max(1, Math.ceil((Date.now() - use.since) / 1000));
 }
 
 export const check = (key: string) => Promise.resolve().then(() => configured().check(key)).then(() => "", messageOf);
@@ -50,11 +36,11 @@ const text = new TextDecoder("utf-8", { ignoreBOM: true });
 
 type Used = "id" | "cwd" | "absolutePath" | "joinPath" | "canonicalPath" | "exists" | "fileInfo" | "readTextFile" | "writeFile" | "openBinaryReader" | "exec";
 
-export function env(who: Who, use?: Use): ExecutionEnv {
+export function env(who: Who): ExecutionEnv {
 	const home = provider?.home ?? "/";
 	const file = async <T>(path: string, context: Context, call: (box: Sandbox, signal?: AbortSignal) => Promise<T>): Promise<Result<T, FileError>> => {
 		try {
-			return ok(await call(await open(who, 0, use), context.abortSignal));
+			return ok(await call(await open(who, 0), context.abortSignal));
 		} catch (error) {
 			if (context.abortSignal?.aborted) return err(new FileError("aborted", "aborted", path));
 			return err(new FileError(error instanceof NotFound ? "not_found" : "unknown", messageOf(error), path));
@@ -106,7 +92,7 @@ export function env(who: Who, use?: Use): ExecutionEnv {
 			const signal = context.abortSignal;
 			const limit = Math.min(options?.timeout ?? RUN_DEFAULT, RUN_MAX);
 			try {
-				const box = await open(who, limit * 1000, use);
+				const box = await open(who, limit * 1000);
 				const exitCode = await box.run(typeof command === "string" ? command : command.map(quote).join(" "), {
 					cwd: options?.cwd || home,
 					env: options?.env,

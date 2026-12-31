@@ -12,7 +12,6 @@ const state = {
   org: "acme",
   org_name: "Acme",
   keeps_agents: true,
-  billing: true,
   role: "owner",
   file_policy: "private",
   message_days: 30,
@@ -101,7 +100,6 @@ const apiFixtures = {
       },
     ],
   },
-  "billing/assertion": { url: "https://billing.invalid", assertion: "tok" },
 };
 
 const ROUTES = [
@@ -115,7 +113,6 @@ const ROUTES = [
   { hash: "credentials", view: "#v-credentials", contentSel: ".hire-credentials" },
   { hash: "api-keys", view: "#v-api-keys", contentSel: ".api-cols" },
   { hash: "mods", view: "#v-mods", contentSel: "#mods-panel" },
-  { hash: "billing", view: "#v-billing", contentSel: "#billing-body" },
   { hash: "org-settings", view: "#v-org-settings", contentSel: ".settings-stack" },
   { hash: "settings", view: "#v-settings", contentSel: ".settings-stack" },
   { hash: "activity", view: "#v-activity", contentSel: "#activity-panel" },
@@ -128,21 +125,6 @@ async function check(browser, label, width, height) {
   page.setDefaultTimeout(5000);
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
-    if (url.host === "billing.invalid") {
-      return route.fulfill({
-        json: {
-          subscribed: true,
-          state: "active",
-          until: "2027-01-01T00:00:00Z",
-          free_seconds: 360000,
-          used_seconds: 72000,
-          fee_cents: 2000,
-          cost_cents: 0,
-          limit_cents: 5000,
-          max_limit_cents: 100000,
-        },
-      });
-    }
     if (url.host !== "console.invalid") return route.abort();
     const pathname = url.pathname.slice(1) || "console/index.html";
     if (!pathname.startsWith("api/")) {

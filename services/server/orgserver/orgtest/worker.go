@@ -21,7 +21,6 @@ func NewAgents(t *testing.T, readTool string) *hires.Ext {
 		Retry:       20 * time.Millisecond,
 		Worker:      w.URL,
 		WorkerToken: workertest.WorkerSecret,
-		E2BKey:      "e2b-server-key",
 	}
 }
 

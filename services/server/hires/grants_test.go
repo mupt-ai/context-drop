@@ -71,9 +71,9 @@ func (h *stateHost) Update(_ context.Context, _, _ string, v any, fn func() erro
 // Taking back a tool that changed never gives it to a hire that was denied it.
 func TestATakenBackToolStaysDenied(t *testing.T) {
 	h := &stateHost{fakeRepoHost: fakeRepoHost{connected: true, tools: fakeRepoTools()}}
-	e := Ext{E2BKey: "test", host: h}
+	e := Ext{host: h}
 	for _, fresh := range []bool{true, false} {
-		h.c = hire{Repos: []string{"*"}}
+		h.c = hire{E2BSealed: "test", Repos: []string{"*"}}
 		requiretest.NoError(t, e.apply("org", &h.c, hireapi.Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh))
 		requiretest.That(t, e.agentHas(t.Context(), "org", h.c, "git_comment") && !e.agentHas(t.Context(), "org", h.c, "git_read_pr"), "made with %+v", h.c)
 		requiretest.NoError(t, e.DropTools(t.Context(), "org", []string{"git_comment", "git_read_pr"}))

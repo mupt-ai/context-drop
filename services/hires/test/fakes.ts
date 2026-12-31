@@ -9,7 +9,7 @@ import { WebSocket } from "ws";
 
 // biome-ignore lint: test fakes read untyped JSON
 export type Body = Record<string, any>;
-type AgentFrame = { type: string; id?: string; status?: number; result?: { failed: string; accepted: string[]; computer_seconds?: number } };
+type AgentFrame = { type: string; id?: string; status?: number; result?: { failed: string; accepted: string[] } };
 
 export const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 export const LIST_TOOL = { name: "list_agents", description: "List the agents.", schema: { type: "object", properties: { machine: { type: "string" } } }, safe: true };

@@ -31,7 +31,7 @@ export function computerTab(hire) {
   return [cardOnce(hire, "computer", [hire.agent, hire.sandbox, hire.own_e2b, hire.e2b_from, hire.can_edit, saved, credsState()], () => {
     const label = saved?.label || "Organization’s Saved E2B Key";
     const account = !hire.sandbox ? "None Yet" : hire.e2b_from === "org" ? label
-      : hire.e2b_from ? hire.e2b_from + "'s Saved E2B Key" : hire.own_e2b ? "Its Own E2B Key" : "The Server’s E2B Account";
+      : hire.e2b_from ? hire.e2b_from + "'s Saved E2B Key" : hire.own_e2b ? "Its Own E2B Key" : "E2B Key Required";
     const about = { tip: "Where it runs commands and keeps files. Moving to another E2B account replaces the computer and deletes its files." };
     const kind = row("Sandbox", hire.sandbox ? "E2B" : "None Yet");
     const fixed = (...rest) => card("Computer", about, kind, row("E2B Account", account), rest);

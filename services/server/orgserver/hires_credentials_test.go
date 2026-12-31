@@ -118,26 +118,44 @@ func stallWorker(t *testing.T, w *fakeWorker) func() {
 	return resume
 }
 
-func TestNewHireServerComputer(t *testing.T) {
+func TestLegacyServerComputerRequestDoesNotSelectSavedKey(t *testing.T) {
 	ext := newAgents(t, "")
 	w := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
 	runCalls(t,
 		callCase{l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right", E2BKey: "e2b-org-key"}, 200},
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true}, 403},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true, E2BSaved: true}, 400},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true, E2BKey: "e2b-own-key"}, 400},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true}, 201},
-		callCase{l.ada, "PUT", "agents/ops", hireapi.Settings{Name: "ops", E2BServer: true}, 400},
+		callCase{l.ada, "POST", "agents", map[string]any{"name": "ops", "e2b_server": true}, 400},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops"}, 201},
 	)
 	say(t, l, "run: echo one")
 	c := wantWorkerTurn(t, w, 0).Computer
-	requiretest.That(t, c != nil && c.Key == ext.E2BKey, "worker did not get the server computer key")
+	requiretest.That(t, c != nil && c.Key == "e2b-org-key", "worker did not get the saved computer key")
+}
+
+func TestLegacyComputerNeedsExplicitMigration(t *testing.T) {
+	ext := newAgents(t, "")
+	w := fakeWorkerOf(t, ext)
+	l := newLab(t, ext)
+	runCalls(t,
+		callCase{l.ada, "PUT", "agent-credentials", hireapi.SaveCredentials{Org: true, Key: "sk-ant-right", E2BKey: "e2b-org-key"}, 200},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops"}, 201},
+	)
+	// A hosted computer was stored with sandbox=true and neither key field.
+	changeAgentsState(t, l, func(st map[string]any) {
+		c := st["agents"].(map[string]any)["ops"].(map[string]any)
+		delete(c, "e2b_from")
+	})
+	say(t, l, "run: echo before")
+	c := wantWorkerTurn(t, w, 0).Computer
+	requiretest.That(t, c != nil && c.Key == "" && strings.Contains(c.Error, "--e2b-key"), "missing key should leave computer unavailable")
+	labCall(t, l.ada, "PUT", "agents/ops", hireapi.Settings{E2BSaved: true}, nil, 200)
+	say(t, l, "run: echo after")
+	c = wantWorkerTurn(t, w, 1).Computer
+	requiretest.That(t, c != nil && c.Key == "e2b-org-key" && c.Error == "", "explicit key selection should restore computer access")
 }
 
 func TestSavedKeysLifecycle(t *testing.T) {
 	ext := newAgents(t, "")
-	ext.E2BKey = ""
 	w := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
 
@@ -155,7 +173,6 @@ func TestSavedKeysLifecycle(t *testing.T) {
 	requiretest.That(t, len(saved.Org) == 2 && saved.Org[0].Kind == "anthropic" && saved.Org[1].Kind == "e2b" && saved.Org[0].Model == "" && saved.CanOrg, "saved org creds: %+v", saved)
 	assertNotStored(t, l, "sk-ant-right", "e2b-org-key")
 
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops", E2BServer: true}, nil, 400)
 	var ops consoleAgent
 	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops"}, &ops, 201)
 	requiretest.That(t, ops.Model == (hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}) && ops.OwnKey && ops.KeyFrom == "org" && ops.Sandbox && ops.OwnE2B && ops.E2BFrom == "org", "ops: %+v", ops.Status)
@@ -212,11 +229,11 @@ func TestSavedKeysAndProvidersFailClosed(t *testing.T) {
 		}
 	})
 	runCalls(t,
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "scout"}, 500},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "scout", KeySaved: true}, 500},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout"}, 500},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", KeySaved: true}, 500},
 		callCase{l.ada, "DELETE", "agent-credentials/org/anthropic", nil, 200},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, 201},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "srv"}, 201},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, 201},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "srv"}, 201},
 	)
 	_, made := consoleAgents(t, l.ada)["scout"]
 	requiretest.That(t, !made, "scout created despite unreadable org key")
@@ -243,7 +260,6 @@ func TestSavedKeysAndProvidersFailClosed(t *testing.T) {
 
 func TestSavedE2BAccountTransitionsAndSandboxCleanup(t *testing.T) {
 	ext := newAgents(t, "")
-	ext.E2BKey = ""
 	w := fakeWorkerOf(t, ext)
 	l := newLab(t, ext)
 	saveE2B := func(key string) {
@@ -286,7 +302,6 @@ func TestSavedE2BAccountTransitionsAndSandboxCleanup(t *testing.T) {
 
 func TestMachineKeySavesRequireOrgApproval(t *testing.T) {
 	ext := newAgents(t, "")
-	ext.E2BKey = ""
 	l := newLab(t, ext)
 	ctx := t.Context()
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
@@ -305,7 +320,6 @@ func TestMachineKeySavesRequireOrgApproval(t *testing.T) {
 
 func TestLegacyKeysArePrivateAndRemoveOnly(t *testing.T) {
 	ext := newAgents(t, "")
-	ext.E2BKey = ""
 	l := newLab(t, ext)
 	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "bobs", Key: "sk-ant-right", E2BKey: "e2b-bob-key"}, nil, 201)
 	var id, since string
@@ -410,8 +424,8 @@ func TestCustomCredentialAllowlistAndRotation(t *testing.T) {
 	names := []string{"writer", "editor"}
 	for _, name := range names {
 		runCalls(t,
-			callCase{l.ada, "POST", "agents", hireapi.Settings{Name: name, KeySaved: true, Model: hireapi.Model{Provider: "custom", Model: name + "-model", BaseURL: "https://other.example.test"}}, 400},
-			callCase{l.ada, "POST", "agents", hireapi.Settings{Name: name, KeySaved: true, Model: hireapi.Model{Provider: "custom", Model: name + "-model"}}, 201},
+			callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: name, KeySaved: true, Model: hireapi.Model{Provider: "custom", Model: name + "-model", BaseURL: "https://other.example.test"}}, 400},
+			callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: name, KeySaved: true, Model: hireapi.Model{Provider: "custom", Model: name + "-model"}}, 201},
 		)
 	}
 	turnIdx := 0
@@ -453,7 +467,7 @@ func TestNamedKeysSelectAndRotateOnlyTheirOwnSlot(t *testing.T) {
 	path := "agent-credentials/org/" + other.ID
 	rename := map[string]any{"label": "Operations", "at": other.At}
 	requiretest.That(t, l.ada.call("PATCH", path+"?org=lab", false, rename, nil) == 403, "PATCH without CSRF allowed")
-	in := hireapi.Settings{Name: "ops", Model: hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5", Credential: other.ID}}
+	in := hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Model: hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5", Credential: other.ID}}
 	runCalls(t,
 		callCase{l.bob, "PATCH", path, rename, 403},
 		callCase{l.ada, "PATCH", path, rename, 200},

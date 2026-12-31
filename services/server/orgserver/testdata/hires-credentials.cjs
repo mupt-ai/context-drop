@@ -21,7 +21,7 @@ async function check(browser, mobile) {
     { id: "key-studio", kind: "anthropic", label: "Studio Key", at, last_four: "demo", fingerprint: "eb92f0ad13a219e3", used_by: ["atlas"] },
     { id: "e2b", kind: "e2b", at, label: "Team Computer", used_by: ["atlas"] }],
   can_org: true, can_validate: true, custom_endpoints: true, subscriptions: [{ id: chat.id, name: chat.name, usage: true }, { id: "xai_grok", name: "Grok" }] };
-  const roster = { agents: [], can_make: true, server_sandbox: true, providers: [chat,
+  const roster = { agents: [], can_make: true, providers: [chat,
     { id: "anthropic", name: "Anthropic", models: [{ id: "sonnet", name: "Sonnet" }] }, { id: "custom", name: "Custom Endpoint", custom: true, models: [] }] };
   const writes = [], reads = [];
   let keyFailure = "The provider did not accept this API key", usageFailure = "provider unavailable", usageHold;
@@ -199,7 +199,7 @@ async function check(browser, mobile) {
     await choose("Saved Credential", "Team Route");
     await dialog.getByLabel("Model ID", { exact: true }).fill("demo-model");
     assert.equal(await dialog.getByLabel(/E2B API Key/i).count(), 0);
-    await dialog.getByRole("combobox", { name: "E2B Account" }).getByText("Team Computer").waitFor();
+    await dialog.getByText("Team Computer").waitFor();
     await make.click();
     assert.deepEqual(writes.at(-1).body,
       { name: "router", provider: "custom", credential: "saved-endpoint", key_saved: true, base_url: "https://router.example.invalid/v1", model: "demo-model", e2b_saved: true });

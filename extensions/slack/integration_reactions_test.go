@@ -90,7 +90,7 @@ func TestAHireCannotCallSlackWhenTheExtensionIsDisabled(t *testing.T) {
 	o, w := newOrg(t, ext), fakeWorkerOf(t, ext)
 	c, ctx := o.Join(&fakeMachine{Name: "laptop"}), t.Context()
 	var hire hireapi.Status
-	requiretest.NoError(t, c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-fake"}, &hire))
+	requiretest.NoError(t, c.Post(ctx, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-fake"}, &hire))
 	waitFor(t, "hire online", func() bool {
 		return slices.ContainsFunc(o.Server.Agents("acme"), func(a agentapi.Agent) bool { return a.ID == hire.Agent && a.Status != agentapi.StatusOffline })
 	})

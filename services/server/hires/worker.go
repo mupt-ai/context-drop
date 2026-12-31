@@ -76,8 +76,6 @@ type computerSpec struct {
 	Key      string      `json:"key,omitempty"`
 	Template string      `json:"template,omitempty"`
 	Error    string      `json:"error,omitempty"`
-	// Metered has the worker pause the computer at the end of the message, and say how long it ran.
-	Metered bool `json:"metered,omitempty"`
 }
 
 // workerError is a refusal or failure the worker answered with.

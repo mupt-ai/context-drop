@@ -92,7 +92,7 @@ func TestSenderPlans(t *testing.T) {
 	bob("after recovery")
 	paid(3, grok, "at-2")
 	for _, turn := range w.Given() {
-		requiretest.That(t, turn.Computer != nil && turn.Computer.Key == ext.E2BKey && !strings.Contains(turn.Text, "at-") && turn.Agent == w.Given()[0].Agent, "secret in prompt or wrong worker")
+		requiretest.That(t, turn.Computer != nil && turn.Computer.Key == "e2b-test-key" && !strings.Contains(turn.Text, "at-") && turn.Agent == w.Given()[0].Agent, "secret in prompt or wrong worker")
 	}
 }
 
@@ -115,7 +115,7 @@ func TestDisconnectingAPlanStopsItsMessageInProgress(t *testing.T) {
 
 func TestSenderPlanRequiresOptIn(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
-	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "team", SenderPlan: true}, nil), 400)
+	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{E2BKey: "e2b-test-key", Name: "team", SenderPlan: true}, nil), 400)
 }
 
 func TestSenderLosesMembershipWhileQueued(t *testing.T) {

@@ -43,7 +43,6 @@ Legacy shared journals and sandbox files do not have verified per-input provenan
 
 Check provider activity and tool effects before resending failed work. The next message in that conversation gets a fresh journal and computer files. The server applies the same recovery automatically to unresolved inputs left by older versions.
 
-When the server bills the org for a computer on its own account, the message's `computer` is marked `metered`. The worker then pauses the computer when the message ends and answers with `computer_seconds`: how long it ran, from when the message first opened it until the pause.
 
 ```sh
 npm ci

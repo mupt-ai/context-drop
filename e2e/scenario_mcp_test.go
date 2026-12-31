@@ -150,7 +150,7 @@ func runScenarioMCP(t *testing.T, s *e2eStack) {
 		})
 		return turn
 	}
-	if out, stderr, _, err := laptop.runWithOwnerApproval(owner, "hire", "create", "ops", "--allow", "linear:read"); err != nil {
+	if out, stderr, _, err := laptop.runWithOwnerApproval(owner, "hire", "create", "ops", "--e2b-key", "e2b-e2e-test-key", "--allow", "linear:read"); err != nil {
 		t.Fatalf("cdrop hire create: %v\n%s\n%s", err, out, stderr)
 	}
 	turn := hire(`call linear_list_issues {"team":"ENG"}`)

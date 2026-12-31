@@ -373,7 +373,6 @@ func startStack(t *testing.T, managed bool) *e2eStack {
 		"CONTEXT_DROP_AGENTS_KEY=sk-e2e-test-model-key",
 		"CONTEXT_DROP_AGENTS_PROVIDER=openai",
 		"CONTEXT_DROP_AGENTS_MODEL=gpt-4o-mini",
-		"CONTEXT_DROP_E2B_KEY=e2b-e2e-test-key",
 	}
 	if managed {
 		serverName, serverBin = "context-drop-managed", bins.managed

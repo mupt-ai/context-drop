@@ -23,7 +23,6 @@
 <link rel="stylesheet" href="/console/connections/connections.css">
 <link rel="stylesheet" href="/console/mods/mods.css">
 <link rel="stylesheet" href="/console/settings/settings.css">
-<link rel="stylesheet" href="/console/settings/billing.css">
 <link rel="stylesheet" href="/console/settings/api-keys.css">
 <link rel="stylesheet" href="/console/messages/messages.css">
 <link rel="stylesheet" href="/console/hires/hires.css">
@@ -86,7 +85,6 @@
   <symbol id="i-latest" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
   <symbol id="i-between" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
-  <symbol id="i-card" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></symbol>
   <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
   <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></symbol>
@@ -285,7 +283,6 @@
         <ul>
           <li hidden><a class="nav-item" href="#credentials" data-view="credentials"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span>Credentials</span></a></li>
           <li hidden><a class="nav-item" href="#api-keys" data-view="api-keys"><svg class="icon" aria-hidden="true"><use href="#i-braces"/></svg><span>API Keys</span></a></li>
-          <li hidden><a class="nav-item" href="#billing" data-view="billing"><svg class="icon" aria-hidden="true"><use href="#i-card"/></svg><span>Billing</span></a></li>
           <li hidden><a class="nav-item" href="#org-settings" data-view="org-settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a></li>
         </ul>
       </div>
@@ -635,16 +632,6 @@
           <button type="button" class="btn danger-outline sm" id="delete-org-btn">Delete Org</button>
         </section>
       </div>
-    </section>
-
-    <section id="v-billing" class="page" hidden>
-      <div class="page-head">
-        <div class="heading page-title">
-          <h1>Billing</h1>
-          <p class="page-sub">Your org's plan, agent computer hours this month, and monthly spending limit.</p>
-        </div>
-      </div>
-      <div class="settings-stack" id="billing-body"></div>
     </section>
 
     <section id="v-api-keys" class="page" hidden>

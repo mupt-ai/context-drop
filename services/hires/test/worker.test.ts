@@ -72,7 +72,7 @@ test("auth refusal, denied org tool, 409 log conflict, turn limit, and model and
 	assert.deepEqual(await keyCheck("redirect", "synthetic"), { checked: false });
 });
 
-test("Dari compaction, image filtering/limits, computer billing, and models.json catalog", async (t) => {
+test("Dari compaction, image filtering/limits, sandbox lifecycle, and models.json catalog", async (t) => {
 	for (const [prompt, compacts] of [[260_000, true], [211_000, false]] as const) {
 		await w.checkCompaction(t, prompt, compacts, (base_url) => ({ org: "acme-window", agent: `w-${prompt}`, key: "dari_k", model: { provider: "dari", model: "dari/routing", base_url } }));
 	}
@@ -101,7 +101,7 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 
 	const bash = [{ call: ["bash", { command: "echo hi" }] as [string, object] }, { say: "done" }];
 	const pcOrg = await orgServer(t), pcModel = await scriptedModel(t, [...bash, ...bash, { say: "idle" }, ...bash, ...bash]);
-	t.after(() => { for (const o of ["acme-pc", "acme-bill", "acme-down", "acme-own"]) w.forget(o, "ops"); });
+	t.after(() => { for (const o of ["acme-pc", "acme-team", "acme-down", "acme-own"]) w.forget(o, "ops"); });
 	assert.equal((await w.turn(w.req(pcOrg, pcModel, { org: "acme-pc", tools: [LIST_TOOL, MSG_TOOL, { name: "bash" }, { name: "read" }], computer: { error: "no sandbox key" } }), t)).body.failed, "");
 	assert.deepEqual([pcModel.seen[0].tools.map((x: Body) => x.function.name).sort(), pcOrg.calls], [["bash", "list_agents", "message_agent", "read"], []]);
 	assert.match(JSON.stringify(pcModel.seen[1]), /your computer is not available: no sandbox key/);
@@ -115,10 +115,10 @@ test("Dari compaction, image filtering/limits, computer billing, and models.json
 		},
 	});
 	t.after(() => useProvider());
-	const metered = { key: "fake_server", metered: true };
-	const pc = (org: string, id: string, computer: Body) => w.turn(w.req(pcOrg, pcModel, { org, id, tools: [{ name: "bash" }], computer }), t).then((r) => r.body.computer_seconds);
-	assert.deepEqual([await pc("acme-bill", "b1", metered), await pc("acme-bill", "b2", metered), await pc("acme-down", "d1", metered), await pc("acme-own", "o1", { key: "fake_theirs" })], [1, 0, 0, undefined]);
-	assert.deepEqual(events, ["open acme-bill", "pause acme-bill", "open acme-down", "pause acme-down", "open acme-own"]);
+	const computer = { key: "fake_org" };
+	const pc = (org: string, id: string, computer: Body) => w.turn(w.req(pcOrg, pcModel, { org, id, tools: [{ name: "bash" }], computer }), t).then((r) => r.body.failed);
+	assert.deepEqual([await pc("acme-team", "b1", computer), await pc("acme-team", "b2", computer), await pc("acme-down", "d1", computer), await pc("acme-own", "o1", { key: "fake_theirs" })], ["", "", "", ""]);
+	assert.deepEqual(events, ["open acme-team", "open acme-down", "open acme-own"]);
 
 	const catalog: { providers: { id: string; models: { id: string }[] }[] } = JSON.parse(readFileSync(new URL("../../../core/hireapi/models.json", import.meta.url), "utf8"));
 	assert.ok(catalog.providers.some((p) => p.models.length > 0));

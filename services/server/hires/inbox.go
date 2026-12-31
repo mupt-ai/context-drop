@@ -32,7 +32,6 @@ type inputAttempt struct {
 	job      job
 	request  turnRequest
 	with     thinking // what the hire thinks with for it
-	hold     string   // the hold on its computer's time, where the org is billed for it
 	imported []string // legacy scopes actually imported into request.Text
 }
 
@@ -44,8 +43,6 @@ type workerInputFrame struct {
 	Result struct {
 		Steered []string `json:"accepted"`
 		Failed  string   `json:"failed"`
-		// ComputerSeconds is how long a metered computer ran for the turn.
-		ComputerSeconds *int64 `json:"computer_seconds"`
 	} `json:"result"`
 }
 
@@ -162,12 +159,6 @@ func (r *runner) routeInbox(ctx context.Context, token string, conn *websocket.C
 func (r *runner) deliver(parent context.Context, token string, conn *websocket.Conn, wake <-chan struct{}, a inputAttempt) error {
 	ctx, cancel := context.WithTimeout(parent, r.e.turnTimeout())
 	defer cancel()
-	settled := false
-	defer func() {
-		if !settled {
-			r.settleComputer(a.hold, nil)
-		}
-	}()
 	receipt, sent, err := r.runTurn(ctx, token, conn, wake, a)
 	if err != nil {
 		return err
@@ -181,8 +172,6 @@ func (r *runner) deliver(parent context.Context, token string, conn *websocket.C
 	case receipt.Status != http.StatusOK:
 		return fmt.Errorf("worker did not confirm input (%d)", receipt.Status)
 	}
-	r.settleComputer(a.hold, receipt.Result.ComputerSeconds)
-	settled = true
 	failed := oneLine(receipt.Result.Failed, 300)
 	if a.request.SenderPlan && failed != "" {
 		failed = senderTurnFailed

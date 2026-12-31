@@ -139,7 +139,7 @@ func subsLab(t *testing.T) (lab, *fakeSubs, *fakeWorker) {
 	w := fakeWorkerOf(t, agents)
 	w.subs = newFakeSubs()
 	l := newLab(t, agents)
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil, 201)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, nil, 201)
 	return l, w.subs, w
 }
 
@@ -206,7 +206,7 @@ func TestSubscriptionLifecycleAndExplicitSelection(t *testing.T) {
 	requiretest.That(t, len(credentials(t, noSub.ada).Subscriptions) == 0, "offered subscriptions without SDK")
 	runCalls(t,
 		callCase{noSub.ada, "POST", subPath, nil, 400},
-		callCase{noSub.ada, "POST", "agents", hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: subChatGPT}}, 400},
+		callCase{noSub.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Model: hireapi.Model{Provider: subChatGPT}}, 400},
 	)
 
 	l, s, w := subsLab(t)
@@ -250,13 +250,13 @@ func TestSubscriptionLifecycleAndExplicitSelection(t *testing.T) {
 
 	runCalls(t,
 		callCase{l.ada, "POST", subPath, map[string]bool{"org": true}, 400},
-		callCase{l.bob, "POST", "agents", hireapi.Settings{Name: "bobs", Model: hireapi.Model{Provider: subChatGPT}}, 403},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "team"}, 400},
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "team", KeySaved: true}, 400},
+		callCase{l.bob, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "bobs", Model: hireapi.Model{Provider: subChatGPT}}, 403},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "team"}, 400},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "team", KeySaved: true}, 400},
 	)
 	for _, name := range []string{"scout", "adas"} {
 		var made consoleAgent
-		labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: name, Model: hireapi.Model{Provider: subChatGPT}}, &made, 201)
+		labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: name, Model: hireapi.Model{Provider: subChatGPT}}, &made, 201)
 		requiretest.That(t, made.Model == (hireapi.Model{Provider: subChatGPT, Model: subAstra}) && made.OwnKey && made.KeyFrom == "Ada Lovelace", "%s: %+v", name, made.Status)
 	}
 	requiretest.That(t, s.count("refresh") == 0, "refreshed %d times before message", s.count("refresh"))
@@ -335,7 +335,7 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 	got = mineSub(t, l.ada)
 	requiretest.That(t, len(got.Models) == 1 && got.Model == subSol, "narrowed renewal: %+v", got)
 	var made consoleAgent
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: subChatGPT}}, &made, 201)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Model: hireapi.Model{Provider: subChatGPT}}, &made, 201)
 	requiretest.That(t, made.Model.Model == subSol, "new hire default = %q", made.Model.Model)
 
 	s.set(func(s *fakeSubs) { s.serves = []string{} })
@@ -349,7 +349,7 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 	say(t, l, "six")
 	failedWith(t, l, "ChatGPT sign-in ended: sign in again")
 	requiretest.That(t, mineSub(t, l.ada).Reconnect == "sign_in", "ended sub: %+v", mineSub(t, l.ada))
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "late"}, nil, 400)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "late"}, nil, 400)
 
 	s.set(func(s *fakeSubs) { s.lasts = 10 * 24 * time.Hour })
 	signIn(t, l.ada, s)
@@ -369,7 +369,7 @@ func TestSubscriptionRenewalAndCatalogChanges(t *testing.T) {
 	signIn(t, l.ada, s)
 	got = mineSub(t, l.ada)
 	requiretest.That(t, got.Subscription && len(got.Models) == 0 && got.Reconnect == "", "fresh unlisted: %+v", got)
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "late"}, nil, 400)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "late"}, nil, 400)
 }
 
 func TestMachineSubscriptionSignIn(t *testing.T) {
@@ -390,7 +390,7 @@ func TestMachineSubscriptionSignIn(t *testing.T) {
 	must(t, laptop.Client, "agents/credentials/connect/finish", ask, &done)
 	requiretest.That(t, done.Status == "connected" && done.Account == "ada@example.com", "connected: %+v", done)
 	got := item(*credentials(t, l.ada).Mine, "xai_grok")
-	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: "xai_grok"}})
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Model: hireapi.Model{Provider: "xai_grok"}})
 	made := hireOf(t, l.ada, "scout")
 	requiretest.That(t, got.Subscription && got.Name == "Grok" && made.Model.Provider == "xai_grok" && made.KeyFrom == "Ada Lovelace", "created: %+v %+v", got, made)
 
@@ -491,7 +491,7 @@ func TestNamedSubscriptionsStayPrivateAndPinConsentToTheirSignIn(t *testing.T) {
 	say(t, l, "on second account")
 	wantSubToken(t, w, 0, "at-2")
 
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "scout", Model: edit.Model, PlanAt: second.At}, nil, 201)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Model: edit.Model, PlanAt: second.At}, nil, 201)
 	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "plan-laptop"}, agentapi.AcceptOrg)
 	fromCLI := hireapi.Settings{Name: "scout", Model: hireapi.Model{Provider: subChatGPT, Model: subSol}}
 	l.approved(t, laptop.Client, "agents/edit", fromCLI)

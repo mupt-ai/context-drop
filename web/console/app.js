@@ -33,7 +33,6 @@ import { finishSignIn, signInScreen } from "./screens/sign-in.js";
 import { message, unreachable } from "./screens/solo.js";
 import { grantsOnly, inOrg, isMe, me, onRefresh, org, orgURL, refresh, setMe, setOrg, setState, state } from "./session.js";
 import { drawApiKeys, leaveApiKeys } from "./settings/api-keys.js";
-import { drawBilling, leaveBilling, loadingBilling } from "./settings/billing.js";
 import { drawOrgSettings, loadingOrgSettings } from "./settings/org.js";
 import { drawProfile } from "./settings/profile.js";
 import { drawAccount, drawOrgs, drawShell, markPage, nameEveryPage } from "./shell.js";
@@ -54,7 +53,6 @@ const VIEWS = {
   activity: { draw: loadActivity, loading: () => loadingTable("activity") },
   mods: { draw: loadMods, loading: drawMods },
   "org-settings": { draw: drawOrgSettings, loading: loadingOrgSettings },
-  billing: { draw: drawBilling, loading: loadingBilling, leave: leaveBilling },
   "api-keys": { draw: drawApiKeys, leave: leaveApiKeys },
   settings: { draw: drawProfile, loading: () => $("settings-profile-name").replaceChildren(bone(120)) },
 };

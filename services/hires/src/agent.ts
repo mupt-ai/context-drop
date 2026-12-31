@@ -6,7 +6,7 @@ import * as sandbox from "./sandbox/index.ts";
 import { inputOf } from "./input.ts";
 import { fencedModels } from "./session.ts";
 import { registryFor } from "./tools.ts";
-import { admission, authorize, receipt, type Receipt, withTrace } from "./trace.ts";
+import { admission, authorize, receipt, withTrace } from "./trace.ts";
 import type { TurnRequest } from "./types.ts";
 import { messageOf } from "./util.ts";
 
@@ -112,10 +112,8 @@ export class Conversation {
 
 	async open(req: TurnRequest, signal: AbortSignal) {
 		const computer = req.computer && { ...req.computer, org: req.org, agent: `${req.agent}/scope/${req.scope}` };
-		const use: sandbox.Use = {};
-		let result: Receipt | undefined;
 		try {
-			result = await withTrace(req, async (storage) => {
+			return await withTrace(req, async (storage) => {
 				const admitted = new Map<pi.SubmissionId, string>();
 				const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal);
 				const harness = await pi.Harness.open(storage, {
@@ -133,7 +131,7 @@ export class Conversation {
 						},
 						waitForOffers: (ids) => this.waitForOffers(ids, signal),
 					}),
-					env: () => (computer ? sandbox.env(computer, use) : undefined),
+					env: () => (computer ? sandbox.env(computer) : undefined),
 					identity: { attribution: { name: "Context Drop", url: "https://contextdrop.dev" } },
 					settings: {
 						steeringMode: "all", afterFailedRun: "withdraw", restartLimit: 5, retry: { maxRetries: 3 },
@@ -180,11 +178,8 @@ export class Conversation {
 					await close();
 				}
 			});
-			return result;
 		} finally {
 			await this.stopInputs();
-			const seconds = computer?.metered ? await sandbox.done(computer, use) : undefined;
-			if (result && seconds !== undefined) result.computer_seconds = seconds;
 		}
 	}
 }

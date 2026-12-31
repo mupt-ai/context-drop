@@ -67,7 +67,7 @@ func (e *Ext) list(ctx context.Context, org, revoke string) (hireapi.List, error
 	if err != nil {
 		return hireapi.List{}, err
 	}
-	out := hireapi.List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", ServerSandbox: e.E2BKey != "", Agents: []hireapi.Status{}}
+	out := hireapi.List{RetiredID: st.Retired[revoke], ServerModel: e.Key != "", Agents: []hireapi.Status{}}
 	tools := e.catalog(ctx, org)
 	for _, c := range st.Agents {
 		out.Agents = append(out.Agents, e.statusIn(ctx, st, org, *c, tools))

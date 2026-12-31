@@ -20,7 +20,6 @@ export interface Computer {
 	key?: string;
 	template?: string;
 	error?: string;
-	metered?: boolean;
 	setup?: Setup[];
 }
 

@@ -115,10 +115,8 @@ func (e *Ext) bindPolicy(st orgState, c *hire) {
 			}
 		}
 	}
-	if c.Sandbox && c.E2BSealed == "" {
-		if c.E2BFrom == "" {
-			policy = append(policy, e.E2BKey)
-		} else if cr := st.Creds[c.E2BFrom]; cr != nil {
+	if c.Sandbox && c.E2BFrom != "" {
+		if cr := st.Creds[c.E2BFrom]; cr != nil {
 			policy = append(policy, cr.Since, cr.E2BAt, cr.E2B)
 		}
 	}

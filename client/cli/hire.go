@@ -49,7 +49,7 @@ func hireCommand(env hireEnv) *cobra.Command {
 		Use:   "hire",
 		Short: "Create a hire: always on, remembers its conversation",
 		Long: "A hire is an agent the org's server keeps running: it remembers its conversation. It reads and\n" +
-			"messages the org's agents, answers people through connected extensions, and can have a computer of its own\n" +
+			"messages the org's agents, answers people through connected extensions, and has a computer of its own\n" +
 			"(an E2B sandbox) to run commands on. Choose\n" +
 			"what it is given: its machines, its channels, and its tools.\n\n" +
 			"What it thinks and works with is saved once, with `cdrop hire credentials`: a plan you pay for, model keys,\n" +
@@ -120,7 +120,7 @@ func (f *hireFlags) add(cmd *cobra.Command, edit bool) {
 	}
 	fs.StringVar(&f.prompt, "prompt", "", promptHelp)
 	fs.StringVar(&f.promptFile, "prompt-file", "", "read its prompt from a file, or from standard input with -")
-	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key of its own for its computer, an E2B sandbox, or `saved` for the saved one (default: the saved key, then the server's account)")
+	fs.StringVar(&f.e2bKey, "e2b-key", "", "an E2B API key of its own for its computer, an E2B sandbox, or `saved` for the saved one (default: the saved key)")
 }
 
 // settings turns the flags that were given into Settings.
@@ -207,7 +207,7 @@ func postHire(cmd *cobra.Command, env hireEnv, c agentapi.Client, path string, i
 		errors.As(err, &perr)
 		switch {
 		case needsComputer(err):
-			fmt.Fprintln(cmd.ErrOrStderr(), "A hire has a computer of its own, an E2B sandbox, and this server has no E2B account for it. Paste an E2B API key (they are made at e2b.dev). `cdrop hire credentials set --org --e2b-key KEY` saves one for shared agents.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "A hire needs an E2B key for its computer. Paste an E2B API key (they are made at e2b.dev). `cdrop hire credentials set --org --e2b-key KEY` saves one for shared agents.")
 			if in.E2BKey, err = readSecret(cmd, stdin, "E2B API key: "); err != nil {
 				return st, err
 			}
@@ -238,11 +238,10 @@ func hireCreateCommand(env hireEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create [NAME]",
 		Short: "Make a hire",
-		Long: "With no NAME, at a terminal, it asks: a name, which model, the machines it reaches, and whether it\n" +
-			"may start agents on this machine. Each is a list to pick from. With a NAME it asks nothing but a model, where the\n" +
-			"server has none, and takes the rest from flags.\n\n" +
-			"No machines are granted by default. Select a subscription explicitly with --provider and --model. With credentials saved (`cdrop hire credentials`), or on a server with a model of its own for hires,\n" +
-			"that is all. Otherwise you bring the model: an API key from\n" +
+		Long: "Without NAME, the wizard asks for a name, model, machines and start access. With NAME, use flags for those choices.\n" +
+			"Each hire needs an E2B key for its computer. Save one for the org or pass --e2b-key.\n\n" +
+			"No machines are granted by default. Select a subscription explicitly with --provider and --model.\n" +
+			"Without a saved or server model, supply an API key from\n" +
 			"Anthropic, OpenAI, Google, xAI, Meta, or OpenRouter (--key, or paste it when asked), a Dari router (a Routing --key, and\n" +
 			"--base-url for a router other than the account's default), or any OpenAI-compatible endpoint (--base-url, --model,\n" +
 			"--key). The server tries the model first, and keeps the key sealed.",
@@ -466,7 +465,7 @@ func describeHire(w io.Writer, st hireapi.Status, starts string) {
 	}
 	// One made before every agent had a computer may have none yet.
 	computer := fmt.Sprintf("none yet; give it one with `cdrop hire edit %s --e2b-key KEY`", st.Name)
-	if st.Sandbox {
+	if st.Sandbox && st.OwnE2B {
 		computer = "an E2B sandbox, made when it first needs one"
 		if st.E2BFrom != "" {
 			computer += ", on " + savedOf(st.E2BFrom) + " saved E2B key"

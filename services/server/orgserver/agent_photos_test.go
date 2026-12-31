@@ -81,7 +81,7 @@ func TestAnAgentMadeAgainHasNoneOfTheFirstOnesPicture(t *testing.T) {
 	was := consoleAgents(t, l.bob)["robbie"].Photo
 	requiretest.Equal(t, l.ada.call("DELETE", "agents/robbie?org=lab", true, nil, nil), http.StatusOK)
 	time.Sleep(2 * time.Millisecond)
-	l.approved(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"})
+	l.approved(t, desk.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "robbie", Key: "sk-ant-right"})
 	if again := madeAt(t, l.bob, "robbie"); again == first {
 		t.Fatalf("the agent made again was made at %s, as the first one", again)
 	}

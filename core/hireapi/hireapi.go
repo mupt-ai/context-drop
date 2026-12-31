@@ -40,12 +40,11 @@ type Settings struct {
 	Front *bool `json:"front,omitempty"`
 	// Console enables or disables console direct messages for this hire (default true).
 	Console *bool `json:"console,omitempty"`
-	// E2BKey is the org's own E2B key for its computer, where the server has no account of its own.
-	// E2BSaved moves its computer to the saved E2B key, from a key of its own or the server's account.
+	// A new hire needs its own E2B key or the organization’s saved key.
 	E2BKey   string `json:"e2b_key,omitempty"`
 	E2BSaved bool   `json:"e2b_saved,omitempty"`
-	// E2BServer requests the server's account at creation even when the org has a saved key.
-	E2BServer bool `json:"e2b_server,omitempty"`
+	// Reject obsolete requests before implicitly selecting an organization key.
+	LegacyE2BServer bool `json:"e2b_server,omitempty"`
 }
 
 // MaxPrompt is the most characters a hire's prompt may have.
@@ -113,10 +112,9 @@ type Status struct {
 // List is what `hire list` returns.
 type List struct {
 	RetiredID string `json:"retired_id,omitempty"` // Only for start-here --off by a former alias.
-	// ServerModel is whether it has a model for orgs that bring no key, and ServerSandbox an E2B account for orgs that bring none.
-	ServerModel   bool     `json:"server_model"`
-	ServerSandbox bool     `json:"server_sandbox"`
-	Agents        []Status `json:"agents"`
+	// ServerModel is whether it has a model for orgs that bring no key.
+	ServerModel bool     `json:"server_model"`
+	Agents      []Status `json:"agents"`
 }
 
 // Machine is the machine a hire runs on, which the server hosts, and the name people and agents

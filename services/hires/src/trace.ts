@@ -9,7 +9,7 @@ import { exclusive } from "./util.ts";
 
 const rootId = durable.ROOT_CONVERSATION_ID;
 
-export interface Receipt { failed: string; accepted: string[]; computer_seconds?: number }
+export interface Receipt { failed: string; accepted: string[] }
 
 export function withTrace(req: TurnRequest, run: (storage: JournalStorage) => Promise<Receipt>) {
 	const key = `turn\0${keyOf(req.org, req.agent)}`;

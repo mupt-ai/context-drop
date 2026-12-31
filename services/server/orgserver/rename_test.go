@@ -29,7 +29,7 @@ func TestRenamePreservesAgentAndRoutes(t *testing.T) {
 			return res.Agent.Address() == "agent-dispatch"
 		})
 		said1(t, app.answers(app.send(appMessage{To: name, Text: "ready?"})), "you said: ready?")
-		requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{Name: name}, nil)), "exists")
+		requiretest.Equal(t, code(o.c.Post(ctx, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: name}, nil)), "exists")
 	}
 	waitFor(t, "preferred address in the fleet", func() bool {
 		rows, err := o.c.List(ctx, agentapi.Selector{})

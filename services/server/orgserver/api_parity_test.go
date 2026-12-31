@@ -181,8 +181,8 @@ var noAPICall = map[string][]string{
 		"POST /api/agents/{name}/apps/{kind}", "POST /v1/{org}/agents/app", "POST /v1/{org}/ext/{name}/{method}", "POST /v1/{org}/extensions/{name}/command",
 		"POST /v1/{org}/extensions/tools/{tool}/call", "POST /v1/{org}/extensions/catalog",
 	},
-	"it makes, joins, leaves, pays for or deletes a whole org, which a key belongs to": {
-		"POST /api/orgs", "GET /api/join/{code}", "POST /api/join/{code}", "POST /api/leave", "DELETE /api/org", "POST /api/billing/assertion",
+	"it makes, joins, leaves or deletes a whole org, which a key belongs to": {
+		"POST /api/orgs", "GET /api/join/{code}", "POST /api/join/{code}", "POST /api/leave", "DELETE /api/org",
 	},
 	"it ends in the browser that began it":                         {"POST /api/connections/{name}/connect", "POST /api/connections/{name}/items/{item}/connect"},
 	"web thread attachments are private to signed-in participants": {"GET /api/messages/files/{id}"},
@@ -276,8 +276,8 @@ func TestAKeyDoesWhatItsPersonDoesInTheConsole(t *testing.T) {
 		{message, "POST", "/v1/members", body{"kind": "hire", "name": "triage"}, 403},
 		// Without managing the org, an owner's key makes and changes no hire.
 		{start, "PATCH", "/v1/members/ops", body{"prompt": "Deploy."}, 403},
-		{start, "POST", "/v1/members", body{"kind": "hire", "name": "triage", "key": "sk-ant-right"}, 403},
-		{manage, "POST", "/v1/members", body{"kind": "hire", "name": "triage", "key": "sk-ant-right"}, 201},
+		{start, "POST", "/v1/members", body{"kind": "hire", "name": "triage", "key": "sk-ant-right", "e2b_key": "e2b-test-key"}, 403},
+		{manage, "POST", "/v1/members", body{"kind": "hire", "name": "triage", "key": "sk-ant-right", "e2b_key": "e2b-test-key"}, 201},
 		{manage, "PATCH", "/v1/members/ops", body{"prompt": "Deploy.", "name": "deployer"}, 200},
 		{bobs, "PATCH", "/v1/members/deployer", body{"prompt": "Mine."}, 403},
 		{bobs, "DELETE", "/v1/members/triage", nil, 403},

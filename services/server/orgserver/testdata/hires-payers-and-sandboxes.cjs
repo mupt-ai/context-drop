@@ -22,7 +22,7 @@ async function check(browser, mobile) {
   const inventory = { mine: [plan], can_org: true, org: [sandbox], subscriptions: [{ id: plan.kind, name: "ChatGPT" }] };
   const atlas = { name: "atlas", agent: "agent-atlas/pi-demo", provider: plan.kind, model: model.id, key_from: "Bob", own_key: true,
     sandbox: true, can_edit: true, sources: [] };
-  const roster = { can_make: true, server_model: true, server_sandbox: false, sender_plans: true, max_prompt: 5000, agents: [atlas], providers: [] };
+  const roster = { can_make: true, server_model: true, sender_plans: true, max_prompt: 5000, agents: [atlas], providers: [] };
   let release, hold = new Promise(resolve => { release = resolve; });
   const payload = (method, url, body) => ({ method, url, body });
   await page.route("**/*", async route => {
@@ -83,8 +83,7 @@ async function check(browser, mobile) {
     await dialog.getByLabel("Name", { exact: true }).fill("scout");
     assert.equal(await make.count(), 0);
     release();
-    const account = dialog.getByRole("combobox", { name: "E2B Account" });
-    await choose(dialog, "E2B Account", sandbox.label);
+    await dialog.getByText(sandbox.label).waitFor();
     assert.equal(await dialog.getByLabel("Name", { exact: true }).inputValue(), "scout");
     await capture("create-saved");
     await make.click();
@@ -108,7 +107,6 @@ async function check(browser, mobile) {
     const editSandbox = payload("PUT", `/api/agents/atlas?org=workshop&agent=${encodeURIComponent(atlas.agent)}`, { e2b_saved: true });
     assert.deepEqual(writes.slice(1), [editSandbox, editSandbox]);
 
-    roster.server_sandbox = true;
     await go("hires/atlas/model");
     const change = button(page, "Change");
     await change.click();
@@ -134,31 +132,23 @@ async function check(browser, mobile) {
 
     await go("hires");
     await newHire();
-    await account.getByText(sandbox.label).waitFor();
+    await dialog.getByText(sandbox.label).waitFor();
     inventory.org = [];
     await reload();
-    await account.getByText("Choose an E2B account").waitFor();
+    await dialog.getByText("No organization sandbox credential is saved.", { exact: false }).waitFor();
     assert.ok(await make.isDisabled());
     inventory.org = [sandbox];
     await reload();
-    assert.ok(await make.isDisabled());
-    await choose(dialog, "E2B Account", sandbox.label);
-    await account.click();
-    await page.keyboard.press("ArrowDown");
-    await reload();
-    await page.keyboard.press("Enter");
-    await account.getByText("The Server’s E2B Account").waitFor();
     await choose(dialog, "Provider", "Subscription");
     await choose(dialog, "Provider", "The Server's Model");
     await reload();
-    await account.getByText("The Server’s E2B Account").waitFor();
+    await dialog.getByText(sandbox.label).waitFor();
     await dialog.getByLabel("Name", { exact: true }).fill("orbit");
     await make.click();
     await dialog.waitFor({ state: "hidden" });
-    assert.deepEqual(writes.at(-1), payload("POST", "/api/agents?org=workshop", { name: "orbit", e2b_server: true }));
+    assert.deepEqual(writes.at(-1), payload("POST", "/api/agents?org=workshop", { name: "orbit", e2b_saved: true }));
 
     inventory.org = [];
-    roster.server_sandbox = false;
     await go("hires");
     await newHire();
     await dialog.getByText("No organization sandbox credential is saved.", { exact: false }).waitFor();

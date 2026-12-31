@@ -101,10 +101,7 @@ func (f *FakeWorker) Given() []WorkerTurn {
 
 type computer struct {
 	Key, Template, Error string
-	Metered              bool
 }
-
-const MeteredSeconds = 7
 
 var (
 	channelRE = regexp.MustCompile(`(?m)^to: (\S+)$`)
@@ -361,13 +358,6 @@ func (f *FakeWorker) runInput(ctx context.Context, in workerInput, offers <-chan
 		return http.StatusConflict, map[string]any{"error": "another server is writing this hire's conversation", "written": true}
 	case err != nil:
 		return http.StatusInternalServerError, map[string]string{"error": err.Error()}
-	case in.Computer != nil && in.Computer.Metered:
-
-		var ran int64
-		if strings.Contains(in.Text, "run: ") {
-			ran = MeteredSeconds
-		}
-		return http.StatusOK, map[string]any{"failed": failed, "computer_seconds": ran, "accepted": steered}
 	default:
 		return http.StatusOK, map[string]any{"failed": failed, "accepted": steered}
 	}

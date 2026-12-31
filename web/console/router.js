@@ -14,7 +14,6 @@ export const PAGES = {
   credentials: "Credentials",
   "api-keys": "API Keys",
   mods: "Mods",
-  billing: "Billing",
   "org-settings": "Settings",
   settings: "Personal Settings",
 };
@@ -26,7 +25,6 @@ export function hasPage(id) {
   if (["inbox", "people", "api-keys", "mods", "settings"].includes(id)) return !!me.user;
   if (id === "hires") return !!state.keeps_agents;
   if (id === "credentials") return !!state.keeps_agents && !!me.user; // a person's own, and an owner's org's
-  if (id === "billing") return !!state.billing;
   return id !== "org-settings" || isOwner();
 }
 

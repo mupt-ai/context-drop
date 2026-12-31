@@ -2809,10 +2809,6 @@
             "type": "boolean",
             "description": "It takes what people say to the org's app."
           },
-          "e2b_server": {
-            "type": "boolean",
-            "description": "Use the server's E2B account on creation, even if the organization has a saved key."
-          },
           "e2b_saved": {
             "type": "boolean",
             "description": "Require the organization's saved E2B key. Creation prefers it by default when no account is specified."

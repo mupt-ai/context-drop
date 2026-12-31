@@ -7,7 +7,7 @@ const user = { id: "ada", name: "Ada", email: "ada@example.invalid", added_at: "
 const models = ["Pro", "Mini", "Lite"].map(name => ({ id: name, name, in: "$1", out: "$2" }));
 const data = {
   me: { user, orgs: [{ id: "demo" }], logins: [] },
-  state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], groups: [], agents: [],
+  state: { org: "demo", keeps_agents: true, role: "owner", people: [user], groups: [], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
   agents: { can_make: true, providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
     agents: [{ name: "luka", agent: "agent-luka", at: "2026-12-20T19:00:00Z", can_edit: true, own_key: true, model: "Pro", provider: "nova", tools: [],
@@ -58,7 +58,7 @@ async function check(browser, width) {
   assert.ok(await fits());
   me();
   for (const hash of ["agents", "messages/one", "machines", "people", "connections", "settings", "org-settings",
-    "activity", "billing", "mods", "mods/tool", "credentials", "hires", "hires/luka", "hires/luka/api",
+    "activity", "mods", "mods/tool", "credentials", "hires", "hires/luka", "hires/luka/api",
     "hires/luka/messaging", "hires/luka/permissions", "hires/luka/tools", "hires/luka/prompt", model]) {
     await go(hash);
     const view = "#v-" + hash.split("/")[0];

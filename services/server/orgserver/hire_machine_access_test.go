@@ -43,7 +43,7 @@ func newAccessFixture(t *testing.T) accessFixture {
 	go (local.Daemon{Membership: member, ScanEvery: 20 * time.Millisecond, Local: local.Shared{Local: accessMachine{m}, Machine: m.name, All: true, Accept: agentapi.AcceptOrg}}).Run(ctx)
 	creator := l.add(l.invite(l.ada), &fakeMachine{name: "fixture-laptop"}, agentapi.AcceptOrg)
 	var st hireapi.Status
-	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, &st), 201)
+	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Key: "sk-ant-right"}, &st), 201)
 	waitFor(t, "fixture hire and machine", func() bool {
 		a := l.server.agents("lab")
 		return slices.ContainsFunc(a, func(a agentapi.Agent) bool { return a.ID == st.Agent }) && slices.ContainsFunc(a, func(a agentapi.Agent) bool { return a.Machine == m.name })
@@ -345,7 +345,7 @@ func TestHireMachineAccessMidTurnGrantRaceAndRevocation(t *testing.T) {
 	l.add(l.invite(l.ada), laptop, agentapi.AcceptOrg)
 
 	var st hireapi.Status
-	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{Name: "scout", Key: "sk-ant-right"}, &st), http.StatusCreated)
+	requiretest.Equal(t, l.ada.call("POST", "agents?org=lab", true, hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Key: "sk-ant-right"}, &st), http.StatusCreated)
 	// Give scout pre-existing legacy access to fixture-laptop (mirroring the production hire state).
 	changeAgentsState(t, l, func(state map[string]any) {
 		state["agents"].(map[string]any)["scout"].(map[string]any)["machines"] = []string{"fixture-laptop"}

@@ -317,7 +317,7 @@ func TestHireLinkedDMVsChannelDirectContinuity(t *testing.T) {
 	agents := newAgents(t, "")
 	l := newLab(t, ext, agents)
 	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, agentapi.AcceptOrg)
-	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), Key: "sk-ant-right", Machines: []string{hireapi.All}})
+	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Front: new(true), Key: "sk-ant-right", Machines: []string{hireapi.All}})
 	connect(t, l.Org, ext, "lab")
 	adaID := l.Ada.Me().User.ID
 	_, err := l.Server.Store().DB().Exec(
@@ -374,7 +374,7 @@ func TestHireSendAppSlackVsConsole(t *testing.T) {
 	agents := newAgents(t, "")
 	l := newLab(t, ext, agents)
 	laptop := l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, agentapi.AcceptOrg)
-	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{
+	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key",
 		Name: "ops", Front: new(true), Key: "sk-ant-right",
 		Machines: []string{hireapi.All}, Channels: []string{"C0000DEP"}, ChannelNames: []string{"#deploys"},
 	})

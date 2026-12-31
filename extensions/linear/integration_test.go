@@ -153,7 +153,7 @@ func TestLinearCommentReachesHireAndAgent(t *testing.T) {
 	o, fl, laptop, c := linearOrg(t, orgtest.NewAgents(t, ""))
 	ctx := context.Background()
 	var st hireapi.Status
-	if err := c.Post(ctx, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Allow: []string{"send_to_linear"}}, &st); err != nil {
+	if err := c.Post(ctx, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right", Allow: []string{"send_to_linear"}}, &st); err != nil {
 		t.Fatal(err)
 	}
 	orgtest.WaitFor(t, "ops online", func() bool {

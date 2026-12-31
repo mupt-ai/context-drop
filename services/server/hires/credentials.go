@@ -283,7 +283,7 @@ func (e *Ext) savedE2B(org string, c hire) (string, error) {
 	return e.host.Unseal(cr.E2B)
 }
 
-// authorizedSource checks stored billing, not what an editor may select.
+// authorizedSource checks stored credential ownership, not what an editor may select.
 func (c hire) authorizedSource() bool {
 	if hireapi.IsSub(c.Provider) {
 		return c.ModelFrom != "" && c.ModelFrom != hireapi.CredsOrg && !c.PlanAt.IsZero()

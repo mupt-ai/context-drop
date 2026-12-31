@@ -64,7 +64,7 @@ func TestHireDirectHistoryAcrossLinkedExtensionConsoleAndWeb(t *testing.T) {
 	l := newLab(t, ext, agents)
 	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
-	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
 	ops := hireOf(t, l.ada, "ops").Agent
 	ada := l.ada.me().User.ID
 	bob := l.bob.me().User.ID
@@ -293,7 +293,7 @@ func delegationLab(t *testing.T) (lab, *fakeWorker, string, *numberedStarter, ag
 
 	mini2 := &numberedStarter{fakeMachine: &fakeMachine{name: "mini2"}}
 	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
-	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
 	ops := hireOf(t, l.ada, "ops").Agent
 	m, err := agentapi.Join(context.Background(), nil, l.srv.URL, l.invite(l.ada), "mini2")
 	requiretest.NoError(t, err)

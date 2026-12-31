@@ -245,8 +245,8 @@ func newAgentsServer(t *testing.T, list hireapi.List) *agentsServer {
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			a.sent = append(a.sent, in)
 			// As the server does: a computer first, then anything the test has it refuse.
-			if strings.HasSuffix(r.URL.Path, "/create") && !a.list.ServerSandbox && in.E2BKey == "" && !a.hasSaved(hireapi.KindE2B) {
-				sdk.WriteError(w, http.StatusBadRequest, "e2b_required", "this server has no E2B account")
+			if strings.HasSuffix(r.URL.Path, "/create") && in.E2BKey == "" && !a.hasSaved(hireapi.KindE2B) {
+				sdk.WriteError(w, http.StatusBadRequest, "e2b_required", "a hire needs an E2B key")
 				return
 			}
 			if in.E2BKey == "e2b_wrong" {
@@ -340,7 +340,7 @@ func TestCreateWithNoNameAsksForEverythingAndMakesIt(t *testing.T) {
 	out := srv.mustRun(t, s, "create")
 	requiretest.Equal(t, len(srv.sent), 1)
 	got := srv.sent[0]
-	// Every agent has a computer: with no E2B account on the server, the key for it is asked for, not whether.
+	// Without a saved E2B key, the wizard asks for one.
 	want := hireapi.Settings{Name: "ops", Key: "sk-ant-secret", Model: hireapi.Model{Provider: "anthropic", Model: "claude-opus-5-5"},
 		Machines: []string{"laptop", "devbox"}, E2BKey: "e2b_org_key"}
 	requiretest.That(t, reflect.DeepEqual(got, want), "made %+v, want %+v", got, want)
@@ -430,8 +430,8 @@ func TestKeysTypedInTheWizardAreSavedForTheNextAgent(t *testing.T) {
 
 // Keys kept only for the agent are sent with it, as before there was anything to save.
 func TestKeysTypedInTheWizardCanBeTheAgentsOwn(t *testing.T) {
-	srv := newAgentsServer(t, hireapi.List{ServerSandbox: true})
-	srv.creds = &hireapi.Credentials{Mine: &[]hireapi.SavedItem{}, Org: []hireapi.SavedItem{}}
+	srv := newAgentsServer(t, hireapi.List{})
+	srv.creds = &hireapi.Credentials{Mine: &[]hireapi.SavedItem{}, Org: []hireapi.SavedItem{{Kind: hireapi.KindE2B}}}
 	s := &scripted{answers: map[string][]any{
 		"Name It": {"ops"},
 
@@ -447,7 +447,7 @@ func TestKeysTypedInTheWizardCanBeTheAgentsOwn(t *testing.T) {
 
 // `--key saved` and `--e2b-key saved` put an agent on saved credentials, and the list says whose it is on.
 func TestSavedInPlaceOfAKeyPutsAnAgentOnSavedCredentials(t *testing.T) {
-	srv := newAgentsServer(t, hireapi.List{ServerSandbox: true})
+	srv := newAgentsServer(t, hireapi.List{})
 	srv.mustRun(t, &scripted{}, "edit", "ops", "--key", "saved", "--e2b-key", "saved")
 	if want := (hireapi.Settings{Name: "ops", KeySaved: true, E2BSaved: true}); len(srv.sent) != 1 || !reflect.DeepEqual(srv.sent[0], want) {
 		t.Fatalf("sent %+v, want %+v", srv.sent, want)
@@ -529,9 +529,9 @@ func TestConnectShowsTheCodeAndWaitsUntilThePersonHasSignedIn(t *testing.T) {
 // A subscription is the first thing the wizard offers to think with, before every provider a key is brought
 // from: one the person is signed in to asks which of its models, and takes no key.
 func TestTheWizardPutsAnAgentOnASubscriptionThePersonIsSignedInTo(t *testing.T) {
-	srv := newAgentsServer(t, hireapi.List{ServerSandbox: true})
+	srv := newAgentsServer(t, hireapi.List{})
 	astra, sol := hireapi.SubModel{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}, hireapi.SubModel{ID: "openai/gpt-6.2-sol", Name: "gpt-6.2-sol"}
-	srv.creds = &hireapi.Credentials{Subscriptions: []hireapi.SubKind{{ID: "openai_codex", Name: "ChatGPT"}, {ID: "xai_grok", Name: "Grok"}}, Org: []hireapi.SavedItem{},
+	srv.creds = &hireapi.Credentials{Subscriptions: []hireapi.SubKind{{ID: "openai_codex", Name: "ChatGPT"}, {ID: "xai_grok", Name: "Grok"}}, Org: []hireapi.SavedItem{{Kind: hireapi.KindE2B}},
 		Mine: &[]hireapi.SavedItem{{Kind: "openai_codex", Subscription: true, Name: "ChatGPT", Account: "sam@example.com", Model: astra.ID, Models: []hireapi.SubModel{astra, sol}}}}
 	s := &scripted{answers: map[string][]any{
 		"Name It": {"ops"},
@@ -560,8 +560,8 @@ func TestTheWizardSignsAPersonInToASubscriptionTheyChoose(t *testing.T) {
 	openBrowser, subTick = func(string) error { return nil }, time.Millisecond
 	t.Cleanup(func() { openBrowser, subTick = oldOpen, oldTick })
 
-	srv := newAgentsServer(t, hireapi.List{ServerSandbox: true})
-	srv.creds = &hireapi.Credentials{Subscriptions: []hireapi.SubKind{{ID: "openai_codex", Name: "ChatGPT"}}, Org: []hireapi.SavedItem{}, Mine: &[]hireapi.SavedItem{}}
+	srv := newAgentsServer(t, hireapi.List{})
+	srv.creds = &hireapi.Credentials{Subscriptions: []hireapi.SubKind{{ID: "openai_codex", Name: "ChatGPT"}}, Org: []hireapi.SavedItem{{Kind: hireapi.KindE2B}}, Mine: &[]hireapi.SavedItem{}}
 	srv.finishes = []any{hireapi.SubFinished{Status: "pending", RetryAfter: 1}, hireapi.SubFinished{Status: "connected", Name: "ChatGPT"}}
 	srv.signed = &hireapi.SavedItem{Kind: "openai_codex", Subscription: true, Name: "ChatGPT", Model: "openai/gpt-6.3-astra", Models: []hireapi.SubModel{{ID: "openai/gpt-6.3-astra", Name: "gpt-6.3-astra"}}}
 	s := &scripted{answers: map[string][]any{
@@ -585,16 +585,18 @@ func TestTheWizardSignsAPersonInToASubscriptionTheyChoose(t *testing.T) {
 
 // A model the server could not reach is said on the page, and another is picked without starting over.
 func TestAModelThatDoesNotAnswerIsPickedAgain(t *testing.T) {
-	srv := newAgentsServer(t, hireapi.List{ServerModel: true, ServerSandbox: true})
+	srv := newAgentsServer(t, hireapi.List{ServerModel: true})
+	srv.creds = &hireapi.Credentials{Org: []hireapi.SavedItem{{Kind: hireapi.KindE2B}}}
 	srv.refuse = []*agentapi.Error{{Code: "model", Message: `openai did not answer as gpt-6.2-sol: model_error: 401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`}}
 	s := &scripted{answers: map[string][]any{
 		"Name It": {"ops"},
 
-		"Which Model?":               {"OpenAI", "This server's model"},
-		"Which OpenAI Model?":        {"GPT-6.2 Sol"},
-		"OpenAI API Key":             {"sk-wrong"},
-		"Which Agents Can It Reach?": {"No machines"},
-		"That Model Did Not Work":    {"Choose another"},
+		"Which Model?":                    {"OpenAI", "This server's model"},
+		"Which OpenAI Model?":             {"GPT-6.2 Sol"},
+		"OpenAI API Key":                  {"sk-wrong"},
+		"Which Agents Can It Reach?":      {"No machines"},
+		"That Model Did Not Work":         {"Choose another"},
+		"Save Keys for the Organization?": {"Only for ops"},
 	}}
 	srv.mustRun(t, s, "create")
 	requiretest.Equal(t, len(srv.sent), 2)
@@ -624,7 +626,8 @@ func onServerModel() map[string][]any {
 // Someone who leaves while the server makes the agent is told of the agent it made, not that nothing
 // changed.
 func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
-	srv := newAgentsServer(t, hireapi.List{ServerModel: true, ServerSandbox: true})
+	srv := newAgentsServer(t, hireapi.List{ServerModel: true})
+	srv.creds = &hireapi.Credentials{Org: []hireapi.SavedItem{{Kind: hireapi.KindE2B}}}
 	s := &scripted{leaves: "Making ops", answers: onServerModel()}
 	out, err := srv.run(t, s, "create")
 	requiretest.That(t, err == nil && s.running("ops"), "%v, notes %v\n%s", err, s.notes, out)
@@ -646,7 +649,7 @@ func TestLeavingWhileItIsMadeStillSaysItWasMade(t *testing.T) {
 // Changing the E2B key of an agent that has a computer says that the computer does not move, and asks
 // before throwing it away.
 func TestChangingTheE2BKeyAsksBeforeThrowingTheComputerAway(t *testing.T) {
-	srv := newAgentsServer(t, hireapi.List{ServerSandbox: true, Agents: []hireapi.Status{{Name: "ops", Sandbox: true, Model: hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}}})
+	srv := newAgentsServer(t, hireapi.List{Agents: []hireapi.Status{{Name: "ops", Sandbox: true, Model: hireapi.Model{Provider: "anthropic", Model: "claude-sonnet-5-5"}}}})
 	s := &scripted{answers: map[string][]any{
 		"Change What About ops?": {"The E2B key"},
 		"Move Its Computer?":     {"Keep the computer"},
@@ -756,7 +759,8 @@ func TestCreateAsksWhetherAndWhereItStartsAgentsOnThisMachine(t *testing.T) {
 		{name: "said by flag, for this folder", machines: "Every machine in the org", args: []string{"--start-here"}, let: []string{opsID}, folders: []string{here}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := newAgentsServer(t, hireapi.List{ServerModel: true, ServerSandbox: true})
+			srv := newAgentsServer(t, hireapi.List{ServerModel: true})
+			srv.creds = &hireapi.Credentials{Org: []hireapi.SavedItem{{Kind: hireapi.KindE2B}}}
 			var let []string
 			srv.starters = tc.already
 			srv.letStart = func(who string, on bool) (bool, error) {
@@ -887,7 +891,8 @@ func TestCreateShowsAndOpensPendingAppInstallLinks(t *testing.T) {
 			old := openBrowser
 			openBrowser = func(url string) error { opened = append(opened, url); return nil }
 			t.Cleanup(func() { openBrowser = old })
-			srv := newAgentsServer(t, hireapi.List{ServerModel: true, ServerSandbox: true})
+			srv := newAgentsServer(t, hireapi.List{ServerModel: true})
+			srv.creds = &hireapi.Credentials{Org: []hireapi.SavedItem{{Kind: hireapi.KindE2B}}}
 			srv.apps = []hireapi.StatusApp{app}
 			s := &scripted{answers: map[string][]any{"Name It": {"ops"}, "Which Model?": {0}, "Which Agents Can It Reach?": {0}}}
 			out := srv.mustRun(t, s, tc.args...)

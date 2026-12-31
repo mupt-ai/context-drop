@@ -260,7 +260,7 @@ func TestKeysToAHireGoWithItAndWithWhoeverMadeThem(t *testing.T) {
 	a.answers(a.send(appMessage{Text: "hi"}))
 	l.approved(t, desk.Client, "agents/remove", map[string]string{"name": "robbie"})
 	requiretest.Equal(t, keptFor(t, l.org, k.ID), 0)
-	l.approved(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"})
+	l.approved(t, desk.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "robbie", Key: "sk-ant-right"})
 	requiretest.Equal(t, a.call("POST", "/v1/messages", appMessage{Text: "hi"}, nil), http.StatusUnauthorized)
 
 	b, k2 := l.hireApp(l.bob, "robbie", "again")

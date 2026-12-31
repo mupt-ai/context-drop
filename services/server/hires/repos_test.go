@@ -104,9 +104,9 @@ func TestRepositorySettingsAndToolScope(t *testing.T) {
 func TestDefaultDeniedWriteToolsAndChanges(t *testing.T) {
 	ctx := context.Background()
 	h := &fakeRepoHost{connected: true, tools: fakeRepoTools()}
-	e := Ext{E2BKey: "test", host: h}
+	e := Ext{host: h}
 	for _, fresh := range []bool{true, false} {
-		c := hire{Repos: []string{"*"}, Denied: []string{"bash"}}
+		c := hire{E2BSealed: "test", Repos: []string{"*"}, Denied: []string{"bash"}}
 		requiretest.NoError(t, e.apply("org", &c, hireapi.Settings{}, fresh))
 		tool := "git_comment"
 		if e.agentHas(ctx, "org", c, tool) || !slices.Contains(e.catalog(ctx, "org").denied(c), tool) {
@@ -129,8 +129,8 @@ func TestAppDefaultsSurviveReload(t *testing.T) {
 		h := &fakeRepoHost{tools: fakeRepoTools()}
 		h.tools[0].Tool.HireDefault = false
 		h.tools[1].Tool.HireDefault = false
-		e := Ext{E2BKey: "test", host: h}
-		c := hire{Repos: []string{"team/docs"}}
+		e := Ext{host: h}
+		c := hire{E2BSealed: "test", Repos: []string{"team/docs"}}
 		requiretest.NoError(t, e.apply("org", &c, hireapi.Settings{Allow: []string{"git_comment"}, Deny: []string{"git_read_pr"}}, fresh))
 		b, err := json.Marshal(c)
 		requiretest.NoError(t, err)

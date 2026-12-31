@@ -7,7 +7,7 @@ const user = { id: "ada", name: "Ada", email: "ada@example.invalid", added_at: "
 const models = ["Pro", "Mini", "Lite"].map(name => ({ id: name, name, in: "$1", out: "$2" }));
 const data = {
   me: { user, orgs: [{ id: "demo" }], logins: [] },
-  state: { org: "demo", keeps_agents: true, billing: true, role: "owner", people: [user], agents: [],
+  state: { org: "demo", keeps_agents: true, role: "owner", people: [user], agents: [],
     machines: [{ name: "desk", online: true, agents: 0, joined_at: user.added_at }] },
   agents: { providers: [{ id: "nova", name: "Nova", models }], tools: [], sandbox_tools: [], max_prompt: 500,
     agents: [{ name: "luka", agent: "agent-luka", can_edit: true, model: "Pro", provider: "nova", tools: [],

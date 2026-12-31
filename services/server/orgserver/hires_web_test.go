@@ -35,8 +35,8 @@ func staffedLab(t *testing.T) (l lab, ext *fakeExt, _ struct{}, laptop, desk dae
 	l = newLab(t, ext, newAgents(t, ""))
 	laptop = l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
 	desk = l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
-	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
-	l.approved(t, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Machines: []string{"desk"}})
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right", Front: new(true), Machines: []string{hireapi.All}})
+	l.approved(t, desk.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "robbie", Key: "sk-ant-right", Machines: []string{"desk"}})
 	return l, ext, struct{}{}, laptop, desk
 }
 
@@ -95,9 +95,9 @@ func TestConsoleHireCRUDAndOwnership(t *testing.T) {
 		callCase{l.ada, "PUT", "agents/robbie", map[string]any{"prompt": "do as Ada says"}, 200},
 		callCase{l.ada, "PUT", "agents/ops", map[string]any{"prompt": "lost", "e2b_key": "e2b-wrong"}, 400},
 		callCase{l.ada, "PUT", "agents/ops", map[string]any{"prompt": "lost", "deny": []string{"teleport"}}, 400},
-		callCase{l.bob, "POST", "agents", map[string]any{"name": "triage", "key": "sk-ant-right"}, 403},
-		callCase{l.ada, "POST", "agents", map[string]any{"name": "triage", "key": "sk-ant-wrong"}, 502},
-		callCase{l.ada, "POST", "agents", map[string]any{"name": "triage", "key": "sk-ant-right", "prompt": "You triage bug reports."}, 201},
+		callCase{l.bob, "POST", "agents", map[string]any{"e2b_key": "e2b-test-key", "name": "triage", "key": "sk-ant-right"}, 403},
+		callCase{l.ada, "POST", "agents", map[string]any{"e2b_key": "e2b-test-key", "name": "triage", "key": "sk-ant-wrong"}, 502},
+		callCase{l.ada, "POST", "agents", map[string]any{"e2b_key": "e2b-test-key", "name": "triage", "key": "sk-ant-right", "prompt": "You triage bug reports."}, 201},
 	)
 
 	var list hireapi.List
@@ -208,7 +208,7 @@ func TestConsoleAndCLIShareAppToolGrants(t *testing.T) {
 	ext.connected["lab"] = true
 	l := newLab(t, ext, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "robbie", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil, 201)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "robbie", Key: "sk-ant-right", Repos: []string{"org/docs"}}, nil, 201)
 	check := func(on bool) {
 		a := hireOf(t, l.bob, "robbie")
 		requiretest.That(t, slices.Contains(a.Denied, "demo_read") != on && slices.Contains(a.Tools, "demo_read") == on && slices.Contains(a.Denied, "demo_watch"), "on=%t tools=%v denied=%v", on, a.Tools, a.Denied)
@@ -226,7 +226,7 @@ func TestOrgHireQueuedConsoleMessageDoesNotSurviveRejoin(t *testing.T) {
 	resume := stallWorker(t, w)
 	l := newLab(t, ext)
 	runCalls(t,
-		callCase{l.ada, "POST", "agents", hireapi.Settings{Name: "team", Key: "sk-ant-right"}, 201},
+		callCase{l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "team", Key: "sk-ant-right"}, 201},
 		callCase{l.ada, "POST", "agents/team/messages", map[string]string{"text": "stall once"}, 202},
 	)
 	<-w.Stalled
@@ -249,12 +249,12 @@ func TestOnlyAnOwnerMakesAHireAndItStartsWithNoMachines(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
 	desk := l.add(l.invite(l.bob), &fakeMachine{name: "desk"}, agentapi.AcceptOrg)
 	for _, key := range []string{"", " \t\n", "sk-ant-right"} {
-		err := desk.Post(t.Context(), "agents/create", hireapi.Settings{Name: "scout", Key: key}, nil)
+		err := desk.Post(t.Context(), "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "scout", Key: key}, nil)
 		requiretest.That(t, code(err) == "approval_required", "key %q: %v", key, err)
 	}
 	var got consoleAgent
-	labCall(t, l.bob, "POST", "agents", hireapi.Settings{Name: "test", Key: "sk-ant-right"}, nil, 403)
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "test", Key: "sk-ant-right"}, &got, 201)
+	labCall(t, l.bob, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "test", Key: "sk-ant-right"}, nil, 403)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "test", Key: "sk-ant-right"}, &got, 201)
 	requiretest.That(t, got.Machines != nil && len(got.Machines) == 0 && !got.Front && got.CanEdit, "grants: %+v", got.Status)
 	for _, tc := range []struct {
 		machines []string
@@ -325,7 +325,7 @@ func TestHiresRosterDoesNotWaitForSubscriptionDiscovery(t *testing.T) {
 
 func TestHireDMMatchesActualConversationAcrossRenameAndSessions(t *testing.T) {
 	l := newLab(t, newAgents(t, ""))
-	labCall(t, l.ada, "POST", "agents", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil, 201)
+	labCall(t, l.ada, "POST", "agents", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, nil, 201)
 
 	adaBefore := hireOf(t, l.ada, "ops")
 	bobBefore := hireOf(t, l.bob, "ops")
@@ -356,7 +356,7 @@ func TestHireDMMatchesActualConversationAcrossRenameAndSessions(t *testing.T) {
 	// A machine session (not signed in as a person) has no viewer DM ID.
 	o := newOrg(t, newAgents(t, ""))
 	m := o.join(&fakeMachine{name: "desk"})
-	requiretest.NoError(t, m.Post(t.Context(), "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"}, nil))
+	requiretest.NoError(t, m.Post(t.Context(), "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"}, nil))
 	link, err := m.WebLogin(t.Context())
 	requiretest.NoError(t, err)
 	_, tok, ok := strings.Cut(link, "#login=")
@@ -379,7 +379,7 @@ func TestHireMessagingSource(t *testing.T) {
 	source := dispatchSource{newFakeExt("dispatch", "Dispatch")}
 	l := newLab(t, source, newAgents(t, ""))
 	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
-	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right"})
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right"})
 	hire := consoleAgents(t, l.ada)["ops"]
 	if len(hire.Sources) != 1 {
 		t.Fatalf("sources: %+v", hire.Sources)
@@ -414,7 +414,7 @@ func TestHireChannelsStayWithTheirMessagingSource(t *testing.T) {
 	}
 	l := newLab(t, b, a, newAgents(t, ""))
 	laptop := l.add(l.invite(l.ada), &fakeMachine{name: "laptop"}, agentapi.AcceptOrg)
-	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Key: "sk-ant-right", Channels: []string{"dispatch:deploy"}})
+	l.approved(t, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Key: "sk-ant-right", Channels: []string{"dispatch:deploy"}})
 	hire := consoleAgents(t, l.ada)["ops"]
 	check := func(src dispatchSource, channel string, allowed bool) {
 		t.Helper()

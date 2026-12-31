@@ -330,16 +330,8 @@ type ServerConfig struct {
 	AgentsProvider    string
 	AgentsModel       string
 	AgentsBaseURL     string
-	// E2BKey is the E2B account hires' computers are made in, for orgs that bring no E2B key of their
-	// own; without it, a hire has a computer only when its org brings a key. E2BTemplate is the E2B
-	// template they are made from; empty is E2B's base image.
-	E2BKey      string
+	// E2BTemplate defaults to the base image.
 	E2BTemplate string
-	// BillingURL is the billing service (the services/billing/ module), for a server that bills orgs for the computers
-	// it pays for, and BillingToken the secret the two share. With them, a hire's computer on the
-	// server's E2B account runs only for an org that pays for it, and the org is billed for its time.
-	BillingURL   string
-	BillingToken string
 	// Tailscale makes the server a device in a Tailscale network and serves from there: it knows
 	// people and machines by their tailnet device, and has no accounts or invites of its own.
 	Tailscale bool
@@ -410,10 +402,7 @@ func LoadServerConfig() (ServerConfig, error) {
 		AgentsProvider: strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_PROVIDER")),
 		AgentsModel:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_MODEL")),
 		AgentsBaseURL:  strings.TrimSpace(os.Getenv("CONTEXT_DROP_AGENTS_BASE_URL")),
-		E2BKey:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_KEY")),
 		E2BTemplate:    strings.TrimSpace(os.Getenv("CONTEXT_DROP_E2B_TEMPLATE")),
-		BillingURL:     strings.TrimSpace(os.Getenv("CONTEXT_DROP_BILLING_URL")),
-		BillingToken:   strings.TrimSpace(os.Getenv("CONTEXT_DROP_BILLING_TOKEN")),
 		MaxBytes:       envInt64("CONTEXT_DROP_MAX_BYTES", 25*1024*1024),
 
 		HostSecret:         strings.TrimSpace(os.Getenv("CONTEXT_DROP_HOST_SECRET")),

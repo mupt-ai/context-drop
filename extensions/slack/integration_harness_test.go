@@ -337,6 +337,7 @@ func (o *staffed) create(t *testing.T, c agentapi.Client, in hireapi.Settings) s
 		in.Key = "sk-ant-right"
 	}
 	var st hireapi.Status
+	in.E2BKey = "e2b-test-key"
 	requiretest.NoError(t, c.Post(t.Context(), "agents/create", in, &st))
 	if machine, _, ok := agentapi.SplitID(st.Agent); !ok || machine != hireapi.Machine(in.Name) {
 		t.Fatalf("created status %+v", st)
@@ -370,7 +371,7 @@ func staffedLab(t *testing.T) (l lab, ext *slack.Ext, fs *fakeSlack, laptop, des
 	l = newLab(t, ext, newAgents(t, ""))
 	laptop = l.Add(l.Invite(l.Ada), &fakeMachine{Name: "laptop"}, agentapi.AcceptOrg)
 	desk = l.Add(l.Invite(l.Bob), &fakeMachine{Name: "desk"}, agentapi.AcceptOrg)
-	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{Name: "ops", Front: new(true), Key: "sk-ant-right"})
-	approved(t, l.Ada, desk.Client, "agents/create", hireapi.Settings{Name: "robbie", Key: "sk-ant-right"})
+	approved(t, l.Ada, laptop.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "ops", Front: new(true), Key: "sk-ant-right"})
+	approved(t, l.Ada, desk.Client, "agents/create", hireapi.Settings{E2BKey: "e2b-test-key", Name: "robbie", Key: "sk-ant-right"})
 	return l, ext, fs, laptop, desk
 }

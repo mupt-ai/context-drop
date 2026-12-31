@@ -159,8 +159,8 @@ async function checkPlans(page, server) {
   server.writes = [];
   server.answer = (method, file) => {
     if (method !== "GET") return {};
-    if (file === "/agent-credentials") return { mine: [{ kind: provider.id, subscription: true, at: "2026-01-01T00:00:00Z" }] };
-    return { can_make: true, server_sandbox: true, sender_plans: true, max_prompt: 5000, providers: [provider], agents: [{
+    if (file === "/agent-credentials") return { can_org: true, org: [{ kind: "e2b", id: "e2b" }], mine: [{ kind: provider.id, subscription: true, at: "2026-01-01T00:00:00Z" }] };
+    return { can_make: true, sender_plans: true, max_prompt: 5000, providers: [provider], agents: [{
       name: "atlas", agent: "agent-atlas", sources: [], can_edit: true, provider: provider.id, model: "sol", own_key: true, key_from: "Bob",
     }] };
   };
@@ -174,7 +174,7 @@ async function checkPlans(page, server) {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("orbit");
   const make = dialog.getByRole("button", { name: /^(Make Agent|Make Hire · Use ChatGPT Subscription)$/ });
-  await dialog.getByRole("combobox", { name: "E2B Account" }).getByText("The Server’s E2B Account").waitFor();
+  await dialog.getByText("Organization’s Saved E2B Key").waitFor();
   await make.click();
   assert.deepEqual(writes(), []);
   await choose("Provider", "Subscription");
@@ -188,7 +188,7 @@ async function checkPlans(page, server) {
   // so the console then returns to the hire list.
   const created = page.waitForURL("**#hires/orbit/activity");
   await make.click();
-  assert.deepEqual(writes(), [{ method: "POST", body: { name: "orbit", e2b_server: true, provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
+  assert.deepEqual(writes(), [{ method: "POST", body: { name: "orbit", e2b_saved: true, provider: "openai_codex", model: "sol", plan_at: "2026-01-01T00:00:00Z" } }]);
   await dialog.waitFor({ state: "hidden" });
   await created;
   await page.waitForURL("**#hires");

@@ -102,10 +102,6 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webHeaders(w)
-	if o := s.billingOrigin(); o != "" {
-		// The console's billing page reads and changes the org's billing at the billing service.
-		w.Header().Set("Content-Security-Policy", contentPolicy(o))
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	writeWebFile(w, r, name, page)
 }

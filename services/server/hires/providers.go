@@ -58,12 +58,8 @@ func (e *Ext) config(ctx context.Context, org string, c hire) (hireapi.Model, st
 	return m, e.Key, nil
 }
 
-// ownE2B reports whether a hire's computer is on a key the org brought, its own or a saved one,
-// and not on the server's account.
 func (c hire) ownE2B() bool { return c.E2BSealed != "" || c.E2BFrom != "" }
 
-// e2bKey is the key of the E2B account a hire's computer is in: its own, a saved one, or else the
-// server's.
 func (e *Ext) e2bKey(org string, c hire) (string, error) {
 	if c.E2BSealed != "" {
 		return e.host.Unseal(c.E2BSealed)
@@ -71,10 +67,7 @@ func (e *Ext) e2bKey(org string, c hire) (string, error) {
 	if c.E2BFrom != "" {
 		return e.savedE2B(org, c)
 	}
-	if e.E2BKey == "" {
-		return "", errors.New("this server has no E2B account for hires' computers; give a key with `cdrop hire edit NAME --e2b-key`")
-	}
-	return e.E2BKey, nil
+	return "", errors.New("E2B key required: use cdrop hire edit NAME --e2b-key KEY or --e2b-key saved")
 }
 
 // providerOf guesses a key's provider from how it starts.
