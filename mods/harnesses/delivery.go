@@ -27,6 +27,14 @@ func (r Runner) Attach(ctx context.Context, cmd *exec.Cmd, w agents.Work) (func(
 	if envValue(r.Env, "CDROP_LIVE_MESSAGES") != "1" {
 		return func() {}, nil
 	}
+	// Pi dispatches management commands by argv[1]. Prepending a flag
+	// would turn their arguments into a model prompt.
+	if w.Launch.Kind == "pi" && len(cmd.Args) > 1 {
+		switch cmd.Args[1] {
+		case "install", "remove", "uninstall", "update", "list", "config", "auth", "mcp":
+			return func() {}, nil
+		}
+	}
 	c, err := sdk.New(r.RelayURL, w.Token)
 	if err != nil {
 		return nil, err

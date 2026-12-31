@@ -19,7 +19,9 @@ func (r *Runtime) authenticate(ctx context.Context, req *http.Request) (id Ident
 	// Keep ordinary authentication failures opaque. A temporary failure
 	// must not make clients discard a valid credential.
 	var failure *Error
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	// A policy check between authentication steps can deny because its
+	// context ended. Treat that as inconclusive even if the error lost the cause.
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return Identity{}, gone
 	}
 	if errors.As(err, &failure) {

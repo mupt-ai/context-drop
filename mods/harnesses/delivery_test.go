@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,5 +98,38 @@ func TestAcceptedDelivery(t *testing.T) {
 	}
 	if reads.Load() != 2 {
 		t.Fatal(reads.Load())
+	}
+}
+
+func TestPiSubcommandPassthrough(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "pi")
+	if err := os.WriteFile(bin, []byte(`#!/bin/sh
+printf '%s\n' "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := Runner{Env: []string{"CDROP_LIVE_MESSAGES=1"}, RelayURL: "http://127.0.0.1", Binaries: map[string]string{"pi": bin}}
+	for _, name := range []string{"install", "remove", "uninstall", "update", "list", "config", "auth", "mcp"} {
+		t.Run(name, func(t *testing.T) {
+			args := []string{name, "local fixture", "-l"}
+			w := agents.Work{Token: "test-agent", Launch: agents.Launch{Kind: "pi", Args: args}}
+			cmd, err := r.Command(w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			cmd.Stdout = &out
+			closeInbox, err := r.Start(t.Context(), cmd, w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeInbox()
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != strings.Join(args, "\n")+"\n" || envValue(cmd.Env, "CDROP_INBOX_SOCKET") != "" {
+				t.Fatalf("unexpected delivery adapter for %q", out.String())
+			}
+		})
 	}
 }

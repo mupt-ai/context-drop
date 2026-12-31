@@ -63,6 +63,9 @@ Set `CDROP_LIVE_MESSAGES=1` locally when launching a signed-in harness
 or on the daemon alongside `CDROP_ALLOW_START=1` for
 managed processes. Restart an existing daemon to change its environment.
 Incoming messages may start model turns and incur costs.
+Pi management commands (install, remove, uninstall, update, list, config,
+auth and mcp) run with their original arguments and no inbox adapter.
+
 Pi polls once per second while idle and accepts on a matching user message
 start. Disabled extensions stay disabled. Claude includes one message as
 additional context per UserPromptSubmit, accepting on a successful hook

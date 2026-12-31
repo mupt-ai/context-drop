@@ -524,3 +524,26 @@ func TestAuthenticationOutage(t *testing.T) {
 	}
 	s.http("denied", "/discover", "", 401)
 }
+
+func TestDeadlineBetweenAuthenticationSteps(t *testing.T) {
+	cfg := config()
+	cfg.Limits.Timeout = 10 * time.Millisecond
+	var runtime *core.Runtime
+	cfg.Authenticate = func(ctx context.Context, _ string) (core.Identity, error) {
+		// The next provider lookup sees a closed context and returns denied.
+		<-ctx.Done()
+		return alice, runtime.WithProvider(ctx, owner, "invoke", "lookup", func(*core.Call) error {
+			t.Error("lookup ran after deadline")
+			return nil
+		})
+	}
+	runtime = core.New(cfg)
+	defer runtime.Close()
+	req := httptest.NewRequest("GET", "/discover", nil)
+	req.Header.Set("Authorization", "Bearer fixture")
+	rec := httptest.NewRecorder()
+	runtime.ServeHTTP(rec, req)
+	if rec.Code != 503 || rec.Body.Len() != 0 {
+		t.Fatalf("got status %d and %d response bytes", rec.Code, rec.Body.Len())
+	}
+}
