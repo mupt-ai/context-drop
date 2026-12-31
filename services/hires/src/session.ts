@@ -2,13 +2,15 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
 import { createAssistantMessageEventStream, type AssistantMessage, type Models } from "@earendil-works/pi-ai";
+import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { verifyKey } from "@mupt-ai/dari-gateway/keys";
 import { DARI_ROUTER, openModels, selection } from "./models.ts";
 import { drop, type JournalStorage, keep, openCopy, take, UncertainInvocation } from "./journal.ts";
+import { askWithout, type Swap } from "./refused.ts";
 import { logClient } from "./store.ts";
 import { transcript } from "./transcript.ts";
 import type { CheckRequest, Line, ReadRequest } from "./types.ts";
-import { exclusive } from "./util.ts";
+import { exclusive, messageOf } from "./util.ts";
 
 type Settled = durable.SettledSubmissionRecord;
 
@@ -26,21 +28,29 @@ const REFUSALS = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
 // The reasons providers give for ending an answer over its content.
 const STOPPED = /content_filter|refusal|sensitive|safety|blocklist|prohibited_content|spii|recitation|model_armor/i;
 
-// Fence generation and compaction model calls with journal intents so crashes never double-spend.
-export function fencedModels(models: Models, storage: JournalStorage, input: string, stopped: AbortSignal): Models {
+// Fence generation and compaction model calls with journal intents so crashes never double-spend. A request whose content
+// the provider refuses is made again without what it refuses, which leaveOut keeps out of later ones.
+export function fencedModels(models: Models, storage: JournalStorage, input: string, stopped: AbortSignal, leaveOut?: (left: Swap[], why: string) => Promise<void>): Models {
 	const begin = (kind: string, phase: string, signal?: AbortSignal) => storage.beginInvocation(
 		input, kind, phase, signal ? AbortSignal.any([stopped, signal]) : stopped, ctx,
 	);
 	let status = 0;
 	const observe = (response: { status: number }) => { status = response.status; };
-	const outcome = (message: AssistantMessage) => {
+	const read = (message: AssistantMessage) => {
 		const error = message.errorMessage ?? "";
 		const refusal = REFUSALS.has(status) && !message.content.length &&
 			(error.startsWith(`${status}:`) || error.startsWith(`${status} `) || /^[\w.-]+ API error \((\d+)\):/.exec(error)?.[1] === String(status));
 		const why = message.stopReason === "error" ? STOPPED.exec(message.rawStopReason ?? "")?.[0] : undefined;
-		if (message.stopReason === "deferred" || message.stopReason === "aborted" || (message.stopReason === "error" && !refusal && !why)) throw new UncertainInvocation();
+		return {
+			message: why ? { ...message, errorMessage: `The provider stopped this answer: ${why.replaceAll("_", " ").toLowerCase()}` } : message,
+			known: message.stopReason !== "deferred" && message.stopReason !== "aborted" && (message.stopReason !== "error" || refusal || !!why),
+			refused: !!why || (refusal && (status === 400 || status === 422) && !isContextOverflow(message)),
+		};
+	};
+	const outcome = ({ message, known }: ReturnType<typeof read>) => {
+		if (!known) throw new UncertainInvocation();
 		storage.confirmInvocation();
-		return why ? { ...message, errorMessage: `The provider stopped this answer: ${why.replaceAll("_", " ").toLowerCase()}` } : message;
+		return message;
 	};
 	const guarded: Pick<Models, "streamSimple" | "completeSimple"> = {
 		streamSimple(model, context, options) {
@@ -48,13 +58,30 @@ export function fencedModels(models: Models, storage: JournalStorage, input: str
 			const started = begin("pi.generation", "request", options?.signal).then(() => models.streamSimple(model, context, { ...options, onResponse: observe }));
 			return Object.assign(createAssistantMessageEventStream(), {
 				async *[Symbol.asyncIterator]() { yield* await started; },
-				async result() { return outcome(await (await started).result()); },
+				async result() {
+					const first = read(await (await started).result());
+					if (!first.refused || !leaveOut) return outcome(first);
+					const why = (first.message.errorMessage ?? "").slice(0, 200);
+					const without = await askWithout(context.messages, why, async (messages) => {
+						stopped.throwIfAborted();
+						options?.signal?.throwIfAborted();
+						status = 0;
+						return read(await models.streamSimple(model, { ...context, messages }, { ...options, onResponse: observe }).result());
+					});
+					if (!without) return outcome(first);
+					const message = outcome(without.answer);
+					// An error of another kind, such as a rate limit, says nothing about what was left out.
+					if (message.stopReason === "error") return message;
+					// One that is not kept out is refused again by the next request, and left out again.
+					await leaveOut(without.left, why).catch((error) => console.error("left out", messageOf(error)));
+					return message;
+				},
 			});
 		},
 		async completeSimple(model, context, options) {
 			status = 0;
 			await begin("pi.compaction", "summarize", options?.signal);
-			return outcome(await models.completeSimple(model, context, { ...options, onResponse: observe }));
+			return outcome(read(await models.completeSimple(model, context, { ...options, onResponse: observe })));
 		},
 	};
 	return new Proxy(models, {

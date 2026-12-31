@@ -26,6 +26,8 @@ interface Message {
 /** A message in the log, with whose it is and the turn it is in. */
 type Sent = By & { id: string; turn: string };
 export const MessageEntry = durable.defineEntry<Sent>("context-drop/message");
+/** What the provider refused is left out of what the model is given from here on. */
+export const LeftOutEntry = durable.defineEntry<{ why: string }>("context-drop/left-out");
 
 // How far back a reader's own part of a log that holds everyone's is looked for.
 const OWN_ENTRIES = 4000;
@@ -65,6 +67,7 @@ function renderEntries(entries: readonly durable.EntryRecord[]): Line[] {
 	const calls = new Map<string | undefined, Line>();
 	for (const e of entries) {
 		if (e.kind === "pi.reset" || e.kind === "pi.compaction") out.push({ role: "compacted", text: "" });
+		if (LeftOutEntry.is(e)) out.push({ role: "error", text: `The AI provider refused something new, so it was left out: ${e.data.why}` });
 		for (const m of (e.model ?? []) as Message[]) {
 			const time = m.timestamp ? new Date(m.timestamp).toISOString() : undefined;
 			if (m.role === "user") out.push({ role: "user", text: partText(m.content), time });

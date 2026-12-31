@@ -422,6 +422,8 @@ func TestCustomCredentialAllowlistAndRotation(t *testing.T) {
 			turn := wantWorkerTurn(t, w, turnIdx)
 			turnIdx++
 			requiretest.That(t, turn.Model.Model == name+"-model" && turn.Model.BaseURL == endpoint && turn.Key == key, "%s turn: %q %+v", name, turn.Key, turn.Model)
+			// A key that changes while a message is still being finished has it worked on again.
+			waitFor(t, name+" done", func() bool { return hireOf(t, l.ada, name).Waiting == 0 })
 		}
 	}
 	checkTurns("first")

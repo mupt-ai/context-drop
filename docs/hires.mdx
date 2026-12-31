@@ -338,6 +338,7 @@ These never go into it, and never join a run for the org. Each keeps a history o
 ### What Else It Keeps
 
 - **Slack images** ([files](/slack#files-people-attach)): stored in the log and sent to the model with later requests. Up to four per message, 1.5 MB each after fitting. No other copy is kept.
+- **Refused messages.** If the AI provider refuses a message, an image or a tool result, the hire leaves it out and goes on with its other work. It tells the sender, in the chat they wrote in. Activity keeps the original and the provider's reason.
 - **Interrupted work** resumes from the last commit. If the outcome of a model call is unknown, the message fails, with the follow-ups the model had read by then. The next message goes on in the same memory. Check for completed actions before resending. Messages and computer commands are not rerun; the model is told and decides. A duplicate message runs once.
 - **Replaceable servers and workers.** Workers hold only an in-memory copy of the log, so ephemeral disks (Cloud Run) lose nothing, and servers sharing a database hand hires over.
 

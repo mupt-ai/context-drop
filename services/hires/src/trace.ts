@@ -89,7 +89,7 @@ async function inputsOf(req: TurnRequest, storage: JournalStorage) {
 		const { record } = await admission(storage, id);
 		if (record) joined.set(record.id, id);
 	}
-	return { requestId, joined, has: (s: durable.SubmissionRecord) => s.requestId === requestId || joined.has(s.id) };
+	return { requestId, joined, has: (s: durable.SubmissionRecord) => s.type === "write" || s.requestId === requestId || joined.has(s.id) };
 }
 
 // End what an earlier turn left unfinished when the server gave up on it, so that the log goes on. What the model had read
@@ -106,7 +106,7 @@ export async function endEarlierTurn(req: TurnRequest, harness: durable.Harness,
 export async function authorize(req: TurnRequest, harness: durable.Harness, storage: JournalStorage) {
 	const { submissions } = await harness.inspect(ctx);
 	if (req.sender_plan) {
-		if (submissions.some((s) => s.requestId !== req.id)) throw new Error("unresolved subscription input");
+		if (submissions.some((s) => s.type !== "write" && s.requestId !== req.id)) throw new Error("unresolved subscription input");
 		return { requestId: req.id, joined: new Map<durable.SubmissionId, string>() };
 	}
 	const { requestId, joined, has } = await inputsOf(req, storage);

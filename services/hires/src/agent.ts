@@ -1,19 +1,31 @@
 // One scoped conversation. pi-durable owns execution, tools, and scheduling.
+import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import * as pi from "@earendil-works/pi-durable";
 import { openModels, selection } from "./models.ts";
 import * as sandbox from "./sandbox/index.ts";
 import { inputOf } from "./input.ts";
+import type { Swap } from "./refused.ts";
 import { fencedModels } from "./session.ts";
 import { registryFor } from "./tools.ts";
 import { admission, authorize, endEarlierTurn, receipt, recoverReceipt, type Receipt, withTrace } from "./trace.ts";
-import { MessageEntry } from "./transcript.ts";
+import { LeftOutEntry, MessageEntry } from "./transcript.ts";
 import type { TurnRequest } from "./types.ts";
 import { messageOf } from "./util.ts";
 
 type Input = Pick<TurnRequest, "id" | "text" | "images" | "by">;
 
 const DEFER_OFFER_WAIT_MS = 2000;
+
+// Keep what the provider refused out of later requests. The log keeps it, and says why.
+async function leaveOut(root: pi.Conversation, left: Swap[], why: string) {
+	const { entries, contributions } = await root.context(ctx);
+	const edits = entries.flatMap((entry, i) => {
+		const messages = contributions[i]!.map((m) => left.find((s) => isDeepStrictEqual(s.from, m))?.to ?? m);
+		return messages.some((m, at) => m !== contributions[i]![at]) ? [{ target: entry.id, action: "replace" as const, messages }] : [];
+	});
+	await root.submit({ type: "write", entry: { kind: LeftOutEntry.kind, data: { why }, edits } }, ctx);
+}
 
 export class Conversation {
 	private ready = Promise.withResolvers<((input: Input) => Promise<void>) | undefined>();
@@ -107,7 +119,8 @@ export class Conversation {
 		try {
 			result = await withTrace(req, async (storage) => {
 				const admitted = new Map<pi.SubmissionId, string>();
-				const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal);
+				const models = fencedModels(openModels(req.model, req.key), storage, req.id, signal, (left, why) => leaveOut(root, left, why));
+				let root: pi.Conversation;
 				const harness = await pi.Harness.open(storage, {
 					models, registry: registryFor(req, signal, {
 						drainInputs: () => this.drainInputs(),
@@ -139,7 +152,7 @@ export class Conversation {
 					signal.throwIfAborted();
 					// A run goes on while messages join it, so it may take more rounds than one message would.
 					const agent = { model: selection(req.model), maxTurns: 100 };
-					const root = await harness.root(ctx, { agent });
+					root = await harness.root(ctx, { agent });
 					if (!req.sender_plan) {
 						await endEarlierTurn(req, harness, root, storage);
 						const settled = await recoverReceipt(storage, req.id, req.replay ?? []);
