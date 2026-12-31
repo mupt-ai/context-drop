@@ -5,13 +5,17 @@ import _ "embed"
 //go:embed migrations/001_people.sql
 var initial string
 
+//go:embed migrations/002_imported.sql
+var imported string
+
 // Migrations is append-only. Storage checks the history on every startup.
-func Migrations() []string { return []string{initial} }
+func Migrations() []string { return []string{initial, imported} }
 
 // Statements are installed by the distribution. The wire carries only names
 // and bound arguments. Only storage selects the organization's schema.
 func Statements() map[string]string {
 	return map[string]string{
+		"imported": `SELECT to_jsonb(p) FROM people p JOIN imported i USING(id,email) WHERE p.email=$1::jsonb->>'email'`,
 		"create": `INSERT INTO people (name, email, avatar_url)
 			VALUES ($1::jsonb->>'name', $1::jsonb->>'email', $1::jsonb->>'avatar_url')
 			RETURNING to_jsonb(people)`,

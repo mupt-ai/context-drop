@@ -43,6 +43,15 @@ func create(ctx modkit.Context, in Create) (Person, error) {
 	if err := normalize(&in.Name, &in.Email, &in.AvatarURL); err != nil {
 		return Person{}, err
 	}
+	if in.Email != "" && ctx.Caller().Provider && ctx.Caller().ID == "auth" && ctx.Invoker() == ctx.Caller() {
+		matches, err := storage.Query[Person](ctx, "imported", in)
+		if err != nil {
+			return Person{}, err
+		}
+		if len(matches) == 1 {
+			return matches[0], nil
+		}
+	}
 	return one(ctx, "create", in)
 }
 

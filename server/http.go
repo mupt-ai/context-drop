@@ -79,6 +79,9 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/":
+		http.Redirect(w, r, "/console/", http.StatusFound)
+		return
 	case "/ws", "/invoke", "/discover":
 		if r.Header.Get("Authorization") == "" {
 			if c, err := r.Cookie(auth.SessionCookie); err == nil {

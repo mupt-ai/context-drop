@@ -1,0 +1,98 @@
+# Hosted hires
+
+A hire owns one FIFO inbox and one durable memory in its organization's
+Postgres schema. Every sender shares that memory. A new hire starts active
+with empty memory at revision zero, even when another hire has the same name
+and model. A worker can restart or move between hosts without copying state.
+
+## Install
+
+In the distribution, import `mods/hires` and `mods/storage` under
+`contextdrop.dev/context-drop`. Include the schema alongside the other mod
+schemas in the host's single Postgres backend.
+
+```go
+schema := storage.Schema{
+    Mod: hires.Mod().Name,
+    Migrations: hires.Migrations(),
+    Statements: hires.Statements(),
+}
+db := storage.Postgres(databaseURL, orgID, schema)
+if err := host.Install(db, hires.Mod()); err != nil {
+    return err
+}
+```
+
+Use the same stable org ID for the host and storage. Allow the nested
+`storage.query` call through hires in relay policy. Other mods use
+[the typed API](api/client.go) and declare only the methods they need.
+The relay supplies the original caller. The host must authenticate people
+and bind each worker to the exact non-provider identity returned in
+`Hire.Agent` (`agent:<hire UUID>`) in that organization. The UUID is public.
+Possessing it grants no authority. Reserve these identities when issuing
+credentials. Provisioning, scheduling and runner selection belong to the
+host. This mod starts no sandbox, calls no model provider and handles no billing.
+
+## Access and lifecycle
+
+| Caller | Methods |
+| --- | --- |
+| Person | `create` sets the caller as permanent owner |
+| Owner | `delegate`, `pause`, `resume`, `fire`, `readMemory` |
+| Owner and current delegate | `get`, `list`, `send`, `history` |
+| Matching worker | `claim`, `finish` |
+
+Delegation replaces one principal on one hire. Supply a `person:`, `agent:`,
+`machine:` or `key:` ID, or the empty string to revoke. The delegate can
+read **all prior turns** and influence shared memory through messages.
+Replies may disclose information from memory. Delegate only to someone
+trusted with that context. Revocation keeps already queued messages.
+
+Pause invalidates any lease and blocks sends and claims. Resume preserves
+the queue and issues no lease until the next claim. Fire permanently revokes
+the delegate, invalidates work and displays pending turns as cancelled.
+The owner retains history and memory. Finished counts completed and failed
+turns. List returns up to 50 profiles after a UUID. History returns up to
+eight turns after a sequence number. Both cursors are exclusive.
+
+## Worker protocol
+
+1. Send a nonblank message of up to 8 KiB. The turn key is the hire ID
+   plus its sequence. Creation accepts name and model labels up to 256 bytes
+   each and optional instructions up to 16 KiB.
+2. Call `hires.claim` with the hire ID. Only the oldest outstanding turn
+   can run. The result includes the message, model, instructions, current
+   memory, lease UUID and a two-minute expiry. Keep the lease private.
+   An empty queue, a busy hire and inaccessible work all return
+   `unavailable`. Back off between polls.
+3. Call `hires.finish` with the ID, lease, nonblank reply (up to 8 KiB)
+   and full replacement memory (nonblank, up to 64 KiB). One transaction
+   commits the reply and increments the memory revision. For a terminal
+   failure send `failed: true` and omit both strings. This advances the queue
+   with memory unchanged.
+4. Abandoned leases expire. A new claim retries the same turn with a fresh
+   lease. Stale and duplicate finishes cannot commit. Execution can repeat,
+   so deduplicate external effects by hire ID and sequence. A lost finish
+   response leaves the outcome uncertain. Check history as the owner before
+   resubmitting a message.
+
+[worker.RunOne](worker/worker.go) takes an authenticated invoker and a
+runner callback. It limits the callback deadline to the lease, keeps the
+lease out of the job and discards partial output on runner error. An error
+from the runner marks the turn failed if finish succeeds. Context cancellation
+before finish leaves the turn for retry. Configure transport timeouts on the
+invoker separately. The database enforces expiry even if the runner ignores
+cancellation.
+
+## Verification
+
+From the repository root, run `go test -race -count=1 ./mods/hires/...`
+for input validation and mock relay tests. See [the integration suite](../../e2e/mods/hires/README.md)
+for relay, storage and mock worker coverage.
+
+In the native distribution the owner can call hires.workerKey with the
+hire ID to obtain a one-hour bearer for an active hire. Pass it directly
+to the worker through private configuration. Revoke any existing worker
+credential before replacing it. Firing the hire revokes its worker.
+The worker library accepts a runner supplied by the operator. The tests
+use a deterministic runner and do not provision external compute.

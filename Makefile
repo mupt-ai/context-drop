@@ -37,7 +37,7 @@ coverage:
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w cmd core e2e modkit mods
+	gofmt -s -w client cmd core e2e examples extensions modkit mods sdk server
 
 tidy:
 	cd core && go mod tidy
@@ -45,3 +45,8 @@ tidy:
 
 clean:
 	rm -rf bin coverage.out
+
+.PHONY: package-native
+package-native: build
+	mkdir -p dist
+	tar -czf dist/cdrop-native-$$(go env GOOS)-$$(go env GOARCH).tar.gz bin/cdrop bin/cdrop-server bin/cdrop-migrate bin/context-drop-relay README.md LICENSE server/README.md client/README.md extensions/README.md cmd/cdrop-migrate/README.md cmd/cdrop-migrate/export.sql

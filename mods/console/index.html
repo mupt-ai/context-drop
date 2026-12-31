@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Context Drop · Organization</title>
+  <link rel="stylesheet" href="/console/styles">
+  <script type="module" src="/console/app"></script>
+</head>
+<body>
+  <header>
+    <strong><span aria-hidden="true">◈</span> Context Drop</strong>
+    <div id="account" hidden><span id="viewer"></span><button id="logout">Sign out</button></div>
+  </header>
+  <main>
+    <div id="status" role="status">Checking your session…</div>
+    <button id="retry" hidden>Try again</button>
+    <section id="login" hidden>
+      <h1>Sign in to your organization</h1>
+      <p>Choose a provider enabled on this server.</p>
+      <a href="/auth/github/start?next=/console/">Continue with GitHub</a>
+      <a href="/auth/google/start?next=/console/">Continue with Google</a>
+    </section>
+    <div id="workspace" hidden>
+      <nav aria-label="Organization"></nav>
+      <section>
+        <div class="row"><h1 id="title"></h1><button id="refresh">Refresh</button></div>
+        <form id="device" hidden>
+          <label>Device code<input name="code" placeholder="ABCD-EFGH" required autocomplete="off"></label>
+          <button>Approve device</button>
+          <small>Only approve a code from a machine you are connecting.</small>
+          <output></output>
+        </form>
+        <div id="actions"></div>
+        <div id="results" aria-live="polite"></div>
+      </section>
+    </div>
+    <noscript>Enable JavaScript to use the console.</noscript>
+  </main>
+</body>
+</html>

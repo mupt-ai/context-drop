@@ -11,10 +11,12 @@ import (
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/agents"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/console"
 	"contextdrop.dev/context-drop/mods/files"
 	"contextdrop.dev/context-drop/mods/groups"
 	groupapi "contextdrop.dev/context-drop/mods/groups/api"
 	"contextdrop.dev/context-drop/mods/harnesses"
+	"contextdrop.dev/context-drop/mods/hires"
 	"contextdrop.dev/context-drop/mods/machines"
 	"contextdrop.dev/context-drop/mods/messages"
 	"contextdrop.dev/context-drop/mods/people"
@@ -66,6 +68,7 @@ func New(c Config) (*Server, error) {
 		{Mod: "messages", Migrations: messages.Migrations(), Statements: messages.Statements()},
 		{Mod: "groups", Migrations: groups.Migrations(), Statements: groups.Statements()},
 		{Mod: "files", Migrations: files.Migrations(), Statements: files.Statements()},
+		{Mod: "hires", Migrations: hires.Migrations(), Statements: hires.Statements()},
 		{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
 		{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
 		{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
@@ -80,7 +83,13 @@ func New(c Config) (*Server, error) {
 	mail := messages.New(messages.Config{Resolve: groupapi.Resolve})
 	mail.Requires["groups"] = "1.0.0"
 	mail.Permissions = append(mail.Permissions, groupapi.ExpandMethod)
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail}
+	var providers []string
+	for _, l := range c.Logins {
+		if l != nil {
+			providers = append(providers, l.Name)
+		}
+	}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), s.agents(), harnesses.Mod(), groups.Mod(), files.Mod(), mail, s.hires(), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.Definition)
 	}
@@ -135,7 +144,9 @@ func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
 func allow(id core.Identity, a core.Access) bool {
 	if id.Provider {
 		switch a.Action {
-		case "http", "service":
+		case "http":
+			return id.ID == "auth" || id.ID == "console"
+		case "service":
 			return id.ID == "auth"
 		case "publish":
 			return id.ID == "messages" && a.Name == "messages.available"
@@ -158,6 +169,12 @@ func allow(id core.Identity, a core.Access) bool {
 	}
 	if a.Action != "invoke" {
 		return false
+	}
+	if a.Owner.ID == "hires" {
+		if a.Name == "hires.claim" || a.Name == "hires.finish" {
+			return strings.HasPrefix(id.ID, "agent:")
+		}
+		return strings.HasPrefix(id.ID, "person:") || a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "hires.get" || a.Name == "hires.list"
 	}
 	if !strings.HasPrefix(id.ID, "key:") && (a.Owner.ID == "messages" || a.Owner.ID == "groups" || a.Owner.ID == "files") {
 		return true

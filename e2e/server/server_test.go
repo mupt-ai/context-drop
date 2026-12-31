@@ -4,17 +4,23 @@ import (
 	"bytes"
 	"context"
 	local "contextdrop.dev/context-drop/client"
+	"contextdrop.dev/context-drop/cmd/cdrop-migrate/migration"
 	"contextdrop.dev/context-drop/e2e/internal/harness"
 	agents "contextdrop.dev/context-drop/mods/agents/api"
+	hires "contextdrop.dev/context-drop/mods/hires/api"
+	"contextdrop.dev/context-drop/mods/hires/worker"
 	machines "contextdrop.dev/context-drop/mods/machines/api"
 	messages "contextdrop.dev/context-drop/mods/messages/api"
+	"contextdrop.dev/context-drop/sdk"
 	"encoding/json"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +34,17 @@ import (
 
 func TestOwnerSession(t *testing.T) {
 	db := harness.FreshDatabase(t)
+	cfg, err := pgx.ParseConfig(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := filepath.IsAbs(cfg.Host) && cfg.Port == 5432
+	if imported {
+		snapshot := strings.NewReader(`{"version":1,"org":"fixture","domains":{"people":[{"org":"fixture","id":"u_00112233445566778899aabb","name":"Test Owner","email":"owner@example.com","created_at":"2025-01-01T00:00:00Z"}]}}`)
+		if _, err := migration.Run(t.Context(), snapshot, migration.Options{Org: "fixture", Socket: cfg.Host, Database: cfg.Database, Apply: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
@@ -77,12 +94,63 @@ func TestOwnerSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	request("GET", "/auth/google/callback?code=fake&state="+next.Query().Get("state"), "", "", 302)
+	if imported {
+		b, err := io.ReadAll(request("GET", "/auth/session", "", origin, 200).Body)
+		if err != nil || !bytes.Contains(b, []byte("person:"+migration.PersonID("fixture", "u_00112233445566778899aabb"))) {
+			t.Fatal("verified sign-in did not reuse the imported identity", err)
+		}
+	}
 	request("POST", "/invoke", "{}", "https://other.example", 403)
 	res := request("GET", "/discover", "", origin, 200)
 	data, _ := io.ReadAll(res.Body)
 	if !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
 		t.Fatalf("unexpected owner discovery %.200s", data)
 	}
+	page, err := io.ReadAll(request("GET", "/console/", "", "", 200).Body)
+	if err != nil || !bytes.Contains(page, []byte("/auth/google/start")) || bytes.Contains(page, []byte("/auth/github/start")) {
+		t.Fatal("unexpected sign-in links", err)
+	}
+	ownerCall := func(name string, input any, out any) {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"name": name, "input": input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := request("POST", "/invoke", string(payload), origin, 200)
+		var r core.Response
+		if err := json.NewDecoder(res.Body).Decode(&r); err != nil || r.Error != nil {
+			t.Fatal(name, err, r.Error)
+		}
+		if err := json.Unmarshal(r.Result, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var hire hires.Hire
+	ownerCall("hires.create", hires.CreateInput{Name: "Fixture", Model: "synthetic"}, &hire)
+	var token string
+	ownerCall("hires.workerKey", hires.ByID{ID: hire.ID}, &token)
+	var turn hires.Turn
+	ownerCall("hires.send", hires.SendInput{ID: hire.ID, Text: "remember apple"}, &turn)
+	runner, err := sdk.New(origin, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, err := worker.RunOne(t.Context(), runner.Invoker(t.Context()), hire.ID, func(ctx context.Context, job worker.Job) (worker.Result, error) {
+		return worker.Result{Reply: "saved", Memory: job.Turn.Text}, nil
+	})
+	if err != nil || completed.Reply != "saved" {
+		t.Fatal(err, completed)
+	}
+	var memory hires.Memory
+	ownerCall("hires.readMemory", hires.ByID{ID: hire.ID}, &memory)
+	if memory.Text != "remember apple" || memory.Revision != 1 {
+		t.Fatal(memory)
+	}
+	ownerCall("hires.fire", hires.ByID{ID: hire.ID}, &hire)
+	if _, err := runner.Discover(t.Context()); err == nil {
+		t.Fatal("fired worker can still authenticate")
+	}
+
 	// A real client approves a device in the same browser session and
 	// reaches the registered machine over the private daemon socket.
 	dir, err := os.MkdirTemp("/tmp", "cd-")

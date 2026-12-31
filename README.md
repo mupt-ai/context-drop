@@ -34,3 +34,33 @@ organization directory to the Postgres host.
 | [legacy](legacy/LAYOUT.md) | Existing product in a separate Go module |
 
 See [contributing](CONTRIBUTING.md), [security](SECURITY.md) and [license](LICENSE).
+
+## Run one organization
+
+See [server setup](server/README.md) for Postgres, the public origin,
+owner and OAuth configuration. Then run the following commands in two
+terminals, using the configured origin for login.
+
+```sh
+make build
+bin/cdrop-server
+```
+
+```sh
+bin/cdrop login http://127.0.0.1:8080
+bin/cdrop mods
+bin/cdrop codex --help
+```
+
+The browser console lives at /console/. Each organization has its own
+database, login configuration and mod host. Only native Go modules are
+supported. The interactive CLI preserves native harness arguments.
+See [machine login](client/README.md), [messaging](mods/messages/README.md),
+[hires](mods/hires/README.md), [optional extensions](extensions/README.md)
+and [the Go SDK](sdk/README.md). The [two example apps](examples/README.md)
+exercise real mailboxes with synthetic consumers.
+
+Build a local archive with `make package-native`. The archive includes the
+CLI, organization server with embedded console, standalone relay and
+[offline people importer](cmd/cdrop-migrate/README.md). Release and deployment
+automation continue to use the legacy product.
