@@ -268,6 +268,11 @@ func (b *Bridge) reply(ctx modkit.Context, in api.ReplyInput) (api.Receipt, erro
 		return api.Receipt{}, ErrProvider
 	}
 	e := rows[0]
+	// Older inboxes can contain events without a usable thread. Never
+	// silently turn a reply into a top-level post.
+	if (e.Provider == "slack" || e.Provider == "linear") && strings.TrimSpace(e.Thread) == "" {
+		return api.Receipt{}, ErrProvider
+	}
 	g, err := b.grant(ctx)
 	if err != nil {
 		return api.Receipt{}, err

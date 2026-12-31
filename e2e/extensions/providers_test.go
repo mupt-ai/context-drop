@@ -128,7 +128,7 @@ func (m *mock) RoundTrip(r *http.Request) (*http.Response, error) {
 			check("fixture-token")
 			return reply(`{"data":{"viewer":{"id":"B"},"organization":{"id":"42"}}}`)
 		case strings.Contains(body, "commentCreate"):
-			check("fresh", `"issueId":"issue"`, `"body":"hello"`)
+			check("fresh", `"issueId":"issue"`, `"body":"hello"`, `"parentId":"E"`)
 			return reply(`{"data":{"commentCreate":{"success":true,"comment":{"id":"123"}}}}`)
 		case strings.Contains(body, "issue("):
 			check("fresh", `"id":"issue"`)
@@ -178,6 +178,9 @@ func signed(name string, now time.Time, account string) *http.Request {
 	case "linear":
 		header = "Linear-Signature"
 		body = fmt.Sprintf(`{"organizationId":%q,"webhookTimestamp":%d,"type":"Comment","action":"create","data":{"id":"E","issueId":"issue","body":"hello","userId":"user"}}`, account, now.UnixMilli())
+	}
+	if name == "slack" && account == "missing-ts" {
+		body = `{"team_id":"42","event_id":"missing","type":"event_callback","event":{"type":"message","text":"hello","user":"user","channel":"C"}}`
 	}
 	mac := hmac.New(sha256.New, []byte("fixture-hook"))
 	io.WriteString(mac, base+body)
@@ -287,7 +290,7 @@ func TestProviders(t *testing.T) {
 			if err != nil || item.Text != "sample" {
 				t.Fatal(item, err)
 			}
-			receipt, err := client.Send(s, api.Message{Target: target, Text: "hello", Thread: "1"})
+			receipt, err := client.Send(s, api.Message{Target: target, Text: "hello", Thread: map[string]string{"slack": "1", "linear": "E"}[name]})
 			if err != nil || receipt.ID != "123" {
 				t.Fatal(receipt, err)
 			}
@@ -352,6 +355,14 @@ func TestProviders(t *testing.T) {
 				t.Fatal(out)
 			}
 			if name == "slack" {
+				request(signed(name, now, "missing-ts"), 204)
+				noThread, err := client.Incoming(s, events[0].ID)
+				if err != nil || len(noThread) != 1 {
+					t.Fatal(noThread, err)
+				}
+				if _, err := client.Reply(s, api.ReplyInput{ID: noThread[0].ID, Text: "hello"}); err == nil {
+					t.Fatal("threadless reply posted")
+				}
 				upstream.otherTeam = true
 				callback(connect(), 409)
 				if st, err := client.Status(s); err != nil || st.Account != "42" {
@@ -373,6 +384,9 @@ func TestProviders(t *testing.T) {
 					t.Fatal("previous inbox visible", rows, err)
 				}
 				request(signed(name, now, "42"), 403)
+				if _, err := client.Reply(s, api.ReplyInput{ID: events[0].ID, Text: "hello"}); err == nil {
+					t.Fatal("old account reply accepted")
+				}
 			}
 		})
 	}
