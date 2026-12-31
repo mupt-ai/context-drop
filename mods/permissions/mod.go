@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/modkit"
@@ -18,7 +19,13 @@ func (p *Policy) Mod() modkit.Definition {
 	return modkit.Definition{
 		Name: api.Name, Version: "1.0.0", Description: "Organization roles and scoped delegation",
 		Requires: map[string]string{storage.Name: "1.1.0"}, Permissions: []string{storage.QueryMethod},
-		Stop: func() error { p.mu.Lock(); defer p.mu.Unlock(); p.current.Store(nil); return nil },
+		Stop: func() error {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.current.Store(nil)
+			p.host = nil
+			return nil
+		},
 		Methods: map[string]modkit.Method{
 			"define":   modkit.Handle("Create an immutable role", p.define),
 			"grant":    modkit.Handle("Assign a role to a principal", p.grant),
@@ -50,34 +57,43 @@ func (p *Policy) load(ctx context.Context, h *modkit.Host, owner string) error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.current.Store(nil)
-		rows, err := storage.Query[record](c, "load", api.Directory{Roles: []api.Role{}, Grants: []api.Assignment{}})
-		if err != nil {
-			return err
-		}
-		if len(rows) != 1 || rows[0].Revision == "" {
-			return errors.New("invalid policy record")
-		}
-		r := rows[0]
-		if r.Directory.Owner == "" {
-			if len(r.Directory.Roles) != 0 || len(r.Directory.Grants) != 0 {
-				return errors.New("missing owner")
-			}
-			if owner == "" {
-				return nil
-			}
-			r.Directory.Owner = owner
-			return p.save(c, r)
-		}
-		s, err := compile(r)
-		if err != nil {
-			return err
-		}
-		p.current.Store(s)
-		if owner != "" && owner != r.Directory.Owner {
-			return denied()
-		}
-		return nil
+		p.host = h
+		return p.loadLocked(c, owner)
 	})
+}
+
+// loadLocked fences late saves by rotating the stored revision.
+func (p *Policy) loadLocked(c modkit.Context, owner string) error {
+	rows, err := storage.Query[record](c, "load", api.Directory{Roles: []api.Role{}, Grants: []api.Assignment{}})
+	if err != nil {
+		return err
+	}
+	if len(rows) != 1 || rows[0].Revision == "" {
+		return errors.New("invalid policy record")
+	}
+	r := rows[0]
+	if r.Directory.Owner == "" {
+		if len(r.Directory.Roles) != 0 || len(r.Directory.Grants) != 0 {
+			return errors.New("missing owner")
+		}
+		if owner == "" {
+			return nil
+		}
+		r.Directory.Owner = owner
+		return p.save(c, r)
+	}
+	s, err := compile(r)
+	if err != nil {
+		return err
+	}
+	if err := c.Err(); err != nil {
+		return err
+	}
+	p.current.Store(s)
+	if owner != "" && owner != r.Directory.Owner {
+		return denied()
+	}
+	return nil
 }
 
 // Called with mu held. Never use the previous snapshot after an ambiguous commit.
@@ -93,6 +109,15 @@ func (p *Policy) save(c modkit.Context, r record) error {
 	rev, err := storage.Query[string](c, "save", r)
 	if err != nil || len(rev) != 1 || rev[0] == "" {
 		p.current.Store(nil)
+		// The caller may already be cancelled. Keep writers serialized and
+		// deny user calls until a fresh service call verifies durable state.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if reloadErr := p.host.Service(ctx, api.Name, func(service modkit.Context) error {
+			return p.loadLocked(service, "")
+		}); reloadErr != nil {
+			c.Logger().Error("permissions reload failed", "error", reloadErr)
+		}
 		if err != nil {
 			return err
 		}

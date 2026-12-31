@@ -15,6 +15,10 @@ func Statements() map[string]string {
 		"create": `INSERT INTO people (name, email, avatar_url)
 			VALUES ($1::jsonb->>'name', $1::jsonb->>'email', $1::jsonb->>'avatar_url')
 			RETURNING to_jsonb(people)`,
+		"signup": `INSERT INTO people (id,name,email,avatar_url)
+ VALUES (($1::jsonb->>'signup_id')::uuid,$1::jsonb->>'name',$1::jsonb->>'email',$1::jsonb->>'avatar_url')
+ ON CONFLICT (id) DO UPDATE SET email=excluded.email WHERE people.email=excluded.email
+ RETURNING to_jsonb(people)`,
 		"get": `SELECT to_jsonb(p) FROM people p WHERE id = ($1::jsonb->>'id')::uuid`,
 		"list": `SELECT to_jsonb(p) FROM people p
 			WHERE NOT ($1::jsonb ? 'after') OR id > ($1::jsonb->>'after')::uuid
