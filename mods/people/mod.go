@@ -52,6 +52,9 @@ func create(ctx modkit.Context, in Create) (Person, error) {
 			return matches[0], nil
 		}
 	}
+	if in.ImportedOnly {
+		return Person{}, &modkit.Error{Code: "not_found", Message: "imported person not found"}
+	}
 	return one(ctx, "create", in)
 }
 

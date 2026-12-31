@@ -15,6 +15,8 @@ type CreateInput struct {
 	Name      string `json:"name"`
 	Email     string `json:"email,omitempty"`
 	AvatarURL string `json:"avatar_url,omitempty"`
+
+	ImportedOnly bool `json:"imported_only,omitempty"` // Require an offline import match, never insert.
 }
 
 type ByID struct {

@@ -113,10 +113,12 @@ func (cfg Config) signIn(ctx modkit.Context, provider string, who identity) (str
 		return "", err
 	}
 	first := len(owners) == 0
-	if first && cfg.OwnerEmail != "" && !strings.EqualFold(email, strings.TrimSpace(cfg.OwnerEmail)) || !first && !cfg.AllowSignup {
+	if first && cfg.OwnerEmail != "" && !strings.EqualFold(email, strings.TrimSpace(cfg.OwnerEmail)) {
 		return "", denied
 	}
-	p, err := people.Create(ctx, people.CreateInput{Name: name, Email: email, AvatarURL: who.avatar})
+	in := people.CreateInput{Name: name, Email: email, AvatarURL: who.avatar}
+	in.ImportedOnly = !first && !cfg.AllowSignup
+	p, err := people.Create(ctx, in)
 	if err != nil {
 		return "", err
 	}
