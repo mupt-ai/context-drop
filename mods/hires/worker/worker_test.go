@@ -87,7 +87,7 @@ func TestRunOne(t *testing.T) {
 			calls := 0
 			turn, err := RunOne(t.Context(), relay, "hire", func(ctx context.Context, j Job) (Result, error) {
 				calls++
-				if d, ok := ctx.Deadline(); !ok || d.After(time.Now().Add(turnLimit)) || j != (Job{work.Turn, work.Model, work.Instructions, work.Memory}) {
+				if d, ok := ctx.Deadline(); !ok || d.After(time.Now().Add(turnLimit)) || j != (Job{work.Turn, work.Model, work.Instructions, work.Memory, nil}) {
 					t.Error("wrong deadline or job", d, j)
 				}
 				return Result{"answer", "replacement"}, tc.runErr

@@ -112,7 +112,7 @@ func New(c Config) (*Server, error) {
 			providers = append(providers, l.Name)
 		}
 	}
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), agents.Mod(agentConfig), harnesses.Mod(), groups.Mod(), files.Mod(), mail, s.hires(), console.ForProviders(providers...)}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), agents.Mod(agentConfig), harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithMail(s.hires()), console.ForProviders(providers...)}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.settingsDefinition())
 	}
@@ -226,8 +226,11 @@ func allow(id core.Identity, a core.Access) bool {
 		case "service":
 			return id.ID == "auth" || id.ID == "agents" || id.ID == "machines" || id.ID == "hires"
 		case "publish":
-			return id.ID == "messages" && a.Name == "messages.available"
+			return (id.ID == "messages" || id.ID == "hires") && a.Name == "messages.available"
 		case "invoke":
+			if id.ID == "hires" && (a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "messages.send") {
+				return true
+			}
 			if a.Owner.ID == "groups" && (id.ID == "files" || id.ID == "messages") {
 				return true
 			}
@@ -248,10 +251,10 @@ func allow(id core.Identity, a core.Access) bool {
 		return false
 	}
 	if a.Owner.ID == "hires" {
-		if a.Name == "hires.claim" || a.Name == "hires.renew" || a.Name == "hires.finish" {
+		if a.Name == "hires.claim" || a.Name == "hires.renew" || a.Name == "hires.finish" || a.Name == "hires.tool" {
 			return strings.HasPrefix(id.ID, "agent:")
 		}
-		return strings.HasPrefix(id.ID, "person:") || a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "hires.get" || a.Name == "hires.list"
+		return strings.HasPrefix(id.ID, "person:") || a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "hires.get" || a.Name == "hires.list" || a.Name == "hires.activity" || a.Name == "hires.steer"
 	}
 	if !strings.HasPrefix(id.ID, "key:") && (a.Owner.ID == "messages" || a.Owner.ID == "groups" || a.Owner.ID == "files") {
 		return true
@@ -291,6 +294,26 @@ func (s *Server) authorize(ctx context.Context, id core.Identity, a core.Access)
 	if a.Name == "messages.available" && a.Action == "publish" {
 		if len(a.Via) == 0 || a.Via[len(a.Via)-1] != a.Owner {
 			return false
+		}
+	}
+	// A machine-less agent is a hosted worker. It must go through a leased
+	// tool call even for methods ordinarily open to interactive agents.
+	if strings.HasPrefix(a.Caller.ID, "agent:") && len(a.Via) == 0 {
+		s.activityMu.RLock()
+		hosted := false
+		for _, entry := range s.active[a.Caller.ID] {
+			if entry.parent == "" {
+				hosted = true
+				break
+			}
+		}
+		s.activityMu.RUnlock()
+		if hosted {
+			switch a.Name {
+			case "hires.claim", "hires.renew", "hires.finish", "hires.tool":
+			default:
+				return false
+			}
 		}
 	}
 	return s.policy.Authorize(ctx, id, a)

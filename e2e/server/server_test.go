@@ -197,6 +197,7 @@ func TestOwnerSession(t *testing.T) {
 		}
 	}
 	testHireWorker(t, origin, ownerCall)
+	t.Run("HireTools", func(t *testing.T) { testHireTools(t, origin, ownerCall) })
 	var hire hires.Hire
 	ownerCall("hires.create", hires.CreateInput{Name: "Fixture", Model: "synthetic"}, &hire)
 	var token string

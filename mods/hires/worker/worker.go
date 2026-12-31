@@ -17,6 +17,7 @@ type Job struct {
 	Model        string
 	Instructions string
 	Memory       api.Memory
+	Tools        *Tools
 }
 
 type Result struct {
@@ -56,9 +57,16 @@ func RunOne(ctx context.Context, client modkit.Invoker, id string, run Runner) (
 		err    error
 	}
 	done := make(chan outcome, 1)
+	var requests chan request
+	var tools *Tools
+	if len(work.Tools) > 0 {
+		requests = make(chan request)
+		tools = &Tools{Grants: work.Tools, requests: requests, done: attempt.Done()}
+	}
+	step := 0
 	go func() {
 		result, err := run(attempt, Job{
-			Turn: work.Turn, Model: work.Model, Instructions: work.Instructions, Memory: work.Memory,
+			Turn: work.Turn, Model: work.Model, Instructions: work.Instructions, Memory: work.Memory, Tools: tools,
 		})
 		done <- outcome{result, err}
 	}()
@@ -72,6 +80,16 @@ func RunOne(ctx context.Context, client modkit.Invoker, id string, run Runner) (
 wait:
 	for {
 		select {
+		case r := <-requests:
+			if attempt.Err() != nil {
+				break wait
+			}
+			result, err := api.Tool(client, api.ToolInput{ID: id, Lease: work.Lease, Step: step, Method: r.method, Target: r.target, Text: r.text, Poll: r.poll})
+			if result.Status != "waiting" {
+				step++
+			}
+			r.reply <- response{result, err}
+			continue
 		case out = <-done:
 			break wait
 		case <-attempt.Done():

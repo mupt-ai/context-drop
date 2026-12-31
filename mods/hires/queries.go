@@ -11,7 +11,10 @@ var attempts string
 //go:embed migrations/003_worker.sql
 var workerCredential string
 
-func Migrations() []string { return []string{initial, attempts, workerCredential} }
+//go:embed migrations/004_tools.sql
+var toolsMigration string
+
+func Migrations() []string { return []string{initial, attempts, workerCredential, toolsMigration} }
 
 const (
 	actor   = "($1::jsonb->>'actor')"
@@ -28,12 +31,12 @@ const (
 
 // Check expiry only after taking the row lock. Waiting can outlive the lease.
 const lockedLease = `WITH locked AS (
- SELECT h.id,h.expires_at FROM hires h
+ SELECT h.id,h.expires_at,h.finished,h.tools,h.tool_epoch,h.delegate_epoch,h.owner,h.delegate FROM hires h
  WHERE ` + worker + ` AND h.lease=($1::jsonb->>'lease')::uuid FOR UPDATE`
 
 // Statements serialize queue and memory mutations on the same hire row.
 func Statements() map[string]string {
-	return map[string]string{
+	statements := map[string]string{
 		"bindWorker": `UPDATE hires AS h SET worker_credential=($1::jsonb->>'credential')::uuid
  WHERE ` + owned + ` AND state='active' RETURNING to_jsonb(true)`,
 		"validWorker": `SELECT to_jsonb(true) FROM hires h WHERE ` + owned + `
@@ -46,28 +49,26 @@ func Statements() map[string]string {
  ORDER BY h.id LIMIT 50`,
 		"get":        "SELECT " + profile + " FROM hires h WHERE " + target + " AND " + visible,
 		"readMemory": "SELECT " + snapshot + " FROM hires h WHERE " + owned,
-		"delegate": `UPDATE hires h SET delegate = $1::jsonb->>'principal'
+		"delegate": `UPDATE hires h SET delegate = $1::jsonb->>'principal',
+ delegate_epoch=delegate_epoch+1, delegate_memory='', delegate_revision=0,
+ tools='[]',tool_epoch=tool_epoch+1
  WHERE ` + owned + ` AND state <> 'fired' RETURNING ` + profile,
 		"pause": `UPDATE hires h SET state='paused', attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL
  WHERE ` + owned + ` AND state='active' RETURNING ` + profile,
 		"resume": `UPDATE hires h SET state='active'
  WHERE ` + owned + ` AND state='paused' RETURNING ` + profile,
-		"fire": `UPDATE hires h SET state='fired', worker_credential=NULL, delegate='', lease=NULL, expires_at=NULL, lease_limit=NULL
+		"fire": `UPDATE hires h SET state='fired', worker_credential=NULL, delegate='',tools='[]',delegate_memory='', lease=NULL, expires_at=NULL, lease_limit=NULL
  WHERE ` + owned + ` AND state <> 'fired' RETURNING ` + profile,
 		"send": `WITH next AS (
  UPDATE hires h SET submitted=submitted+1
  WHERE ` + target + ` AND ` + visible + ` AND state='active'
- RETURNING id,submitted)
- INSERT INTO turns (id,sequence,sender,text)
- SELECT id,submitted,$1::jsonb->>'actor',$1::jsonb->>'text' FROM next
+ RETURNING id,submitted,tool_epoch,delegate_epoch)
+ INSERT INTO turns (id,sequence,sender,text,tool_epoch,delegate_epoch)
+ SELECT id,submitted,$1::jsonb->>'actor',$1::jsonb->>'text',tool_epoch,delegate_epoch FROM next
  RETURNING to_jsonb(turns)`,
-		"history": `SELECT to_jsonb(t) || jsonb_build_object('status',CASE
- WHEN t.status <> 'queued' THEN t.status
- WHEN h.state='fired' THEN 'cancelled'
- WHEN t.sequence=h.finished+1 AND h.expires_at > statement_timestamp() THEN 'running'
- ELSE 'queued' END)
+		"history": `SELECT ` + turnView + `
  FROM hires h JOIN turns t USING(id)
- WHERE ` + target + ` AND ` + visible + ` AND t.sequence > ($1::jsonb->>'after')::bigint
+ WHERE ` + target + ` AND ` + canReadTurn + ` AND t.sequence > ($1::jsonb->>'after')::bigint
  ORDER BY t.sequence LIMIT 8`,
 		// Only one branch can consume the locked head. After three abandoned
 		// attempts, fail it atomically and let the next poll claim its successor.
@@ -87,7 +88,14 @@ func Statements() map[string]string {
  FROM head JOIN turns t ON t.id=head.id AND t.sequence=head.finished+1
  WHERE h.id=head.id AND head.attempts<3
  RETURNING jsonb_build_object('turn',to_jsonb(t) || '{"status":"running"}'::jsonb,
- 'model',h.model,'instructions',h.instructions,'memory',` + snapshot + `,
+ 'model',h.model,'instructions',h.instructions,'memory',CASE
+ WHEN t.sender=h.owner THEN ` + snapshot + `
+ WHEN t.sender=h.delegate AND t.delegate_epoch=h.delegate_epoch
+ THEN jsonb_build_object('text',h.delegate_memory,'revision',h.delegate_revision)
+ ELSE '{"text":"","revision":0}'::jsonb END,
+ 'tools',CASE WHEN h.tool_epoch=t.tool_epoch AND t.sender IN (h.owner,h.delegate)
+ THEN (SELECT coalesce(jsonb_agg(g),'[]') FROM jsonb_array_elements(h.tools) g WHERE g->>'sender'=t.sender)
+ ELSE '[]'::jsonb END,
  'lease',h.lease,'expires_at',h.expires_at)`,
 		"renew": lockedLease + `
  )
@@ -97,14 +105,29 @@ func Statements() map[string]string {
  RETURNING jsonb_build_object('expires_at',h.expires_at)`,
 		"finish": lockedLease + `
  ), done AS (
- UPDATE hires h SET finished=finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL,
- memory=coalesce($1::jsonb->>'memory',memory),
- revision=revision + CASE WHEN $1::jsonb ? 'memory' THEN 1 ELSE 0 END
- FROM locked WHERE h.id=locked.id AND locked.expires_at > clock_timestamp()
+ UPDATE hires h SET finished=h.finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL,
+ memory=CASE WHEN t.sender=h.owner THEN coalesce($1::jsonb->>'memory',memory) ELSE memory END,
+ revision=revision + CASE WHEN t.sender=h.owner AND $1::jsonb ? 'memory' THEN 1 ELSE 0 END,
+ delegate_memory=CASE WHEN t.sender=h.delegate AND t.delegate_epoch=h.delegate_epoch
+ THEN coalesce($1::jsonb->>'memory',delegate_memory) ELSE delegate_memory END,
+ delegate_revision=delegate_revision + CASE WHEN t.sender=h.delegate AND t.delegate_epoch=h.delegate_epoch
+ AND $1::jsonb ? 'memory' THEN 1 ELSE 0 END
+ FROM locked JOIN turns t ON t.id=locked.id AND t.sequence=locked.finished+1 WHERE h.id=locked.id AND locked.expires_at > clock_timestamp()
  AND h.lease=($1::jsonb->>'lease')::uuid
  RETURNING h.id,h.finished)
  UPDATE turns t SET status=CASE WHEN $1::jsonb ? 'memory' THEN 'completed' ELSE 'failed' END,
  reply=$1::jsonb->>'reply'
  FROM done WHERE t.id=done.id AND t.sequence=done.finished RETURNING to_jsonb(t)`,
 	}
+	for name, sql := range toolStatements {
+		statements[name] = sql
+	}
+	return statements
 }
+
+const canReadTurn = `(` + actor + `=h.owner OR (` + actor + `=h.delegate AND t.sender=h.delegate AND t.delegate_epoch=h.delegate_epoch))`
+const turnView = `(to_jsonb(t)-'steps'-'tool_epoch'-'delegate_epoch'-'steers') || jsonb_build_object('status',CASE
+ WHEN t.status <> 'queued' THEN t.status
+ WHEN h.state='fired' THEN 'cancelled'
+ WHEN t.sequence=h.finished+1 AND h.expires_at > statement_timestamp() THEN 'running'
+ ELSE 'queued' END)`

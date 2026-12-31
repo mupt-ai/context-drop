@@ -1,0 +1,120 @@
+package hires
+
+import (
+	"strconv"
+	"strings"
+
+	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/hires/api"
+	mail "contextdrop.dev/context-drop/mods/messages/api"
+)
+
+// WithMail enables the typed private mailbox adapter in a distribution
+// that installs messages. Standalone hires can still delegate to another hire.
+func WithMail(d modkit.Definition) modkit.Definition {
+	d.Requires[mail.Name] = "1.0.0"
+	d.Permissions = append(d.Permissions, mail.SendMethod)
+	d.Methods["setTools"] = modkit.Handle("Replace explicit sender and target grants", setTools(true))
+	return d
+}
+
+func setTools(withMail bool) func(modkit.Context, api.SetToolsInput) ([]api.Grant, error) {
+	return func(c modkit.Context, in api.SetToolsInput) ([]api.Grant, error) {
+		if c.Invoker() != c.Caller() || len(in.Tools) > 16 || in.Tools == nil {
+			return nil, invalid("expected up to 16 direct grants")
+		}
+		seen := map[api.Grant]bool{}
+		for _, g := range in.Tools {
+			if !strings.HasPrefix(g.Sender, "person:") || !principal.MatchString(g.Sender) || seen[g] {
+				return nil, invalid("expected distinct grants to people")
+			}
+			seen[g] = true
+			switch {
+			case g.Method == api.SendMethod && uuid.MatchString(g.Target) && g.Target != in.ID:
+			case withMail && g.Method == mail.SendMethod && principal.MatchString(g.Target):
+			default:
+				return nil, invalid("unsupported method or target")
+			}
+		}
+		return one[[]api.Grant](c, "setTools", args{"id": in.ID, "tools": in.Tools})
+	}
+}
+func steer(c modkit.Context, in api.SteerInput) (api.Turn, error) {
+	if in.Sequence < 1 || !validText(in.Text, 2048) {
+		return api.Turn{}, invalid("expected head sequence and guidance up to 2048 bytes")
+	}
+	return one[api.Turn](c, "steer", args{"id": in.ID, "sequence": in.Sequence, "text": in.Text})
+}
+func activity(c modkit.Context, in api.ActivityInput) (api.Activity, error) {
+	if in.Sequence < 1 {
+		return api.Activity{}, invalid("expected positive sequence")
+	}
+	return one[api.Activity](c, "activity", args{"id": in.ID, "sequence": in.Sequence})
+}
+func tool(c modkit.Context, in api.ToolInput) (api.Observation, error) {
+	var empty api.Observation
+	if c.Invoker() != c.Caller() || !uuid.MatchString(in.Lease) || in.Step < 0 || in.Step >= 4 {
+		return empty, invalid("expected direct leased tool step")
+	}
+	a := args{"id": in.ID, "lease": in.Lease, "step": in.Step, "method": in.Method, "target": in.Target}
+	record := func(previous, status, receipt string) (api.Observation, error) {
+		a["previous"], a["status"], a["receipt"] = previous, status, receipt
+		_, err := one[bool](c, "recordTool", a)
+		if err != nil {
+			return empty, err
+		}
+		return api.Observation{Status: status}, nil
+	}
+	if in.Poll {
+		if in.Method != api.SendMethod || in.Text != "" {
+			return empty, invalid("expected a delegated turn")
+		}
+		step, err := one[api.Step](c, "pollTool", a)
+		if err != nil {
+			return empty, err
+		}
+		seq, err := strconv.ParseInt(step.Receipt, 10, 64)
+		if err != nil || seq < 1 {
+			return empty, invalid("invalid receipt")
+		}
+		turns, err := api.History(c, api.HistoryInput{ID: in.Target, After: seq - 1})
+		if err != nil {
+			return empty, err
+		}
+		if len(turns) == 0 || turns[0].Sequence != seq || turns[0].Sender != c.Caller().ID {
+			return empty, &modkit.Error{Code: "denied", Message: "delegation unavailable"}
+		}
+		t := turns[0]
+		if t.Status == "running" || t.Status == "queued" {
+			return api.Observation{Status: "waiting"}, nil
+		}
+		out, err := record("waiting", t.Status, step.Receipt)
+		if err == nil && t.Status == "completed" {
+			out.Text = t.Reply
+		}
+		return out, err
+	}
+	if !validText(in.Text, 8192) {
+		return empty, invalid("expected tool text up to 8192 bytes")
+	}
+	if _, err := one[bool](c, "reserveTool", a); err != nil {
+		return empty, err
+	}
+	switch in.Method {
+	case api.SendMethod:
+		t, err := api.Send(c, api.SendInput{ID: in.Target, Text: in.Text})
+		if err != nil {
+			return empty, err
+		}
+		return record("uncertain", "waiting", strconv.FormatInt(t.Sequence, 10))
+	case mail.SendMethod:
+		sent, err := mail.Send(c, mail.SendInput{To: in.Target, Body: in.Text})
+		if err != nil {
+			return empty, err
+		}
+		if len(sent) == 1 && sent[0].To == in.Target {
+			return record("uncertain", "sent", sent[0].ID)
+		}
+	}
+	return empty, invalid("unsupported tool")
+}

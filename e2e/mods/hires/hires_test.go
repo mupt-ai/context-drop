@@ -155,7 +155,10 @@ func TestHostedMemory(t *testing.T) {
 	if done.Status != "completed" || done.Sequence != 1 || done.Reply != "saved" {
 		t.Fatal(done)
 	}
-	if got := history(api.History(guest, api.HistoryInput{ID: id})); len(got) != 2 || got[0] != done || got[1] != second {
+	if got := history(api.History(guest, api.HistoryInput{ID: id})); len(got) != 1 || got[0] != done {
+		t.Fatal(got)
+	}
+	if got := history(api.History(owner, api.HistoryInput{ID: id})); len(got) != 2 || got[0] != done || got[1] != second {
 		t.Fatal(got)
 	}
 	hire(api.Delegate(owner, api.DelegateInput{ID: id}))
@@ -168,7 +171,7 @@ func TestHostedMemory(t *testing.T) {
 
 	as, _ = start(t, db, "org")
 	owner, agent = as(owner.id), as(h.Agent)
-	if got := memory(api.ReadMemory(owner, id)); got != (api.Memory{Revision: 1, Text: "blue"}) {
+	if got := memory(api.ReadMemory(owner, id)); got != (api.Memory{}) {
 		t.Fatal(got)
 	}
 	if got := turn(worker.RunOne(t.Context(), agent, id, run)); got.Sequence != 2 {
@@ -182,7 +185,7 @@ func TestHostedMemory(t *testing.T) {
 	if !errors.Is(err, failure) || failed.Status != "failed" || failed.Reply != "" {
 		t.Fatal(failed, err)
 	}
-	if got := memory(api.ReadMemory(owner, id)); got != (api.Memory{Revision: 2, Text: "bluegreen"}) {
+	if got := memory(api.ReadMemory(owner, id)); got != (api.Memory{Revision: 1, Text: "green"}) {
 		t.Fatal(got)
 	}
 	if got := memory(api.ReadMemory(owner, other.ID)); got != (api.Memory{}) {
@@ -327,5 +330,85 @@ func TestAbandonedAttemptsUnblockQueue(t *testing.T) {
 	history := require[[]api.Turn](t)(api.History(owner, api.HistoryInput{ID: h.ID}))
 	if len(history) != 2 || history[0].Status != "failed" || history[1].Status != "running" {
 		t.Fatal(history)
+	}
+}
+
+func TestLeasedToolsAndSteering(t *testing.T) {
+	as, _ := start(t, demo.FreshDatabase(t), "org")
+	owner, guest := as("person:owner"), as("person:guest")
+	create := func(name string) api.Hire {
+		return require[api.Hire](t)(api.Create(owner, api.CreateInput{Name: name, Model: "fake"}))
+	}
+	parent, child := create("parent"), create("child")
+	worker := as(parent.Agent)
+	grant := api.SetToolsInput{ID: parent.ID, Tools: []api.Grant{{Sender: guest.id, Method: api.SendMethod, Target: child.ID}}}
+	delegate := func(id, p string) { require[api.Hire](t)(api.Delegate(owner, api.DelegateInput{ID: id, Principal: p})) }
+	delegate(parent.ID, guest.id)
+	delegate(child.ID, parent.Agent)
+	set := require[[]api.Grant](t)
+	claim := require[api.Work](t)
+	turn := require[api.Turn](t)
+	_, err := api.SetTools(guest, grant)
+	expectCode(t, err, "unavailable")
+	turn(api.Send(guest, api.SendInput{ID: parent.ID, Text: "prior"}))
+	set(api.SetTools(owner, grant))
+	old := claim(api.Claim(worker, parent.ID))
+	if len(old.Tools) != 0 {
+		t.Fatal("retroactive grant")
+	}
+	req := api.ToolInput{ID: parent.ID, Lease: old.Lease, Target: child.ID, Method: api.SendMethod, Text: "draft"}
+	denied := func() {
+		t.Helper()
+		if _, err := api.Tool(worker, req); err == nil {
+			t.Fatal("unexpected tool authorization")
+		}
+	}
+	denied()
+	turn(api.Finish(worker, api.FinishInput{ID: parent.ID, Lease: old.Lease, Reply: "hello", Memory: "guest note"}))
+	turn(api.Send(guest, api.SendInput{ID: parent.ID, Text: "delegate"}))
+	current := claim(api.Claim(worker, parent.ID))
+	if len(current.Tools) != 1 || current.Memory.Text != "guest note" {
+		t.Fatal(current)
+	}
+	steer := api.SteerInput{ID: parent.ID, Sequence: 2, Text: "corrected"}
+	_, err = api.Steer(owner, steer)
+	expectCode(t, err, "unavailable")
+	turn(api.Steer(guest, steer))
+	req.Lease = current.Lease
+	denied()
+	_, err = api.Finish(worker, api.FinishInput{ID: parent.ID, Lease: current.Lease, Reply: "stale", Memory: "stale"})
+	expectCode(t, err, "unavailable")
+	current = claim(api.Claim(worker, parent.ID))
+	if current.Turn.Guidance != "corrected" {
+		t.Fatal(current)
+	}
+	req.Lease = current.Lease
+	req.Target = parent.ID
+	denied()
+	req.Target = child.ID
+	req.Method = "messages.send"
+	denied()
+	req.Method = api.SendMethod
+	if got := require[api.Observation](t)(api.Tool(worker, req)); got.Status != "waiting" {
+		t.Fatal(got)
+	}
+	denied()
+	_, err = api.Steer(guest, steer)
+	expectCode(t, err, "unavailable")
+	if got := require[api.Hire](t)(api.Get(owner, child.ID)); got.Submitted != 1 {
+		t.Fatal(got)
+	}
+	req.Poll = true
+	req.Text = ""
+	set(api.SetTools(owner, api.SetToolsInput{ID: parent.ID, Tools: []api.Grant{}}))
+	denied()
+	delegate(parent.ID, "")
+	delegate(parent.ID, guest.id)
+	_, err = api.GetActivity(guest, api.ActivityInput{ID: parent.ID, Sequence: 2})
+	expectCode(t, err, "unavailable")
+	turn(api.Finish(worker, api.FinishInput{ID: parent.ID, Lease: current.Lease, Reply: "prior", Memory: "prior"}))
+	turn(api.Send(guest, api.SendInput{ID: parent.ID, Text: "new scope"}))
+	if w := claim(api.Claim(worker, parent.ID)); w.Memory.Text != "" || len(w.Tools) != 0 {
+		t.Fatal(w)
 	}
 }

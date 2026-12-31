@@ -44,6 +44,7 @@ type HistoryInput struct {
 }
 
 type Turn struct {
+	Guidance string `json:"guidance,omitempty"`
 	ID       string `json:"id"`
 	Sequence int64  `json:"sequence"`
 	Sender   string `json:"sender"`
@@ -58,6 +59,7 @@ type Memory struct {
 }
 
 type Work struct {
+	Tools        []Grant   `json:"tools,omitempty"`
 	Turn         Turn      `json:"turn"`
 	Model        string    `json:"model"`
 	Instructions string    `json:"instructions"`

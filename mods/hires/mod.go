@@ -14,12 +14,17 @@ import (
 func Mod() modkit.Definition {
 	return modkit.Definition{
 		Name: api.Name, Version: "1.0.0", Description: "Hosted agents with durable memory",
-		Requires: map[string]string{storage.Name: "1.1.0"}, Permissions: []string{storage.QueryMethod},
+		Requires: map[string]string{storage.Name: "1.1.0"}, Permissions: []string{storage.QueryMethod, api.SendMethod, api.HistoryMethod},
 		Methods: map[string]modkit.Method{
+			"tools":      modkit.Handle("List exact hire grants as owner", byID[[]api.Grant]("tools")),
+			"setTools":   modkit.Handle("Replace explicit sender and target grants", setTools(false)),
+			"tool":       modkit.Handle("Run one authorized worker tool step", tool),
+			"activity":   modkit.Handle("Read a turn and its tool receipts", activity),
+			"steer":      modkit.Handle("Correct your pending head turn before tool dispatch", steer),
 			"create":     modkit.Handle("Create a hosted agent owned by the calling person", create),
 			"get":        modkit.Handle("Read a hire", byID[api.Hire]("get")),
 			"list":       modkit.Handle("List up to 50 accessible hires after an ID", list),
-			"delegate":   modkit.Handle("Replace the principal allowed to send and read all turns. Empty revokes.", delegate),
+			"delegate":   modkit.Handle("Replace the principal allowed to send and read their own turns. Empty revokes.", delegate),
 			"pause":      modkit.Handle("Suspend work and invalidate the current lease", byID[api.Hire]("pause")),
 			"resume":     modkit.Handle("Resume a paused hire", byID[api.Hire]("resume")),
 			"fire":       modkit.Handle("Permanently retire a hire and cancel outstanding work", byID[api.Hire]("fire")),
