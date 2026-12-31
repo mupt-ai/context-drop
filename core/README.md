@@ -127,7 +127,7 @@ authorized client identity for background work.
 ## Bounds
 
 `Config.Limits` sets caps. Defaults are 1,024 sockets, 1,024 registrations,
-256 concurrent requests, 256 Go handlers per invocation depth, 32 inbound
+256 concurrent requests per invocation depth, 256 Go handlers per invocation depth, 32 inbound
 and 32 forwarded calls per socket, 128 subscriptions per socket, 64 queued
 frames, depth 8, 1 MiB per frame, a 30-second request deadline and a 30-second
 heartbeat. A slow reader with a full queue is disconnected. Handler slots stay

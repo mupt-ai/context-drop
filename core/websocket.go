@@ -179,17 +179,28 @@ func (p *peer) start(q Request) bool {
 	if p.active[q.ID] != nil {
 		return false
 	}
-	if len(p.active) >= p.r.cfg.Limits.PerConnection || !p.r.tryWork() {
+	// Only an outstanding invocation on this peer can reserve nested capacity.
+	depth := 0
+	if q.Parent != "" && (q.Op == "invoke" || q.Op == "publish") {
+		if x := p.pending[q.Parent]; x != nil {
+			depth = len(x.call.access.Via) + 1
+			if depth >= p.r.cfg.Limits.Depth {
+				return p.send(Response{ID: q.ID, Op: "result", Error: &Error{"depth", "invocation depth exceeded"}})
+			}
+		}
+	}
+	if len(p.active) >= p.r.cfg.Limits.PerConnection || !p.r.tryWork(depth) {
 		return p.send(Response{ID: q.ID, Op: "result", Error: busy})
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, p.r.cfg.Limits.Timeout)
 	p.active[q.ID] = cancel
 	go func() {
 		defer cancel()
-		defer func() { <-p.r.work }()
+
 		out, err := p.r.dispatch(ctx, p, p.who, q)
 		p.mu.Lock()
 		delete(p.active, q.ID)
+		<-p.r.work[depth]
 		p.send(Response{ID: q.ID, Op: "result", Result: out, Error: public(err)})
 		p.mu.Unlock()
 	}()
