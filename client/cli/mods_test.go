@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	modsserver "contextdrop.dev/context-drop/services/mods"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	modsserver "contextdrop.dev/context-drop/legacy/modsserver"
 	"contextdrop.dev/context-drop/services/server/db"
 	"contextdrop.dev/context-drop/services/server/orgserver"
 )
@@ -268,7 +268,7 @@ func TestMCPServesBuiltinsAndMods(t *testing.T) {
 
 func TestModCustomInput(t *testing.T) {
 	joinModOrg(t)
-	file := filepath.Join("..", "..", "services", "mods", "examples", "median.ts")
+	file := filepath.Join("..", "..", "legacy", "modsserver", "examples", "median.ts")
 	if _, _, err := executeRoot(t, "mods", "deploy", file); err != nil {
 		t.Fatal(err)
 	}

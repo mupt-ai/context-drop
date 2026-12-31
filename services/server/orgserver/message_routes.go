@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // How messages come in from machines and go out to the console's Messages page.

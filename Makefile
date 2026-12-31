@@ -57,7 +57,7 @@ coverage:
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w client cmd core shared e2e extensions modkit mods services/mods services/server web
+	gofmt -s -w client cmd core shared e2e extensions modkit mods legacy services/server web
 
 tidy:
 	cd core && go mod tidy

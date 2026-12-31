@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 func paneAgent(id string) (machine, session string, err error) {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 func inColor(t *testing.T) {

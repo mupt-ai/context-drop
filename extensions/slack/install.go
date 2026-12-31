@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // state seals what an OAuth round trip is for ("install" a workspace, or "bot"),

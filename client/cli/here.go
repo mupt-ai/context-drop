@@ -16,7 +16,7 @@ import (
 
 	"contextdrop.dev/context-drop/client/agents"
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"contextdrop.dev/context-drop/shared/config"
 	"contextdrop.dev/context-drop/shared/localhome"
 	"github.com/spf13/cobra"

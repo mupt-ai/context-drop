@@ -7,7 +7,7 @@ import (
 	"net/url"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"contextdrop.dev/context-drop/services/server/db"
 )
 

@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 func (e *Ext) triggers(ctx context.Context, org string) map[string][]sdk.TriggerSpec {

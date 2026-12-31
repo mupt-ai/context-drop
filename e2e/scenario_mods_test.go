@@ -19,8 +19,8 @@ import (
 
 	"contextdrop.dev/context-drop/extensions/sdk"
 	"contextdrop.dev/context-drop/extensions/sdk/remote"
-	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/mods"
 	"contextdrop.dev/context-drop/services/server/orgserver/logintest"
 )
 
@@ -127,7 +127,7 @@ export default mod({
 	})
 
 	// 3. Deploy the real examples/lock.ts mod and exercise concurrent KV CAS claims across machines!
-	lockPath, err := filepath.Abs(filepath.Join("..", "services", "mods", "examples", "lock.ts"))
+	lockPath, err := filepath.Abs(filepath.Join("..", "legacy", "modsserver", "examples", "lock.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

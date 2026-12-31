@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // tmuxMux drives tmux. Panes are found by terminal, which tmux reports for

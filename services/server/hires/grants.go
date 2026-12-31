@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // sandboxTools are the tools that run on its computer, which a hire without one does not have. They are

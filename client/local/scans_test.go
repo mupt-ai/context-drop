@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // scanProvider is a harness whose sessions are set by the test, and which counts its scans. A scan

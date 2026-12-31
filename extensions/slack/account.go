@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // A person links their Slack account from the console: they sign in with Slack, which says who they are there,

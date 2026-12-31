@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // appKey is what each bot's app ID is claimed under, so its events find their org.

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // runDaemon runs the daemon as the installed service does, with the service's own arguments, until the

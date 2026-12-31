@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/mods"
 	"github.com/spf13/cobra"
 )
 

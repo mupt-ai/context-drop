@@ -47,7 +47,7 @@ jobs:
           repo="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GAR_REPOSITORY }}"
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
           docker build -f services/server/Dockerfile --target server -t "$repo/server:${GITHUB_SHA::7}" .
-          docker build -f services/mods/Dockerfile -t "$repo/mods:${GITHUB_SHA::7}" .
+          docker build -f legacy/modsserver/Dockerfile -t "$repo/mods:${GITHUB_SHA::7}" .
           docker build -f services/hires/Dockerfile --target managed -t "$repo/agents-worker:${GITHUB_SHA::7}" .
           docker push "$repo/server:${GITHUB_SHA::7}"
           docker push "$repo/mods:${GITHUB_SHA::7}"

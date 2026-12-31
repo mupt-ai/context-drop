@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
 )
 
 // StartLoopback starts the mods HTTP service on an ephemeral loopback port (127.0.0.1:0) and

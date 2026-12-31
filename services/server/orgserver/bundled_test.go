@@ -1,7 +1,7 @@
 package orgserver
 
 import (
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"testing"
 )
 

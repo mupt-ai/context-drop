@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/client/bundled"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/bundled"
 	"github.com/spf13/cobra"
 )
 

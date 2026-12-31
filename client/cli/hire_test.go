@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 	"github.com/spf13/cobra"
 )
 

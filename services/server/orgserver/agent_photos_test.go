@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 	"contextdrop.dev/context-drop/shared/requiretest"
 )
 

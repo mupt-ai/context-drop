@@ -19,9 +19,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
-	modsserver "contextdrop.dev/context-drop/services/mods"
+	"contextdrop.dev/context-drop/legacy/hireapi"
+	"contextdrop.dev/context-drop/legacy/mods"
+	modsserver "contextdrop.dev/context-drop/legacy/modsserver"
 	"contextdrop.dev/context-drop/services/server/db"
 	"contextdrop.dev/context-drop/services/server/files"
 	"contextdrop.dev/context-drop/services/server/hires"

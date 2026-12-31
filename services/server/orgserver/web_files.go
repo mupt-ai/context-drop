@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	contextdrop "contextdrop.dev/context-drop"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"contextdrop.dev/context-drop/web"
 )
 

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // creds are the credentials one person, or the org, saved.

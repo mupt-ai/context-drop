@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // orgClient is the org client for a command: a change that needs an owner's approval asks for it.

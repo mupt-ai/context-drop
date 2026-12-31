@@ -17,8 +17,8 @@ import (
 
 	"contextdrop.dev/context-drop/extensions/linear"
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 	"contextdrop.dev/context-drop/services/server/hires"
 	"contextdrop.dev/context-drop/services/server/orgserver"
 	"contextdrop.dev/context-drop/services/server/orgserver/logintest"

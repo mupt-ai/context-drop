@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
 )
 
 // NewHandler returns an HTTP handler exposing the mods service API:

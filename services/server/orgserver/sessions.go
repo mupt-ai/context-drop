@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // Where a started agent opens: the sessions of a machine's multiplexer, which a start may name one of.

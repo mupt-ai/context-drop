@@ -8,7 +8,8 @@ Thanks for contributing to Context Drop!
 - `extensions/` — Slack, Linear and GitHub, and the SDK they are written with
 - `services/hires/` — Node/TypeScript worker service for hires, with the E2B computers it may give them in `services/hires/src/sandbox/`
 - `docs/` — Mintlify documentation site
-- `mods/` holds the shared client and types. `services/mods/` runs mods and includes examples in `services/mods/examples/`.
+- `mods/` contains native Go mods written with `modkit/`.
+- [`legacy/`](legacy/README.md) holds the previous mod runtime, bundled commands and product API contracts.
 - `deploy/terraform/` — Google Cloud Run / Cloud SQL / GCS Terraform deployment
 - `skills/` — Agent skill definition for Context Drop
 
@@ -31,7 +32,7 @@ To also run the Postgres integration tests:
 
 ```sh
 CONTEXT_DROP_TEST_POSTGRES="postgres://postgres:pw@localhost:5432/postgres?sslmode=disable" \
-  go test -race -count=1 ./services/server/... ./services/mods/... ./mods/... ./extensions/...
+  go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/...
 ```
 
 To drive the real tmux, herdr, and Rex as well (the rest of the tests script them):

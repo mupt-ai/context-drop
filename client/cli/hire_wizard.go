@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // The pages `cdrop hire create` and `cdrop hire edit` ask with when a person runs them at a terminal and

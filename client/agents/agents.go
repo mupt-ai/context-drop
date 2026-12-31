@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // Providers returns every built-in provider.

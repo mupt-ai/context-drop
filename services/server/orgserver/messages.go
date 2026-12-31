@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // Messages are what the org's members said to each other through Context Drop, whatever carried it: every

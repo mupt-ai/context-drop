@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
-	modsserver "contextdrop.dev/context-drop/services/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
+	modsserver "contextdrop.dev/context-drop/legacy/modsserver"
 	"contextdrop.dev/context-drop/services/server/db"
 )
 

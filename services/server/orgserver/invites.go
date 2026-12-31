@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"contextdrop.dev/context-drop/services/server/db"
 	"contextdrop.dev/context-drop/services/server/tailnet"
 )

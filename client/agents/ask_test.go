@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // printsItsRun is an agent CLI that prints where it ran, its arguments, and its input.

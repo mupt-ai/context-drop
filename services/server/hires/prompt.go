@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // systemPrompt is what a hire is told it is: the whole of its system prompt. cloned says its repositories are on its

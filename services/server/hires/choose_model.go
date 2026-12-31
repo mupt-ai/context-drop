@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // candidate is a model with what it is reached with: a key as it is, or one of from's saved credentials.

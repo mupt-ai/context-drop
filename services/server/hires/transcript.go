@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // transcriptEntries is how many of its latest entries a hire's conversation is read back as, and paidEntries how many

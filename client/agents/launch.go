@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // LaunchOptions describe a new agent to start in a multiplexer.

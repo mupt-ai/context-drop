@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // rexMux drives Rex through the rex CLI. Discovery passes --autostart=false so

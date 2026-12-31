@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // herdrMux drives herdr through its socket API CLI. Commands reach the herdr

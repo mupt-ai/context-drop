@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"contextdrop.dev/context-drop/services/server/orgserver"
 	"contextdrop.dev/context-drop/shared/requiretest"
 )

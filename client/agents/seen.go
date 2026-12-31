@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // A message is delivered when the agent's harness accepts it, but the agent takes it in only later:

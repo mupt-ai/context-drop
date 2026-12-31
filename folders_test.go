@@ -22,20 +22,21 @@ const module = "contextdrop.dev/context-drop"
 // to it: a test may import anything, since a server test that drives a real client is how the two are
 // tested together. A new folder needs a row here, or a place in exempt.
 var mayUse = map[string][]string{
-	"core":                 {},
-	"modkit":               {"core"},
-	"mods/storage":         {"modkit"},
-	"mods/counter":         {"modkit"},
-	"shared":               {},
-	"client":               {"shared", "mods/agents/agentapi", "mods/hires/hireapi", "mods", "extensions/sdk"},
-	"services/server":      {"shared", "mods/agents/agentapi", "mods/hires/hireapi", "mods", "services/mods", "extensions/sdk", "web", "."},
-	"mods":                 {"shared", "mods/agents/agentapi", "mods/hires/hireapi"},
-	"mods/agents/agentapi": {"extensions/sdk"},
-	"mods/hires/hireapi":   {"mods/agents/agentapi"},
-	"services/mods":        {"mods", "services/server"}, // runs mods, on the server's database
-	"web":                  {},
-	"extensions/sdk":       {},
-	"extensions/*":         {"shared", "mods/agents/agentapi", "mods/hires/hireapi", "extensions/sdk"}, // each first-party extension
+	"core":              {},
+	"modkit":            {"core"},
+	"mods/storage":      {"modkit"},
+	"mods/counter":      {"modkit"},
+	"shared":            {},
+	"client":            {"shared", "legacy/agentapi", "legacy/hireapi", "legacy/mods", "legacy/bundled", "extensions/sdk"},
+	"services/server":   {"shared", "legacy/agentapi", "legacy/hireapi", "legacy/mods", "legacy/modsserver", "extensions/sdk", "web", "."},
+	"legacy/mods":       {"shared", "legacy/agentapi", "legacy/hireapi"},
+	"legacy/agentapi":   {"extensions/sdk"},
+	"legacy/hireapi":    {"legacy/agentapi"},
+	"legacy/modsserver": {"legacy/mods", "services/server"}, // runs mods, on the server's database
+	"legacy/bundled":    {"client", "legacy/agentapi", "legacy/mods"},
+	"web":               {},
+	"extensions/sdk":    {},
+	"extensions/*":      {"shared", "legacy/agentapi", "legacy/hireapi", "extensions/sdk"}, // each first-party extension
 }
 
 // exempt are the folders with no rule: cmd puts the others together into programs, e2e is only tests,
@@ -137,7 +138,7 @@ func under(pkg, dir string) bool { return pkg == dir || strings.HasPrefix(pkg, d
 // cdrop is the client alone. It holds none of the server's code or what only a server needs, and
 // SQLite only where client/agents reads the files Antigravity CLI keeps its conversations in.
 func TestCdropHoldsNoServerCode(t *testing.T) {
-	banned := []string{module + "/services/server", module + "/services/mods", module + "/web", "github.com/jackc/pgx", "cloud.google.com/go/storage"}
+	banned := []string{module + "/services/server", module + "/legacy/modsserver", module + "/web", "github.com/jackc/pgx", "cloud.google.com/go/storage"}
 	for _, p := range goList(t, "-deps", "./cmd/cdrop") {
 		if slices.ContainsFunc(banned, func(dir string) bool { return under(p.ImportPath, dir) }) {
 			t.Errorf("cdrop is built with %s", p.ImportPath)
@@ -152,7 +153,7 @@ func TestCdropHoldsNoServerCode(t *testing.T) {
 // The core knows no extension by name: neither its code nor its tests are built with a first-party
 // extension, only with the contract in extensions/sdk.
 func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
-	core := []string{"-test", "./client/...", "./shared/...", "./modkit/...", "./mods/...", "./services/server/...", "./services/mods/...", "./cmd/cdrop", "./cmd/context-drop-server", "./cmd/context-drop-mods"}
+	core := []string{"-test", "./client/...", "./shared/...", "./modkit/...", "./mods/...", "./services/server/...", "./legacy/...", "./cmd/cdrop", "./cmd/context-drop-server", "./cmd/context-drop-mods"}
 	for _, p := range goList(t, core...) {
 		for _, dep := range p.Deps {
 			if name, ours := inModule(dep); ours && under(name, "extensions") && !under(name, "extensions/sdk") {
@@ -166,7 +167,7 @@ func TestCoreIsBuiltWithoutExtensions(t *testing.T) {
 // The managed entrypoint assembles extensions. Tests can exercise real providers.
 func TestCoreHasNoSlackDependenciesInSource(t *testing.T) {
 	provider := regexp.MustCompile(`(?i)(^|[^a-z0-9])slack([^a-z0-9]|$)`)
-	for _, root := range []string{"client", "core", "shared", "modkit", "services/server", "services/mods", "extensions/sdk", "web/console", "web/shared", "services/hires/src", "cmd/cdrop", "cmd/context-drop-server", "cmd/context-drop-mods"} {
+	for _, root := range []string{"client", "core", "shared", "modkit", "services/server", "legacy", "mods", "extensions/sdk", "web/console", "web/shared", "services/hires/src", "cmd/cdrop", "cmd/context-drop-server", "cmd/context-drop-mods"} {
 		err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

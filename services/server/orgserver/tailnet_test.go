@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"contextdrop.dev/context-drop/services/server/tailnet"
 )
 

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // ── Fake Linear HTTP API (OAuth + GraphQL) ──────────────────────────────────

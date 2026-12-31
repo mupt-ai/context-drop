@@ -16,7 +16,7 @@ import (
 	"unicode"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // file is a file a Slack message came with, as its event gives it. Only what an agent is told about it is

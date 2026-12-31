@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
 	"contextdrop.dev/context-drop/services/server/db"
 )
 

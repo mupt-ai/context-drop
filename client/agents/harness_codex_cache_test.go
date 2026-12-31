@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // A rollout is read again once it changes, and only then.

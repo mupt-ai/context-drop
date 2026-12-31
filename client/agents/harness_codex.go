@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // codexProvider treats a Codex thread as live while a Codex process holds its

@@ -9,7 +9,7 @@ import (
 	"os"
 	"sync"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // Lineage is a provider that can tell which sessions a session continues: the one it was forked

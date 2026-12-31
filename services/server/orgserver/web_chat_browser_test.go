@@ -6,7 +6,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 func TestWebChatBrowser(t *testing.T) {

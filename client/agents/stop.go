@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // launchRecord remembers a pane `start` opened for a session, so `stop` can

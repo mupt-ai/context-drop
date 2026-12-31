@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/mods"
 )
 
-// The org's mods run in the mods service (services/mods); the server deploys, lists and calls them, and
+// The org's mods run in the mods service (legacy/modsserver); the server deploys, lists and calls them, and
 // checks the credentials running mods call it with.
 
 func (s *Server) modsOn(w http.ResponseWriter) bool {

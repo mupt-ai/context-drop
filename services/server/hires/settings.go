@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // binding is what an owner's approval of a change is for: the settings, with keys as hashes.

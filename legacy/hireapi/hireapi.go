@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // TriggerRule matches all its fields. Alternative rules are ORed.

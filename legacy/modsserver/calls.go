@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
 )
 
 // A running mod calls the org server back with a token. The org server takes it while this instance heartbeats

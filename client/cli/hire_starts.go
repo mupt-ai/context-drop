@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // A hire starts an agent on a machine only where that machine lets it: a started agent runs a

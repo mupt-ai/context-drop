@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // What the model is told of each tool, which the worker is sent with every message. Reading changes

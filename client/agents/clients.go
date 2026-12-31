@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // ServerHeld reports whether a harness keeps its sessions in a background server and not in the

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // Approval is a permission prompt an agent waits at, as its screen has it. The screen is what is read

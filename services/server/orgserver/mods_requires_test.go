@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
 )
 
 func TestModRequiresAndExtensionImportMapTypes(t *testing.T) {

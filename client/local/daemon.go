@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )

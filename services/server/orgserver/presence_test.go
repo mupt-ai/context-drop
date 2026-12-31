@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // Someone who asks a machine for something and goes away, as when they close a page, leaves it connected for the rest.

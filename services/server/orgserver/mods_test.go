@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	modsserver "contextdrop.dev/context-drop/services/mods"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/mods"
+	modsserver "contextdrop.dev/context-drop/legacy/modsserver"
 	"contextdrop.dev/context-drop/services/server/db"
 )
 
@@ -184,7 +184,7 @@ func TestReferenceModsDeployAndLockAcrossMachines(t *testing.T) {
 	laptop := o.join(&fakeMachine{name: "laptop"})
 	devbox := o.join(&fakeMachine{name: "devbox"})
 	for _, f := range []string{"stuck.ts", "lock.ts"} {
-		src, err := os.ReadFile(filepath.Join("..", "..", "mods", "examples", f))
+		src, err := os.ReadFile(filepath.Join("..", "..", "..", "legacy", "modsserver", "examples", f))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
 	bob := &fakeMachine{name: "devbox", agents: []agentapi.Agent{agent("devbox", "cx-00000002", "/work/app", "main", "", "2026-11-17T10:00:00Z")}}
 	laptop, devbox := o.join(ada), o.join(bob)
 	waitFor(t, "both machines to report", func() bool { l, _ := laptop.List(context.Background(), agentapi.Selector{}); return len(l) == 2 })
-	src, err := os.ReadFile(filepath.Join("..", "..", "mods", "examples", "board.ts"))
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "legacy", "modsserver", "examples", "board.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestReferenceBoardCarriesPostsBetweenMachines(t *testing.T) {
 
 func TestAFullBoardDropsItsOldestPostsButNotALiveThread(t *testing.T) {
 	c := withMods(t).join(&fakeMachine{name: "laptop"})
-	src, err := os.ReadFile(filepath.Join("..", "..", "mods", "examples", "board.ts"))
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "legacy", "modsserver", "examples", "board.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

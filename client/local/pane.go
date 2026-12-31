@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 func (s Shared) Peek(ctx context.Context, in agentapi.PeekRequest) (agentapi.PeekResult, error) {

@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // decides refuses anyone but the machine's owner: saying yes to an agent runs things there.

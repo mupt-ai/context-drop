@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
 )
 
 //go:embed js/mod.ts js/runner.ts

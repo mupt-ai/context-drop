@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/local"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	modsserver "contextdrop.dev/context-drop/services/mods"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	modsserver "contextdrop.dev/context-drop/legacy/modsserver"
 )
 
 // twoServers is one org served by two servers sharing a Postgres database, as behind a load balancer.

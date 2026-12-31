@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 func TestPaneKeyArguments(t *testing.T) {

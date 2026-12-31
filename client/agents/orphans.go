@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // Starter is the agent a start is for, when an agent asks for it: ID is its session on this machine, or

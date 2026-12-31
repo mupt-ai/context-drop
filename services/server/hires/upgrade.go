@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 	"contextdrop.dev/context-drop/services/server/corehost"
 )
 

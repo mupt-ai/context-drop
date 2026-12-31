@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"github.com/spf13/cobra"
 )
 

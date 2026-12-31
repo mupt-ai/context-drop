@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // FinishWorktree records in r what became of a stopped agent's worktree, a separate outcome: cleanup failure does not undo a stop.

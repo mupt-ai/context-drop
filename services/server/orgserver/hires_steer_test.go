@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 	"contextdrop.dev/context-drop/services/server/hires"
 	"contextdrop.dev/context-drop/services/server/orgserver/workertest"
 	"contextdrop.dev/context-drop/shared/requiretest"

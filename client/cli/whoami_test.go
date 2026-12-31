@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // whoami prints MACHINE/SESSION from inside an agent's session, and MACHINE alone outside one.

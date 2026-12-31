@@ -115,7 +115,7 @@ To run mods in a separate container (required for `server`):
 ```sh
 docker network create context-drop
 docker build -f services/server/Dockerfile -t context-drop-server .
-docker build -f services/mods/Dockerfile -t context-drop-mods .
+docker build -f legacy/modsserver/Dockerfile -t context-drop-mods .
 docker run --rm --network context-drop --name mods \
   -e CONTEXT_DROP_MODS_SECRET='replace-with-a-long-random-secret' \
   -e CONTEXT_DROP_MODS_DB=/data/mods.db \

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // A launcher is a program that starts an agent for it, named before the agent: `dari pi --local` runs Pi

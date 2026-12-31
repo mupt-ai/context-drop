@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 func newExtensionCommand() *cobra.Command {

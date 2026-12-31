@@ -120,7 +120,7 @@ test("Dari compaction, image filtering/limits, sandbox lifecycle, and models.jso
 	assert.deepEqual([await pc("acme-team", "b1", computer), await pc("acme-team", "b2", computer), await pc("acme-down", "d1", computer), await pc("acme-own", "o1", { key: "fake_theirs" })], ["", "", "", ""]);
 	assert.deepEqual(events, ["open acme-team", "open acme-down", "open acme-own"]);
 
-	const catalog: { providers: { id: string; models: { id: string }[] }[] } = JSON.parse(readFileSync(new URL("../../../mods/hires/hireapi/models.json", import.meta.url), "utf8"));
+	const catalog: { providers: { id: string; models: { id: string }[] }[] } = JSON.parse(readFileSync(new URL("../../../legacy/hireapi/models.json", import.meta.url), "utf8"));
 	assert.ok(catalog.providers.some((p) => p.models.length > 0));
 	assert.deepEqual(catalog.providers.flatMap((p) => p.models.filter(({ id }) => !openModels({ provider: p.id, model: id }, "key").getModel(p.id, id)).map(({ id }) => `${p.id}/${id}`)), []);
 });

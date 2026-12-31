@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"github.com/creack/pty"
 )
 

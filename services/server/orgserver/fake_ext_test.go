@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // fakeExt is a small in-process test extension implementing the full extension contract

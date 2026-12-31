@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // ── finding people and channels ─────────────────────────────────────────────

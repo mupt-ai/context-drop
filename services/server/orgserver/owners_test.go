@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // logged are an org's events of the kinds named, oldest first, as "event | actor | target | detail".

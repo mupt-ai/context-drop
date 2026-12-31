@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	"contextdrop.dev/context-drop/shared/config"
 	"contextdrop.dev/context-drop/shared/localhome"
 	"github.com/spf13/cobra"

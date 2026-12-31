@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // People stand beside agents in an org (see agentapi.Person). A person owns agents: the ones on the machines they

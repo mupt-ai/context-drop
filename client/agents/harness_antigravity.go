@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 	_ "modernc.org/sqlite" // reads Antigravity CLI's conversation files
 )
 

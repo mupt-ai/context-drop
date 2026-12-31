@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // launchHost fakes a multiplexer whose launch command starts a Claude Code

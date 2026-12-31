@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/hires/hireapi"
+	"contextdrop.dev/context-drop/legacy/hireapi"
 )
 
 // handleApp gives a hire an app of its own at each place it has none and the org can make one, as `create`

@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"contextdrop.dev/context-drop/mods"
+	"contextdrop.dev/context-drop/legacy/mods"
 )
 
 // Service deploys, lists, inspects, and runs orgs' mods. Make one with NewService.

@@ -3,7 +3,7 @@ package orgserver
 import (
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // An org's trend is how many agents it had, how many were working, and how many machines were online,

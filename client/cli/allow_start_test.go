@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 func TestAllowStartIsNobodyByDefaultAndSurvivesTheServiceArgs(t *testing.T) {

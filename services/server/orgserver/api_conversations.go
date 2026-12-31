@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // apiConversation is two agents that have written to each other: an edge of the graph whose nodes are

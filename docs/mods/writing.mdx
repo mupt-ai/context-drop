@@ -38,7 +38,7 @@ Import `type InputSchema` from `@contextdrop/mod` to define how callers supply i
 - `toJSON()` returns an object JSON Schema. The CLI and console read its properties, and MCP publishes it as the tool schema.
 - `parse(value: unknown)` validates the entire input on every call and returns the value passed to `run`. Throw an error to reject a call. The runtime does not enforce the advertised JSON Schema for you.
 
-The [median mod](https://github.com/mupt-ai/context-drop/blob/main/services/mods/examples/median.ts) uses `z` to describe and check a `sample` flag. Its parser rejects empty samples and sorts the numbers so `run` receives a sorted array.
+The [median mod](https://github.com/mupt-ai/context-drop/blob/main/legacy/modsserver/examples/median.ts) uses `z` to describe and check a `sample` flag. Its parser rejects empty samples and sorts the numbers so `run` receives a sorted array.
 
 ```bash
 cdrop median --sample 10 --sample 1 --sample 4
@@ -75,7 +75,7 @@ const latest = await cd.kv.list("post/", { reverse: true, limit: 20 }) // [{ key
 
 ## A Longer Example
 
-[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/services/mods/examples/lock.ts) keeps an org-wide lock on a path, using `cd.kv.cas` so two agents can't both win, `cd.list` to free ended agents' locks, and `cd.caller` to name holders.
+[`lock.ts`](https://github.com/mupt-ai/context-drop/blob/main/legacy/modsserver/examples/lock.ts) keeps an org-wide lock on a path, using `cd.kv.cas` so two agents can't both win, `cd.list` to free ended agents' locks, and `cd.caller` to name holders.
 
 ```bash
 cdrop lock --path src/parser --note "rewriting the tokenizer"

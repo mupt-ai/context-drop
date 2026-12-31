@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/extensions/sdk"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // What a person sent or was sent is read by them alone, and what a hire said when it was one person's by that person

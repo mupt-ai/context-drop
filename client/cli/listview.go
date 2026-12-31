@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 // errListTooLong refuses a list past agentapi.ListCap.

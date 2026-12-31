@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"contextdrop.dev/context-drop/client/agents"
-	"contextdrop.dev/context-drop/mods/agents/agentapi"
+	"contextdrop.dev/context-drop/legacy/agentapi"
 )
 
 const trustScreen = " Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n"
