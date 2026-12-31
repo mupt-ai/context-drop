@@ -2,11 +2,13 @@ package server_test
 
 import (
 	"context"
+	perms "contextdrop.dev/context-drop/mods/permissions/api"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -125,4 +127,49 @@ func testHireTools(t *testing.T, origin string, call func(string, any, any)) {
 		}
 	}
 	t.Fatal("missing attributed delivery", inbox)
+}
+
+// The hire owner's resource grant and organization method permission are
+// independent. Neither a direct worker call nor a different installation works.
+func testProviderHire(t *testing.T, origin string, call func(string, any, any), event int64) {
+	var h hires.Hire
+	call("hires.create", hires.CreateInput{Name: "reader", Model: "offline"}, &h)
+	var key string
+	call("hires.workerKey", hires.ByID{ID: h.ID}, &key)
+	c, err := sdk.New(origin, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := c.Invoker(t.Context())
+	run := func(method, target, text string, ok bool) {
+		t.Helper()
+		call("hires.setTools", hires.SetToolsInput{ID: h.ID, Tools: []hires.Grant{{Sender: h.Owner, Method: method, Target: target}}}, new([]hires.Grant))
+		call("hires.send", hires.SendInput{ID: h.ID, Text: "run"}, new(hires.Turn))
+		work, err := hires.Claim(worker, h.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := hires.Tool(worker, hires.ToolInput{ID: h.ID, Lease: work.Lease, Method: method, Target: target, Text: text})
+		if ok != (err == nil) {
+			t.Fatal(method, target, out, err)
+		}
+		if ok && (text == "" && !strings.Contains(out.Text, "offline response") || text != "" && out.Text != "222") {
+			t.Fatal(out)
+		}
+		if _, err = hires.Finish(worker, hires.FinishInput{ID: h.ID, Lease: work.Lease, Failed: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("slack.history", "T/C", "", false)
+	call("permissions.define", perms.Role{Name: "hire_slack", Scopes: []perms.Scope{{Action: "invoke", Name: "slack.history"}, {Action: "invoke", Name: "slack.reply_to"}}}, new(perms.Role))
+	call("permissions.grant", perms.GrantInput{Principal: h.Agent, Role: "hire_slack"}, new(perms.Assignment))
+	if _, err = c.Invoke(t.Context(), "slack.history", map[string]string{"target": "C"}); err == nil {
+		t.Fatal("direct history read accepted")
+	}
+	run("slack.history", "OTHER/C", "", false)
+	run("slack.history", "T/C", "", true)
+	id := strconv.FormatInt(event, 10)
+	run("slack.reply_to", "T/C2@"+id, "response", false)
+	run("slack.reply_to", "T/C@"+id, "response", true)
+	call("hires.fire", hires.ByID{ID: h.ID}, new(hires.Hire))
 }

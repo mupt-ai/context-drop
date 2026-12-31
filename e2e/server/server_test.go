@@ -59,6 +59,11 @@ func TestOwnerSession(t *testing.T) {
 				t.Error("invalid exchange")
 			}
 			fmt.Fprint(w, `{"ok":true,"access_token":"bot","team":{"id":"T"},"bot_user_id":"B"}`)
+		case "/api/conversations.history":
+			if r.Header.Get("Authorization") != "Bearer bot" || r.URL.Query().Get("channel") != "C" {
+				t.Error("unexpected history request")
+			}
+			fmt.Fprint(w, `{"ok":true,"messages":[{"ts":"111","text":"offline response"}]}`)
 		case "/api/chat.postMessage":
 			var m map[string]string
 			if r.Header.Get("Authorization") != "Bearer bot" || json.NewDecoder(r.Body).Decode(&m) != nil || m["channel"] != "C" || m["thread_ts"] != "111" || m["text"] != "response" {
@@ -190,6 +195,7 @@ func TestOwnerSession(t *testing.T) {
 		if len(events) != 1 || events[0].Event.Text != "hello" {
 			t.Fatal(events)
 		}
+		testProviderHire(t, origin, ownerCall, events[0].ID)
 		var receipt ext.Receipt
 		ownerCall("slack.reply", ext.ReplyInput{ID: events[0].ID, Text: "response"}, &receipt)
 		if receipt.ID != "222" {

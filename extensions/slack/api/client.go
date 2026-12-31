@@ -24,9 +24,10 @@ const (
 )
 
 type HistoryInput struct {
-	Target string `json:"target"`
-	Thread string `json:"thread,omitempty"`
-	Cursor string `json:"cursor,omitempty"`
+	Account string `json:"account,omitempty"`
+	Target  string `json:"target"`
+	Thread  string `json:"thread,omitempty"`
+	Cursor  string `json:"cursor,omitempty"`
 }
 type Message struct {
 	ID     string `json:"id"`
@@ -43,3 +44,5 @@ type Reaction struct {
 	TS     string `json:"ts"`
 	Emoji  string `json:"emoji"`
 }
+
+func (in HistoryInput) ExpectedAccount() string { return in.Account }

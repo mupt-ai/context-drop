@@ -412,3 +412,33 @@ func TestLeasedToolsAndSteering(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+func TestToolInterruptionDoesNotRepeatSend(t *testing.T) {
+	as, _ := start(t, demo.FreshDatabase(t), "org")
+	owner := as("person:owner")
+	create := func(name string) api.Hire {
+		return require[api.Hire](t)(api.Create(owner, api.CreateInput{Name: name, Model: "fake"}))
+	}
+	a, b := create("a"), create("b")
+	agent := as(a.Agent)
+	require[api.Hire](t)(api.Delegate(owner, api.DelegateInput{ID: b.ID, Principal: a.Agent}))
+	require[[]api.Grant](t)(api.SetTools(owner, api.SetToolsInput{ID: a.ID, Tools: []api.Grant{{Sender: owner.id, Method: api.SendMethod, Target: b.ID}}}))
+	for range 2 {
+		require[api.Turn](t)(api.Send(owner, api.SendInput{ID: a.ID, Text: "ask"}))
+	}
+	w := require[api.Work](t)(api.Claim(agent, a.ID))
+	req := api.ToolInput{ID: a.ID, Lease: w.Lease, Method: api.SendMethod, Target: b.ID, Text: "once"}
+	require[api.Observation](t)(api.Tool(agent, req))
+	require[[]string](t)(modkit.Invoke[[]string](owner, "hires.expire", api.ByID{ID: a.ID}))
+	_, err := api.Claim(agent, a.ID)
+	expectCode(t, err, "unavailable")
+	if next := require[api.Work](t)(api.Claim(agent, a.ID)); next.Turn.Sequence != 2 {
+		t.Fatal(next)
+	}
+	if b := require[api.Hire](t)(api.Get(owner, b.ID)); b.Submitted != 1 {
+		t.Fatal(b)
+	}
+	if a := require[api.Activity](t)(api.GetActivity(owner, api.ActivityInput{ID: a.ID, Sequence: 1})); a.Turn.Status != "failed" || len(a.Steps) != 1 || a.Steps[0].Status != "waiting" {
+		t.Fatal(a)
+	}
+}

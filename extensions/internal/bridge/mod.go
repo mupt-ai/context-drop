@@ -66,7 +66,7 @@ func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 				if strings.TrimSpace(in.Target) == "" {
 					return api.Receipt{}, ErrProvider
 				}
-				return b.replyAt(ctx, api.ReplyInput{ID: in.ID, Text: in.Text}, in.Target)
+				return b.replyAt(ctx, api.ReplyInput{ID: in.ID, Text: in.Text}, in.Target, in.Account)
 			}),
 			"incoming": modkit.Handle("Read one verified inbound event after a cursor", func(ctx modkit.Context, in api.Cursor) ([]api.Envelope, error) {
 				return storage.Query[api.Envelope](ctx, "incoming", in)
@@ -100,6 +100,12 @@ func Tool[I, O any](b *Bridge, description string, fn func(context.Context, Clie
 		if err != nil {
 			var zero O
 			return zero, err
+		}
+		if scoped, ok := any(in).(interface{ ExpectedAccount() string }); ok {
+			if expected := scoped.ExpectedAccount(); expected != "" && expected != g.Account {
+				var zero O
+				return zero, ErrProvider
+			}
 		}
 		return fn(ctx, b.Client, g, in)
 	})
@@ -295,9 +301,9 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 
 // The caller cannot substitute a channel, issue or thread for a stored event.
 func (b *Bridge) reply(ctx modkit.Context, in api.ReplyInput) (api.Receipt, error) {
-	return b.replyAt(ctx, in, "")
+	return b.replyAt(ctx, in, "", "")
 }
-func (b *Bridge) replyAt(ctx modkit.Context, in api.ReplyInput, target string) (api.Receipt, error) {
+func (b *Bridge) replyAt(ctx modkit.Context, in api.ReplyInput, target, account string) (api.Receipt, error) {
 	if in.ID <= 0 || len(in.Text) > 65536 || strings.TrimSpace(in.Text) == "" {
 		return api.Receipt{}, errors.New("event id and text required")
 	}
@@ -309,7 +315,7 @@ func (b *Bridge) replyAt(ctx modkit.Context, in api.ReplyInput, target string) (
 		return api.Receipt{}, ErrProvider
 	}
 	e := rows[0]
-	if target != "" && e.Target != target {
+	if target != "" && e.Target != target || account != "" && e.Account != account {
 		return api.Receipt{}, ErrProvider
 	}
 	// Older inboxes can contain events without a usable thread. Never

@@ -23,7 +23,8 @@ type Receipt struct {
 	ID string `json:"id"`
 }
 type Target struct {
-	Target string `json:"target"`
+	Account string `json:"account,omitempty"`
+	Target  string `json:"target"`
 }
 type Item struct {
 	ID   string `json:"id"`
@@ -46,7 +47,7 @@ func (c Client) Send(ctx modkit.Invoker, m Message) (Receipt, error) {
 	return modkit.Invoke[Receipt](ctx, c.Name+".send", m)
 }
 func (c Client) Read(ctx modkit.Invoker, target string) (Item, error) {
-	return modkit.Invoke[Item](ctx, c.Name+".read", Target{target})
+	return modkit.Invoke[Item](ctx, c.Name+".read", Target{Target: target})
 }
 
 type Cursor struct {
@@ -76,9 +77,10 @@ type EventsInput struct {
 	After  int64  `json:"after"`
 }
 type ReplyToInput struct {
-	Target string `json:"target"`
-	ID     int64  `json:"id"`
-	Text   string `json:"text"`
+	Account string `json:"account,omitempty"`
+	Target  string `json:"target"`
+	ID      int64  `json:"id"`
+	Text    string `json:"text"`
 }
 
 func (c Client) Events(ctx modkit.Invoker, in EventsInput) ([]Envelope, error) {
@@ -87,3 +89,5 @@ func (c Client) Events(ctx modkit.Invoker, in EventsInput) ([]Envelope, error) {
 func (c Client) ReplyTo(ctx modkit.Invoker, in ReplyToInput) (Receipt, error) {
 	return modkit.Invoke[Receipt](ctx, c.Name+".reply_to", in)
 }
+
+func (in Target) ExpectedAccount() string { return in.Account }

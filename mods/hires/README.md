@@ -1,7 +1,7 @@
 # Hosted hires
 
-A hire owns one FIFO inbox and one durable memory in its organization's
-Postgres schema. Every sender shares that memory. A new hire starts active
+A hire owns one FIFO inbox and sender-scoped memory in its organization's
+Postgres schema. A new hire starts active
 with empty memory at revision zero, even when another hire has the same name
 and model. A worker can restart or move between hosts without copying state.
 
@@ -39,14 +39,66 @@ host. This mod starts no sandbox, calls no model provider and handles no billing
 | --- | --- |
 | Person | `create` sets the caller as permanent owner |
 | Owner | `delegate`, `pause`, `resume`, `fire`, `readMemory` |
-| Owner and current delegate | `get`, `list`, `send`, `history` |
-| Matching worker | `claim`, `renew`, `finish` |
+| Owner and current delegate | `get`, `list`, `send`, `history`, `activity` and sender-only `steer` |
+| Matching worker | `claim`, `renew`, `tool`, `finish` |
 
 Delegation replaces one principal on one hire. Supply a `person:`, `agent:`,
-`machine:` or `key:` ID, or the empty string to revoke. The delegate can
-read **all prior turns** and influence shared memory through messages.
-Replies may disclose information from memory. Delegate only to someone
-trusted with that context. Revocation keeps already queued messages.
+`machine:` or `key:` ID, or the empty string to revoke. The owner sees the full history. A delegate
+sees only their own turns from their current assignment. Changing delegates
+clears the delegate memory and all tool grants. A queued message can still
+finish, but its old assignment cannot populate a new delegate's memory.
+An agent sending on behalf of another hire gets fresh memory on every turn.
+Instructions apply to every sender. Keep private facts out of instructions.
+Migration 004 reserves pre-upgrade shared memory for the owner.
+
+## Delegate a task and get the answer
+
+1. Create two hires and run one worker for each. On the receiving hire,
+   its owner calls `hires.delegate` with the sending hire's `agent:<uuid>`.
+2. The sending hire's owner calls `hires.setTools` with its ID and an array
+   of up to 16 exact grants. Each grant has fields `sender` (the owner or
+   current person delegate), `method` and `target`. For `hires.send`, the
+   target is the receiving hire's bare UUID. For `messages.send`, it is
+   one full mailbox principal. Use `hires.tools` to inspect grants.
+3. Call `hires.send` on the sending hire as that person. The model may
+   request one granted operation at a time, up to four per turn. The worker
+   waits for the exact child sequence and checks the sender before returning
+   its reply to the model. Child requests from an agent cannot use tools.
+4. Read `hires.activity` with `id` and `sequence` for status, reply and
+   tool receipts. A mail receipt confirms storage only. Arguments, provider
+   results and credentials are excluded from step records. A model may
+   include tool results in memory or replies. Only grant destinations
+   authorized for the information available to that sender.
+5. To correct your own pending head turn before any tool dispatch, call
+   `hires.steer` with `id`, `sequence` and `text` (up to four corrections
+   of 2048 bytes each). This invalidates the lease and restarts the turn
+   with the corrections. A provider request in flight can still incur cost.
+
+Replacing grants (including clearing them with an empty array) invalidates
+tool access for earlier submissions. An operation already reserved can still
+run. A lost receipt remains uncertain. Once dispatch starts, an abandoned
+turn fails on the next claim instead of replaying an external effect.
+
+### Optional provider tools
+
+The organization must separately grant the worker identity the exact
+invoke permission. The owner must also include the method and literal
+target in `hires.setTools`. Use the connected account ID from provider
+status as the first component. The model cannot supply an arbitrary URL,
+method, path, pagination cursor or thread.
+
+| Method | Target |
+| --- | --- |
+| `slack.history` | `team/channel` |
+| `linear.details` | `organization/issue-uuid` |
+| `github.read_pr`, `github.read_issue`, `github.watch_pr` | `installation/owner/repo#number` |
+| `slack.reply_to`, `linear.reply_to`, `github.reply_to` | Append `@event-id` to the corresponding target above |
+
+Reads return one bounded result. Watching a PR performs one poll. Replies
+require the stored event and a matching installation and destination.
+Standalone mod users need to install the corresponding dependencies and
+permit those nested calls. The bundled host restricts worker bearers to
+the lease protocol even when a worker holds provider method permissions.
 
 Pause invalidates any lease and blocks sends and claims. Resume preserves
 the queue and issues no lease until the next claim. Fire permanently revokes
@@ -119,7 +171,9 @@ owner, call `hires.workerKey` with the active hire ID. Supply the returned
 one-hour bearer as `HIRE_WORKER_KEY` through private process configuration.
 Revoke the existing credential before replacing it. The process exits
 on credential expiry or revocation, including when the owner fires the hire.
-It never mints or renews credentials.
+It never mints or renews credentials. For automatic rotation use the
+[separate owner supervisor](../../cmd/cdrop-hire-supervisor/README.md)
+with a private key file. Never provide the owner session to the worker.
 
 Set these additional environment variables before starting the executable.
 
@@ -131,10 +185,10 @@ Set these additional environment variables before starting the executable.
 | HIRE_MODEL_URL | Full Chat Completions endpoint supporting JSON object mode |
 | HIRE_MODEL_KEY | Optional provider bearer, separate from the worker credential |
 
-Use HTTPS or HTTP on a loopback IP. The worker sends instructions, shared
+Use HTTPS or HTTP on a loopback IP. The worker sends instructions, sender
 memory and the current message to the configured endpoint. Every authorized
 sender can cause calls billed to that provider account. Only configure a
-provider authorized for this data and spend. There is no shell or tool access.
+provider authorized for this data and spend. Shell access is unavailable. Tools require explicit grants.
 
 The worker polls idle or paused hires once a second, drains queued turns
 in order and backs off up to 30 seconds on transport errors, temporary

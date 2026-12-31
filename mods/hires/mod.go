@@ -17,7 +17,7 @@ func Mod() modkit.Definition {
 		Requires: map[string]string{storage.Name: "1.1.0"}, Permissions: []string{storage.QueryMethod, api.SendMethod, api.HistoryMethod},
 		Methods: map[string]modkit.Method{
 			"tools":      modkit.Handle("List exact hire grants as owner", byID[[]api.Grant]("tools")),
-			"setTools":   modkit.Handle("Replace explicit sender and target grants", setTools(false)),
+			"setTools":   modkit.Handle("Replace explicit sender and target grants", setTools(nil)),
 			"tool":       modkit.Handle("Run one authorized worker tool step", tool),
 			"activity":   modkit.Handle("Read a turn and its tool receipts", activity),
 			"steer":      modkit.Handle("Correct your pending head turn before tool dispatch", steer),

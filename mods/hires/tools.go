@@ -11,14 +11,25 @@ import (
 
 // WithMail enables the typed private mailbox adapter in a distribution
 // that installs messages. Standalone hires can still delegate to another hire.
-func WithMail(d modkit.Definition) modkit.Definition {
+func WithMail(d modkit.Definition, providers ...modkit.Definition) modkit.Definition {
 	d.Requires[mail.Name] = "1.0.0"
 	d.Permissions = append(d.Permissions, mail.SendMethod)
-	d.Methods["setTools"] = modkit.Handle("Replace explicit sender and target grants", setTools(true))
+	installed := map[string]bool{mail.SendMethod: true}
+	for _, def := range providers {
+		for name := range def.Methods {
+			method := def.Name + "." + name
+			if ProviderTool(method) {
+				d.Requires[def.Name] = "*"
+				d.Permissions = append(d.Permissions, method)
+				installed[method] = true
+			}
+		}
+	}
+	d.Methods["setTools"] = modkit.Handle("Replace explicit sender and target grants", setTools(installed))
 	return d
 }
 
-func setTools(withMail bool) func(modkit.Context, api.SetToolsInput) ([]api.Grant, error) {
+func setTools(installed map[string]bool) func(modkit.Context, api.SetToolsInput) ([]api.Grant, error) {
 	return func(c modkit.Context, in api.SetToolsInput) ([]api.Grant, error) {
 		if c.Invoker() != c.Caller() || len(in.Tools) > 16 || in.Tools == nil {
 			return nil, invalid("expected up to 16 direct grants")
@@ -31,7 +42,11 @@ func setTools(withMail bool) func(modkit.Context, api.SetToolsInput) ([]api.Gran
 			seen[g] = true
 			switch {
 			case g.Method == api.SendMethod && uuid.MatchString(g.Target) && g.Target != in.ID:
-			case withMail && g.Method == mail.SendMethod && principal.MatchString(g.Target):
+			case installed[g.Method] && g.Method == mail.SendMethod && principal.MatchString(g.Target):
+			case installed[g.Method] && ProviderTool(g.Method):
+				if _, ok := providerInput(g.Method, g.Target, ""); !ok {
+					return nil, invalid("expected exact account and destination")
+				}
 			default:
 				return nil, invalid("unsupported method or target")
 			}
@@ -94,7 +109,11 @@ func tool(c modkit.Context, in api.ToolInput) (api.Observation, error) {
 		}
 		return out, err
 	}
-	if !validText(in.Text, 8192) {
+	if ProviderTool(in.Method) && !strings.HasSuffix(in.Method, ".reply_to") {
+		if in.Text != "" {
+			return empty, invalid("read tools do not accept text")
+		}
+	} else if !validText(in.Text, 8192) {
 		return empty, invalid("expected tool text up to 8192 bytes")
 	}
 	if _, err := one[bool](c, "reserveTool", a); err != nil {
@@ -115,6 +134,20 @@ func tool(c modkit.Context, in api.ToolInput) (api.Observation, error) {
 		if len(sent) == 1 && sent[0].To == in.Target {
 			return record("uncertain", "sent", sent[0].ID)
 		}
+	}
+	if ProviderTool(in.Method) {
+		out, err := providerCall(c, in)
+		if err != nil {
+			return empty, err
+		}
+		receipt := ""
+		if out.Status == "sent" {
+			receipt = out.Text
+		}
+		if _, err = record("uncertain", out.Status, receipt); err != nil {
+			return empty, err
+		}
+		return out, nil
 	}
 	return empty, invalid("unsupported tool")
 }

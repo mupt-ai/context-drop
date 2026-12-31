@@ -74,10 +74,11 @@ const (
 )
 
 type DetailInput struct {
-	View   string `json:"view,omitempty"`
-	Target string `json:"target"`
-	Page   int    `json:"page,omitempty"`
-	SHA    string `json:"sha,omitempty"`
+	Account string `json:"account,omitempty"`
+	View    string `json:"view,omitempty"`
+	Target  string `json:"target"`
+	Page    int    `json:"page,omitempty"`
+	SHA     string `json:"sha,omitempty"`
 }
 type JobLogInput struct {
 	Target string `json:"target"`
@@ -90,6 +91,7 @@ type UpdateIssueInput struct {
 	Text   *string `json:"text,omitempty"`
 }
 type WatchInput struct {
+	Account  string    `json:"account,omitempty"`
 	Target   string    `json:"target"`
 	Previous *Snapshot `json:"previous,omitempty"`
 }
@@ -106,3 +108,7 @@ type Observation struct {
 	Changed  bool `json:"changed"`
 	Terminal bool `json:"terminal"`
 }
+
+func (in DetailInput) ExpectedAccount() string { return in.Account }
+
+func (in WatchInput) ExpectedAccount() string { return in.Account }

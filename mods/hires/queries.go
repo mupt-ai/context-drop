@@ -96,7 +96,7 @@ func Statements() map[string]string {
  RETURNING jsonb_build_object('turn',to_jsonb(t) || '{"status":"running"}'::jsonb,
  'model',h.model,'instructions',h.instructions,'memory',CASE
  WHEN t.sender=h.owner THEN ` + snapshot + `
- WHEN t.sender=h.delegate AND t.delegate_epoch=h.delegate_epoch
+ WHEN t.sender=h.delegate AND t.sender NOT LIKE 'agent:%' AND t.delegate_epoch=h.delegate_epoch
  THEN jsonb_build_object('text',h.delegate_memory,'revision',h.delegate_revision)
  ELSE '{"text":"","revision":0}'::jsonb END,
  'tools',CASE WHEN h.tool_epoch=t.tool_epoch AND t.sender IN (h.owner,h.delegate)
@@ -114,9 +114,9 @@ func Statements() map[string]string {
  UPDATE hires h SET finished=h.finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL,
  memory=CASE WHEN t.sender=h.owner THEN coalesce($1::jsonb->>'memory',memory) ELSE memory END,
  revision=revision + CASE WHEN t.sender=h.owner AND $1::jsonb ? 'memory' THEN 1 ELSE 0 END,
- delegate_memory=CASE WHEN t.sender=h.delegate AND t.delegate_epoch=h.delegate_epoch
+ delegate_memory=CASE WHEN t.sender=h.delegate AND t.sender NOT LIKE 'agent:%' AND t.delegate_epoch=h.delegate_epoch
  THEN coalesce($1::jsonb->>'memory',delegate_memory) ELSE delegate_memory END,
- delegate_revision=delegate_revision + CASE WHEN t.sender=h.delegate AND t.delegate_epoch=h.delegate_epoch
+ delegate_revision=delegate_revision + CASE WHEN t.sender=h.delegate AND t.sender NOT LIKE 'agent:%' AND t.delegate_epoch=h.delegate_epoch
  AND $1::jsonb ? 'memory' THEN 1 ELSE 0 END
  FROM locked JOIN turns t ON t.id=locked.id AND t.sequence=locked.finished+1 WHERE h.id=locked.id AND locked.expires_at > clock_timestamp()
  AND h.lease=($1::jsonb->>'lease')::uuid
