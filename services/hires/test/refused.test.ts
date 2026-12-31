@@ -92,7 +92,7 @@ test("what is not about a message fails as before, and the next message gets pas
 
 test("a rate limit while looking blames nobody", async (t) => {
 	let refused = 0, limited = 0;
-	const r = await job(t, "limited", [{ id: "kim", text: "a fine message" }, { id: "alex", text: "BROKEN" }], (b) => /BROKEN/.test(sent(b)) && ++refused > 0, "result", () => refused === 2 && limited++ === 0);
+	const r = await job(t, "limited", [{ id: "kim", text: "a fine message" }, { id: "alex", text: "BROKEN" }], (b) => /BROKEN/.test(sent(b)) && ++refused > 0, "result", () => refused === 1 && limited++ === 0);
 	assert.deepEqual([limited > 0, r.receipt?.failed, r.org.calls.length, r.later], [true, "", 3, good]);
 	assert.match(users(r.last), /a fine message/);
 	assert.equal(users(r.last).match(/is not shown/g)?.length, 1);
