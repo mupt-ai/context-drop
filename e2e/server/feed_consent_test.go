@@ -18,6 +18,7 @@ import (
 	agents "contextdrop.dev/context-drop/mods/agents/api"
 	"contextdrop.dev/context-drop/mods/auth"
 	hires "contextdrop.dev/context-drop/mods/hires/api"
+	people "contextdrop.dev/context-drop/mods/people/api"
 	perms "contextdrop.dev/context-drop/mods/permissions/api"
 	"contextdrop.dev/context-drop/mods/storage"
 	store "contextdrop.dev/context-drop/mods/storage/api"
@@ -221,9 +222,10 @@ func TestFeedConsent(t *testing.T) {
 	if err := <-claimDone; err == nil {
 		t.Fatal("cancelled call returned work")
 	}
-	// Both independent mutations must wait on the unresolved transaction,
+	// All three independent mutations must wait on the unresolved transaction,
 	// even though the worker has already disconnected.
-	mutations := make(chan error, 2)
+	mutations := make(chan error, 3)
+	go func() { _, err := people.Delete(admin, strings.TrimPrefix(h.Owner, "person:")); mutations <- err }()
 	go func() { _, err := modkit.Invoke[bool](admin, "slack.disconnect", struct{}{}); mutations <- err }()
 	go func() { _, err := perms.Revoke(admin, access); mutations <- err }()
 	for {
@@ -231,7 +233,7 @@ func TestFeedConsent(t *testing.T) {
 		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))`, committing).Scan(&blocked); err != nil {
 			t.Fatal(err)
 		}
-		if blocked >= 2 {
+		if blocked >= 3 {
 			break
 		}
 		select {
@@ -243,7 +245,7 @@ func TestFeedConsent(t *testing.T) {
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_unlock(761215)"); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	for range 3 {
 		if err := <-mutations; err != nil {
 			t.Fatal(err)
 		}

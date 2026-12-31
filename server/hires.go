@@ -63,9 +63,9 @@ func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateW
 	return token, err
 }
 
-// Only the trusted distribution binds the cross-mod locks. No column other
-// than the two version identifiers is referenced. FOR SHARE is held through
-// COMMIT even if cancellation has already unwound the relay handler.
+// Only the trusted distribution binds the cross-mod locks. Membership and
+// version locks survive through COMMIT even if cancellation has already
+// unwound the relay handler. Profile edits can proceed, deletion must wait.
 func hireStatements(bundles []Bundle) map[string]string {
 	statements := hires.Statements()
 	for _, b := range bundles {
@@ -76,7 +76,9 @@ func hireStatements(bundles []Bundle) map[string]string {
 		guard := `EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "permissions") + `.policy
  WHERE revision=($1::jsonb->>'policy')::uuid FOR SHARE)
  AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, name) + `.installation
- WHERE generation=($1::jsonb#>>'{subscription,generation}')::uuid FOR SHARE)`
+ WHERE generation=($1::jsonb#>>'{subscription,generation}')::uuid FOR SHARE)
+ AND EXISTS(SELECT FROM ` + storage.SchemaName(namespace, "people") + `.people p
+ WHERE p.id=substring(h.owner FROM 8)::uuid FOR KEY SHARE)`
 		statements["claimEvent_"+name] = hires.ClaimEventSQL(guard)
 	}
 	return statements

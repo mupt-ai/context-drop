@@ -144,7 +144,7 @@ var subscriptionStatements = map[string]string{
 }
 
 // ClaimEventSQL takes a trusted host SQL predicate, never a request value.
-// Both version rows must match and remain locked through commit.
+// The host locks the matching owner and version rows through commit.
 func ClaimEventSQL(guard string) string {
 	return `WITH next AS (
  UPDATE hires h SET submitted=submitted+1,attempts=1,lease=gen_random_uuid(),
