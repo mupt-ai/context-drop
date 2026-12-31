@@ -1,0 +1,100 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/core"
+	"contextdrop.dev/context-drop/mods/auth"
+)
+
+// A lease spans the upgrade and the socket. Its context remains cancelable
+// even between authentication and registration of the relay peer.
+type lease struct {
+	cancel   context.CancelFunc
+	timer    *time.Timer
+	identity string
+}
+type leaseKey struct{}
+type sockets struct {
+	mu     sync.Mutex
+	active map[*lease]struct{}
+}
+
+func (s *sockets) track(r *http.Request) (*http.Request, func()) {
+	ctx, cancel := context.WithCancel(r.Context())
+	l := &lease{cancel: cancel}
+	s.mu.Lock()
+	if s.active == nil {
+		s.active = map[*lease]struct{}{}
+	}
+	s.active[l] = struct{}{}
+	s.mu.Unlock()
+	return r.WithContext(context.WithValue(ctx, leaseKey{}, l)), func() {
+		s.mu.Lock()
+		delete(s.active, l)
+		if l.timer != nil {
+			l.timer.Stop()
+		}
+		s.mu.Unlock()
+		cancel()
+	}
+}
+
+func (s *sockets) revoke(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for l := range s.active {
+		// Pending upgrades must authenticate again if revocation raced inspection.
+		if l.identity == id || l.identity == "" {
+			l.cancel()
+		}
+	}
+}
+
+func (s *Server) authenticate(ctx context.Context, token string) (core.Identity, error) {
+	s.credentials.RLock()
+	defer s.credentials.RUnlock()
+	c, err := auth.Inspect(ctx, s.host, token)
+	if err != nil {
+		return core.Identity{}, err
+	}
+	if err := s.initialize(ctx, c); err != nil {
+		return core.Identity{}, err
+	}
+	if l, ok := ctx.Value(leaseKey{}).(*lease); ok {
+		s.sockets.mu.Lock()
+		defer s.sockets.mu.Unlock()
+		if ctx.Err() != nil || !time.Now().Before(c.ExpiresAt) {
+			return core.Identity{}, errors.New("expired")
+		}
+		l.identity = c.IdentityID
+		l.timer = time.AfterFunc(time.Until(c.ExpiresAt), l.cancel)
+	}
+	return core.Identity{Namespace: namespace, ID: c.IdentityID}, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/ws", "/invoke", "/discover":
+		if r.Header.Get("Authorization") == "" {
+			if c, err := r.Cookie(auth.SessionCookie); err == nil {
+				if r.Header.Get("Origin") != s.origin && !(r.Method == "GET" && r.URL.Path == "/discover" && r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Origin") == "") {
+					http.Error(w, "same origin required", 403)
+					return
+				}
+				r = r.Clone(r.Context())
+				r.Header.Set("Authorization", "Bearer "+c.Value)
+			}
+		}
+		if r.URL.Path == "/ws" {
+			req, done := s.sockets.track(r)
+			defer done()
+			r = req
+		}
+	}
+	s.host.ServeHTTP(w, r)
+}

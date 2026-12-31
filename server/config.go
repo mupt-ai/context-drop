@@ -1,0 +1,54 @@
+// Package server assembles the native, single-organization distribution.
+package server
+
+import (
+	"contextdrop.dev/context-drop/mods/auth"
+	"errors"
+	"net"
+	"net/url"
+	"strings"
+)
+
+type Config struct {
+	PublicURL, DatabaseURL, OwnerEmail string
+	AllowSignup                        bool
+	Logins                             []*auth.Login
+}
+
+func Environment(get func(string) string) (Config, error) {
+	c := Config{PublicURL: strings.TrimSuffix(get("SERVER_URL"), "/"), DatabaseURL: get("DATABASE_URL"), OwnerEmail: strings.TrimSpace(get("OWNER_EMAIL"))}
+	switch get("ALLOW_SIGNUP") {
+	case "true":
+		c.AllowSignup = true
+	case "false", "":
+	default:
+		return Config{}, errors.New("ALLOW_SIGNUP must be true or false")
+	}
+	for _, provider := range []string{"GITHUB", "GOOGLE"} {
+		id, secret := get(provider+"_CLIENT_ID"), get(provider+"_CLIENT_SECRET")
+		if id == "" && secret == "" {
+			continue
+		}
+		if id == "" || secret == "" {
+			return Config{}, errors.New("incomplete " + provider + " login configuration")
+		}
+		if provider == "GITHUB" {
+			c.Logins = append(c.Logins, auth.GitHubLogin(id, secret, "", ""))
+		} else {
+			c.Logins = append(c.Logins, auth.GoogleLogin(id, secret))
+		}
+	}
+	return c, c.validate()
+}
+
+func (c Config) validate() error {
+	u, err := url.Parse(c.PublicURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme+"://"+u.Host != c.PublicURL ||
+		(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()))) {
+		return errors.New("SERVER_URL must be an HTTPS origin or loopback HTTP origin")
+	}
+	if c.DatabaseURL == "" || c.OwnerEmail == "" || len(c.Logins) == 0 {
+		return errors.New("set DATABASE_URL, OWNER_EMAIL and at least one login provider")
+	}
+	return nil
+}

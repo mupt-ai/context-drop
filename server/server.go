@@ -1,0 +1,118 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	"contextdrop.dev/context-drop/core"
+	"contextdrop.dev/context-drop/modkit"
+	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/people"
+	"contextdrop.dev/context-drop/mods/permissions"
+	"contextdrop.dev/context-drop/mods/storage"
+)
+
+// Each organization gets a dedicated database. Keep its namespace stable
+// when the operator moves the public URL.
+const namespace = "org"
+
+type Server struct {
+	origin      string
+	relay       *core.Runtime
+	host        *modkit.Host
+	policy      *permissions.Policy
+	sockets     sockets
+	active      sync.Map
+	credentials sync.RWMutex
+	bootstrap   sync.Mutex
+	initialized bool
+}
+
+func New(c Config) (*Server, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	s := &Server{origin: c.PublicURL}
+	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Allow: allow})
+	s.relay = core.New(core.Config{Authenticate: s.authenticate, Authorize: s.policy.Authorize})
+	s.host = modkit.NewHost(s.relay, namespace)
+	db := storage.Postgres(c.DatabaseURL, namespace,
+		storage.Schema{Mod: "auth", Migrations: auth.Migrations(), Statements: auth.Statements()},
+		storage.Schema{Mod: "people", Migrations: people.Migrations(), Statements: people.Statements()},
+		storage.Schema{Mod: "permissions", Migrations: permissions.Migrations(), Statements: permissions.Statements()},
+	)
+	identity := auth.Mod(auth.Config{PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins, OnRevoke: s.revoke})
+	if err := s.host.Install(db, people.Mod(), identity, s.policy.Mod()); err != nil {
+		s.Close()
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.policy.Reload(ctx, s.host); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+func (s *Server) Close() error {
+	s.relay.Close()
+	return s.host.Close()
+}
+
+func (s *Server) isActive(id string) bool {
+	v, ok := s.active.Load(id)
+	return ok && time.Now().Before(v.(time.Time))
+}
+
+func (s *Server) revoke(id string) {
+	s.credentials.Lock()
+	defer s.credentials.Unlock()
+	s.active.Delete(id)
+	s.sockets.revoke(id)
+}
+
+func (s *Server) initialize(ctx context.Context, c auth.Credential) error {
+	s.active.Store(c.IdentityID, c.ExpiresAt)
+	if !c.Owner {
+		return nil
+	}
+	s.bootstrap.Lock()
+	defer s.bootstrap.Unlock()
+	if s.initialized {
+		return nil
+	}
+	owner := "person:" + c.PersonID
+	s.active.LoadOrStore(owner, c.ExpiresAt)
+	if err := s.policy.BootstrapOwner(ctx, s.host, owner); err != nil {
+		return err
+	}
+	s.initialized = true
+	return nil
+}
+
+func allow(id core.Identity, a core.Access) bool {
+	if id.Provider {
+		switch a.Action {
+		case "http", "service":
+			return id.ID == "auth"
+		case "invoke":
+			if a.Owner.ID == "storage" {
+				return len(a.Via) > 0
+			}
+			return id.ID == "auth" && (a.Name == "people.get" || a.Name == "people.update" || a.Name == "people.create" || a.Name == "auth.revoke")
+		}
+		return false
+	}
+	if a.Action != "invoke" {
+		return false
+	}
+	if strings.HasPrefix(id.ID, "person:") {
+		switch a.Name {
+		case "people.list", "people.get", "auth.listCredentials", "auth.createKey", "auth.revoke":
+			return true
+		}
+	}
+	return false
+}

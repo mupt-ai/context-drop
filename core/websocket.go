@@ -44,6 +44,8 @@ func (r *Runtime) socket(w http.ResponseWriter, req *http.Request, who Identity)
 	defer ws.CloseNow()
 	ws.SetReadLimit(int64(r.cfg.Limits.Bytes))
 	ctx, stop := context.WithCancel(r.ctx)
+	release := context.AfterFunc(req.Context(), stop)
+	defer release()
 	p := &peer{
 		r: r, who: who, ws: ws, ctx: ctx, stop: stop,
 		queue:   make(chan []byte, r.cfg.Limits.Queue),

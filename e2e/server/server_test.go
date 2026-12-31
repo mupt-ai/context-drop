@@ -1,0 +1,109 @@
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"contextdrop.dev/context-drop/e2e/internal/harness"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"contextdrop.dev/context-drop/core"
+	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/server"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+func TestOwnerSession(t *testing.T) {
+	db := harness.FreshDatabase(t)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			fmt.Fprint(w, `{"access_token":"synthetic"}`)
+		case "/who":
+			fmt.Fprint(w, `{"sub":"owner","email":"owner@example.com","email_verified":true,"name":"Test Owner"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer provider.Close()
+	login := auth.GoogleLogin("test", "test")
+	login.TokenURL = provider.URL + "/token"
+	login.UserURL = provider.URL + "/who"
+	ts := httptest.NewUnstartedServer(nil)
+	origin := "http://" + ts.Listener.Addr().String()
+	app, err := server.New(server.Config{PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	ts.Config.Handler = app
+	ts.Start()
+	defer ts.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Timeout: 5 * time.Second}
+	request := func(method, path, body, from string, status int) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, origin+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", from)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != status {
+			t.Fatalf("%s got %d want %d", path, res.StatusCode, status)
+		}
+		return res
+	}
+	next, err := request("GET", "/auth/google/start", "", "", 302).Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("GET", "/auth/google/callback?code=fake&state="+next.Query().Get("state"), "", "", 302)
+	request("POST", "/invoke", "{}", "https://other.example", 403)
+	res := request("GET", "/discover", "", origin, 200)
+	data, _ := io.ReadAll(res.Body)
+	if !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
+		t.Fatalf("unexpected owner discovery %.200s", data)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	headers := http.Header{"Origin": {origin}}
+	for _, cookie := range jar.Cookies(res.Request.URL) {
+		headers.Add("Cookie", cookie.String())
+	}
+	ws, _, err := websocket.Dial(ctx, origin+"/ws", &websocket.DialOptions{HTTPHeader: headers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	var hello core.Response
+	if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Op != "connected" {
+		t.Fatal(err, hello.Op)
+	}
+	q := core.Request{ID: "1", Op: "invoke", Name: "people.list", Input: json.RawMessage("{}")}
+	if err := wsjson.Write(ctx, ws, q); err != nil {
+		t.Fatal(err)
+	}
+	var out core.Response
+	if err := wsjson.Read(ctx, ws, &out); err != nil || !bytes.Contains(out.Result, []byte("Test Owner")) {
+		t.Fatal(err, out.Error)
+	}
+	request("POST", "/auth/logout", "", origin, 204)
+	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("logout did not disconnect socket", err)
+	}
+	request("GET", "/discover", "", origin, 401)
+}

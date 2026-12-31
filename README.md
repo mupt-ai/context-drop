@@ -26,6 +26,7 @@ organization directory to the Postgres host.
 | --- | --- |
 | [core](core/README.md) | Independent WebSocket and HTTP relay |
 | [modkit](modkit/README.md) | Native Go mod definitions, lifecycle and invocation |
+| [server](server/README.md) | Single-organization distribution with Postgres and browser sign-in |
 | [mods](mods/) | [People](mods/people/README.md), [storage](mods/storage/README.md) and counter |
 | [cmd/cdrop](cmd/cdrop/) | Generic CLI for relay discovery, input and output |
 | [cmd/modkit-demo](cmd/modkit-demo/) | Loopback host with storage, counter and optional people directory |
