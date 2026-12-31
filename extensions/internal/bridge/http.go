@@ -32,6 +32,9 @@ func (c Client) request(ctx context.Context, endpoint, token, content string, bo
 	if body != nil {
 		method = http.MethodPost
 	}
+	return c.do(ctx, method, endpoint, token, content, body, out)
+}
+func (c Client) do(ctx context.Context, method, endpoint, token, content string, body io.Reader, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return ErrProvider
@@ -51,6 +54,12 @@ func (c Client) request(ctx context.Context, endpoint, token, content string, bo
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		return ErrProvider
+	}
+	if out == nil {
+		if resp.StatusCode != http.StatusCreated {
+			return ErrProvider
+		}
+		return nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, out) != nil {
@@ -108,4 +117,16 @@ func Verify(secret, signature string, body []byte) bool {
 func Fresh(t time.Time, window time.Duration) bool {
 	age := time.Since(t)
 	return age >= -window && age <= window
+}
+
+// Patch sends a bounded provider update. Created handles an empty 201 response.
+func (c Client) Patch(ctx context.Context, token, path string, in, out any) error {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return ErrProvider
+	}
+	return c.do(ctx, http.MethodPatch, c.Config.APIURL+path, token, "application/json", bytes.NewReader(raw), out)
+}
+func (c Client) Created(ctx context.Context, token, path string) error {
+	return c.do(ctx, http.MethodPost, c.Config.APIURL+path, token, "", nil, nil)
 }

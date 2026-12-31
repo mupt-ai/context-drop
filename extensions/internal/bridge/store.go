@@ -23,6 +23,7 @@ func Statements() map[string]string {
 	return map[string]string{
 		"receive":  `INSERT INTO inbox(digest,payload) VALUES($1::jsonb->>'digest',$1::jsonb->'payload') ON CONFLICT DO NOTHING`,
 		"event":    `SELECT payload FROM inbox WHERE id=($1::jsonb->>'id')::bigint`,
+		"events":   `SELECT jsonb_build_object('id',id,'event',payload) FROM inbox WHERE id>($1::jsonb->>'after')::bigint AND payload->>'Target'=$1::jsonb->>'target' ORDER BY id LIMIT 1`,
 		"incoming": `SELECT jsonb_build_object('id',id,'event',payload) FROM inbox WHERE id>($1::jsonb->>'after')::bigint ORDER BY id LIMIT 1`,
 		"beginOAuth": `WITH cleanup AS (DELETE FROM oauth_pending WHERE expires <= now())
  INSERT INTO oauth_pending VALUES ($1::jsonb->>'digest',$1::jsonb->>'by',now()+interval '10 minutes')`,

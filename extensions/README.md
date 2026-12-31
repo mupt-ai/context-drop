@@ -70,3 +70,50 @@ in that installation. The server looks up the destination by event ID and
 uses the original Slack or Linear thread or GitHub issue. Replies are
 external writes. Check the provider before retrying an uncertain result.
 Disconnect before changing accounts. Disconnect clears the stored events.
+
+## Tools for hires
+
+The host checks each qualified method separately. A direct method grant
+covers the installation. The hire dispatcher must also authorize the exact
+method and target pair before invoking a handler. Keep installation-wide
+`incoming` and `reply` private to operators. Treat provider text as untrusted.
+
+For all three providers, `events` takes `target` and integer `after` and
+returns at most one matching inbox entry. Use its numeric ID as the next
+cursor. `reply_to` takes `target`, `id` and `text`. It checks the stored
+target, provider and account and uses the original conversation. With a
+custom Deliver callback the distribution handles routing instead of the
+inbox. Use stable provider IDs for grants, including Linear issue UUIDs
+for matching webhook events. Use `send` for a new message or comment.
+Keep the Linear parent ID under the control of the verified reply path.
+
+* `slack.history` takes a channel ID as `target`, an optional `thread`
+  timestamp and optional `cursor`. Slack controls thread visibility.
+  `Config.SlackReactions` defaults off. Enabling it adds reactions:read
+  and reactions:write to the consent request. Reauthorize and subscribe
+  to reaction_added in Slack. Grant `slack.react` separately to add an
+  emoji using `target`, `ts` and `emoji`. A reaction event carries the
+  affected message timestamp in Thread and emoji name in Text.
+* `linear.details` takes an issue ID as `target` and returns its title,
+  description, URL and up to 20 comments. Comment creation events retain
+  the issue ID and parent comment ID.
+* GitHub methods return a `data` field and mint a fresh token for one
+  repository and the operation's permissions. With `owner/repo` as
+  `target`, use `github.list` with `kind` set to pulls, issues, branches
+  or commits, `github.read_file` with `path` and `ref`, or
+  `github.list_runs` with optional positive `run_id` for jobs. With
+  `owner/repo#N`, use `github.read_issue` or `github.read_pr`. Lists,
+  reviews and comment pages return up to 20 entries.
+* Grant GitHub writes individually. `github.issue` creates an issue with
+  `title` and `text`, and `github.rerun_failed_ci` requires `run_id`.
+  Both target a repository. `github.close_pr` and `github.rebase_pr`
+  target a numbered PR and require its full lowercase head `sha`.
+  Closing checks the SHA before PATCH and can race a concurrent push.
+  Rebase also checks branch protection and sends an expected head to
+  GitHub. Merged PRs emit `pull_request.merged`. A completed check run
+  linked to one PR in the same repository emits `check_run.completed`.
+  Individual checks do not establish aggregate PR readiness.
+
+Run `go test -count=1 ./extensions/...` for in-memory fixtures. These
+exercise handlers, signed webhook parsing and simulated refresh without
+a database or provider network access.

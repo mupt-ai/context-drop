@@ -48,7 +48,7 @@ func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 	deps := map[string]string{}
 	maps.Copy(deps, c.Dependencies)
 	deps[storage.Name] = "1.1.0"
-	return modkit.Definition{Name: name, Version: "1.0.0", Requires: deps, Permissions: append([]string{storage.QueryMethod}, c.Permissions...),
+	d := modkit.Definition{Name: name, Version: "1.0.0", Requires: deps, Permissions: append([]string{storage.QueryMethod}, c.Permissions...),
 		Start: func(context.Context) error {
 			if len(c.Key) != 32 || c.ClientID == "" || c.ClientSecret == "" || c.WebhookSecret == "" || !endpoint(c.AuthorizeURL) || !endpoint(c.TokenURL) || !endpoint(c.APIURL) || !endpoint(c.RedirectURL) {
 				return errors.New("invalid extension credentials or endpoints")
@@ -56,6 +56,18 @@ func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 			return nil
 		},
 		Methods: map[string]modkit.Method{
+			"events": modkit.Handle("Read the next verified event for an exact target", func(ctx modkit.Context, in api.EventsInput) ([]api.Envelope, error) {
+				if strings.TrimSpace(in.Target) == "" || in.After < 0 {
+					return nil, ErrProvider
+				}
+				return storage.Query[api.Envelope](ctx, "events", in)
+			}),
+			"reply_to": modkit.Handle("Reply to an event at the specified target", func(ctx modkit.Context, in api.ReplyToInput) (api.Receipt, error) {
+				if strings.TrimSpace(in.Target) == "" {
+					return api.Receipt{}, ErrProvider
+				}
+				return b.replyAt(ctx, api.ReplyInput{ID: in.ID, Text: in.Text}, in.Target)
+			}),
 			"incoming": modkit.Handle("Read one verified inbound event after a cursor", func(ctx modkit.Context, in api.Cursor) ([]api.Envelope, error) {
 				return storage.Query[api.Envelope](ctx, "incoming", in)
 			}),
@@ -68,6 +80,29 @@ func Mod(name string, c extensions.Config, p Provider) modkit.Definition {
 		},
 		Routes: []modkit.Route{{Method: "GET", Path: "/oauth", Handler: b.callback}, {Method: "POST", Path: "/webhook", Handler: b.webhook}},
 	}
+	if tools, ok := p.(interface {
+		Tools(*Bridge) map[string]modkit.Method
+	}); ok {
+		for name, method := range tools.Tools(b) {
+			if _, exists := d.Methods[name]; exists {
+				panic("duplicate provider method")
+			}
+			d.Methods[name] = method
+		}
+	}
+	return d
+}
+
+// Tool binds a separately permissioned method to this installation's grant.
+func Tool[I, O any](b *Bridge, description string, fn func(context.Context, Client, Grant, I) (O, error)) modkit.Method {
+	return modkit.Handle(description, func(ctx modkit.Context, in I) (O, error) {
+		g, err := b.grant(ctx)
+		if err != nil {
+			var zero O
+			return zero, err
+		}
+		return fn(ctx, b.Client, g, in)
+	})
 }
 
 func digest(raw []byte) string { d := sha256.Sum256(raw); return hex.EncodeToString(d[:]) }
@@ -166,7 +201,7 @@ func (b *Bridge) grant(ctx modkit.Context) (Grant, error) {
 	return g, nil
 }
 func (b *Bridge) send(ctx modkit.Context, m api.Message) (api.Receipt, error) {
-	if strings.TrimSpace(m.Text) == "" || m.Target == "" {
+	if strings.TrimSpace(m.Text) == "" || strings.TrimSpace(m.Target) == "" || len(m.Text) > 65536 {
 		return api.Receipt{}, errors.New("target and text required")
 	}
 	g, err := b.grant(ctx)
@@ -176,6 +211,9 @@ func (b *Bridge) send(ctx modkit.Context, m api.Message) (api.Receipt, error) {
 	return b.provider.Send(ctx, b.Client, g, m)
 }
 func (b *Bridge) read(ctx modkit.Context, t api.Target) (api.Item, error) {
+	if strings.TrimSpace(t.Target) == "" {
+		return api.Item{}, ErrProvider
+	}
 	g, err := b.grant(ctx)
 	if err != nil {
 		return api.Item{}, err
@@ -257,7 +295,10 @@ func (b *Bridge) webhook(ctx modkit.Context, w http.ResponseWriter, r *http.Requ
 
 // The caller cannot substitute a channel, issue or thread for a stored event.
 func (b *Bridge) reply(ctx modkit.Context, in api.ReplyInput) (api.Receipt, error) {
-	if in.ID <= 0 || strings.TrimSpace(in.Text) == "" {
+	return b.replyAt(ctx, in, "")
+}
+func (b *Bridge) replyAt(ctx modkit.Context, in api.ReplyInput, target string) (api.Receipt, error) {
+	if in.ID <= 0 || len(in.Text) > 65536 || strings.TrimSpace(in.Text) == "" {
 		return api.Receipt{}, errors.New("event id and text required")
 	}
 	rows, err := storage.Query[extensions.Incoming](ctx, "event", api.ReplyInput{ID: in.ID})
@@ -268,6 +309,9 @@ func (b *Bridge) reply(ctx modkit.Context, in api.ReplyInput) (api.Receipt, erro
 		return api.Receipt{}, ErrProvider
 	}
 	e := rows[0]
+	if target != "" && e.Target != target {
+		return api.Receipt{}, ErrProvider
+	}
 	// Older inboxes can contain events without a usable thread. Never
 	// silently turn a reply into a top-level post.
 	if (e.Provider == "slack" || e.Provider == "linear") && strings.TrimSpace(e.Thread) == "" {

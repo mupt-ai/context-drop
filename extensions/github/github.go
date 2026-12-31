@@ -85,20 +85,29 @@ func (p provider) issue(ctx context.Context, c bridge.Client, g bridge.Grant, ta
 	if parts == nil || !strings.EqualFold(parts[1], g.Installation) || parts[2] == "." || parts[2] == ".." {
 		return "", "", bridge.ErrProvider
 	}
-	jwt, err := p.sign(ctx)
-	if err != nil || jwt == "" {
-		return "", "", bridge.ErrProvider
-	}
 	access := "read"
 	if write {
 		access = "write"
 	}
-	args := map[string]any{"repositories": []string{parts[2]}, "permissions": map[string]string{"issues": access}}
+	token, root, err := p.repo(ctx, c, g, parts[1]+"/"+parts[2], map[string]string{"issues": access})
+	return token, root + "/issues/" + parts[3], err
+}
+
+func (p provider) repo(ctx context.Context, c bridge.Client, g bridge.Grant, target string, permissions map[string]string) (string, string, error) {
+	parts := targetPattern.FindStringSubmatch(target + "#1")
+	if parts == nil || !strings.EqualFold(parts[1], g.Installation) || parts[2] == "." || parts[2] == ".." {
+		return "", "", bridge.ErrProvider
+	}
+	jwt, err := p.sign(ctx)
+	if err != nil || jwt == "" {
+		return "", "", bridge.ErrProvider
+	}
+	args := map[string]any{"repositories": []string{parts[2]}, "permissions": permissions}
 	var out struct{ Token string }
 	if c.JSON(ctx, jwt, "/app/installations/"+g.Account+"/access_tokens", args, &out) != nil || out.Token == "" {
 		return "", "", bridge.ErrProvider
 	}
-	return out.Token, "/repos/" + parts[1] + "/" + parts[2] + "/issues/" + parts[3], nil
+	return out.Token, "/repos/" + target, nil
 }
 
 func (p provider) Read(ctx context.Context, c bridge.Client, g bridge.Grant, target string) (api.Item, error) {
@@ -129,6 +138,7 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 	var e struct {
 		Installation struct{ ID int64 }
 		Repository   struct {
+			ID   int64
 			Name string `json:"full_name"`
 		}
 		Sender struct{ Login, Type string }
@@ -141,7 +151,15 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 		PR      struct {
 			Number int
 			Title  string
+			Merged bool
 		} `json:"pull_request"`
+		Check struct {
+			Name, Conclusion string
+			Pulls            []struct {
+				Number int
+				Base   struct{ Repo struct{ ID int64 } }
+			} `json:"pull_requests"`
+		} `json:"check_run"`
 	}
 	if json.Unmarshal(raw, &e) != nil {
 		return bridge.Event{}, bridge.ErrProvider
@@ -157,6 +175,14 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 	case "issues":
 	case "pull_request":
 		n, text = e.PR.Number, e.PR.Title
+		if e.Action == "closed" && e.PR.Merged {
+			e.Action = "merged"
+		}
+	case "check_run":
+		if e.Action != "completed" || len(e.Check.Pulls) != 1 || e.Repository.ID <= 0 || e.Check.Pulls[0].Base.Repo.ID != e.Repository.ID || e.Check.Conclusion == "" {
+			return bridge.Event{Ignore: true}, nil
+		}
+		n, text = e.Check.Pulls[0].Number, e.Check.Name+": "+e.Check.Conclusion
 	default:
 		return bridge.Event{Ignore: true}, nil
 	}

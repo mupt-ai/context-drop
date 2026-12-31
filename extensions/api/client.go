@@ -70,3 +70,20 @@ type ReplyInput struct {
 func (c Client) Reply(ctx modkit.Invoker, in ReplyInput) (Receipt, error) {
 	return modkit.Invoke[Receipt](ctx, c.Name+".reply", in)
 }
+
+type EventsInput struct {
+	Target string `json:"target"`
+	After  int64  `json:"after"`
+}
+type ReplyToInput struct {
+	Target string `json:"target"`
+	ID     int64  `json:"id"`
+	Text   string `json:"text"`
+}
+
+func (c Client) Events(ctx modkit.Invoker, in EventsInput) ([]Envelope, error) {
+	return modkit.Invoke[[]Envelope](ctx, c.Name+".events", in)
+}
+func (c Client) ReplyTo(ctx modkit.Invoker, in ReplyToInput) (Receipt, error) {
+	return modkit.Invoke[Receipt](ctx, c.Name+".reply_to", in)
+}

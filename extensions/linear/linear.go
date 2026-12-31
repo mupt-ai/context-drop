@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/extensions"
@@ -104,4 +105,26 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 		d.UserID = e.Actor.ID
 	}
 	return bridge.Event{Incoming: extensions.Incoming{Account: e.OrganizationID, Kind: e.Type, Sender: d.UserID, Target: d.IssueID, Thread: d.ParentID, Text: d.Body, Delivery: d.ID}}, nil
+}
+
+func (provider) Tools(b *bridge.Bridge) map[string]modkit.Method {
+	return map[string]modkit.Method{"details": bridge.Tool(b, "Read one Linear issue and its latest comments", details)}
+}
+func details(ctx context.Context, c bridge.Client, g bridge.Grant, in api.Target) (linear.Details, error) {
+	if strings.TrimSpace(in.Target) == "" {
+		return linear.Details{}, bridge.ErrProvider
+	}
+	var data struct {
+		Issue struct {
+			ID, Title, Description, URL string
+			Comments                    struct{ Nodes []linear.Comment }
+		}
+	}
+	const query = `query($id:String!){ issue(id:$id){ id title description url comments(last:20){nodes{id body}} } }`
+	err := graphql(ctx, c, g.Access, query, map[string]string{"id": in.Target}, &data)
+	i := data.Issue
+	if err != nil || i.ID == "" {
+		return linear.Details{}, bridge.ErrProvider
+	}
+	return linear.Details{ID: i.ID, Title: i.Title, Description: i.Description, URL: i.URL, Comments: i.Comments.Nodes}, nil
 }

@@ -16,6 +16,7 @@ type Config struct {
 	AuthorizeURL, TokenURL, APIURL, RedirectURL string
 	ClientID, ClientSecret, WebhookSecret       string
 	Key                                         []byte
+	SlackReactions                              bool // opt in before authorizing additional Slack scopes
 	Transport                                   http.RoundTripper
 	// Deliver should be idempotent by Delivery. An error requests a retry.
 	Deliver func(modkit.Context, Incoming) error
