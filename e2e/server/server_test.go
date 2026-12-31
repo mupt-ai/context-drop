@@ -308,6 +308,7 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	policyRecovery(t, db, origin, request)
 	var key auth.Issued
 	issue("auth.createKey", map[string]string{"label": "reader"}, &key)
 	scopes := []map[string]string{{"action": "invoke", "name": "people.list"}}
