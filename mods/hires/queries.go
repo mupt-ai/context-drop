@@ -8,7 +8,10 @@ var initial string
 //go:embed migrations/002_attempts.sql
 var attempts string
 
-func Migrations() []string { return []string{initial, attempts} }
+//go:embed migrations/003_worker.sql
+var workerCredential string
+
+func Migrations() []string { return []string{initial, attempts, workerCredential} }
 
 const (
 	actor   = "($1::jsonb->>'actor')"
@@ -31,6 +34,10 @@ const lockedLease = `WITH locked AS (
 // Statements serialize queue and memory mutations on the same hire row.
 func Statements() map[string]string {
 	return map[string]string{
+		"bindWorker": `UPDATE hires AS h SET worker_credential=($1::jsonb->>'credential')::uuid
+ WHERE ` + owned + ` AND state='active' RETURNING to_jsonb(true)`,
+		"validWorker": `SELECT to_jsonb(true) FROM hires h WHERE ` + owned + `
+ AND state<>'fired' AND worker_credential=($1::jsonb->>'credential')::uuid`,
 		"create": `INSERT INTO hires AS h (owner,name,model,instructions)
  VALUES ($1::jsonb->>'actor',$1::jsonb->>'name',$1::jsonb->>'model',$1::jsonb->>'instructions')
  RETURNING ` + profile,
@@ -45,7 +52,7 @@ func Statements() map[string]string {
  WHERE ` + owned + ` AND state='active' RETURNING ` + profile,
 		"resume": `UPDATE hires h SET state='active'
  WHERE ` + owned + ` AND state='paused' RETURNING ` + profile,
-		"fire": `UPDATE hires h SET state='fired', delegate='', lease=NULL, expires_at=NULL, lease_limit=NULL
+		"fire": `UPDATE hires h SET state='fired', worker_credential=NULL, delegate='', lease=NULL, expires_at=NULL, lease_limit=NULL
  WHERE ` + owned + ` AND state <> 'fired' RETURNING ` + profile,
 		"send": `WITH next AS (
  UPDATE hires h SET submitted=submitted+1

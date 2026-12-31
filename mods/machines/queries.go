@@ -16,6 +16,7 @@ func Statements() map[string]string {
 	const byID = `id = ($1::jsonb->>'id')::uuid`
 	const owned = `owner_id = $1::jsonb->>'owner_id'`
 	return map[string]string{
+		"credential": "SELECT to_jsonb(machines) FROM machines WHERE " + byID,
 		"register": `INSERT INTO machines (owner_id, name)
  VALUES ($1::jsonb->>'owner_id', $1::jsonb->>'name') RETURNING ` + record,
 		"device": `INSERT INTO machines (id, owner_id, name)
