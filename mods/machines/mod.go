@@ -32,9 +32,9 @@ func ModWithConfig(cfg Config) modkit.Definition {
 		Methods: map[string]modkit.Method{
 			"register":  modkit.Handle("Register a named machine", cfg.register),
 			"heartbeat": modkit.Handle("Refresh this machine's presence", heartbeat),
-			"get":       modkit.Handle("Read a machine by ID", get),
-			"list":      modkit.Handle("List your machines in ID order", list),
-			"rename":    modkit.Handle("Rename an active machine", rename),
+			"get":       modkit.Handle("Read a machine by ID", cfg.get),
+			"list":      modkit.Handle("List your machines in ID order", cfg.list),
+			"rename":    modkit.Handle("Rename an active machine", cfg.rename),
 			"revoke":    modkit.Handle("Permanently revoke a machine", cfg.revoke),
 		},
 	}
@@ -122,14 +122,15 @@ func owned(ctx modkit.Context, statement, id, name string) (api.Machine, error) 
 	return one(ctx, statement, args{ID: id, OwnerID: owner, Name: name})
 }
 
-func get(ctx modkit.Context, in api.ByID) (api.Machine, error) {
+func (cfg Config) get(ctx modkit.Context, in api.ByID) (api.Machine, error) {
 	if uuid.MatchString(in.ID) && principal(ctx, "machine") == in.ID {
 		return one(ctx, "self", args{ID: in.ID})
 	}
-	return owned(ctx, "get", in.ID, "")
+	m, err := owned(ctx, "get", in.ID, "")
+	return cfg.presence(ctx, m), err
 }
 
-func list(ctx modkit.Context, in api.ListInput) ([]api.Machine, error) {
+func (cfg Config) list(ctx modkit.Context, in api.ListInput) ([]api.Machine, error) {
 	owner := principal(ctx, "person")
 	if owner == "" {
 		return nil, denied()
@@ -143,18 +144,23 @@ func list(ctx modkit.Context, in api.ListInput) ([]api.Machine, error) {
 	if *in.Limit < 1 || *in.Limit > 100 {
 		return nil, invalid("limit must be between 1 and 100")
 	}
-	return storage.Query[api.Machine](ctx, "list", struct {
+	rows, err := storage.Query[api.Machine](ctx, "list", struct {
 		api.ListInput
 		OwnerID string `json:"owner_id"`
 	}{in, owner})
+	for i, m := range rows {
+		rows[i] = cfg.presence(ctx, m)
+	}
+	return rows, err
 }
 
-func rename(ctx modkit.Context, in api.RenameInput) (api.Machine, error) {
+func (cfg Config) rename(ctx modkit.Context, in api.RenameInput) (api.Machine, error) {
 	name, err := normalize(in.Name)
 	if err != nil {
 		return api.Machine{}, err
 	}
-	return owned(ctx, "rename", in.ID, name)
+	m, err := owned(ctx, "rename", in.ID, name)
+	return cfg.presence(ctx, m), err
 }
 
 func (cfg Config) revoke(ctx modkit.Context, in api.ByID) (api.Machine, error) {
@@ -166,4 +172,14 @@ func (cfg Config) revoke(ctx modkit.Context, in api.ByID) (api.Machine, error) {
 		return api.Machine{}, &modkit.Error{Code: "unavailable", Message: "machine revoked, retry to finish credential cleanup"}
 	}
 	return m, nil
+}
+
+// A recent heartbeat alone cannot establish presence after direct credential
+// revocation or expiry. Check only online rows in owner-facing snapshots.
+func (cfg Config) presence(ctx context.Context, m api.Machine) api.Machine {
+	if m.Online && cfg.OwnerForMachine != nil {
+		owner, err := cfg.OwnerForMachine(ctx, m.ID)
+		m.Online = err == nil && owner == m.OwnerID
+	}
+	return m
 }

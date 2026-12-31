@@ -472,3 +472,35 @@ func TestBatchConflictDoesNotExposePartialMethods(t *testing.T) {
 	}
 	s.http("a", "/invoke", `{"name":"taken","input":"x"}`, 200)
 }
+
+func TestNestedLocalAtCapacity(t *testing.T) {
+	cfg := config()
+	cfg.Limits = core.Limits{Concurrent: 1, Depth: 2}
+	s := setup(t, cfg)
+	s.bind(method("echo"), echo)
+	s.bind(method("parent"), func(c *core.Call, in raw) (raw, error) {
+		for range 3 {
+			if _, err := c.Invoke("echo", in); err != nil {
+				return nil, err
+			}
+		}
+		return c.Invoke("echo", in)
+	})
+	s.http("a", "/invoke", `{"name":"parent","input":"hello"}`, 200)
+}
+func TestNestedRemoteAtCapacity(t *testing.T) {
+	cfg := config()
+	cfg.Limits.Concurrent = 1
+	s := setup(t, cfg)
+	s.bind(method("child"), echo)
+	p, a := s.dial("p"), s.dial("a")
+	m := method("remote")
+	p.request(core.Request{Op: "register", Method: &m}, "")
+	a.send(core.Request{ID: "parent", Op: "invoke", Name: "remote", Input: raw(`"ok"`)})
+	parent := p.recv("invoke")
+	p.request(core.Request{Op: "invoke", Parent: parent.ID, Name: "child", Input: raw(`"ok"`)}, "")
+	p.send(core.Request{ID: parent.ID, Op: "result", Result: raw(`"ok"`)})
+	if got := a.recv("result"); string(got.Result) != `"ok"` {
+		t.Fatal(got)
+	}
+}

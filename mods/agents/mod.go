@@ -148,11 +148,22 @@ func (c Config) register(ctx modkit.Context, in api.Launch) (api.Work, error) {
 	}
 	return c.issue(ctx, r)
 }
-func (c Config) poll(ctx modkit.Context, _ struct{}) (api.PollResult, error) {
+func (c Config) poll(ctx modkit.Context, in api.PollInput) (api.PollResult, error) {
 	machine := ctx.Caller().ID
 	owner, err := c.owner(ctx, machine)
 	if err != nil {
 		return api.PollResult{}, err
+	}
+	if in.Active != nil {
+		abandoned, err := storage.Query[row](ctx, "abandoned", map[string]any{"machine_id": machine, "person_id": owner, "active": *in.Active})
+		if err != nil {
+			return api.PollResult{}, err
+		}
+		for _, r := range abandoned {
+			if _, err := c.finish(ctx, r, nil); err != nil {
+				return api.PollResult{}, err
+			}
+		}
 	}
 	r, err := one[row](ctx, "claim", map[string]string{"machine_id": machine, "person_id": owner})
 	if err == missing {
@@ -195,6 +206,9 @@ func (c Config) finish(ctx modkit.Context, r row, err error) (api.Agent, error) 
 	if r.CredentialID != "" {
 		if err := c.Revoke(ctx, r.CredentialID); err != nil {
 			return api.Agent{}, unavailable
+		}
+		if _, err := storage.Query[api.Agent](ctx, "released", map[string]string{"id": r.Agent.ID, "credential_id": r.CredentialID}); err != nil {
+			return api.Agent{}, err
 		}
 	}
 	return r.Agent, nil

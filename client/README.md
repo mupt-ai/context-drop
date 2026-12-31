@@ -23,6 +23,8 @@ Run `cdrop claude`, `cdrop codex`, `cdrop pi`, `cdrop opencode` or
 the native program directly. A signed-in interactive launch registers an
 agent and passes the agent credential to its environment. Local interactive
 sessions keep their terminal output local and report completion on exit.
+They check for remote stops every second while connected. A stop terminates
+the direct child only, preserving the shared foreground process group.
 
 Remote launch polling is opt-in. Only start a daemon with CDROP_ALLOW_START=1
 when you trust the server to run programs on this machine. A managed launch

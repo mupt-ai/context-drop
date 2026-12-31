@@ -16,11 +16,12 @@ import (
 )
 
 type Config struct {
-	PublicURL   string
-	Logins      []*Login
-	OwnerEmail  string
-	AllowSignup bool
-	OnRevoke    func(identityID string)
+	PublicURL          string
+	Logins             []*Login
+	OwnerEmail         string
+	AllowSignup        bool
+	OnRevoke           func(identityID string)
+	OnCredentialRevoke func(identityID, credentialID string)
 }
 
 func (cfg Config) validate(context.Context) error {
