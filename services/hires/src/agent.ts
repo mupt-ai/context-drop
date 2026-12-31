@@ -18,7 +18,7 @@ type Input = Pick<TurnRequest, "id" | "text" | "images" | "by">;
 const DEFER_OFFER_WAIT_MS = 2000;
 
 // Keep what the provider refused, or was too long, out of later requests. The log keeps it, and says why.
-async function leaveOut(root: pi.Conversation, turn: string, left: Swap[], why: string) {
+export async function leaveOut(root: pi.Conversation, turn: string, left: Swap[], why: string) {
 	const { entries, contributions } = await root.context(ctx);
 	const to = new Map(left.map((s) => [JSON.stringify(s.from), s.to]));
 	const edits = entries.flatMap((entry, i) => {
@@ -26,7 +26,8 @@ async function leaveOut(root: pi.Conversation, turn: string, left: Swap[], why: 
 		return messages.some((m, at) => m !== contributions[i]![at]) ? [{ target: entry.id, action: "replace" as const, messages }] : [];
 	});
 	const start = entries.findIndex((e) => MessageEntry.is(e) && e.data.id === turn);
-	const earlier = entries.slice(0, Math.max(0, start)).some((e) => edits.some((edit) => edit.target === e.id));
+	// Compaction can remove the turn marker along with another sender’s text.
+	const earlier = start < 0 || entries.slice(0, start).some((e) => edits.some((edit) => edit.target === e.id));
 	await root.submit({ type: "write", entry: { kind: LeftOutEntry.kind, data: { why, earlier }, edits } }, ctx);
 }
 

@@ -223,3 +223,14 @@ test("a refusal quoting Bob's earlier words keeps them out of Ada's activity", a
 	assert.match(JSON.stringify(res.body.entries), /something from earlier/);
 	assert.doesNotMatch(JSON.stringify(res.body.entries), /private phrase/);
 });
+
+test("refusals after compaction hide text of uncertain authorship", async () => {
+	const { leaveOut } = await import("../src/agent.ts");
+	let earlier = false;
+	const root = {
+		context: async () => ({ entries: [{ kind: "pi.compaction", id: "summary" }], contributions: [[]] }),
+		submit: async (write: { entry: { data: { earlier: boolean } } }) => { earlier = write.entry.data.earlier; },
+	};
+	await leaveOut(root as unknown as Parameters<typeof leaveOut>[0], "compacted-turn", [], "prior sender's text");
+	assert.equal(earlier, true);
+});
