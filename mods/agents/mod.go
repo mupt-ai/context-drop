@@ -101,6 +101,10 @@ func (c Config) owner(ctx modkit.Context, machine string) (string, error) {
 		return "", denied
 	}
 	person, err := c.MachineOwner(ctx, strings.TrimPrefix(machine, "machine:"))
+	var failure *modkit.Error
+	if errors.As(err, &failure) && failure.Code == "unavailable" {
+		return "", unavailable
+	}
 	if err != nil || !is("person:"+person, "person") {
 		return "", denied
 	}
@@ -130,7 +134,10 @@ func (c Config) start(ctx modkit.Context, in api.StartInput) (api.Agent, error) 
 		return api.Agent{}, denied
 	}
 	owner, err := c.owner(ctx, in.MachineID)
-	if err != nil || ctx.Caller().ID != owner {
+	if err != nil {
+		return api.Agent{}, err
+	}
+	if ctx.Caller().ID != owner {
 		return api.Agent{}, denied
 	}
 	r, err := insert(ctx, owner, in.MachineID, "queued", in.Launch)

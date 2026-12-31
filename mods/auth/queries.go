@@ -18,6 +18,7 @@ func Statements() map[string]string {
  WHERE to_jsonb(a)->>($1::jsonb->>'provider')=$1::jsonb->>'subject'
  OR (email=$1::jsonb->>'email' AND to_jsonb(a)->>($1::jsonb->>'provider') IS NULL)
  ORDER BY (to_jsonb(a)->>($1::jsonb->>'provider')) IS NULL LIMIT 1`,
+		"member":      `SELECT to_jsonb(person_id) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
 		"initialized": `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,
 		"signup": `INSERT INTO accounts(person_id,email,github,google,owner)
  VALUES (($1::jsonb->>'person')::uuid,$1::jsonb->>'email',$1::jsonb->>'github',$1::jsonb->>'google',($1::jsonb->>'owner')::bool)
