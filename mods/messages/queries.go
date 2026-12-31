@@ -5,7 +5,10 @@ import _ "embed"
 //go:embed migrations/001_messages.sql
 var initial string
 
-func Migrations() []string { return []string{initial} }
+//go:embed migrations/002_cursor_order.sql
+var cursorOrder string
+
+func Migrations() []string { return []string{initial, cursorOrder} }
 
 // Statements run in the namespace and schema chosen by storage.
 // Never expose seq, including through cursors belonging to other mailboxes.

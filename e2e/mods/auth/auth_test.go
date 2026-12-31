@@ -241,6 +241,16 @@ func TestAuth(t *testing.T) {
 	if _, err := auth.Authenticate(ctx, h, short.Token); err == nil {
 		t.Fatal("expired agent")
 	}
+	fresh, err := auth.IssueAgent(ctx, h, owner.PersonID, "short", time.Hour)
+	if err != nil || fresh.Credential.ID == short.Credential.ID {
+		t.Fatal("renew expired agent", err)
+	}
+	if _, err := auth.IssueAgent(ctx, h, owner.PersonID, "short", time.Hour); err == nil {
+		t.Fatal("duplicate active agent")
+	}
+	if _, err := auth.Authenticate(ctx, h, short.Token); err == nil {
+		t.Fatal("expired token revived")
+	}
 }
 
 func TestDevice(t *testing.T) {
@@ -300,6 +310,14 @@ func TestDevice(t *testing.T) {
 	c, err := auth.ByIdentity(t.Context(), second, machine.ID)
 	if err != nil || c.Label != "laptop" {
 		t.Fatal(c, err)
+	}
+	// A hostname is a display label. Independent approvals must mint distinct IDs.
+	start = read[struct{ Code, Poll string }](t, request(h, "/auth/device/start", `{"machine":"laptop"}`, "", nil, ""))
+	check(t, approve(s, origin), 200)
+	next := read[struct{ Credential string }](t, poll())
+	peer, err := auth.Authenticate(t.Context(), second, next.Credential)
+	if err != nil || peer.ID == machine.ID {
+		t.Fatal("same hostname", peer, err)
 	}
 	if err := auth.Revoke(t.Context(), second, c.ID); err != nil {
 		t.Fatal(err)
