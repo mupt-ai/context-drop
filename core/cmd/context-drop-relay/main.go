@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -15,6 +17,8 @@ import (
 )
 
 func main() {
+	port := flag.Uint("port", 8080, "loopback port")
+	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	client, provider := os.Getenv("RELAY_CLIENT_TOKEN"), os.Getenv("RELAY_PROVIDER_TOKEN")
@@ -40,7 +44,7 @@ func main() {
 		}
 	}
 	r := core.New(cfg)
-	if err := r.Run(ctx, "127.0.0.1:8080"); err != nil {
+	if err := r.Run(ctx, fmt.Sprintf("127.0.0.1:%d", *port)); err != nil {
 		log.Fatal(err)
 	}
 }

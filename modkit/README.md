@@ -147,4 +147,4 @@ make e2e-native
 (cd core && go test -race ./...)
 ```
 
-See the [native E2E suite](../e2e/native/README.md) for Postgres setup.
+See the [storage E2E suite](../e2e/mods/storage/README.md) for Postgres setup.

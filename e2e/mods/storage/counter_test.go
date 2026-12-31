@@ -1,4 +1,4 @@
-package native
+package storage
 
 import (
 	"slices"
@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestNativeMods(t *testing.T) {
+func TestMemoryCounter(t *testing.T) {
 	host := start(t, build(t), "")
 	run := func(ok bool, args ...string) string {
 		t.Helper()

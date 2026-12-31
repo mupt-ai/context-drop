@@ -40,7 +40,7 @@ e2e-stack:
 	go test -count=1 -v ./e2e
 
 e2e-native:
-	go test -count=1 -v ./e2e/native
+	go test -count=1 -v ./e2e/core ./e2e/mods/...
 
 race:
 	cd core && go test -race ./...

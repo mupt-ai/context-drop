@@ -24,16 +24,21 @@ See [AGENTS.md](AGENTS.md) for codebase conventions (`cdrop` naming, harness set
 ```sh
 make test        # product and standalone relay modules
 make test-modkit # native Go host and example mods under the race detector
-make e2e-native  # real CLI and native host, with Postgres when configured
+make e2e-native  # standalone relay and native mod suites
 make race        # both modules under the race detector
 make coverage    # coverage run used in CI
 ```
+
+Run `go test -count=1 ./e2e/core` for the standalone relay. Each native mod
+gets its own directory under `e2e/mods/`, such as
+[storage](e2e/mods/storage/README.md). Only binary builds and process management
+are shared in `e2e/internal/harness/`.
 
 To also run the Postgres integration tests:
 
 ```sh
 CONTEXT_DROP_TEST_POSTGRES="postgres://postgres:pw@localhost:5432/postgres?sslmode=disable" \
-  go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/... ./e2e/native
+  go test -race -count=1 ./services/server/... ./legacy/... ./mods/... ./extensions/... ./e2e/mods/storage
 ```
 
 To drive the real tmux, herdr, and Rex as well (the rest of the tests script them):

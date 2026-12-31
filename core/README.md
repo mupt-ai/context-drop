@@ -13,7 +13,7 @@ export RELAY_CLIENT_TOKEN RELAY_PROVIDER_TOKEN
 ./context-drop-relay
 ```
 
-The example executable listens on loopback port 8080. It starts empty.
+The example executable listens on loopback port 8080 by default. Use `-port` to select a different port. It starts empty.
 With neither variable set, only health is available. With both set, one
 development client can call any method registered by one provider in a single
 namespace. Use distinct tokens. This sample policy belongs to the executable.
