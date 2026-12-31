@@ -20,6 +20,10 @@ func native(ctx context.Context, args []string) (bool, error) {
 	if len(args) == 0 {
 		return false, nil
 	}
+	if args[0] == "_inbox-hook" {
+		harnesses.PromptHook(os.Stdin, os.Stdout)
+		return true, nil
+	}
 	kind := args[0]
 	if kind == "agy" {
 		kind = "antigravity"
@@ -68,10 +72,16 @@ func native(ctx context.Context, args []string) (bool, error) {
 				}
 			}()
 			work.Launch = agents.Launch{Kind: kind, Args: args[1:]}
-			cmd, err = (harnesses.Runner{RelayURL: v.Server, Env: os.Environ()}).Command(work)
+			runner := harnesses.Runner{RelayURL: v.Server, Env: os.Environ()}
+			cmd, err = runner.Command(work)
 			if err != nil {
 				return true, err
 			}
+			cleanup, err := runner.Attach(ctx, cmd, work)
+			if err != nil {
+				return true, err
+			}
+			defer cleanup()
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 			state, err = runRegistered(ctx, cmd, store, v, work.Agent.ID)
 			return true, err

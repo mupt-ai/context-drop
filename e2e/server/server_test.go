@@ -356,6 +356,9 @@ func TestOwnerSession(t *testing.T) {
 
 	stop()
 	<-done
+	if os.Getenv("CDROP_TEST_LIVE_DELIVERY") == "1" {
+		t.Run("LiveDelivery", func(t *testing.T) { liveDelivery(t, dir, store, profile, ownerCall) })
+	}
 	for len(sockets) > 0 {
 		<-sockets
 	}

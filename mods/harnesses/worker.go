@@ -66,7 +66,7 @@ type process struct {
 	state string
 }
 
-func (r Runner) launch(w agents.Work) *process {
+func (r Runner) launch(ctx context.Context, w agents.Work) *process {
 	p := &process{log: tail{token: []byte(w.Token)}, state: "failed"}
 	cmd, err := r.Command(w)
 	if err != nil {
@@ -75,14 +75,19 @@ func (r Runner) launch(w agents.Work) *process {
 	cmd.Stdout = &p.log
 	cmd.Stderr = &p.log
 	cmd.WaitDelay = time.Second
+	cleanup, err := r.Attach(ctx, cmd, w)
+	if err != nil {
+		return p
+	}
 	prepare(cmd)
 	if err := cmd.Start(); err != nil {
+		cleanup()
 		return p
 	}
 	p.cmd = cmd
 	p.state = "running"
 	p.done = make(chan error, 1)
-	go func() { p.done <- cmd.Wait() }()
+	go func() { err := cmd.Wait(); cleanup(); p.done <- err }()
 	return p
 }
 func (p *process) update(stop bool) {
@@ -171,7 +176,7 @@ func (w Worker) Run(ctx context.Context) error {
 				children[work.Agent.ID] = &process{state: "stopped"}
 				return ctx.Err()
 			}
-			children[work.Agent.ID] = w.Runner.launch(*work)
+			children[work.Agent.ID] = w.Runner.launch(ctx, *work)
 		}
 		select {
 		case <-ctx.Done():
