@@ -46,14 +46,19 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{origin: c.PublicURL}
-	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Allow: func(id core.Identity, a core.Access) bool {
+	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Registered: s.registered, Allow: func(id core.Identity, a core.Access) bool {
 		if id.Provider {
 			for _, b := range c.Bundles {
 				if b.Definition.Name == id.ID {
 					if a.Action == "http" {
 						return true
 					}
-					if a.Action == "invoke" && len(a.Via) > 0 && a.Via[len(a.Via)-1] == id {
+					// Application methods must be declared by every bundle in
+					// the path. Storage is scoped to its immediate caller.
+					if a.Action == "invoke" && slices.Contains(a.Via, id) {
+						if a.Owner.ID == "storage" && a.Via[len(a.Via)-1] != id {
+							return true
+						}
 						return slices.Contains(b.Definition.Permissions, a.Name)
 					}
 				}
@@ -257,4 +262,7 @@ func (s *Server) authorize(ctx context.Context, id core.Identity, a core.Access)
 		}
 	}
 	return s.policy.Authorize(ctx, id, a)
+}
+func (s *Server) registered(ctx context.Context, id string) bool {
+	return auth.Registered(ctx, s.host, id)
 }

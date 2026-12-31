@@ -81,11 +81,10 @@ func TestOwnerSession(t *testing.T) {
 	origin := "http://" + ts.Listener.Addr().String()
 	cfgSlack := extensions.Config{AuthorizeURL: provider.URL + "/install", TokenURL: provider.URL + "/slack-token", APIURL: provider.URL + "/api", RedirectURL: origin + "/slack/oauth", ClientID: "app", ClientSecret: "local", WebhookSecret: "hook", Key: bytes.Repeat([]byte("k"), 32)}
 	bundle := server.Bundle{Definition: slack.Mod(cfgSlack), Migrations: slack.Migrations(), Statements: slack.Statements()}
-	app, err := server.New(server.Config{Bundles: []server.Bundle{bundle}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
+	app, err := server.New(server.Config{Bundles: []server.Bundle{bundle, mailingBundle("mailing", true), mailingBundle("limited", false)}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer app.Close()
 	sockets := make(chan net.Conn, 8)
 	ts.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateHijacked {
@@ -95,6 +94,11 @@ func TestOwnerSession(t *testing.T) {
 			}
 		}
 	}
+	defer func() {
+		if app != nil {
+			app.Close()
+		}
+	}()
 	ts.Config.Handler = app
 	ts.Start()
 	defer ts.Close()
@@ -421,6 +425,26 @@ func TestOwnerSession(t *testing.T) {
 	}
 	survivor := connect()
 	ws := connect()
+	issue := func(name string, input any, out any) {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]any{"name": name, "input": input})
+		var frame core.Response
+		if err := json.NewDecoder(request("POST", "/invoke", string(payload), origin, 200).Body).Decode(&frame); err != nil || frame.Error != nil {
+			t.Fatal(name, err, frame.Error)
+		}
+		if err := json.Unmarshal(frame.Result, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var key auth.Issued
+	issue("auth.createKey", map[string]string{"label": "reader"}, &key)
+	checkComposition(t, app, issue, key)
+	scopes := []map[string]string{{"action": "invoke", "name": "people.list"}}
+	var ignored any
+	issue("permissions.define", map[string]any{"name": "reader", "scopes": scopes}, &ignored)
+	var grant struct{ ID string }
+	issue("permissions.grant", map[string]any{"role": "reader", "principal": "person:" + key.Credential.PersonID, "delegable": true}, &grant)
+	issue("permissions.delegate", map[string]any{"parent": grant.ID, "principal": key.Credential.IdentityID, "scopes": scopes}, &ignored)
 	request("POST", "/auth/logout", "", origin, 204)
 	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatal("logout did not disconnect socket", err)
@@ -434,5 +458,24 @@ func TestOwnerSession(t *testing.T) {
 	var out core.Response
 	if err := wsjson.Read(ctx, survivor, &out); err != nil || !bytes.Contains(out.Result, []byte("Test Owner")) {
 		t.Fatal(err, out.Error)
+	}
+
+	// Restart without authenticating the delegating user or using the key first.
+	ts.Close()
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	app = nil
+	restarted, err := server.New(server.Config{PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	r := httptest.NewRequest("POST", "/invoke", strings.NewReader(`{"name":"people.list","input":{}}`))
+	r.Header.Set("Authorization", "Bearer "+key.Token)
+	w := httptest.NewRecorder()
+	restarted.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Test Owner") {
+		t.Fatal("delegation after restart", w.Code, w.Body.String())
 	}
 }
