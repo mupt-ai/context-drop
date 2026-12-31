@@ -8,7 +8,7 @@ const asset = file => fs.readFileSync(__dirname + '/../../../mods/console/' + fi
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const object = {type: 'object', properties: {}}
 const catalog = ['people.list', 'messages.list', 'machines.list', 'hires.list',
-  'permissions.list', 'auth.createKey'].map(name => ({name, input: object}))
+  'permissions.list', 'github.status', 'slack.connect', 'linear.disconnect', 'auth.createKey'].map(name => ({name, input: object}))
 catalog.push({name: 'messages.sent', event: true}, {
   name: 'messages.send', input: {type: 'object', required: ['to', 'body'],
     properties: {to: {type: 'string'}, body: {type: 'string'}}},
@@ -60,6 +60,11 @@ test('authorized lists, message composition, device approval and logout', async 
   for (const [name, method] of Object.entries({Hires: 'hires.list',
     'Admin settings': 'permissions.list', Machines: 'machines.list', Messages: 'messages.list'})) {
     await tab(name)
+    if (name === 'Admin settings') {
+      const options = Array.from($('select').options, option => option.value)
+      for (const action of ['github.status', 'slack.connect', 'linear.disconnect']) assert.ok(options.includes(action))
+      assert.ok(!options.includes('auth.createKey'))
+    }
     assert.deepEqual(calls.at(-1).body, {name: method, input: {}})
   }
   $('select').value = 'messages.send'
