@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"contextdrop.dev/context-drop/core"
+	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/permissions/api"
 	storage "contextdrop.dev/context-drop/mods/storage/api"
 )
@@ -29,6 +30,7 @@ type Config struct {
 type Policy struct {
 	cfg     Config
 	mu      sync.Mutex
+	host    *modkit.Host // guarded by mu
 	current atomic.Pointer[snapshot]
 }
 

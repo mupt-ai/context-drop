@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/e2e/mods/internal/demo"
@@ -22,8 +23,9 @@ import (
 
 // Exercise the real HTTP dispatcher and typed clients without opening sockets.
 type client struct {
-	h  *modkit.Host
-	id string
+	h   *modkit.Host
+	id  string
+	ctx context.Context
 }
 
 func (c client) Invoke(name string, in json.RawMessage) (json.RawMessage, error) {
@@ -32,6 +34,9 @@ func (c client) Invoke(name string, in json.RawMessage) (json.RawMessage, error)
 		return nil, err
 	}
 	req := httptest.NewRequest("POST", "/invoke", bytes.NewReader(b))
+	if c.ctx != nil {
+		req = req.WithContext(c.ctx)
+	}
 	req.Header.Set("Authorization", "Bearer "+c.id)
 	w := httptest.NewRecorder()
 	c.h.ServeHTTP(w, req)
@@ -52,6 +57,12 @@ func TestPostgres(t *testing.T) {
 	}, nil)
 }
 
+type saveFault struct {
+	beforeCommit      bool
+	cancelAfterCommit context.CancelFunc
+	failReload        bool
+}
+
 // Only the named SQL statements are substituted in this version.
 func TestRelay(t *testing.T) {
 	var row struct {
@@ -59,7 +70,8 @@ func TestRelay(t *testing.T) {
 		Directory api.Directory `json:"directory"`
 	}
 	var mu sync.Mutex
-	var fail atomic.Bool
+	fail := make(chan saveFault, 1)
+	var failLoad bool
 	query := func(c modkit.Context, in store.Statement) ([]any, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -68,6 +80,10 @@ func TestRelay(t *testing.T) {
 		}
 		switch in.Name {
 		case "load":
+			if failLoad {
+				failLoad = false
+				return nil, errors.New("load unavailable")
+			}
 			if row.Revision == "" {
 				if err := json.Unmarshal(in.Args, &row.Directory); err != nil {
 					return nil, err
@@ -83,10 +99,23 @@ func TestRelay(t *testing.T) {
 			if next.Revision != row.Revision {
 				return []any{}, nil
 			}
-			row = next
-			row.Revision = rand.Text()
-			if fail.Swap(false) {
+			select {
+			case fault := <-fail:
+				if fault.beforeCommit {
+					return nil, errors.New("save unavailable")
+				}
+				row = next
+				row.Revision = rand.Text()
+				failLoad = fault.failReload
+				if fault.cancelAfterCommit != nil {
+					fault.cancelAfterCommit()
+					<-c.Done()
+					return nil, c.Err()
+				}
 				return nil, errors.New("lost commit response")
+			default:
+				row = next
+				row.Revision = rand.Text()
 			}
 			return []any{row.Revision}, nil
 		}
@@ -94,10 +123,10 @@ func TestRelay(t *testing.T) {
 	}
 	exercise(t, func() modkit.Definition {
 		return modkit.Definition{Name: store.Name, Version: "1.1.0", Methods: map[string]modkit.Method{"query": modkit.Handle("Test storage", query)}}
-	}, &fail)
+	}, fail)
 }
 
-func exercise(t *testing.T, db func() modkit.Definition, fail *atomic.Bool) {
+func exercise(t *testing.T, db func() modkit.Definition, fail chan<- saveFault) {
 	ctx := t.Context()
 	var disabled atomic.Bool
 	start := func() (*permissions.Policy, *modkit.Host) {
@@ -122,10 +151,10 @@ func exercise(t *testing.T, db func() modkit.Definition, fail *atomic.Bool) {
 		return p, h
 	}
 	p, h := start()
-	owner := client{h, "person:a"}
-	machine := client{h, "machine:a"}
-	agent := client{h, "agent:a"}
-	key := client{h, "key:a"}
+	owner := client{h, "person:a", ctx}
+	machine := client{h, "machine:a", ctx}
+	agent := client{h, "agent:a", ctx}
+	key := client{h, "key:a", ctx}
 	read := api.Scope{Action: "invoke", Name: "docs.read"}
 	write := api.Scope{Action: "invoke", Name: "docs.write"}
 	role := api.Role{Name: "editor", Scopes: []api.Scope{read, write}}
@@ -211,7 +240,45 @@ func exercise(t *testing.T, db func() modkit.Definition, fail *atomic.Bool) {
 	machine.h = h
 	access(agent, true)
 	if fail != nil {
-		fail.Store(true)
+		// A rejected write must preserve both grants from storage.
+		fail <- saveFault{beforeCommit: true}
+		if _, err := api.Revoke(owner, parent.ID); err == nil {
+			t.Fatal("expected failed revoke")
+		}
+		access(machine, true)
+		access(agent, true)
+
+		// Cancel the request after storage commits. The HTTP response may
+		// precede recovery, so wait for the owner to see the committed revoke.
+		cancelled := owner
+		var cancel context.CancelFunc
+		cancelled.ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		fail <- saveFault{cancelAfterCommit: cancel}
+		if _, err := api.Revoke(cancelled, parent.ID); err == nil || cancelled.ctx.Err() == nil {
+			t.Fatal("expected cancelled revoke")
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			d, err = api.List(owner)
+			if err == nil && len(d.Grants) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("policy did not recover: %+v %v", d, err)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		access(owner, true)
+		access(machine, false)
+		access(agent, false)
+		parent, err = api.Grant(owner, api.GrantInput{Principal: machine.id, Role: role.Name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		access(machine, true)
+		// If both the save response and recovery load fail, stay closed.
+		fail <- saveFault{failReload: true}
 	}
 	_, err = api.Revoke(owner, parent.ID)
 	if fail != nil {
@@ -219,6 +286,7 @@ func exercise(t *testing.T, db func() modkit.Definition, fail *atomic.Bool) {
 			t.Fatal("expected ambiguous commit")
 		}
 		access(owner, false)
+		access(machine, false)
 		if err := p.Reload(ctx, h); err != nil {
 			t.Fatal(err)
 		}

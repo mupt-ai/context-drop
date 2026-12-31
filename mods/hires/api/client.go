@@ -15,6 +15,7 @@ const (
 	HistoryMethod    = Name + ".history"
 	ReadMemoryMethod = Name + ".readMemory"
 	ClaimMethod      = Name + ".claim"
+	RenewMethod      = Name + ".renew"
 	FinishMethod     = Name + ".finish"
 )
 
@@ -60,6 +61,10 @@ func ReadMemory(ctx modkit.Invoker, in string) (Memory, error) {
 
 func Claim(ctx modkit.Invoker, in string) (Work, error) {
 	return modkit.Invoke[Work](ctx, ClaimMethod, ByID{ID: in})
+}
+
+func Renew(ctx modkit.Invoker, in RenewInput) (Renewal, error) {
+	return modkit.Invoke[Renewal](ctx, RenewMethod, in)
 }
 
 func Finish(ctx modkit.Invoker, in FinishInput) (Turn, error) {

@@ -40,7 +40,7 @@ host. This mod starts no sandbox, calls no model provider and handles no billing
 | Person | `create` sets the caller as permanent owner |
 | Owner | `delegate`, `pause`, `resume`, `fire`, `readMemory` |
 | Owner and current delegate | `get`, `list`, `send`, `history` |
-| Matching worker | `claim`, `finish` |
+| Matching worker | `claim`, `renew`, `finish` |
 
 Delegation replaces one principal on one hire. Supply a `person:`, `agent:`,
 `machine:` or `key:` ID, or the empty string to revoke. The delegate can
@@ -72,6 +72,9 @@ waits for pending issuance and revokes the worker before returning success.
 2. Call `hires.claim` with the hire ID. Only the oldest outstanding turn
    can run. The result includes the message, model, instructions, current
    memory, lease UUID and a two-minute expiry. Keep the lease private.
+   For longer turns call `hires.renew` with the same ID and lease before
+   expiry. It returns a new expiry up to two minutes ahead, capped at
+   twelve minutes from claim. Only the active worker can extend a live lease.
    An empty queue, a busy hire and inaccessible work all return
    `unavailable`. Back off between polls.
 3. Call `hires.finish` with the ID, lease, nonblank reply (up to 8 KiB)
@@ -80,18 +83,22 @@ waits for pending issuance and revokes the worker before returning success.
    failure send `failed: true` and omit both strings. This advances the queue
    with memory unchanged.
 4. Abandoned leases expire. A new claim retries the same turn with a fresh
-   lease. Stale and duplicate finishes cannot commit. Execution can repeat,
+   lease. After three expired attempts, the next claim marks the turn
+   failed without changing memory and returns `unavailable`. Poll again
+   for the next turn. Pausing resets the attempt count.
+   Stale and duplicate finishes cannot commit. Execution can repeat,
    so deduplicate external effects by hire ID and sequence. A lost finish
    response leaves the outcome uncertain. Check history as the owner before
    resubmitting a message.
 
 [worker.RunOne](worker/worker.go) takes an authenticated invoker and a
-runner callback. It limits the callback deadline to the lease, keeps the
-lease out of the job and discards partial output on runner error. An error
-from the runner marks the turn failed if finish succeeds. Context cancellation
-before finish leaves the turn for retry. Configure transport timeouts on the
-invoker separately. The database enforces expiry even if the runner ignores
-cancellation.
+runner callback. It keeps the lease private and renews halfway through
+each lease. Runner errors and the ten-minute runner timeout trigger a
+failed finish without partial output. The extra two minutes in the
+server limit leave time for the final request. Parent cancellation or
+renewal failure cancels the runner and leaves unfinished work for retry.
+Runners must honor cancellation. Late output is ignored. Configure
+transport timeouts on the invoker separately.
 
 ## Verification
 
