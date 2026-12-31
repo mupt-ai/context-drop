@@ -216,7 +216,7 @@ func allow(id core.Identity, a core.Access) bool {
 		return false
 	}
 	if a.Owner.ID == "hires" {
-		if a.Name == "hires.claim" || a.Name == "hires.finish" {
+		if a.Name == "hires.claim" || a.Name == "hires.renew" || a.Name == "hires.finish" {
 			return strings.HasPrefix(id.ID, "agent:")
 		}
 		return strings.HasPrefix(id.ID, "person:") || a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "hires.get" || a.Name == "hires.list"

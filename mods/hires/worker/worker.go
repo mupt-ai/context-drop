@@ -4,6 +4,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"time"
 
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/hires/api"
@@ -23,7 +24,10 @@ type Result struct {
 	Memory string // Full replacement for this hire's memory.
 }
 
+// Runner must honor cancellation. RunOne discards late results without waiting.
 type Runner func(context.Context, Job) (Result, error)
+
+const turnLimit = 10 * time.Minute
 
 // RunOne requires a relay client authenticated as the hire's agent. A runner
 // error is terminal for the turn. Cancellation leaves it available for retry
@@ -39,21 +43,68 @@ func RunOne(ctx context.Context, client modkit.Invoker, id string, run Runner) (
 	if err != nil {
 		return api.Turn{}, err
 	}
-	attempt, cancel := context.WithDeadline(ctx, work.ExpiresAt)
+	if err := ctx.Err(); err != nil {
+		return api.Turn{}, err
+	}
+	if !time.Now().Before(work.ExpiresAt) {
+		return api.Turn{}, context.DeadlineExceeded
+	}
+	attempt, cancel := context.WithTimeout(ctx, turnLimit)
 	defer cancel()
-	if err := attempt.Err(); err != nil {
+	type outcome struct {
+		result Result
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := run(attempt, Job{
+			Turn: work.Turn, Model: work.Model, Instructions: work.Instructions, Memory: work.Memory,
+		})
+		done <- outcome{result, err}
+	}()
+
+	// Serialize renew and finish on the caller's invoker. Leave half the
+	// lease for relay latency and stop immediately if ownership is uncertain.
+	expires := work.ExpiresAt
+	timer := time.NewTimer(time.Until(expires) / 2)
+	defer timer.Stop()
+	var out outcome
+wait:
+	for {
+		select {
+		case out = <-done:
+			break wait
+		case <-attempt.Done():
+			break wait
+		case <-timer.C:
+			if attempt.Err() != nil {
+				break wait
+			}
+		}
+		renewal, err := api.Renew(client, api.RenewInput{ID: id, Lease: work.Lease})
+		if err != nil {
+			return api.Turn{}, err
+		}
+		if !renewal.ExpiresAt.After(expires) || !renewal.ExpiresAt.After(time.Now()) {
+			return api.Turn{}, context.DeadlineExceeded
+		}
+		expires = renewal.ExpiresAt
+		timer.Reset(time.Until(expires) / 2)
+	}
+	if err := ctx.Err(); err != nil {
 		return api.Turn{}, err
 	}
-	result, runErr := run(attempt, Job{
-		Turn: work.Turn, Model: work.Model, Instructions: work.Instructions, Memory: work.Memory,
-	})
-	if err := attempt.Err(); err != nil {
-		return api.Turn{}, err
+	if !time.Now().Before(expires) {
+		return api.Turn{}, context.DeadlineExceeded
 	}
-	in := api.FinishInput{ID: id, Lease: work.Lease, Failed: runErr != nil}
-	if runErr == nil {
-		in.Reply, in.Memory = result.Reply, result.Memory
+	// The worker's own timeout is terminal. Process shutdown above is retryable.
+	if err := attempt.Err(); err != nil {
+		out.err = err
+	}
+	in := api.FinishInput{ID: id, Lease: work.Lease, Failed: out.err != nil}
+	if out.err == nil {
+		in.Reply, in.Memory = out.result.Reply, out.result.Memory
 	}
 	turn, err := api.Finish(client, in)
-	return turn, errors.Join(runErr, err)
+	return turn, errors.Join(out.err, err)
 }
