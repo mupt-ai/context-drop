@@ -141,5 +141,5 @@ export function itemActions(key) {
   const groups = Object.entries(layout.groups).map(([id, group]) => ({ icon: "folder", label: group.name, run: () => place(key, { group: id }) }));
   const fresh = { icon: "folder-plus", label: "New Group…", run: () => newGroup(key) };
   if (!groups.length) return [pin, fresh];
-  return [pin, { icon: "folder", label: "Move to", run: (button) => floatMenu(button, "Move " + itemName(key) + " to", [...groups, null, fresh], "Move to") }];
+  return [pin, { icon: "folder", label: "Move To", run: (button) => floatMenu(button, "Move " + itemName(key) + " to", [...groups, null, fresh], "Move To") }];
 }

@@ -16,6 +16,7 @@ type parentKey struct {
 }
 
 type parentPost struct {
+	Thread string `json:",omitempty"`
 	Key    parentKey
 	Sealed string
 	At     time.Time
@@ -28,7 +29,7 @@ const (
 )
 
 func (e *Ext) rememberParent(ctx context.Context, cl Client, org, team, app, agent string, conv conversation, at posted, text string) {
-	if conv.thread != "" || !hireAgent(agent) || team == "" || at.Channel == "" || at.Channel != conv.channel || at.TS == "" || text == "" {
+	if !hireAgent(agent) || team == "" || at.Channel == "" || at.Channel != conv.channel || at.TS == "" || text == "" {
 		return
 	}
 	key := parentKey{Team: team, App: app, Agent: agent, Channel: at.Channel, TS: at.TS}
@@ -58,9 +59,14 @@ func (e *Ext) rememberParent(ctx context.Context, cl Client, org, team, app, age
 	}
 	now := time.Now().UTC()
 	if err = e.update(org, func(st *state) error {
-		st.Parents = slices.DeleteFunc(st.Parents, func(p parentPost) bool { return p.Key == key || now.Sub(p.At) > parentLifetime })
-		st.Parents = append(st.Parents, parentPost{key, sealed, now})
-		st.Parents = st.Parents[max(0, len(st.Parents)-maxParents):]
+		// A busy thread must not evict the roots used to quote parents.
+		posts := &st.Parents
+		if conv.thread != "" {
+			posts = &st.Replies
+		}
+		*posts = slices.DeleteFunc(*posts, func(p parentPost) bool { return p.Key == key || now.Sub(p.At) > parentLifetime })
+		*posts = append(*posts, parentPost{Thread: conv.thread, Key: key, Sealed: sealed, At: now})
+		*posts = (*posts)[max(0, len(*posts)-maxParents):]
 		return nil
 	}); err != nil {
 		e.host.Log().Warn("save thread parent", "err", err)

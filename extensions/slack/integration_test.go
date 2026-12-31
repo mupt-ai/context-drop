@@ -214,7 +214,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	appID, stuck, avatarGate, isolatedDMs := fmt.Sprintf("A%07d", f.apps), f.stuck, f.avatarGate, f.isolatedDMs
 	f.mu.Unlock()
-	user := map[string]any{"id": "U0000ALX", "name": "alex", "profile": map[string]any{"display_name": "Alex"}}
+	user := map[string]any{"team_id": "T1", "id": "U0000ALX", "name": "alex", "profile": map[string]any{"display_name": "Alex"}}
 	var out map[string]any
 	switch method {
 	case "users.list":
@@ -279,7 +279,7 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = map[string]any{}
 	case "oauth.v2.access":
 		f.mu.Lock()
-		granted := cmp.Or(f.granted, "app_mentions:read,im:history,chat:write,files:read")
+		granted := cmp.Or(f.granted, "app_mentions:read,im:history,chat:write,files:read,reactions:read")
 		f.mu.Unlock()
 		out = map[string]any{"access_token": "xoxb-own", "bot_user_id": "U0000BOT", "authed_user": map[string]any{"id": "U0000ALX"},
 			"team": map[string]any{"id": "T1", "name": "Acme"}, "scope": granted}
@@ -448,6 +448,8 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := strings.TrimPrefix(thread, "slack:C0000DEP/")
+	// Let the second agent's relay reach the first before it ends.
+	waitFor(t, "the first agent to hear the second", func() bool { return laptop.SentCount() == 1 })
 	// The first agent ends.
 	laptop.Mu.Lock()
 	laptop.AgentList = laptop.AgentList[1:]
@@ -468,7 +470,16 @@ func TestAThreadSaysOnceThatAnAgentEndedAndKeepsReachingTheRest(t *testing.T) {
 		t.Fatalf("notice %q, want it to name the ended agent and say the others still hear", got)
 	}
 	o.slackEvent(t, "E2", map[string]any{"type": "message", "user": "U0000ALX", "text": "almost done?", "channel": "C0000DEP", "channel_type": "channel", "ts": "1700000041.000000", "thread_ts": ts})
-	waitFor(t, "both replies to reach the live agent", func() bool { return laptop.SentCount() == 2 })
+	waitFor(t, "both replies to reach the live agent", func() bool {
+		laptop.Mu.Lock()
+		defer laptop.Mu.Unlock()
+		if len(laptop.Sent) != 3 {
+			return false
+		}
+		return laptop.Sent[0].ID == "cc-00000001" && strings.Contains(laptop.Sent[0].Text, "I'm on it too") &&
+			laptop.Sent[1].ID == "cc-00000002" && strings.Contains(laptop.Sent[1].Text, "how's it going?") &&
+			laptop.Sent[2].ID == "cc-00000002" && strings.Contains(laptop.Sent[2].Text, "almost done?")
+	})
 	waitFor(t, "both replies to get a reaction", func() bool { return len(fs.called("reactions.add")) == 2 })
 	requiretest.Equal(t, len(notices()), 1)
 

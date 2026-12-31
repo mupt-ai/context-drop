@@ -74,6 +74,7 @@ type Typing struct {
 
 // state is what the extension saves for an org.
 type state struct {
+	Replies  []parentPost `json:"replies,omitempty"`
 	Parents  []parentPost `json:"parents,omitempty"`
 	App      *OrgApp      `json:"app,omitempty"`
 	Installs []Workspace  `json:"installs,omitempty"`
@@ -251,6 +252,10 @@ func (e *Ext) restricted(org string) bool {
 	if err != nil {
 		return false
 	}
+	return st.restricted()
+}
+
+func (st state) restricted() bool {
 	if len(st.Installs) > 0 {
 		return st.Installs[0].Restricted
 	}

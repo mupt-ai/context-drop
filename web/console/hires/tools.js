@@ -1,6 +1,7 @@
 // A hire's Tools tab: each tool a button, pressed while the hire has it.
 
 import { el, icon } from "../../shared/dom.js";
+import { configureTrigger } from "./trigger-rules.js";
 import { api } from "../api.js";
 import { errorBox, showError } from "../components/controls.js";
 import { connections } from "../connections/connections.js";
@@ -38,12 +39,15 @@ async function saveTools(id, edit) {
     }
     edit.saving = edit.next;
     edit.next = new Map();
-    const chosen = (on) => [...edit.saving].filter(([, wanted]) => wanted === on).map(([tool]) => tool);
+    const triggerChanges = Object.fromEntries([...edit.saving].filter(([key]) => key.includes("/")));
+    const chosen = (on) => [...edit.saving].filter(([key, wanted]) => !key.includes("/") && wanted === on).map(([tool]) => tool);
     const before = roster;
     try {
-      const { denied, tools, unavailable_tools } = await api("PUT", sameHire(hire), { allow: chosen(true), deny: chosen(false) });
+      const changes = { allow: chosen(true), deny: chosen(false) };
+      if (Object.keys(triggerChanges).length) changes.trigger_changes = triggerChanges;
+      const { denied, tools, unavailable_tools, triggers, trigger_revision, trigger_rules, trigger_accounts } = await api("PUT", sameHire(hire), changes);
       const now = hireByID(id);
-      if (now) Object.assign(now, { denied, tools, unavailable_tools });
+      if (now) Object.assign(now, { denied, tools, unavailable_tools, triggers, trigger_revision, trigger_rules, trigger_accounts });
       if (before !== roster) loadHires(); // it may have been read before the change was made
     } catch (e) {
       edit.error = "Couldn't confirm changes to " + [...edit.saving.keys()].map((tool) => edit.labels.get(tool)).join(", ") + ": " + e.message;
@@ -60,9 +64,9 @@ async function saveTools(id, edit) {
 export function toolsTab(hire) {
   const { tools, sandbox_tools, extension_tools = [] } = roster;
   if (!edits.has(hire.agent)) edits.set(hire.agent, { next: new Map(), saving: null, labels: new Map(), error: "" });
-  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, hire.unavailable_tools, tools, extension_tools, sandbox_tools, connections().map((i) => [i.name, i.title])],
+  const node = cardOnce(hire, "tools", [hire.agent, hire.sandbox, hire.can_edit, hire.unavailable_tools, tools, extension_tools, roster.extension_triggers, hire.triggers, hire.trigger_rules, hire.trigger_accounts, hire.sources, sandbox_tools, connections().map((i) => [i.name, i.title, i.connected])],
     () => toolCards(hire));
-  node.show(hire.denied);
+  node.show(hire.denied, hire.triggers || {});
   return [node];
 }
 
@@ -80,6 +84,18 @@ function extensionGroups() {
 
 function toolCards(hire) {
   const { tools, sandbox_tools } = roster, edit = edits.get(hire.agent);
+  const defaults = new Map(), configurable = new Map();
+  const connected = (ext) => connections().some((i) => i.name === ext && i.connected) ||
+    hire.sources?.some((s) => s.kind === ext && s.apps?.some((a) => a.installed));
+  const triggers = Object.entries(roster.extension_triggers || {}).filter(([ext]) => connected(ext)).map(([ext, specs]) => [
+    connections().find((i) => i.name === ext)?.title || ext,
+    Object.fromEntries(specs.map((t) => {
+      const key = ext + "/" + t.name;
+      if (t.fields?.length) configurable.set(key, t);
+      defaults.set(key, !!t.default_on);
+      return [key, t.label];
+    })),
+  ]);
   const extensions = new Map((roster.extension_tools || []).map((tool) => [tool.name, tool]));
   const available = (name) => !hire.unavailable_tools?.includes(name) && (hire.sandbox || !sandbox_tools.includes(name));
   // Group default-denied actions under Advanced when the extension also offers safe reads.
@@ -88,19 +104,22 @@ function toolCards(hire) {
 
   const presses = new Map(); // tool → its button
   const folds = []; // each Advanced button, with the tools under it
-  function toolRow([title, labels]) {
-    const has = Object.keys(labels).filter((name) => tools.includes(name));
+  function toolRow([title, labels], isTrigger) {
+    const has = Object.keys(labels).filter((name) => isTrigger || tools.includes(name));
     if (!has.length) return null;
     for (const name of has) {
-      const label = title + ": " + labels[name];
+      const label = title + ": " + labels[name], spec = configurable.get(name);
+      const count = hire.trigger_rules?.[name]?.length;
       const press = el("button", { type: "button", class: "hire-tool", title: label + " (" + name + ")", "aria-label": label, onclick: () => {
+        if (spec) return configureTrigger(hireByID(hire.agent), name, spec, title);
         edit.next.set(name, press.getAttribute("aria-pressed") !== "true");
         if (!edit.saving) {
           edit.error = "";
           saveTools(hire.agent, edit);
         }
         hiresChanged.send();
-      } }, el("span", { class: "hire-mark" }, icon("check")), labels[name]);
+      } }, el("span", { class: "hire-mark" }, icon("check")), labels[name], count ? " · " + count : null, spec && icon("down"));
+      if (spec) press.setAttribute("aria-haspopup", "dialog");
       press.disabled = !hire.can_edit || !available(name);
       edit.labels.set(name, label);
       presses.set(name, press);
@@ -118,11 +137,11 @@ function toolCards(hire) {
     return row(title, el("div", { class: "hire-tools" }, chips));
   }
   const counts = [];
-  function toolCard(heading, groups, empty, tip) {
-    const names = groups.flatMap(([, labels]) => Object.keys(labels)).filter((name) => tools.includes(name));
+  function toolCard(heading, groups, empty, tip, isTrigger = false) {
+    const names = groups.flatMap(([, labels]) => Object.keys(labels)).filter((name) => isTrigger || tools.includes(name));
     const count = el("span", { class: "hire-count", role: "status" });
     counts.push([count, names]);
-    const rows = groups.map(toolRow).filter(Boolean);
+    const rows = groups.map((group) => toolRow(group, isTrigger)).filter(Boolean);
     return card(heading, { tip, side: names.length > 0 && count }, rows.length ? rows : none(empty));
   }
 
@@ -133,12 +152,13 @@ function toolCards(hire) {
   const error = errorBox("hire-note");
   const node = el("div", { class: "hire-stack" },
     toolCard("Base Tools", [...TOOLS, ["Additional Tools", more]], "No base tools available.", "Tools built into Context Drop. Turning on a tool does not grant machine access."),
-    toolCard("Extension Tools", others, "No extension tools available.", "An extension tool also needs its organization connection and any required scope."), error);
+    toolCard("Extension Tools", others, "No extension tools available.", "An extension tool also needs its organization connection and any required scope."),
+    triggers.length ? toolCard("Extension Triggers", triggers, "", "Send events to this hire. Required read tools and repository access still apply.", true) : null, error);
 
   // show presses what the hire has, with the choices still being saved over what the server last said.
-  node.show = (denied) => {
+  node.show = (denied, subscribed) => {
     const pending = new Map([...(edit.saving || []), ...edit.next]);
-    const on = (name) => available(name) && (pending.get(name) ?? !denied.includes(name));
+    const on = (name) => available(name) && (pending.get(name) ?? (defaults.has(name) ? subscribed[name] ?? defaults.get(name) : !denied.includes(name)));
     for (const [name, press] of presses) {
       press.setAttribute("aria-pressed", String(on(name)));
       press.setAttribute("aria-busy", String(pending.has(name)));

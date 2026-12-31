@@ -57,6 +57,7 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 	if err != nil {
 		return err
 	}
+	triggers := e.triggers(r.Context(), org)
 	tools := e.catalog(r.Context(), org)
 	drop := false
 	err = e.change(org, func(st *orgState) error {
@@ -68,6 +69,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		// machine that was taken away.
 		if ch.thinking() != cur.thinking() || ch.E2BFrom != cur.E2BFrom || ch.E2BSealed != cur.E2BSealed || ch.Sandbox != cur.Sandbox ||
 			(in.Machines != nil && !slices.Equal(ch.Machines, cur.Machines)) {
+			return errChanged
+		}
+		if in.TriggerRevision != "" && ch.triggerRevision() != in.TriggerRevision {
 			return errChanged
 		}
 		if !planStands(in, st, mind) {
@@ -82,6 +86,9 @@ func (e *Ext) edit(w http.ResponseWriter, r *http.Request, org string, cur hire,
 		}
 		drop = ch.Sandbox && moved
 		if err := ch.applyTools(tools, in, false); err != nil {
+			return err
+		}
+		if err := ch.changeTriggers(in, triggers, st); err != nil {
 			return err
 		}
 		ch.take(in, draft)

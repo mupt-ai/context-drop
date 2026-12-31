@@ -301,7 +301,7 @@ func Manifest(name, base, events string) map[string]any {
 	if events != "" {
 		settings["event_subscriptions"] = map[string]any{
 			"request_url": events,
-			"bot_events":  []string{"message.channels", "message.groups", "message.im", "message.mpim"},
+			"bot_events":  []string{"message.channels", "message.groups", "message.im", "message.mpim", "reaction_added"},
 		}
 	}
 	return map[string]any{

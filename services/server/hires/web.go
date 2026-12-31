@@ -47,12 +47,13 @@ type webList struct {
 	CanMake     bool `json:"can_make"`
 	// Tools are every tool an agent can be given, SandboxTools the ones that run on its computer, and
 	// Providers whose keys it can think with, each with the models offered for it.
-	Tools          []string      `json:"tools"`
-	ExtensionTools []webExtTool  `json:"extension_tools,omitempty"`
-	SandboxTools   []string      `json:"sandbox_tools"`
-	Providers      []webProvider `json:"providers"`
-	MaxPrompt      int           `json:"max_prompt"`
-	Agents         []webAgent    `json:"agents"`
+	Tools             []string                     `json:"tools"`
+	ExtensionTriggers map[string][]sdk.TriggerSpec `json:"extension_triggers,omitempty"`
+	ExtensionTools    []webExtTool                 `json:"extension_tools,omitempty"`
+	SandboxTools      []string                     `json:"sandbox_tools"`
+	Providers         []webProvider                `json:"providers"`
+	MaxPrompt         int                          `json:"max_prompt"`
+	Agents            []webAgent                   `json:"agents"`
 }
 
 type webExtTool struct {
@@ -177,7 +178,7 @@ func (e *Ext) handleWebList(w http.ResponseWriter, r *http.Request, c sdk.WebCal
 		}
 	}
 	out := webList{SenderPlans: e.SenderPlans && c.Owner, Off: e.off(), ServerModel: e.Key != "", CanMake: mayEdit(c) && !e.off(),
-		Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: hireapi.MaxPrompt, Agents: []webAgent{}}
+		ExtensionTriggers: e.triggers(r.Context(), c.Org), Tools: tools.names(), ExtensionTools: webTools, SandboxTools: sandboxTools, Providers: append(providers, webProviders()...), MaxPrompt: hireapi.MaxPrompt, Agents: []webAgent{}}
 	for _, a := range st.Agents {
 		out.Agents = append(out.Agents, e.webAgent(r, c, st, *a, tools))
 	}

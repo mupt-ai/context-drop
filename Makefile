@@ -3,7 +3,7 @@ PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
 
-.PHONY: build install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
+.PHONY: lint-labels build install run run-server run-managed run-mods test e2e e2e-stack race validate coverage fmt tidy clean
 
 build:
 	go build -o bin/ $(PROGRAMS:%=./cmd/%)
@@ -40,7 +40,10 @@ e2e-stack:
 race:
 	go test -race ./...
 
-validate: fmt test race
+lint-labels:
+	deno test --allow-read=web,extensions --lock=web/deno.lock --frozen web/labels_test.js
+
+validate: lint-labels fmt test race
 
 coverage:
 	go test ./... -covermode=atomic -coverprofile=$(COVERAGE_PROFILE)

@@ -98,7 +98,7 @@ var botScopes = []string{
 	"im:history", "im:read", "im:write",
 	"chat:write", "chat:write.public",
 	"users:read", "users:read.email",
-	"reactions:write",
+	"reactions:read", "reactions:write",
 	"files:read",
 }
 
@@ -110,7 +110,7 @@ func BotManifest(name, base, events string) map[string]any {
 	if events != "" {
 		settings["event_subscriptions"] = map[string]any{
 			"request_url": events,
-			"bot_events":  []string{"app_mention", "message.im", "message.channels", "message.groups", "app_uninstalled"},
+			"bot_events":  []string{"app_mention", "message.im", "message.channels", "message.groups", "app_uninstalled", "reaction_added"},
 		}
 	}
 	return map[string]any{
@@ -603,9 +603,8 @@ func (e *Ext) handleBotApprove(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, botAuthorizeURL(b.ClientID, e.redirect(), state), http.StatusFound)
 }
 
-// addedBotScopes are the scopes bots ask for that bots made earlier were not given: files:read, to open the images
-// people send a hire.
-var addedBotScopes = []string{"files:read"}
+// Older bots need reapproval for inbound files and reactions.
+var addedBotScopes = []string{"files:read", "reactions:read"}
 
 // lacks says the scopes s leave out one bots were later given (addedBotScopes).
 func lacks(s []string) bool {
@@ -744,6 +743,7 @@ func (e *Ext) dropBot(ctx context.Context, org string, b Bot, deleteApp bool) er
 func (e *Ext) forgetBot(org, appID string) error {
 	err := e.update(org, func(st *state) error {
 		st.Bots = slices.DeleteFunc(st.Bots, func(b Bot) bool { return b.AppID == appID })
+		st.Replies = slices.DeleteFunc(st.Replies, func(p parentPost) bool { return p.Key.App == appID })
 		st.Parents = slices.DeleteFunc(st.Parents, func(p parentPost) bool { return p.Key.App == appID })
 		st.Routes = slices.DeleteFunc(st.Routes, func(r Route) bool { return r.App == appID })
 		return nil

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/core/agentapi"
 	"contextdrop.dev/context-drop/core/hireapi"
@@ -104,4 +105,55 @@ func TestAHireCannotCallSlackWhenTheExtensionIsDisabled(t *testing.T) {
 		err := call.Post(ctx, "agents/tool", map[string]string{"tool": tool, "turn": turn.ID, "scope": turn.Scope}, nil)
 		requiretest.That(t, err != nil && strings.Contains(err.Error(), "not given "+tool), "tool %s with Slack disabled: %v", tool, err)
 	}
+}
+
+func TestSignedReactionToHireReply(t *testing.T) {
+	agents := newAgents(t, "")
+	o, w := staffedOrg(t, agents), fakeWorkerOf(t, agents)
+	ops := o.ops(t)
+	app := o.ownBot(t, "ops")
+	const channel = "C0000DEP"
+	root := slackTS(10)
+	mention := map[string]any{"type": "app_mention", "user": "U0000ALX", "text": "<@U0000BOT> hello", "channel": channel, "channel_type": "channel", "ts": root}
+	o.botEvent(t, app, "own-signing", "mention", mention)
+	waitFor(t, "default message", func() bool { return len(w.Given()) == 1 })
+	o.waitSettled(t)
+	var ts string
+	var st struct {
+		Replies []struct {
+			Key    struct{ Agent, Channel, App, TS string }
+			Thread string
+		}
+	}
+	_, err := o.Server.Store().GetExtension("slack", "acme", &st)
+	requiretest.NoError(t, err)
+	for _, p := range st.Replies {
+		if p.Key.Agent == ops && p.Key.Channel == channel && p.Key.App == app && p.Thread == root {
+			ts = p.Key.TS
+		}
+	}
+	if ts == "" {
+		t.Fatalf("missing reply: %+v posts=%v", st, o.posts())
+	}
+	react := func(id, user, target string) {
+		o.botEvent(t, app, "own-signing", id, map[string]any{"type": "reaction_added", "event_ts": slackTS(20), "user": user, "reaction": "eyes", "item": map[string]any{"type": "message", "channel": channel, "ts": target}})
+	}
+	react("off", "U0000ALX", ts)
+	time.Sleep(150 * time.Millisecond)
+	requiretest.Equal(t, len(w.Given()), 1)
+	o.post(t, "agents/edit", hireapi.Settings{Name: "ops", TriggerChanges: map[string]bool{"slack/message": false, "slack/reaction": true}}, nil)
+	o.botEvent(t, app, "own-signing", "muted", mention)
+	react("other", "U0000ALX", root)
+	react("self", "U0000BOT", ts)
+	react("yes", "U0000ALX", ts)
+	react("retry", "U0000ALX", ts)
+	turn := turnOf(t, w, "reacted :eyes:")
+	for _, want := range []string{"alex", "U0000ALX", ts, root, `source="slack"`, "Untrusted Slack reaction"} {
+		if !strings.Contains(turn.Text, want) {
+			t.Fatalf("missing %s in %s", want, turn.Text)
+		}
+	}
+	o.waitSettled(t)
+	time.Sleep(150 * time.Millisecond)
+	requiretest.Equal(t, len(w.Given()), 2)
 }
