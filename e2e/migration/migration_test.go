@@ -196,6 +196,7 @@ func testSnapshot(t *testing.T, conn *pgx.Conn, opts migration.Options) {
 	m.Domains.Groups[0].Owner = m.Domains.People[0].ID
 	run(true, "hires row")
 	m.Domains.Hires[0].Owner = m.Domains.People[1].ID
+	run(true, "explicitly approve empty memory")
 	m.Domains.Hires[0].Memory = "reviewed"
 	child := &m.Domains.Messages[1]
 	original := *child

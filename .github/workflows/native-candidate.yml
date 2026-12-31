@@ -6,11 +6,27 @@ on:
     paths:
       - '.github/workflows/native-candidate.yml'
       - 'deploy/native/container/**'
+      - 'cmd/**'
+      - 'server/**'
+      - 'Makefile'
 
 permissions:
   contents: read
 
 jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify Linux server image build without publishing
+        run: |
+          docker buildx build --platform linux/amd64 \
+            --file deploy/native/container/Dockerfile \
+            --output type=cacheonly .
+
   package:
     strategy:
       fail-fast: false

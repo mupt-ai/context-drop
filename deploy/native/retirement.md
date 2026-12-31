@@ -6,6 +6,8 @@
 
 ## Stop conditions
 
+Do not redirect the existing installer until the native CLI supports its offline `cdrop version` check or a replacement installer independently verifies the installed artifact without invoking a relay.
+
 Do not start removal until the operator records the cutover and rollback
 expiry times, confirms the window has closed for every affected organization
 and signs off on the [cutover checklist](../../server/README.md). Keep the

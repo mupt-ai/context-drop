@@ -21,6 +21,8 @@ instance or a native import target. No traffic change is authorized here.
   Record backup ID, source, UTC times and expiry. Verify key availability and
   retention through rollback. If writes resume, invalidate the final snapshot.
 
+Before taking the final backup, obtain a separately approved counts inventory of the frozen source and retain it privately with the recovery-point record. Compare each restored org against that inventory using inventory-all.sql. Stop on any unresolved membership, missing org or unexplained discrepancy. Reconcile native imported people with approved resolved memberships, not just the exported manifest.
+
 ## 2. Restore into quarantine
 
 1. In an approved isolated project and region, provision a **new, empty,
