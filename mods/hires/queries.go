@@ -50,8 +50,11 @@ func Statements() map[string]string {
 		"get":        "SELECT " + profile + " FROM hires h WHERE " + target + " AND " + visible,
 		"readMemory": "SELECT " + snapshot + " FROM hires h WHERE " + owned,
 		"delegate": `UPDATE hires h SET delegate = $1::jsonb->>'principal',
- delegate_epoch=delegate_epoch+1, delegate_memory='', delegate_revision=0,
- tools='[]',tool_epoch=tool_epoch+1
+ delegate_epoch=delegate_epoch+CASE WHEN delegate=$1::jsonb->>'principal' THEN 0 ELSE 1 END,
+ delegate_memory=CASE WHEN delegate=$1::jsonb->>'principal' THEN delegate_memory ELSE '' END,
+ delegate_revision=CASE WHEN delegate=$1::jsonb->>'principal' THEN delegate_revision ELSE 0 END,
+ tools=CASE WHEN delegate=$1::jsonb->>'principal' THEN tools ELSE '[]' END,
+ tool_epoch=tool_epoch+CASE WHEN delegate=$1::jsonb->>'principal' THEN 0 ELSE 1 END
  WHERE ` + owned + ` AND state <> 'fired' RETURNING ` + profile,
 		"pause": `UPDATE hires h SET state='paused', attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL
  WHERE ` + owned + ` AND state='active' RETURNING ` + profile,
@@ -76,17 +79,20 @@ func Statements() map[string]string {
  SELECT h.id,h.finished,h.attempts FROM hires h WHERE ` + worker + `
  AND h.finished<h.submitted AND (h.lease IS NULL OR h.expires_at <= clock_timestamp())
  FOR UPDATE
+ ), ready AS (
+ SELECT head.*, t AS current_turn, t.steps<>'[]' OR head.attempts>=3 AS abandoned
+ FROM head JOIN turns t ON t.id=head.id AND t.sequence=head.finished+1 FOR UPDATE OF t
  ), exhausted AS (
  UPDATE hires h SET finished=h.finished+1, attempts=0, lease=NULL, expires_at=NULL, lease_limit=NULL
- FROM head WHERE h.id=head.id AND head.attempts>=3 RETURNING h.id,h.finished
+ FROM ready WHERE h.id=ready.id AND ready.abandoned RETURNING h.id,h.finished
  ), failed AS (
  UPDATE turns t SET status='failed' FROM exhausted
  WHERE t.id=exhausted.id AND t.sequence=exhausted.finished
  )
  UPDATE hires h SET lease=gen_random_uuid(), expires_at=clock_timestamp()+interval '2 minutes',
  lease_limit=clock_timestamp()+interval '12 minutes', attempts=head.attempts+1
- FROM head JOIN turns t ON t.id=head.id AND t.sequence=head.finished+1
- WHERE h.id=head.id AND head.attempts<3
+ FROM ready head CROSS JOIN LATERAL (SELECT (head.current_turn).*) t
+ WHERE h.id=head.id AND NOT head.abandoned
  RETURNING jsonb_build_object('turn',to_jsonb(t) || '{"status":"running"}'::jsonb,
  'model',h.model,'instructions',h.instructions,'memory',CASE
  WHEN t.sender=h.owner THEN ` + snapshot + `

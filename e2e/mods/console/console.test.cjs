@@ -8,7 +8,7 @@ const asset = file => fs.readFileSync(__dirname + '/../../../mods/console/' + fi
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const object = {type: 'object', properties: {}}
 const catalog = ['people.list', 'messages.list', 'machines.list', 'hires.list',
-  'permissions.list', 'auth.createKey'].map(name => ({name, input: object}))
+  'permissions.list', 'auth.createKey', 'hires.workerKey', 'hires.rotateWorkerKey'].map(name => ({name, input: object}))
 const settings = ['github.status', 'slack.connect', 'linear.disconnect', 'fixture.status']
 for (const name of settings) catalog.push({name, input: {...object, 'x-cdrop-settings': true}})
 catalog.push({name: 'messages.sent', event: true}, {
@@ -62,6 +62,7 @@ test('authorized lists, message composition, device approval and logout', async 
   for (const [name, method] of Object.entries({Hires: 'hires.list',
     'Admin settings': 'permissions.list', Machines: 'machines.list', Messages: 'messages.list'})) {
     await tab(name)
+    if (name === 'Hires') assert.ok(!Array.from($('select').options).some(o => /workerkey/i.test(o.value)))
     if (name === 'Admin settings') {
       const options = Array.from($('select').options, option => option.value)
       for (const action of settings) assert.ok(options.includes(action))

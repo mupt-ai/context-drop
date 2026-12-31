@@ -124,7 +124,8 @@ func makeBatches(people []peopleapi.Person, rosters []groupapi.Group, workers []
 			"session uuid,name text,owner text,model text,instructions text,memory text", "p.id=i.session",
 			`p.name=i.name AND p.owner=i.owner AND p.model=i.model AND p.instructions=i.instructions AND p.memory=i.memory
  AND p.state='paused' AND p.delegate='' AND p.submitted=0 AND p.revision=0 AND p.lease IS NULL
- AND p.attempts=0 AND p.lease_limit IS NULL AND p.worker_credential IS NULL`,
+ AND p.attempts=0 AND p.lease_limit IS NULL AND p.worker_credential IS NULL
+ AND p.tools='[]' AND p.tool_epoch=0 AND p.delegate_epoch=0 AND p.delegate_memory='' AND p.delegate_revision=0`,
 			`INSERT INTO hires(id,name,owner,model,instructions,memory,state) SELECT *, 'paused' FROM missing`},
 		{"messages", messages.Migrations(), history, len(history),
 			"id uuid,sender text,recipient text,body text,created_at timestamptz,read_at timestamptz,kind text,parent_id uuid,depth int,replies int,reply_limit int", "p.id=i.id",

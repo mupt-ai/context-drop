@@ -65,7 +65,7 @@ async function start() {
     if (current !== view) return
     if (!Array.isArray(catalog?.result)) throw new Error('Invalid discovery response.')
     // Issuance returns a one-time bearer credential. Keep it out of this UI.
-    methods = catalog.result.filter(m => !m.event && m.name !== 'auth.createKey' && m.name !== 'hires.workerKey')
+    methods = catalog.result.filter(m => !m.event && m.name !== 'auth.createKey' && m.name !== 'hires.workerKey' && m.name !== 'hires.rotateWorkerKey')
     $('#status').textContent = ''
     $('#workspace').hidden = false
     openSection(section)

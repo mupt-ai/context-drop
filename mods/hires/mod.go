@@ -106,7 +106,7 @@ func list(ctx modkit.Context, in api.ListInput) ([]api.Hire, error) {
 }
 
 func delegate(ctx modkit.Context, in api.DelegateInput) (api.Hire, error) {
-	if in.Principal != "" && !principal.MatchString(in.Principal) {
+	if in.Principal != "" && (!principal.MatchString(in.Principal) || in.Principal == ctx.Caller().ID) {
 		return api.Hire{}, invalid("expected a principal ID or empty string")
 	}
 	return one[api.Hire](ctx, "delegate", args{"id": in.ID, "principal": in.Principal})

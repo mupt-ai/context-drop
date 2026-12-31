@@ -28,6 +28,7 @@ func configureExtensions(c *server.Config, get func(string) string) error {
 		var b server.Bundle
 		switch name {
 		case "slack":
+			cfg.SlackReactions = value("REACTIONS") == "true"
 			b = server.Bundle{Definition: slack.Mod(cfg), Migrations: slack.Migrations(), Statements: slack.Statements()}
 		case "linear":
 			b = server.Bundle{Definition: linear.Mod(cfg), Migrations: linear.Migrations(), Statements: linear.Statements()}

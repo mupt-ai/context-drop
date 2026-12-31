@@ -63,6 +63,7 @@ routes verified provider events to a chosen mailbox. For opt-in terminal deliver
 and receipt limits see [harnesses](mods/harnesses/README.md).
 
 Build a local archive with `make package-native`. The archive includes the
-CLI, organization server with embedded console, standalone relay, [hire worker](mods/hires/README.md) and
+CLI, organization server with embedded console, standalone relay, [hire worker](mods/hires/README.md),
+[credential supervisor](cmd/cdrop-hire-supervisor/README.md) and
 [offline organization importer](cmd/cdrop-migrate/README.md). Release and deployment
 automation continue to use the legacy product.
