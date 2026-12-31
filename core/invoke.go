@@ -88,8 +88,9 @@ func (r *Runtime) route(ctx context.Context, id Identity, parent *Call, op, name
 // A non-cooperative trusted handler keeps its slot until it returns, even
 // after the caller times out. Never run untrusted code in-process.
 func (r *Runtime) local(c *Call, h Handler, input json.RawMessage) (json.RawMessage, error) {
+	slots := r.handlers[len(c.access.Via)]
 	select {
-	case r.handlers <- struct{}{}:
+	case slots <- struct{}{}:
 	default:
 		return nil, busy
 	}
@@ -99,9 +100,8 @@ func (r *Runtime) local(c *Call, h Handler, input json.RawMessage) (json.RawMess
 	}
 	done := make(chan reply, 1)
 	go func() {
-		defer func() { <-r.handlers }()
 		var answer reply
-		defer func() { done <- answer }()
+		defer func() { <-slots; done <- answer }()
 		defer r.protect(&answer.err)
 		answer.data, answer.err = h(c, input)
 	}()

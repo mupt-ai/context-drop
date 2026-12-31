@@ -472,3 +472,19 @@ func TestBatchConflictDoesNotExposePartialMethods(t *testing.T) {
 	}
 	s.http("a", "/invoke", `{"name":"taken","input":"x"}`, 200)
 }
+
+func TestNestedLocalAtCapacity(t *testing.T) {
+	cfg := config()
+	cfg.Limits = core.Limits{Concurrent: 1, Depth: 2}
+	s := setup(t, cfg)
+	s.bind(method("echo"), echo)
+	s.bind(method("parent"), func(c *core.Call, in raw) (raw, error) {
+		for range 3 {
+			if _, err := c.Invoke("echo", in); err != nil {
+				return nil, err
+			}
+		}
+		return c.Invoke("echo", in)
+	})
+	s.http("a", "/invoke", `{"name":"parent","input":"hello"}`, 200)
+}
