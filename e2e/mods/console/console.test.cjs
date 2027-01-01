@@ -135,7 +135,7 @@ for (const owner of [false, true]) {
   })
 }
 
-test('owners create, check pending setup and retry failed provisioning without forwarding credentials', async t => {
+test('owners create, check pending setup and see terminal provisioning failures without forwarding credentials', async t => {
   const org = {slug: 'acme', url: 'https://acme.example/path?private=1#private', status: 'pending'}
   let unavailable = true
   const {$, visible, calls} = await openConsole(t, '?private=2#org-settings', orgSession(true, orgMethods, body => {
@@ -160,22 +160,17 @@ test('owners create, check pending setup and retry failed provisioning without f
   $('#dialog-close').click()
   org.status = 'failed'
   $('#org-btn').click()
-  await visible('#org-switcher button')
-  assert.match($('#org-switcher button').textContent, /Failed/)
-  $('#org-switcher button').click()
-  assert.equal($('#dialog input').value, 'acme')
+  await t.waitFor(() => assert.match($('#org-switcher').textContent, /Failed/))
+  assert.equal($('#org-switcher button'), null)
+  $('#org-btn').click()
   org.status = 'ready'
-  $('#dialog form').requestSubmit()
-  await visible('#dialog a')
-  assert.equal($('#dialog a').href, 'https://acme.example/console/')
-  $('#dialog-close').click()
   $('#org-btn').click()
   await visible('#org-switcher a')
   assert.equal($('#org-switcher a').href, 'https://acme.example/console/')
   assert.equal($('#org-switcher a').getAttribute('referrerpolicy'), 'no-referrer')
   const create = {name: 'organizations.create', input: {slug: 'acme'}}
   const requests = calls.filter(c => c.path === '/invoke').map(c => c.body)
-  assert.deepEqual(requests.filter(b => b.name === create.name), [create, create])
+  assert.deepEqual(requests.filter(b => b.name === create.name), [create])
   for (const body of requests.filter(b => b.name !== create.name)) {
     assert.deepEqual(body, {name: 'organizations.list', input: {}})
   }

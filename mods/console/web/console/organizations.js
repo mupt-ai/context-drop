@@ -19,7 +19,7 @@ export function organizations({has, invoke, signal}) {
   const canCreate = has('organizations.create'), canList = has('organizations.list')
   create.hidden = !canCreate
   list.hidden = !canList
-  if (canCreate) create.onclick = () => openForm('')
+  if (canCreate) create.onclick = openForm
   if (canList) $('org-btn').addEventListener('click', () => {
     if ($('org-menu').hidden) refresh()
   }, {signal})
@@ -37,9 +37,6 @@ export function organizations({has, invoke, signal}) {
       const current = href === window.location.origin + '/console/'
       return el('a', {...menuItem, ...linkAttrs, href, role: 'menuitemradio', 'aria-checked': String(current)},
         mark, name, current && icon('check', 'icon check'))
-    }
-    if (org.status === 'failed' && canCreate) {
-      return el('button', {...menuItem, type: 'button', onclick: () => openForm(org.slug)}, mark, name, 'Failed · Retry')
     }
     const status = pending(org.status) ? 'Pending' : org.status === 'failed' ? 'Failed' : 'Unavailable'
     return el('div', {...menuItem, 'aria-disabled': 'true'}, mark, name, status)
@@ -66,12 +63,12 @@ export function organizations({has, invoke, signal}) {
     }
   }
 
-  function openForm(initial) {
+  function openForm() {
     const dialog = $('dialog')
     const input = el('input', {class: 'input', name: 'slug', placeholder: 'acme', maxlength: 32,
-      value: initial, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', required: ''})
+      autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', required: ''})
     const message = el('div', {class: 'notice error', role: 'alert', hidden: ''})
-    const submit = el('button', {class: 'btn primary lg block', type: 'submit'}, initial ? 'Retry' : 'Create Org')
+    const submit = el('button', {class: 'btn primary lg block', type: 'submit'}, 'Create Org')
     const form = el('form', {class: 'form'},
       el('label', {class: 'field'}, el('span', {}, 'Organization slug'), input),
       el('p', {class: 'dialog-text'}, 'Start with a letter. Use 3–32 lowercase letters, digits or single hyphens between words. Sign in separately at the new console.'),
@@ -102,8 +99,8 @@ export function organizations({has, invoke, signal}) {
         if (signal.aborted) return
         if (canList && !$('org-menu').hidden) refresh()
         if (org?.status === 'failed') {
-          submit.textContent = 'Retry'
-          return fail('Organization setup failed.')
+          form.replaceChildren(el('p', {role: 'alert'}, 'Setup failed. Contact your operator to reconcile this reservation.'))
+          return
         }
         const href = org && destination(org)
         const status = href ? 'Organization ready.' : pending(org?.status) ? 'Organization setup pending.' : 'Console unavailable.'
