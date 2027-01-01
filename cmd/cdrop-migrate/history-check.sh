@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 -I history-read-test.py
 work=$1
 [[ $work == /tmp/cdrop-rehearse.* && -S $work/.s.PGSQL.5432 ]]
 env -i PATH="$PATH" createdb -h "$work" -U postgres history_fixture

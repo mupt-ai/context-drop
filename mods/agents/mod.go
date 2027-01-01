@@ -44,7 +44,7 @@ func Mod(c Config) modkit.Definition {
 			"read":     modkit.Handle("Read the latest output snapshot", read),
 		}}
 	if c.Ask != nil {
-		d.Methods["ask"] = modkit.Command(modkit.Handle("Send question and latest 16 KiB of output to the configured model, without contacting the live agent", c.Ask.ask), "ask", "target", "question")
+		d.Methods["ask"] = modkit.Command(modkit.Handle("Send question and latest 16 KiB of output to the configured model (--send-context). For a complete reported copy also use --context transcript --send-transcript. No live contact.", c.ask), "ask", "target", "question")
 	}
 	return d
 }
@@ -266,7 +266,15 @@ func (c Config) report(ctx modkit.Context, in api.ReportInput) (api.Agent, error
 	if (in.State != "running" && in.State != "stopped" && in.State != "failed") || len(in.Output) > api.MaxOutput || strings.ContainsRune(in.Output, 0) {
 		return api.Agent{}, invalid
 	}
-	r, err := one[row](ctx, "report", map[string]string{"machine_id": machine, "person_id": owner, "id": in.ID, "state": in.State, "output": in.Output})
+	if in.TranscriptComplete || in.Transcript != "" {
+		if ctx.Caller() != ctx.Invoker() || ctx.Caller().Provider {
+			return api.Agent{}, denied
+		}
+		if !in.TranscriptComplete || strings.TrimSpace(in.Transcript) == "" || len(in.Transcript) > api.MaxTranscript || strings.ContainsRune(in.Transcript, 0) {
+			return api.Agent{}, invalid
+		}
+	}
+	r, err := one[row](ctx, "report", map[string]string{"machine_id": machine, "person_id": owner, "id": in.ID, "state": in.State, "output": in.Output, "transcript": in.Transcript})
 	// The stop transaction already requested revocation. Deliver the stop
 	// even if auth is down. The terminal report retries revocation.
 	if in.State == "running" {

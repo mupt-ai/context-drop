@@ -266,11 +266,44 @@ export async function mount(ctx) {
     }));
   }
 
+  function ask(a) {
+    const question = area("What do you want to know about the output?");
+    const consent = el("input", { type: "checkbox", required: "", autocomplete: "off" });
+    const pending = el("p", { class: "note", role: "status", hidden: "" }, "Waiting for the model. Closing this dialog won’t recall the request.");
+    const target = `${a.name} · ${machineName(a.machine_id)} · ${a.id}`;
+    open("Ask About Output", form("Ask", [note(target), field("Question", question),
+      note("An isolated model answers from the latest output snapshot, not a transcript. The live agent won’t be contacted."),
+      note("Up to 16 KiB of unredacted output may include secrets and can change before you submit. The model provider’s retention policy applies."),
+      el("label", { class: "note" }, consent, " I agree to send my question and the latest output snapshot to the configured model provider."), pending], async () => {
+      const text = question.value.trim();
+      if (!text) throw new Error("Enter a question.");
+      if (new TextEncoder().encode(text).length > 8192) throw new Error("Shorten your question to 8 KiB or less.");
+      if (!consent.checked) throw new Error("Confirm sharing the output snapshot first.");
+      consent.checked = false;
+      question.readOnly = true;
+      consent.disabled = true;
+      pending.hidden = false;
+      try {
+        const result = await ctx.invoke("agents.ask", { target: a.id, question: text, "send-context": true });
+        if (result?.source !== "output_snapshot" || typeof result.answer !== "string" || !result.answer.trim()) throw new Error("No snapshot answer available.");
+        return () => open("Isolated Answer", note(target),
+          note(result.truncated ? "The model used a truncated output snapshot (latest 16 KiB)." : "The model used the latest output snapshot."),
+          el("pre", { class: "panel scroll agent-output", tabindex: 0 }, result.answer), button("Done", close));
+      } finally {
+        question.readOnly = false;
+        consent.disabled = false;
+        pending.hidden = true;
+      }
+    }, false));
+  }
+
   function details(a) {
     const mine = a.person_id === me;
     const read = mine && ctx.has("agents.read");
     const info = el("div", { class: "hire-row" });
     const output = el("pre", { class: "panel scroll agent-output", tabindex: 0 }, "Loading output…");
+    const askOutput = read && ctx.has("agents.ask") && button("Ask About Output", () => ask(a));
+    if (askOutput) askOutput.hidden = true;
     const actions = el("div", { class: "hire-acts" });
     let previousState;
     function paint(agent) {
@@ -283,7 +316,7 @@ export async function mount(ctx) {
     }
     paint(a);
     const box = open(a.name, note(`${kindName(a.kind)} · ${machineName(a.machine_id)} · ${owner(a.person_id)}`), copy(a.id), info,
-      read ? el("div", { class: "field" }, el("span", {}, "Latest output"), output) : note(mine ? "Output is unavailable." : "Only the owner can inspect agent output here."), actions);
+      read ? el("div", { class: "field" }, el("span", {}, "Latest output"), output, askOutput) : note(mine ? "Output is unavailable." : "Only the owner can inspect agent output here."), actions);
     if (!read) {
       watch = () => {
         const current = agents.find(agent => agent.id === a.id);
@@ -299,6 +332,7 @@ export async function mount(ctx) {
         const snapshot = await ctx.invoke("agents.read", { id: a.id });
         if (dialog !== box) return;
         paint(snapshot.agent);
+        if (askOutput) askOutput.hidden = !snapshot.output?.trim();
         const text = snapshot.output || (snapshot.agent.state === "queued" ? "Waiting for the machine to pick up the launch." : "No output reported.");
         if (output.textContent !== text) {
           const tail = output.scrollHeight <= output.scrollTop + output.clientHeight + 4;
@@ -308,6 +342,7 @@ export async function mount(ctx) {
         if (!live(snapshot.agent)) watch = null;
       } catch (err) {
         if (dialog === box) {
+          if (askOutput) askOutput.hidden = true;
           output.textContent = "Couldn’t load output. Retrying…";
           report(err);
         }

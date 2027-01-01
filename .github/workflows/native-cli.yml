@@ -1,0 +1,68 @@
+name: Native CLI package check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-amd64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+          - runner: macos-15-intel
+            target: darwin-amd64
+          - runner: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build only the native CLI
+        run: |
+          test "$(go env GOOS)-$(go env GOARCH)" = '${{ matrix.target }}'
+          go build -mod=readonly -trimpath -ldflags="-X main.version=native-$GITHUB_SHA" -o "$RUNNER_TEMP/cdrop" ./cmd/cdrop
+      - name: Package and test the extracted CLI offline
+        run: |
+          python3 -I client/release/install_test.py
+          mkdir "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          archive="cdrop-native-cli-$GITHUB_SHA-${{ matrix.target }}.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$RUNNER_TEMP" cdrop
+          shasum -a 256 "$archive" > "$archive.sha256"
+          shasum -a 256 -c "$archive.sha256"
+          cat "$archive.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+          export HOME="$RUNNER_TEMP/synthetic"
+          mkdir -p "$HOME/.context-drop" "$HOME/.cdrop"
+          echo sentinel > "$HOME/.context-drop/config.toml"
+          echo sentinel > "$HOME/.cdrop/profiles.json"
+          python3 -I "$GITHUB_WORKSPACE/client/release/install.py" "$archive" "$(cut -d ' ' -f1 "$archive.sha256")"
+          cli="$HOME/.cdrop-native/bin/cdrop"
+          export CDROP_HOME="$HOME/.cdrop-native/state"
+          test "$("$cli" version)" = "cdrop native-$GITHUB_SHA"
+          "$cli" setup --local --yes --no-agents
+          "$cli" servers --json
+          test "$(cat "$HOME/.context-drop/config.toml")" = sentinel
+          test "$(cat "$HOME/.cdrop/profiles.json")" = sentinel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cdrop-native-cli-${{ github.sha }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          retention-days: 7

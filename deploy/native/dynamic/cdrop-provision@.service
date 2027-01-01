@@ -1,0 +1,9 @@
+[Service]
+ExecStart=/usr/local/libexec/cdrop/provision.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=145
+TimeoutStopSec=5
+UMask=0077
+LimitCORE=0

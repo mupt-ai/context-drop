@@ -8,7 +8,10 @@ var initial string
 //go:embed migrations/002_managed.sql
 var managed string
 
-func Migrations() []string { return []string{initial, managed} }
+//go:embed migrations/003_transcripts.sql
+var transcripts string
+
+func Migrations() []string { return []string{initial, managed, transcripts} }
 
 const public = "to_jsonb(a) - 'launch' - 'credential_id' - 'output' - 'managed'"
 const record = "jsonb_build_object('agent'," + public + ",'credential_id',a.credential_id)"
@@ -18,6 +21,10 @@ const changed = "updated_at=statement_timestamp()"
 
 func Statements() map[string]string {
 	return map[string]string{
+		"ask_transcript": `SELECT jsonb_build_object('body',t.body,'machine_id',a.machine_id,'person_id',a.person_id)
+ FROM agents a JOIN ask_transcripts t ON t.agent_id=a.id
+ WHERE ` + target + ` AND NOT a.managed AND t.body IS NOT NULL
+ AND (a.person_id=$1::jsonb->>'caller' OR a.machine_id=$1::jsonb->>'caller')`,
 		"ask_target": `SELECT to_jsonb(id) FROM agents WHERE starts_with(id,'agent:' || ($1::jsonb->>'target')) OR lower(name)=lower($1::jsonb->>'target') LIMIT 2`,
 		"parent": "SELECT to_jsonb(a.machine_id) FROM agents a WHERE " + target +
 			" AND a.person_id=$1::jsonb->>'person_id' AND a.credential_id=$1::jsonb->>'credential_id' AND a.state='running'",
@@ -59,9 +66,17 @@ func Statements() map[string]string {
 		"stop": `UPDATE agents a SET state=CASE WHEN state='running' THEN 'stopping'
  WHEN state IN ('queued','starting') THEN 'stopped' ELSE state END,launch='{}',` + changed +
 			" WHERE " + target + " AND (person_id=$1::jsonb->>'caller' OR id=$1::jsonb->>'caller') RETURNING " + record,
-		"report": `UPDATE agents a SET state=CASE WHEN state='stopping' AND $1::jsonb->>'state'='running'
+		// Only local registrations can supply transcripts, never worker claims
+		// (including hires). Serialize replacement and clearing with the report.
+		"report": `WITH reported AS (UPDATE agents a SET state=CASE WHEN state='stopping' AND $1::jsonb->>'state'='running'
  THEN 'stopping' ELSE $1::jsonb->>'state' END,output=coalesce($1::jsonb->>'output',''),` + changed +
 			" WHERE " + target + " AND " + machine + ` AND (state IN ('running','stopping') OR state=$1::jsonb->>'state')
- RETURNING ` + record,
+ AND (NOT managed OR $1::jsonb->>'transcript'='')
+ RETURNING a.id,a.managed,` + record + ` AS result),
+ saved AS (INSERT INTO ask_transcripts (agent_id,body)
+ SELECT id,nullif($1::jsonb->>'transcript','') FROM reported WHERE NOT managed
+ ON CONFLICT (agent_id) DO UPDATE SET body=excluded.body
+ WHERE ask_transcripts.body IS DISTINCT FROM excluded.body)
+ SELECT result FROM reported`,
 	}
 }

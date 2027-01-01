@@ -22,18 +22,28 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Getenv); err != nil {
+	if err := run(ctx, os.Getenv, os.Args[1:]...); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, get func(string) string) error {
+func run(ctx context.Context, get func(string) string, args ...string) error {
 	id := get("HIRE_ID")
 	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(id) {
 		return errors.New("expected a hire UUID in HIRE_ID")
 	}
 	if get("HIRE_OWNER_SESSION") != "" {
 		return errors.New("keep the owner session separate from the worker")
+	}
+	if len(args) > 0 {
+		if get("HIRE_SANDBOX") != "e2b-managed" {
+			return errLifecycle
+		}
+		box, err := configureSandbox(ctx, get)
+		if err != nil {
+			return err
+		}
+		return box.remote.operate(ctx, args)
 	}
 	var relay modkit.Invoker
 	endpoint, key, path := get("SERVER_URL"), get("HIRE_WORKER_KEY"), get("HIRE_WORKER_KEY_FILE")
@@ -58,6 +68,13 @@ func run(ctx context.Context, get func(string) string) error {
 	box, err := configureSandbox(ctx, get)
 	if err != nil {
 		return err
+	}
+	if box != nil && box.remote != nil && box.remote.managed != nil {
+		lock, err := box.remote.attach()
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
 	}
 	model, err := newModel(get("HIRE_MODEL_URL"), get("HIRE_MODEL"), get("HIRE_MODEL_KEY"), box)
 	if err != nil {

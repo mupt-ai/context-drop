@@ -91,7 +91,7 @@ function controls(ctx, button, provider, body, status, render) {
   const invoke = (method, input) => ctx.invoke(name + "." + method, input);
   function command(cls, label, run) {
     return button("btn sm " + cls, label, async () => {
-      const fields = body.querySelectorAll("button, input, textarea");
+      const fields = body.querySelectorAll("button, input, textarea, select");
       fields.forEach(field => { field.disabled = true; });
       body.setAttribute("aria-busy", "true");
       try {
@@ -135,8 +135,14 @@ function controls(ctx, button, provider, body, status, render) {
   const slack = name === "slack";
   const canBrowse = slack && (has("thread") || has("history"));
   const canReact = slack && (has("react") || has("unreact") || has("reactions"));
-  if (has("read") || has("send") || canBrowse || canReact) {
-    const target = el("input", { class: "input", type: "text", autocomplete: "off" });
+  const account = status?.account;
+  const linear = name === "linear" && account;
+  const canEdit = linear && has("update_issue");
+  const canInspect = name === "github" && (has("read_pr") || has("watch_pr"));
+  const target = el("input", { class: "input", type: "text", autocomplete: "off" });
+  const needsTarget = has("read") || has("send") || canEdit || canInspect || canBrowse || canReact;
+  if (linear && has("search")) body.append(linearSearch(ctx, command, invoke, account, needsTarget && target));
+  if (needsTarget) {
     const thread = el("input", { class: "input", autocomplete: "off" });
     const ts = el("input", { class: "input", autocomplete: "off" });
     const emoji = el("input", { class: "input", autocomplete: "off", placeholder: "eyes" });
@@ -153,7 +159,7 @@ function controls(ctx, button, provider, body, status, render) {
       result.replaceChildren(el("p", {}, item.text || item.id));
       if (/^https:\/\//i.test(item.url)) result.append(el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "Open in " + title));
     }));
-    const account = status?.account;
+    if (!slack) target.addEventListener("input", () => result.replaceChildren());
     if (canBrowse) {
       async function browse(cursor) {
         const root = thread.value.trim();
@@ -202,6 +208,8 @@ function controls(ctx, button, provider, body, status, render) {
     }));
     body.append(el("div", { class: "conn-block conn-form" },
       el("label", { class: "field left" }, provider.target, target),
+      canInspect && pullRequests(ctx, command, invoke, has, account, target),
+      canEdit && linearEditor(ctx, command, invoke, account, target),
       (canBrowse || (slack && has("send"))) && el("label", { class: "field left" },
         has("history") ? "Thread root timestamp (blank for channel)" : "Thread root timestamp", thread),
       canReact && el("label", { class: "field left" }, "Message timestamp for reactions", ts),
@@ -213,6 +221,120 @@ function controls(ctx, button, provider, body, status, render) {
     const next = await invoke("disconnect");
     if (!ctx.signal.aborted) render(next);
   })));
+}
+
+function linearSearch(ctx, command, invoke, account, target) {
+  const query = el("input", { class: "input", type: "search", autocomplete: "off" });
+  const results = el("div", { class: "conn-block conn-line", role: "status" });
+  query.addEventListener("input", () => results.replaceChildren());
+  async function search(cursor) {
+    const term = query.value.trim();
+    if (!term || new TextEncoder().encode(term).length > 512) throw new Error("Enter a search query of up to 512 bytes.");
+    const page = await invoke("search", { account, query: term, cursor });
+    if (ctx.signal.aborted) return;
+    results.replaceChildren(...page.issues.map(issue => el("div", { class: "conn-acts" },
+      el("strong", {}, issue.identifier), issue.title,
+      target ? command("outline", "Use " + issue.identifier, () => {
+        if (target.value !== issue.id) {
+          target.value = issue.id;
+          target.dispatchEvent(new Event("input"));
+        }
+      }) : el("code", {}, issue.id),
+      /^https:\/\/linear\.app\//i.test(issue.url) && el("a", { href: issue.url, target: "_blank", rel: "noopener noreferrer" }, "Open in Linear"))));
+    if (!page.issues.length) results.textContent = "No issues on this page.";
+    if (page.cursor) results.append(command("outline", "Next Page", () => search(page.cursor)));
+  }
+  return el("div", { class: "conn-block conn-form" }, el("label", { class: "field left" }, "Search Linear", query),
+    el("div", { class: "conn-acts" }, command("outline", "Search Issues", () => search())), results);
+}
+
+function linearEditor(ctx, command, invoke, account, target) {
+  const title = el("input", { class: "input", autocomplete: "off" });
+  const description = el("textarea", { class: "input", rows: 4, autocomplete: "off" });
+  const clear = el("input", { type: "checkbox" });
+  const notice = el("div", { class: "conn-line", role: "status" });
+  function reset() {
+    title.value = description.value = notice.textContent = "";
+    clear.checked = false;
+  }
+  // Never carry a replacement or a destructive clear across issues.
+  target.addEventListener("input", reset);
+  const save = command("primary", "Update Issue", async () => {
+    const id = target.value.trim();
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) throw new Error("Select an issue or enter its lowercase UUID.");
+    const bytes = new TextEncoder();
+    const patch = {};
+    if (title.value) {
+      if (!title.value.trim() || bytes.encode(title.value).length > 255) throw new Error("Enter a nonblank title of up to 255 bytes.");
+      patch.title = title.value;
+    }
+    if (description.value && clear.checked) throw new Error("Choose either a new description or Clear description.");
+    if (bytes.encode(description.value).length > 65536) throw new Error("Description exceeds 65536 bytes.");
+    if (description.value || clear.checked) patch.description = description.value;
+    if (!Object.keys(patch).length) throw new Error("Choose a change first.");
+    const edits = [patch.title && "replace title", clear.checked ? "CLEAR description" : patch.description && "replace description"];
+    if (!window.confirm(`Update Linear issue ${id} in ${account}: ${edits.filter(Boolean).join(" and ")}?`)) return;
+    await invoke("update_issue", { account, target: id, ...patch, confirm: true });
+    if (ctx.signal.aborted) return;
+    reset();
+    notice.textContent = "Updated " + id;
+  });
+  return el("details", { class: "conn-repos" }, el("summary", {}, "Edit Issue"),
+    el("p", { class: "conn-line" }, "Leave fields blank to keep their current values. Changing the issue resets this draft."),
+    el("label", { class: "field left" }, "New title", title),
+    el("label", { class: "field left" }, "New description", description),
+    el("div", { class: "conn-acts" }, el("label", {}, clear, " Clear description"), save), notice);
+}
+
+function pullRequests(ctx, command, invoke, has, account, target) {
+  const controls = el("div", { class: "conn-acts" });
+  const result = el("div", { class: "conn-block conn-line", role: "status" });
+  const reset = () => result.replaceChildren();
+  target.addEventListener("input", reset);
+  function request() {
+    const id = target.value.trim();
+    if (!/^[A-Za-z0-9-]+\/[\w.-]+#[1-9]\d*$/.test(id)) throw new Error("Enter a pull request as owner/repo#number.");
+    return { account, target: id };
+  }
+  if (has("read_pr")) {
+    const views = { metadata: "Overview", reviews: "Reviews", review_comments: "Review comments", comments: "Conversation", commits: "Commits", diff: "Changed files", checks: "Checks" };
+    const select = el("select", { class: "input", "aria-label": "Pull request view", onchange: reset },
+      Object.entries(views).map(([value, label]) => el("option", { value }, label)));
+    async function read(input) {
+      const { data } = await invoke("read_pr", input);
+      if (ctx.signal.aborted) return;
+      const { item } = data;
+      const { view, page = 1 } = input;
+      result.replaceChildren(el("strong", {}, input.target, " · ", item.title),
+        el("p", {}, [item.merged ? "merged" : item.state, item.draft && "draft", item.user?.login, item.head.sha].filter(Boolean).join(" · ")));
+      if (view === "metadata") {
+        result.append(el("p", {}, item.head.label, " → ", item.base?.label), el("p", {}, item.body));
+        return;
+      }
+      const entries = data[view];
+      result.append(el("strong", {}, `${views[view]} · Page ${page}`), entries.length ? "" : "No entries on this page.");
+      for (const entry of entries) result.append(pullEntry(view, entry));
+      const move = page => read({ ...input, page, sha: input.sha || item.head.sha });
+      result.append(el("div", { class: "conn-acts" },
+        page > 1 && command("outline", "Previous Page", () => move(page - 1)),
+        entries.length === 20 && page < 10000 && command("outline", "Next Page", () => move(page + 1))));
+    }
+    controls.append(select, command("outline", "Read Pull Request", () => read({ ...request(), view: select.value })));
+  }
+  if (has("watch_pr")) controls.append(command("outline", "Check PR Status", async () => {
+    const input = request();
+    const { data } = await invoke("watch_pr", input);
+    if (!ctx.signal.aborted) result.textContent = [input.target, data.state, `CI: ${data.ci}`, data.reason, data.sha].filter(Boolean).join(" · ");
+  }));
+  return el("div", { class: "conn-block" }, controls, result);
+}
+
+function pullEntry(view, entry) {
+  if (view === "diff") return el("details", { class: "md-code" }, el("summary", {}, `${entry.filename} · ${entry.status} +${entry.additions} −${entry.deletions}`),
+    el("pre", {}, entry.patch || "Patch unavailable."));
+  if (view === "checks") return el("p", {}, entry.name, " · ", entry.conclusion || entry.status);
+  if (view === "commits") return el("p", {}, el("code", {}, entry.sha), " ", entry.commit?.message);
+  return el("p", {}, el("strong", {}, [entry.user?.login, entry.state, entry.path, entry.line, entry.submitted_at || entry.created_at].filter(Boolean).join(" · ")), " ", entry.body);
 }
 
 function mods(ctx, button, action) {

@@ -40,14 +40,24 @@ func configureSandbox(ctx context.Context, get func(string) string) (*sandbox, e
 		module: get("HIRE_SANDBOX_MODULE"), digest: get("HIRE_SANDBOX_SHA256"),
 	}
 	id, key := get("HIRE_E2B_SANDBOX_ID"), get("HIRE_E2B_API_KEY")
+	template, dir := get("HIRE_E2B_TEMPLATE_ID"), get("HIRE_E2B_STATE_DIR")
+	var managed *workspaceState
+	if mode == "e2b-managed" {
+		if id != "" || !workspaceID.MatchString(template) || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+			return nil, errLifecycle
+		}
+		managed = &workspaceState{Template: template, dir: dir}
+	} else if template != "" || dir != "" {
+		return nil, errLifecycle
+	}
 	if mode == "" && *b == (sandbox{}) && id == "" && key == "" {
 		return nil, nil
 	}
 	if !regexp.MustCompile(`^person:[a-zA-Z0-9_.-]{1,128}$`).MatchString(b.sender) {
 		return nil, errors.New("invalid HIRE_SANDBOX_SENDER")
 	}
-	if mode == "e2b" && b.runtime == "" && b.module == "" && b.digest == "" {
-		remote, err := newWorkspace(get("HIRE_ID"), b.sender, id, key)
+	if (mode == "e2b" || managed != nil) && b.runtime == "" && b.module == "" && b.digest == "" {
+		remote, err := newWorkspace(get("HIRE_ID"), b.sender, id, key, managed)
 		if err != nil {
 			return nil, err
 		}

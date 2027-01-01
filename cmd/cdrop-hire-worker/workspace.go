@@ -22,57 +22,117 @@ const workspaceMethod = "workspace.exec"
 const workspaceContract = `
 For workspace.exec, target sh, supply up to 8192 bytes of POSIX shell in text. Commands run remotely for up to five seconds in a persistent private workspace, without internet. Do not include secrets or start background jobs. Only successful stdout (8192 bytes maximum) is returned. workspace_failed gives no result; changes may have occurred. Do not retry blindly.`
 
+var workspaceID = regexp.MustCompile("^[a-z0-9]{1,56}$")
+
 type workspace struct {
+	managed          *workspaceState
 	id, key, binding string
 	client           *http.Client
 }
 
-func newWorkspace(hire, sender, id, key string) (*workspace, error) {
-	if hire == "" || !regexp.MustCompile(`^[a-z0-9]{1,56}$`).MatchString(id) || !regexp.MustCompile(`^[!-~]{1,512}$`).MatchString(key) {
+func newWorkspace(hire, sender, id, key string, managed *workspaceState) (*workspace, error) {
+	if hire == "" || (managed == nil && !workspaceID.MatchString(id)) || !regexp.MustCompile(`^[!-~]{1,512}$`).MatchString(key) {
 		return nil, errors.New("invalid HIRE_E2B configuration")
 	}
 	binding := sha256.Sum256([]byte(hire + "\n" + sender))
-	return &workspace{id: id, key: key, binding: hex.EncodeToString(binding[:]), client: &http.Client{
+	return &workspace{managed: managed, id: id, key: key, binding: hex.EncodeToString(binding[:]), client: &http.Client{
 		Transport:     &http.Transport{MaxResponseHeaderBytes: 32 << 10, IdleConnTimeout: 30 * time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
 }
 
-// GET only: connecting via the lifecycle API can resume or extend a paid VM.
-// Recheck the dedicated sandbox and obtain its scoped envd token on every call.
-func (w *workspace) token(ctx context.Context) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.e2b.app/sandboxes/"+w.id, nil)
+type sandboxDetail struct {
+	SandboxID, TemplateID, State, Domain, EnvdAccessToken string
+	Metadata                                              map[string]string
+	AllowInternetAccess                                   *bool
+	Network                                               struct {
+		AllowPublicTraffic *bool
+		AllowOut           []string
+		EgressProxy        *json.RawMessage
+		Rules              map[string]json.RawMessage
+	}
+	Lifecycle struct {
+		AutoResume *bool
+		OnTimeout  string
+	}
+	VolumeMounts []json.RawMessage
+}
+
+func (w *workspace) control(ctx context.Context, method, path string, payload, result any) int {
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return 0
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://api.e2b.app"+path, body)
 	if err != nil {
-		return ""
+		return 0
 	}
 	req.Header.Set("X-API-Key", w.key)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if path == "/v2/sandboxes" {
+		// The provider key is defense in depth, not permission to replay a POST.
+		req.GetBody = nil
+		req.Header.Set("Idempotency-Key", w.managed.Request)
+	}
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return ""
+		return 0
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
-	var info struct {
-		SandboxID, State, Domain, EnvdAccessToken string
-		Metadata                                  map[string]string
-		AllowInternetAccess                       *bool
-		Network                                   struct {
-			AllowPublicTraffic *bool
-			AllowOut           []string
+	if result != nil {
+		const limit = 64 << 10
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil || len(data) > limit || json.Unmarshal(data, result) != nil {
+			return 0
 		}
-		Lifecycle    struct{ AutoResume *bool }
-		VolumeMounts []json.RawMessage
 	}
-	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) > limit || json.Unmarshal(data, &info) != nil ||
-		info.SandboxID != w.id || info.State != "running" || (info.Domain != "" && info.Domain != "e2b.app") ||
+	return resp.StatusCode
+}
+
+func (w *workspace) inspect(ctx context.Context) *sandboxDetail {
+	var info sandboxDetail
+	if !workspaceID.MatchString(w.id) || w.control(ctx, "GET", "/sandboxes/"+w.id, nil, &info) != 200 ||
+		info.SandboxID != w.id || (info.Domain != "" && info.Domain != "e2b.app") ||
 		info.Metadata["cdrop_workspace"] != w.binding || len(info.VolumeMounts) != 0 ||
 		info.AllowInternetAccess == nil || *info.AllowInternetAccess || len(info.Network.AllowOut) != 0 ||
 		info.Network.AllowPublicTraffic == nil || *info.Network.AllowPublicTraffic ||
 		info.Lifecycle.AutoResume == nil || *info.Lifecycle.AutoResume {
+		return nil
+	}
+	request, managed := info.Metadata["cdrop_request"]
+	if m := w.managed; m != nil {
+		if request == "" || request != m.Request || info.TemplateID != m.Template || info.Lifecycle.OnTimeout != "pause" || info.Network.EgressProxy != nil || len(info.Network.Rules) != 0 {
+			return nil
+		}
+	} else if managed {
+		return nil
+	}
+	return &info
+}
+
+func (w *workspace) token(ctx context.Context) string {
+	info := w.inspect(ctx)
+	if info == nil {
+		return ""
+	}
+	if w.managed != nil {
+		if !info.usable() {
+			return ""
+		}
+		var connected struct{ SandboxID string }
+		status := w.control(ctx, "POST", "/v2/sandboxes/"+w.id+"/connect", map[string]int{"timeout": idleSeconds}, &connected)
+		if (status != 200 && status != 201) || connected.SandboxID != w.id {
+			return ""
+		}
+		info = w.inspect(ctx)
+	}
+	if info == nil || info.State != "running" {
 		return ""
 	}
 	return info.EnvdAccessToken

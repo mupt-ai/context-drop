@@ -1,0 +1,9 @@
+[Socket]
+ListenStream=/run/cdrop-provision.sock
+SocketMode=0660
+SocketGroup=cdrop-controller
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

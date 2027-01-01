@@ -62,12 +62,13 @@ func native(ctx context.Context, args []string) (bool, error) {
 				return true, err
 			}
 			state := "failed"
+			var transcript *harnesses.Transcript
 			defer func() {
 				cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
 				l, err := store.Local(cleanup, v)
 				if err == nil {
-					_, err = agents.Report(l, agents.ReportInput{ID: work.Agent.ID, State: state})
+					_, err = transcript.Report(l, work.Agent.ID, state)
 				}
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "cdrop: agent cleanup:", err)
@@ -80,12 +81,12 @@ func native(ctx context.Context, args []string) (bool, error) {
 				return true, err
 			}
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-			cleanup, err := runner.Start(context.WithoutCancel(ctx), cmd, work)
+			transcript, cleanup, err := runner.StartInteractive(context.WithoutCancel(ctx), cmd, work)
 			if err != nil {
 				return true, err
 			}
 			defer cleanup()
-			state, err = runRegistered(ctx, cmd, store, v, work.Agent.ID)
+			state, err = runRegistered(ctx, cmd, store, v, work.Agent.ID, transcript)
 			return true, err
 		}
 	}
@@ -105,7 +106,7 @@ func exitCode(err error) int {
 
 // Keep the controlling terminal and process group untouched. Only signal the
 // process we launched. No terminal bytes go into a status report.
-func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v profiles.Profile, id string) (string, error) {
+func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v profiles.Profile, id string, transcript *harnesses.Transcript) (string, error) {
 	// An interactive Ctrl-C can cancel a turn without ending the harness.
 	watch, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
@@ -122,7 +123,7 @@ func runRegistered(ctx context.Context, cmd *exec.Cmd, store profiles.Store, v p
 				request, end := context.WithTimeout(watch, 4*time.Second)
 				l, err := store.Local(request, v)
 				if err == nil {
-					a, err := agents.Report(l, agents.ReportInput{ID: id, State: "running"})
+					a, err := transcript.Report(l, id, "running")
 					if err == nil && a.State == "stopping" {
 						end()
 						stopped <- cmd.Process.Kill() == nil
