@@ -1,0 +1,29 @@
+/* ———— One-off screens: sign in, create an org, join one, approve a machine. A centred column, no card. ———— */
+.solo { display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; padding: 48px 24px 24px; }
+.solo-in { width: 100%; max-width: 360px; margin: auto; padding-bottom: 24px; }
+.solo-in > .wordmark { display: flex; justify-content: center; margin-bottom: 28px; }
+.screen { display: grid; gap: 32px; text-align: center; }
+.screen-head { display: grid; gap: 8px; }
+.screen-head p { font-size: 14px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.screen .stack { display: grid; gap: 12px; text-align: left; }
+.screen .after { display: flex; justify-content: center; margin-top: -16px; }
+.screen .why { margin-top: -16px; font-size: 13px; line-height: 20px; color: hsl(var(--foreground)); }
+.screen .notice { text-align: left; }
+.screen .notice code { font-size: 12px; }
+.screen .code { padding: 12px 14px; text-align: left; }
+/* The code a machine shows: big and spaced, to check against the terminal at a glance. */
+.otp { padding: 18px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--foreground) / 0.03); font: 500 24px/32px var(--mono); letter-spacing: 0.16em; text-indent: 0.16em; }
+.otp + .note { margin-top: 10px; }
+/* Label-and-value rows: every row the same height whatever it holds. */
+.reach-next { display: grid; gap: 12px; text-align: left; font-size: 13px; }
+.reach-next:empty { display: none; }
+.reach-next p { position: relative; display: flex; align-items: center; gap: 6px; }
+.screen .policy-options { text-align: left; }
+.rows { border-top: 1px solid hsl(var(--border)); text-align: left; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 8px 0; border-bottom: 1px solid hsl(var(--border)); }
+.row > .faint { flex-shrink: 0; font-size: 13px; }
+.row > strong { min-width: 0; font-weight: 550; overflow-wrap: anywhere; text-align: right; }
+.row .select { width: min(200px, 60%); }
+.who-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; padding-top: 16px; font-size: 13px; color: hsl(var(--faint)); text-align: center; }
+.who-line strong { font-weight: 450; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+@media (max-width: 560px) { .solo { padding-top: 32px; } }

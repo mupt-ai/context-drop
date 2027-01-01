@@ -20,7 +20,7 @@ type Route struct {
 	Handler func(Context, http.ResponseWriter, *http.Request)
 }
 
-var routePath = regexp.MustCompile(`^/(?:[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*)?$`)
+var routePath = regexp.MustCompile(`^/(?:[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)?$`)
 
 func validateRoutes(routes []Route) error {
 	seen := map[string]bool{}

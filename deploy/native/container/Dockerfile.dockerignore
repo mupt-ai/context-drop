@@ -13,8 +13,7 @@
 !mods/**/*.go
 !mods/*/migrations/*.sql
 !mods/console/index.html
-!mods/console/console.css
-!mods/console/console.js
+!mods/console/web/**
 !mods/harnesses/inbox.ts
 **/*_test.go
 **/.env*

@@ -1,0 +1,419 @@
+/* The Messages page: the conversations, the open one, and who is in it. It fills the window and each
+   column scrolls by itself. Rules and tiles on the grid are square; rows, bubbles, and what floats are
+   rounded, as in base.css. */
+.content.fill { display: flex; flex-direction: column; height: 100vh; height: 100svh; }
+.content.fill > .notice { flex-shrink: 0; margin-bottom: 16px; }
+.chat { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list-width, 304px) minmax(0, 1fr); }
+.chat.none { display: block; overflow-y: auto; }
+.chat.none > :not(.chat-none) { display: none; }
+.chat-none { max-width: 1160px; margin: 0 auto; padding: 28px 32px 64px; }
+.nav-item .count.unread { font-weight: 550; color: hsl(var(--brand)); }
+.chat-row:focus-visible, .mention:focus-visible, .msg-chip:focus-visible, .bubble-more:focus-visible, .side-id:focus-visible,
+.batch-row:focus-visible, a.msg-who:focus-visible { box-shadow: 0 0 0 1px hsl(var(--brand)); }
+.between { width: 14px; height: 14px; color: hsl(var(--faint)); }
+.warn { color: hsl(var(--warning)); }
+kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid hsl(var(--input)); border-radius: 4px; font: 450 11px/1 var(--sans); color: hsl(var(--muted-foreground)); }
+
+/* An agent's picture: its machine's photo, or a monitor, in a tile, with what the agent is in a small
+   badge at the lower right. It is in the list and the details, where it tells agents apart; the thread
+   has none, and what an agent is doing is said in words. */
+.ava { position: relative; display: inline-flex; flex-shrink: 0; width: 32px; height: 32px; border-radius: 8px; }
+.ava-face {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden;
+  border: 1px solid hsl(var(--border)); border-radius: inherit; background: hsl(var(--muted)); color: hsl(var(--muted-foreground));
+}
+.ava-face > svg { width: 15px; height: 15px; }
+.ava-face > .ava-photo { display: flex; width: 100%; height: 100%; border: 0; border-radius: inherit; }
+.ava-face .ava-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ava > .ava-person { width: 100%; height: 100%; }
+.ava-kind {
+  position: absolute; right: -5px; bottom: -5px; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  border: 1px solid hsl(var(--border)); border-radius: 50%; background: hsl(var(--background)); color: hsl(var(--muted-foreground));
+}
+.ava-kind > svg { width: 11px; height: 11px; }
+/* In the list the pictures are small, beside the names they belong to. */
+.chat-conversation .ava { width: 20px; height: 20px; border-radius: 5px; }
+.chat-conversation .ava-face svg { width: 11px; height: 11px; }
+.chat-conversation .ava-kind { right: -4px; bottom: -4px; width: 13px; height: 13px; }
+.chat-conversation .ava-kind > svg { width: 8px; height: 8px; }
+
+/* ———— The list ———— */
+.chat-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid hsl(var(--border)); }
+.chat-list-head { flex-shrink: 0; }
+.chat-all-band { display: flex; align-items: center; height: 56px; padding: 0 16px; border-bottom: 1px solid hsl(var(--border)); }
+.chat-all-band h2 { margin: 0; font-size: 15px; font-weight: 550; }
+.chat-all-band a { color: inherit; text-decoration: none; }
+.chat-all-band a[aria-current] { color: hsl(var(--brand)); }
+.chat-all-band a[href]:hover, .chat-all-band a.marked { text-decoration: underline; text-underline-offset: 3px; }
+.chat-all-band button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; border: 0; background: none; color: hsl(var(--muted-foreground)); cursor: pointer; }
+.chat-all-band button:hover { color: hsl(var(--foreground)); }
+.chat-all-band .icon { width: 14px; height: 14px; }
+.chat-all-band [aria-expanded="true"] .icon { transform: rotate(180deg); }
+.chat-all-band :focus-visible { outline: 1px solid hsl(var(--brand)); outline-offset: 2px; }
+.chat-find { display: flex; align-items: center; gap: 4px; margin: 12px 8px 8px 12px; }
+.chat-search { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; }
+.chat-search > .icon { position: absolute; left: 10px; width: 14px; height: 14px; color: hsl(var(--faint)); pointer-events: none; }
+.chat-search .input { height: 36px; padding: 0 32px 0 30px; font-size: 13px; }
+.chat-search .input::-webkit-search-cancel-button { display: none; }
+.chat-search kbd { position: absolute; right: 6px; pointer-events: none; }
+.chat-search .input:focus ~ kbd, .chat-search .input:not(:placeholder-shown) ~ kbd { display: none; }
+.chat-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 12px; }
+.chat-label { padding: 12px 8px 4px; font-size: 12px; color: hsl(var(--faint)); }
+.chat-note { padding: 12px 8px; font-size: 13px; line-height: 20px; color: hsl(var(--faint)); text-align: center; }
+.chat-row {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; border-radius: 6px;
+  color: hsl(var(--muted-foreground)); text-decoration: none; transition: background-color .15s;
+}
+.chat-row + .chat-row { margin-top: 2px; }
+.chat-row:hover, .chat-row.marked { background: hsl(var(--accent)); }
+.chat-row[aria-current] { background: hsl(var(--foreground) / 0.09); }
+.chat-row-text { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.chat-row-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.names { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; font-size: 13.5px; line-height: 20px; color: hsl(var(--foreground)); }
+.names > .clip { flex: 0 1 auto; min-width: 24px; }
+.chat-row time { flex-shrink: 0; font-size: 11px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+/* Personal web threads share the grid with the agent log, but have room for a preview. */
+:where(#v-inbox) { --list-width: clamp(300px, 26vw, 376px); }
+.inbox-row { gap: 12px; padding: 12px 10px; border-radius: 12px; }
+.inbox-row > :is(.ava, .avatar) { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 50%; font-size: 18px; }
+.inbox-row .ava-person { border-radius: inherit; font-size: inherit; }
+.inbox-row .ava-face > svg { width: 22px; height: 22px; }
+.inbox-row .ava-kind { right: 0; bottom: 0; width: 20px; height: 20px; }
+.inbox-row .ava-kind > svg { width: 12px; height: 12px; }
+.inbox-row .chat-row-text { gap: 3px; }
+.inbox-row time { font-size: 12px; color: hsl(var(--muted-foreground)); }
+.inbox-name, .inbox-preview { flex: 1; min-width: 0; line-height: 20px; }
+.inbox-name { font-size: 15px; font-weight: 500; color: hsl(var(--foreground)); }
+.inbox-preview { font-size: 13.5px; }
+.inbox-row.unread :is(.inbox-name, .inbox-preview) { font-weight: 600; color: hsl(var(--foreground)); }
+
+/* A conversation is two agents, one over the other, held together by a bar down their left: one thing
+   with two names, not two rows. The bar is brighter on the open conversation. */
+.chat-conversation { align-items: flex-start; padding: 7px 8px; }
+.chat-participants { position: relative; display: grid; gap: 5px; flex: 1; min-width: 0; padding-left: 11px; }
+.chat-participants::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; border-radius: 1px; background: hsl(var(--input)); transition: background-color .15s; }
+.chat-conversation[aria-current] .chat-participants::before { background: hsl(var(--foreground) / 0.6); }
+.chat-participant { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.chat-participant-name { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 20px; color: hsl(var(--foreground)); }
+.chat-conversation-meta { display: grid; justify-items: end; gap: 8px; flex-shrink: 0; padding-top: 2px; }
+/* One of the person's own is one line: who the other member is. */
+.chat-conversation > .chat-participant { flex: 1; }
+.chat-participant + .chat-conversation-meta { grid-auto-flow: column; align-items: center; }
+.chat-conversation.unread .chat-participant-name { font-weight: 550; }
+.unread-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: hsl(var(--brand)); color: hsl(var(--background)); font-size: 11px; line-height: 18px; font-weight: 550; text-align: center; font-variant-numeric: tabular-nums; }
+.chat-row.hit { align-items: flex-start; }
+.chat-hit-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+.md mark, .chat-hit-text mark { border-radius: 2px; background: hsl(var(--brand) / 0.28); color: hsl(var(--foreground)); }
+
+/* ———— The open conversation ———— */
+.chat-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+:is(#chat-error, #agent-chat-error) { flex-shrink: 0; margin: 12px 16px 0; }
+/* One band runs across the top of the page, as tall as the sidebar's logo row and ruled like it: All
+   Messages in the list, the day being read in the middle of the conversation, and the search and the
+   details button over the details. What is in it sits on one centre line. */
+.chat-head { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 56px; padding: 0 56px; border-bottom: 1px solid hsl(var(--border)); }
+.chat-back { display: none; }
+.chat-hire-settings { position: absolute; right: 48px; }
+#v-inbox .chat-head:has(> .chat-hire-settings:not([hidden])) { padding: 0 88px; }
+.chat-details-toggle { position: absolute; z-index: var(--z-pane-toggle); top: 11.5px; right: 12px; background: hsl(var(--background)); }
+.who-text { display: grid; min-width: 0; line-height: 18px; }
+.who-name { display: flex; min-width: 0; font-size: 14px; font-weight: 550; }
+.who-sub { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+/* Positioned, so the visually hidden text inside the thread (position: absolute) scrolls with it. Left to
+   the page, it makes the whole window scrollable, and opening a conversation at its first unread
+   message then scrolls the page as well as the thread. */
+.chat-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.chat-scroll:focus { outline: none; }
+/* A short conversation sits at the bottom, where the next message will come in. */
+.chat-thread { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; max-width: 900px; margin: 0 auto; padding: 20px 24px 28px; }
+
+.day { height: 1px; flex-shrink: 0; }
+.day > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* The day being read is named in the middle of the band over the conversation. A new name is laid
+   over the old one while they change, so nothing moves. */
+.chat-day { display: grid; justify-items: center; min-width: 0; }
+.chat-day-name { grid-area: 1 / 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; line-height: 20px; font-weight: 550; color: hsl(var(--foreground)); white-space: nowrap; }
+.chat-day-name.was { opacity: 0; }
+.new-line { display: flex; align-items: center; gap: 10px; margin: 16px 0 0; font-size: 12px; font-weight: 550; color: hsl(var(--brand)); scroll-margin-top: 72px; }
+.new-line::before { content: ""; flex: 1; height: 1px; background: hsl(var(--brand) / 0.45); }
+
+/* A message: the sender's name over the bubble, at the start of a run. Whoever spoke first is on the
+   left, and the room left on the far side holds the time of a message under another. */
+.msg { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; margin-top: 4px; padding-right: 64px; scroll-margin: 72px 0; }
+.msg:focus { outline: none; }
+.msg.first { margin-top: 20px; }
+.msg.right { align-items: flex-end; padding: 0 0 0 64px; }
+.msg-head { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-bottom: 6px; font-size: 13px; line-height: 18px; }
+.msg.right .msg-head { flex-direction: row-reverse; }
+.msg-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; border-radius: 4px; font-weight: 550; color: hsl(var(--foreground)); text-decoration: none; }
+a.msg-who:hover { color: hsl(var(--brand)); }
+.msg-who .between { width: 12px; height: 12px; align-self: center; }
+.msg-head time, .msg-took, .msg-role { flex-shrink: 0; font-size: 12px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+.bubble-wrap { position: relative; min-width: 0; max-width: min(100%, 660px); }
+.bubble { min-width: 0; padding: 10px 14px; border: 1px solid hsl(var(--border)); border-radius: 17px; background: hsl(var(--card)); }
+.msg.right .bubble { border-color: transparent; background: hsl(var(--foreground) / 0.085); }
+.msg.first.left .bubble { border-top-left-radius: 2px; }
+.msg.first.right .bubble { border-top-right-radius: 2px; }
+.bubble-tag { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 12px; line-height: 18px; color: hsl(var(--faint)); }
+.bubble-tag .icon { width: 13px; height: 13px; }
+.bubble-more {
+  display: block; width: calc(100% + 28px); margin: 10px -14px -10px; padding: 8px 14px; border: 0; border-top: 1px solid hsl(var(--border)); border-radius: 0 0 7px 7px;
+  background: none; color: hsl(var(--muted-foreground)); font: 550 13px/18px var(--sans); text-align: left; cursor: pointer; transition: background-color .15s, color .15s;
+}
+.bubble-more:hover { background: hsl(var(--foreground) / 0.05); color: hsl(var(--foreground)); }
+.msg.right .bubble-more { border-top-color: hsl(var(--foreground) / 0.1); }
+/* An answer comes from a copy of the agent reading its transcript, not from the agent: drawn as an outline. */
+.msg.answer .bubble { border: 1px dashed hsl(var(--input)); background: transparent; }
+.msg.failed .md { opacity: .55; }
+.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; max-width: min(100%, 660px); margin-top: 5px; }
+.msg-state { display: inline-flex; align-items: flex-start; gap: 6px; min-width: 0; font-size: 12px; line-height: 18px; color: hsl(var(--faint)); overflow-wrap: anywhere; }
+.msg-state .icon { width: 13px; height: 13px; margin-top: 2.5px; }
+.msg-state strong { font-weight: 550; }
+.msg-state.warn { color: hsl(var(--warning)); }
+.msg-state.bad { color: hsl(var(--destructive)); }
+.msg-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 100%; padding: 0 8px; border: 0; border-radius: 4px;
+  background: hsl(var(--foreground) / 0.07); color: hsl(var(--muted-foreground)); font: 450 12px/1 var(--sans); cursor: pointer; transition: background-color .15s, color .15s;
+}
+.msg-chip:hover { background: hsl(var(--foreground) / 0.12); color: hsl(var(--foreground)); }
+.msg-chip .icon { width: 13px; height: 13px; }
+
+/* What a reader can do with a message, over its corner while the pointer or focus is on it. */
+.msg-tools {
+  position: absolute; z-index: var(--z-hover); top: -24px; display: none; align-items: center; gap: 1px; width: 80px; padding: 2px;
+  border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--popover)); box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.4);
+}
+/* At the bubble's far corner; beside a bubble too narrow for them, clear of the sender's name. */
+.msg.left .msg-tools { left: max(100% - 86px, 150px); }
+.msg.right .msg-tools { right: max(100% - 86px, 150px); }
+.msg:hover .msg-tools, .msg:focus-within .msg-tools { display: flex; }
+/* A message under another from the same agent shows its time beside it while the pointer is on it. */
+.msg-at { position: absolute; top: 14px; font-size: 11px; line-height: 16px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; }
+.msg.left .msg-at { left: calc(100% + 8px); }
+.msg.right .msg-at { right: calc(100% + 8px); }
+.msg:hover .msg-at, .msg:focus-within .msg-at { opacity: 1; }
+.msg-tools .icon-btn .icon { width: 14px; height: 14px; }
+.msg-tools .icon-btn:hover { color: hsl(var(--foreground)); }
+.icon-btn.copied { color: hsl(var(--brand)); }
+
+/* The other agent's turn: working, or a question being answered. */
+.bubble.typing { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.msg.typing-row { margin-top: 10px; padding-right: 0; }
+.typing-indicator { display: inline-flex; align-items: center; gap: 8px; padding: 2px 4px; font-size: 12.5px; line-height: 18px; color: hsl(var(--muted-foreground)); }
+.typing-indicator .dots { gap: 3px; }
+.typing-indicator .dots i { width: 4px; height: 4px; }
+.chat-readonly { padding: 10px 14px; border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--card)); font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); text-align: center; }
+.chat-approval { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; }
+.chat-permission { margin: 0; max-height: min(12rem, 27dvh); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: hsl(var(--foreground)); }
+.chat-decision { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.chat-decision span { margin-right: auto; font-size: 12px; }
+@media (max-height: 480px) {
+  .chat-permission { max-height: 14dvh; }
+  .chat-approval { padding: 6px; gap: 4px; }
+}
+.entries.chat-trace { max-height: none; overflow: visible; padding: 8px 0 12px calc(var(--rail) + var(--to-text)); }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 5px; height: 5px; border-radius: 50%; background: hsl(var(--brand)); animation: chat-dot 1.3s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .16s; }
+.dots i:nth-child(3) { animation-delay: .32s; }
+@keyframes chat-dot { 0%, 60%, 100% { opacity: .25; transform: none; } 30% { opacity: 1; transform: translateY(-2px); } }
+.msg.in { animation: chat-in .22s ease-out; }
+@keyframes chat-in { from { opacity: 0; transform: translateY(6px); } }
+/* The message a link or a search result named. */
+.msg.flash .bubble { animation: chat-flash 2.6s ease-out; }
+@keyframes chat-flash { 0%, 55% { box-shadow: 0 0 0 1px hsl(var(--brand)), 0 0 0 4px hsl(var(--brand) / 0.18); } 100% { box-shadow: 0 0 0 1px transparent, 0 0 0 4px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .dots i, .msg.in { animation: none; }
+  .dots i { opacity: .7; }
+  .msg.flash .bubble { animation: none; box-shadow: 0 0 0 1px hsl(var(--brand)); }
+}
+
+.chat-foot { position: relative; }
+.chat-jump {
+  position: absolute; z-index: var(--z-jump); left: 50%; bottom: calc(100% + 16px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px;
+  border: 1px solid hsl(var(--input)); border-radius: 6px; background: hsl(var(--popover)); color: hsl(var(--foreground));
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4); font: 550 13px/1 var(--sans); white-space: nowrap; cursor: pointer; transition: border-color .15s;
+}
+.chat-jump:hover { border-color: hsl(var(--foreground) / 0.4); }
+.chat-jump:focus-visible { border-color: hsl(var(--brand)); }
+.chat-jump .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
+.chat-jump.fresh { border-color: hsl(var(--brand) / 0.55); }
+.chat-jump.fresh .icon { color: hsl(var(--brand)); }
+
+#chat-reply { max-width: 900px; margin: 0 auto; padding: 0 24px 20px; }
+.chat-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; padding: 8px; border: 1px solid hsl(var(--input)); border-radius: 24px; background: hsl(var(--card)); }
+.chat-composer:focus-within { border-color: hsl(var(--brand)); }
+.chat-composer > .input { flex: 1; width: auto; min-width: 0; border: none; background: none; box-shadow: none; padding: 8px 2px; line-height: 20px; }
+.chat-composer > button { flex: none; border-radius: 50%; width: 36px; height: 36px; padding: 0; }
+.chat-composer > .notice, .draft-files { flex: 0 0 100%; min-width: 0; }
+.draft-files { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px; }
+.draft-files:empty { display: none; }
+.draft-files .msg-chip { max-width: 100%; }
+.send-status { color: hsl(var(--muted-foreground)); font-size: 12px; align-self: center; }
+.agent-id > .btn { flex: none; margin-left: auto; }
+.file-card { display: flex; align-items: center; gap: 10px; margin-top: 8px; background: hsl(var(--background)); padding: 10px; border: 1px solid hsl(var(--border)); border-radius: 12px; }
+.file-card .file-name { display: grid; gap: 3px; flex: 1; min-width: 0; text-align: left; font: inherit; color: inherit; overflow-wrap: anywhere; border: none; background: none; }
+.file-card button.file-name { cursor: pointer; }
+.file-card small { color: hsl(var(--muted-foreground)); }
+.file-preview { max-width: 100%; max-height: 65vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-head .ava, .msg-head .avatar { width: 24px; height: 24px; }
+
+/* ———— A message's text ———— */
+.md { font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.md > * + * { margin-top: 10px; }
+.md p, .md-item > div { white-space: pre-wrap; text-wrap: pretty; }
+.md .md-h { font-size: 15px; font-weight: 600; text-wrap: balance; }
+.md > * + .md-h { margin-top: 14px; }
+.md > .md-h + * { margin-top: 4px; }
+.md strong { font-weight: 550; }
+.md code, .mention { padding: 1px 4px; border-radius: 4px; background: hsl(var(--foreground) / 0.08); font: 450 12.5px/18px var(--mono); }
+.mention { border: 0; color: hsl(var(--foreground)); cursor: pointer; transition: color .15s; }
+.mention:hover { color: hsl(var(--brand)); }
+.md-code { position: relative; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--background)); }
+.md-code pre { padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 20px; tab-size: 4; }
+.md-code pre code { padding: 0; border-radius: 0; background: none; font: inherit; white-space: pre; overflow-wrap: normal; }
+.md-lang { position: absolute; top: 7px; right: 10px; font: 450 11px/16px var(--mono); color: hsl(var(--faint)); pointer-events: none; }
+.code-copy { position: absolute; top: 4px; right: 4px; opacity: 0; background: hsl(var(--popover)); }
+.md-code:hover .code-copy, .code-copy:focus-visible, .code-copy.copied { opacity: 1; }
+.md-code:hover .md-lang { opacity: 0; }
+.md blockquote { margin-left: 0; margin-right: 0; margin-bottom: 0; padding-left: 10px; border-left: 2px solid hsl(var(--input)); color: hsl(var(--muted-foreground)); }
+.md blockquote:first-child { margin-top: 0; }
+.md blockquote > * + * { margin-top: 8px; }
+.md hr { height: 1px; margin: 12px 0; border: 0; background: hsl(var(--border)); }
+.md-list { display: grid; gap: 4px; }
+.md-item { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; }
+.md-item.d1 { margin-left: 18px; }
+.md-item.d2 { margin-left: 36px; }
+.md-item.d3 { margin-left: 54px; }
+.md-item.d4 { margin-left: 72px; }
+.md-mark { min-width: 10px; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
+.md-table { overflow-x: auto; border: 1px solid hsl(var(--border)); }
+.md-table table { width: auto; min-width: 100%; }
+.md-table th, .md-table td { height: auto; padding: 5px 10px; font-size: 13px; line-height: 19px; white-space: normal; overflow-wrap: break-word; vertical-align: top; }
+/* A column keeps room for a few words, so a narrow window scrolls the table rather than stacking them. */
+.md-table th, .md-table td { min-width: 8em; max-width: 40ch; }
+.md-table td { font-variant-numeric: tabular-nums; }
+.md-table td { border-bottom: 1px solid hsl(var(--border)); }
+.md-table tbody tr:last-child td { border-bottom: 0; }
+.files { display: grid; gap: 4px; }
+.file { display: flex; align-items: center; gap: 8px; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--foreground) / 0.03); font: 450 12px var(--mono); }
+.file .icon { width: 14px; height: 14px; color: hsl(var(--faint)); }
+.file .faint { flex-shrink: 0; margin-left: auto; font-family: var(--sans); }
+
+/* ———— Details: who is in the conversation, and what each is doing ———— */
+.chat-side { min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid hsl(var(--border)); background: hsl(var(--background)); }
+.side-head { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 56px; padding: 0 56px 0 16px; border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--background)); }
+.side-head .input { height: 36px; min-width: 0; font-size: 13px; }
+.side-agent { border-bottom: 1px solid hsl(var(--border)); }
+.side-agent-summary { display: flex; align-items: center; gap: 12px; padding: 12px 16px; cursor: pointer; list-style: none; }
+.side-agent-summary::-webkit-details-marker { display: none; }
+.side-agent-summary:hover { background: hsl(var(--accent)); }
+.side-agent-summary:focus-visible, .side-search-hit:focus-visible { outline: 1px solid hsl(var(--brand)); outline-offset: -2px; }
+.side-agent-summary > .icon { margin-left: auto; color: hsl(var(--muted-foreground)); }
+.side-agent[open] .side-agent-summary > .icon { transform: rotate(90deg); }
+.side-agent-text { display: grid; min-width: 0; }
+.side-agent-name { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 18px; font-weight: 550; }
+.side-agent-doing { font-size: 12px; line-height: 18px; color: hsl(var(--muted-foreground)); }
+.side-agent-doing.warn { color: hsl(var(--warning)); }
+/* An open card says it among its facts. */
+.side-agent[open] .side-agent-doing { display: none; }
+.side-agent > .side-part { padding-top: 4px; border-bottom: 0; }
+/* What a search of the conversation finds opens under the field as a pane of its own, as wide as the
+   details and lying over them: nothing under it moves. */
+:is(#chat-side-results, #agent-chat-side-results) {
+  position: absolute; top: calc(100% + 8px); left: 8px; right: 8px; max-height: min(60dvh, 520px); overflow-y: auto; overscroll-behavior: contain; padding: 4px;
+  border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--popover));
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4);
+}
+:is(#chat-side-results, #agent-chat-side-results) .side-label { margin-bottom: 0; }
+.side-search-hit { display: grid; gap: 3px; padding: 8px; border-radius: 6px; color: inherit; text-decoration: none; }
+.side-search-hit:hover { background: hsl(var(--accent)); }
+.side-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-bottom: 1px solid hsl(var(--border)); }
+.side-id {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; padding: 6px 8px 6px 10px; border: 1px solid hsl(var(--border)); border-radius: 6px;
+  background: hsl(var(--foreground) / 0.025); color: hsl(var(--muted-foreground)); text-align: left; cursor: pointer; transition: border-color .2s;
+}
+.side-id:hover, .side-id.copied { border-color: hsl(var(--brand) / 0.45); }
+.side-id .id { min-width: 0; overflow-wrap: anywhere; }
+.side-id .icon { flex-shrink: 0; width: 13px; height: 13px; color: hsl(var(--faint)); }
+.side-id.copied .icon { color: hsl(var(--brand)); }
+.facts { display: grid; }
+.fact { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; min-height: 30px; font-size: 13px; }
+.fact dt { flex-shrink: 0; font-size: 12px; color: hsl(var(--faint)); }
+.fact dd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.fact .path { display: block; overflow: hidden; text-overflow: ellipsis; }
+.side-label { margin-bottom: 6px; font-size: 12px; color: hsl(var(--faint)); }
+.side-peek { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; font: 450 12px/18px var(--mono); color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.side-peek.bad { color: hsl(var(--destructive)); }
+
+/* In a dialog: a message's details, the shortcuts, and who a message to several agents went to. */
+.rows.info .row { min-height: 44px; }
+.rows.info .row:last-child { border-bottom: 0; }
+.info-agent { min-width: 0; overflow-wrap: anywhere; display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 8px; }
+.info-agent .id { font-weight: 450; color: hsl(var(--muted-foreground)); }
+.rows.info .text-btn { margin: -2px -4px; color: hsl(var(--foreground)); text-decoration: underline; text-decoration-color: hsl(var(--foreground) / 0.35); text-underline-offset: 4px; }
+.keys { display: inline-flex; gap: 4px; }
+.batch { display: grid; gap: 2px; margin: -8px; }
+.batch-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; border-radius: 6px; color: inherit; text-decoration: none; transition: background-color .15s; }
+.batch-row:hover { background: hsl(var(--foreground) / 0.06); }
+.batch-row .who-text { flex: 1; }
+.batch-row .msg-state { flex-shrink: 0; align-items: center; }
+.batch-row .msg-state .icon { margin-top: 0; }
+
+/* With room, the details sit beside the conversation; without, they lie over it. */
+@media (min-width: 1320px) {
+  .chat.with-side { grid-template-columns: var(--list-width, 304px) minmax(0, 1fr) 296px; }
+  #v-inbox.with-side .chat-hire-settings { right: 12px; }
+  #v-inbox.with-side .chat-head:has(> .chat-hire-settings:not([hidden])) { padding: 0 56px; }
+}
+@media (max-width: 1319px) {
+  .chat-side { position: absolute; z-index: var(--z-pane); top: 0; right: 0; bottom: 0; width: min(320px, 100%); box-shadow: -16px 0 32px -12px rgb(0 0 0 / 0.5); }
+}
+@media (max-width: 1080px) {
+  .chat { grid-template-columns: var(--list-width, 264px) minmax(0, 1fr); }
+  .chat-none { padding-left: 24px; padding-right: 24px; }
+  .msg { padding-right: 48px; }
+  .msg.right { padding-left: 48px; }
+}
+@media (width > 860px) {
+  .chat.list-closed { --list-width: 48px; }
+  .list-closed .chat-all-band { justify-content: center; padding: 0; }
+  .list-closed .chat-all-band h2, .list-closed .chat-list-head > :is(.chat-search, .chat-find),
+  .list-closed .chat-rows { display: none; }
+}
+/* A phone shows the list, then the conversation it opens. */
+@media (max-width: 860px) {
+  .side-head .input { font-size: 16px; }
+  .content.fill { height: calc(100vh - 56px); height: calc(100svh - 56px); }
+  .chat { grid-template-columns: minmax(0, 1fr); }
+  .chat-list { border-right: 0; }
+  .chat-all-band button { display: none; }
+  .chat-main, .chat.reading .chat-list { display: none; }
+  .chat.reading .chat-main { display: flex; }
+  .chat-head { flex-basis: 48px; }
+  .chat-back { display: inline-flex; position: absolute; left: 12px; }
+  .chat-details-toggle { top: 7.5px; }
+  .side-head { height: 48px; }
+  .chat-search .input { font-size: 16px; }
+  .chat-search kbd { display: none; }
+  .chat-thread { padding: 16px 12px 24px; }
+  #chat-reply { padding: 0 12px 12px; }
+  .chat-none { padding: 20px 16px 48px; }
+  .msg { padding-right: 44px; }
+  .msg.right { padding-left: 44px; }
+  .chat-side { width: 100%; box-shadow: none; }
+}
+
+.new-outgoing { max-height: 40vh; overflow: auto; }
+.new-outgoing:empty { display: none; }
+.msg-state.checks .icon { width: 18px; height: 18px; margin: 0; }
+.msg-state.checks.read { color: #1685ed; }
+
+/* The original read-only Messages layout shares the thread styles above. */
+#v-messages .chat-search { flex: initial; margin: 12px 12px 8px; }
+.unread-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--brand)); }
+#v-messages .msg-head { align-items: baseline; }
+#v-messages .bubble { border-radius: 8px; }
+#v-messages .msg.first.left .bubble { border-top-left-radius: 2px; }
+#v-messages .msg.first.right .bubble { border-top-right-radius: 2px; }
+#v-messages .chat-jump { bottom: 16px; }
