@@ -16,24 +16,26 @@ func Mod() modkit.Definition {
 		Name: api.Name, Version: "1.0.0", Description: "Hosted agents with durable memory",
 		Requires: map[string]string{storage.Name: "1.1.0"}, Permissions: []string{storage.QueryMethod, api.SendMethod, api.HistoryMethod},
 		Methods: map[string]modkit.Method{
-			"tools":      modkit.Handle("List exact hire grants as owner", byID[[]api.Grant]("tools")),
-			"setTools":   modkit.Handle("Replace explicit sender and target grants", setTools(nil)),
-			"tool":       modkit.Handle("Run one authorized worker tool step", tool),
-			"activity":   modkit.Handle("Read a turn and its tool receipts", activity),
-			"steer":      modkit.Handle("Correct your pending head turn before tool dispatch", steer),
-			"create":     modkit.Handle("Create a hosted agent owned by the calling person", create),
-			"get":        modkit.Handle("Read a hire", byID[api.Hire]("get")),
-			"list":       modkit.Handle("List up to 50 accessible hires after an ID", list),
-			"delegate":   modkit.Handle("Replace the principal allowed to send and read their own turns. Empty revokes.", delegate),
-			"pause":      modkit.Handle("Suspend work and invalidate the current lease", byID[api.Hire]("pause")),
-			"resume":     modkit.Handle("Resume a paused hire", byID[api.Hire]("resume")),
-			"fire":       modkit.Handle("Permanently retire a hire and cancel outstanding work", byID[api.Hire]("fire")),
-			"send":       modkit.Handle("Queue a message", send),
-			"history":    modkit.Handle("Read up to eight turns after a sequence number", history),
-			"readMemory": modkit.Handle("Read the current memory as owner", byID[api.Memory]("readMemory")),
-			"claim":      modkit.Handle("Lease the oldest turn as this agent", byID[api.Work]("claim")),
-			"renew":      modkit.Handle("Extend a live worker lease", renew),
-			"finish":     modkit.Handle("Commit reply and replacement memory, or mark the leased turn failed", finish),
+			"tools":        modkit.Handle("List exact hire grants as owner", byID[[]api.Grant]("tools")),
+			"setTools":     modkit.Handle("Replace explicit sender and target grants", setTools(nil)),
+			"tool":         modkit.Handle("Run one authorized worker tool step", tool),
+			"activity":     modkit.Handle("Read a turn and its tool receipts", activity),
+			"steer":        modkit.Handle("Correct your pending head turn before tool dispatch", steer),
+			"create":       modkit.Handle("Create a hosted agent owned by the calling person", create),
+			"readSettings": modkit.Handle("Read editable hire settings and revision as owner", byID[api.Settings]("readSettings")),
+			"update":       modkit.Handle("Replace hire settings at the given revision as owner when no lease is live", update),
+			"get":          modkit.Handle("Read a hire", byID[api.Hire]("get")),
+			"list":         modkit.Handle("List up to 50 accessible hires after an ID", list),
+			"delegate":     modkit.Handle("Replace the principal allowed to send and read their own turns. Empty revokes.", delegate),
+			"pause":        modkit.Handle("Suspend work and invalidate the current lease", byID[api.Hire]("pause")),
+			"resume":       modkit.Handle("Resume a paused hire", byID[api.Hire]("resume")),
+			"fire":         modkit.Handle("Permanently retire a hire and cancel outstanding work", byID[api.Hire]("fire")),
+			"send":         modkit.Handle("Queue a message", send),
+			"history":      modkit.Handle("Read up to eight turns after a sequence number", history),
+			"readMemory":   modkit.Handle("Read the current memory as owner", byID[api.Memory]("readMemory")),
+			"claim":        modkit.Handle("Lease the oldest turn as this agent", byID[api.Work]("claim")),
+			"renew":        modkit.Handle("Extend a live worker lease", renew),
+			"finish":       modkit.Handle("Commit reply and replacement memory, or mark the leased turn failed", finish),
 		},
 	}
 }
@@ -89,12 +91,31 @@ func create(ctx modkit.Context, in api.CreateInput) (api.Hire, error) {
 	if !strings.HasPrefix(ctx.Caller().ID, "person:") {
 		return api.Hire{}, &modkit.Error{Code: "denied", Message: "only people can hire"}
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	in.Model = strings.TrimSpace(in.Model)
-	if !label(in.Name) || !label(in.Model) || len(in.Instructions) > 16384 || strings.ContainsRune(in.Instructions, 0) {
-		return api.Hire{}, invalid("expected name and model of 1-256 bytes and instructions up to 16 KiB")
+	a, err := settingsArgs(in.Name, in.Model, in.Instructions)
+	if err != nil {
+		return api.Hire{}, err
 	}
-	return one[api.Hire](ctx, "create", args{"name": in.Name, "model": in.Model, "instructions": in.Instructions})
+	return one[api.Hire](ctx, "create", a)
+}
+
+func settingsArgs(name, model, instructions string) (args, error) {
+	name, model = strings.TrimSpace(name), strings.TrimSpace(model)
+	if !label(name) || !label(model) || len(instructions) > 16384 || strings.ContainsRune(instructions, 0) {
+		return nil, invalid("expected name and model of 1-256 bytes and instructions up to 16 KiB")
+	}
+	return args{"name": name, "model": model, "instructions": instructions}, nil
+}
+
+func update(ctx modkit.Context, in api.Settings) (api.Hire, error) {
+	if in.Revision < 1 {
+		return api.Hire{}, invalid("expected a positive settings revision")
+	}
+	a, err := settingsArgs(in.Name, in.Model, in.Instructions)
+	if err != nil {
+		return api.Hire{}, err
+	}
+	a["id"], a["revision"] = in.ID, in.Revision
+	return one[api.Hire](ctx, "update", a)
 }
 
 func list(ctx modkit.Context, in api.ListInput) ([]api.Hire, error) {

@@ -15,15 +15,26 @@ import (
 const usage = `Usage:
   cdrop HARNESS [native arguments ...]
   cdrop version
+  cdrop setup [SERVER | --join --server SERVER | --local] --yes [--name NAME] [--no-browser] [--no-daemon] [--no-agents] [--json]
+  cdrop whoami [--json]
   cdrop login SERVER [--no-browser]
   cdrop servers [--json]
   cdrop use SERVER
   cdrop logout [SERVER]
   cdrop daemon [SERVER]
+  cdrop list [SEARCH...] [-a|--all] [--agent KIND] [--status STATE,...] [--owner ID] [--local|--machine ID] [--json]
+  cdrop read TARGET [-n LINES] [--json]
+  cdrop start KIND --name NAME [--machine ID] [--cwd DIR] [--prompt TEXT] [--wait] [--timeout D] [--json] [-- ARGS...]
+  cdrop stop TARGET [--timeout D] [--json]
+  cdrop send ADDRESS MESSAGE... [--wait] [--timeout D] [--json]
+  cdrop messages.ask ADDRESS QUESTION... [--max_replies N]  (live mailbox, not isolated ask)
   cdrop mods [--json]
   cdrop MOD METHOD [--help | --FIELD VALUE ... | --json INPUT] [--print-json]
   cdrop call MOD.METHOD [arguments ...]
 
+Agent targets are agent:ID, unique ID prefixes or exact names. Read shows the latest snapshot.
+Start --wait waits for running, not task completion. Stop waits for termination.
+Use typed mailbox addresses. Send --wait waits for one explicit reply per recipient (default 30m).
 Set CDROP_RELAY_URL and CDROP_RELAY_TOKEN to override the active profile for relay commands.`
 
 var version string // Set by package-native via -ldflags.
@@ -78,7 +89,14 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 	cmd := client{ctx, w}
 
 	switch args[0] {
-	case "login", "servers", "use", "logout", "daemon":
+	case "list", "read", "start", "stop":
+		return agentCommand(cmd, args[0], args[1:])
+	case "ask":
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			return showUsage()
+		}
+		return errors.New("isolated ask is unavailable; nothing sent (messages.ask contacts the live mailbox)")
+	case "setup", "whoami", "login", "servers", "use", "logout", "daemon":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			return showUsage()
 		}

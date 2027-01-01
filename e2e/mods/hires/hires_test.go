@@ -199,6 +199,62 @@ func TestHostedMemory(t *testing.T) {
 	expectCode(t, err, "unavailable")
 }
 
+func TestOwnerSettings(t *testing.T) {
+	as, _ := start(t, demo.FreshDatabase(t), "org")
+	owner, guest := as("person:owner"), as("person:guest")
+	hire := require[api.Hire](t)
+	settings := require[api.Settings](t)
+	h := hire(api.Create(owner, api.CreateInput{Name: "Editor", Model: "first", Instructions: "Draft"}))
+	agent := as(h.Agent)
+	hire(api.Delegate(owner, api.DelegateInput{ID: h.ID, Principal: guest.id}))
+	before := settings(api.ReadSettings(owner, h.ID))
+	if before.Name != h.Name || before.Model != h.Model || before.Instructions != "Draft" || before.ID != h.ID {
+		t.Fatal(before)
+	}
+	edit := before
+	edit.Name, edit.Model, edit.Instructions = " Reviewer ", " second ", " Review\n"
+	for _, other := range []client{guest, agent} {
+		_, err := api.ReadSettings(other, h.ID)
+		expectCode(t, err, "unavailable")
+		_, err = api.Update(other, edit)
+		expectCode(t, err, "unavailable")
+	}
+	invalid := edit
+	invalid.Model = " "
+	_, err := api.Update(owner, invalid)
+	expectCode(t, err, "invalid_input")
+	turn := require[api.Turn](t)(api.Send(owner, api.SendInput{ID: h.ID, Text: "check"}))
+	work := require[api.Work](t)
+	first := work(api.Claim(agent, h.ID))
+	_, err = api.Update(owner, edit)
+	expectCode(t, err, "unavailable")
+	require[api.Renewal](t)(api.Renew(agent, api.RenewInput{ID: h.ID, Lease: first.Lease}))
+	require[[]string](t)(modkit.Invoke[[]string](owner, "hires.expire", api.ByID{ID: h.ID}))
+	updated := hire(api.Update(owner, edit))
+	if updated.Name != "Reviewer" || updated.Model != "second" || updated.Agent != h.Agent || updated.Delegate != guest.id {
+		t.Fatal(updated)
+	}
+	_, err = api.Update(owner, before)
+	expectCode(t, err, "unavailable")
+	retry := work(api.Claim(agent, h.ID))
+	if retry.Model != updated.Model || retry.Instructions != edit.Instructions || retry.Turn.Sequence != turn.Sequence {
+		t.Fatal(retry)
+	}
+	hire(api.Pause(owner, h.ID))
+	current := settings(api.ReadSettings(owner, h.ID))
+	current.Instructions = ""
+	if cleared := hire(api.Update(owner, current)); cleared.State != "paused" {
+		t.Fatal(cleared)
+	}
+	final := settings(api.ReadSettings(owner, h.ID))
+	if final.Instructions != "" {
+		t.Fatal(final)
+	}
+	hire(api.Fire(owner, h.ID))
+	_, err = api.Update(owner, final)
+	expectCode(t, err, "unavailable")
+}
+
 func TestLeaseLifecycle(t *testing.T) {
 	as, _ := start(t, demo.FreshDatabase(t), "org")
 	owner := as("person:owner")

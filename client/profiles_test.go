@@ -21,11 +21,11 @@ func TestPrivateProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := store.save("https://a.example", "one", "machine:a", "fixture-private")
+	a, err := store.save("https://a.example", "one", "machine:a", "fixture-private", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := store.save("https://b.example", "two", "machine:b", "fixture-private")
+	b, err := store.save("https://b.example", "two", "machine:b", "fixture-private", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestPrivateProfiles(t *testing.T) {
 	if strings.Contains(string(public), "fixture-private") || strings.Contains(string(public), a.generation) {
 		t.Fatal("private fields exposed")
 	}
-	if _, err := store.save(a.Server, "one", "machine:new", "replacement"); err != nil {
+	if _, err := store.save(a.Server, "one", "machine:new", "replacement", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Local(t.Context(), a); err == nil {
@@ -99,6 +99,39 @@ func TestDeviceRejectsUnexpectedOrigin(t *testing.T) {
 	defer server.Close()
 	if _, err = store.Login(t.Context(), server.URL, "test", func(string, string) { t.Error("prompted") }); err == nil {
 		t.Fatal("accepted other origin")
+	}
+}
+
+func TestSetupDoesNotReplaceConcurrentLogin(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/device/start":
+			fmt.Fprint(w, `{"code":"ABCD-EFGH","poll":"fixture"}`)
+		case "/auth/device/poll":
+			fmt.Fprint(w, `{"approved":true,"credential":"late","machine_id":"late"}`)
+		default:
+			t.Error("unexpected device endpoint")
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	var concurrent Profile
+	_, err = store.Setup(t.Context(), server.URL, "test", "", func(string, string) {
+		var saveErr error
+		concurrent, saveErr = store.save(server.URL, "other", "machine:other", "fixture", true)
+		if saveErr != nil {
+			t.Fatal(saveErr)
+		}
+	})
+	if err == nil {
+		t.Fatal("setup overwrote a newer login")
+	}
+	if got, err := store.Current(); err != nil || got != concurrent {
+		t.Fatal(got, err)
 	}
 }
 

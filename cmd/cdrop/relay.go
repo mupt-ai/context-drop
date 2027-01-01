@@ -144,6 +144,11 @@ func listRelay(cmd client, asJSON bool) error {
 }
 
 func callRelay(cmd client, name string, args []string) error {
+	// Keep the same authenticated relay for sending and polling. Cancelling
+	// this context also interrupts a pending request on the pinned profile.
+	ctx, cancel := context.WithCancelCause(cmd.Context)
+	defer cancel(nil)
+	cmd.Context = ctx
 	r, err := selectedRelay(cmd)
 	if err != nil {
 		return err
@@ -158,6 +163,9 @@ func callRelay(cmd client, name string, args []string) error {
 	}
 	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
 		return writeJSON(cmd.Writer, m)
+	}
+	if name == "send" && m.Name == "messages.send" && sendOptions(args) {
+		return sendCommand(cmd, r, args, cancel)
 	}
 	input, raw, err := relayInput(m.Input, args)
 	if err != nil {

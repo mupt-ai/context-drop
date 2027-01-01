@@ -1,0 +1,6 @@
+{
+  "name": "native-console-tests",
+  "private": true,
+  "scripts": {"test": "node --test console.test.cjs"},
+  "devDependencies": {"happy-dom": "21.0.4"}
+}

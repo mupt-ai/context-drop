@@ -20,13 +20,24 @@ err := host.Install(db, people.Mod(), auth.Mod(auth.Config{
 }))
 ```
 
-Allow auth's provider HTTP and service actions, storage.query and people.create,
+Allow auth's provider HTTP and service actions, storage.query, storage.transaction, people.create,
 people.get, people.update including nested storage.query. Keep storage private.
 Use a fixed HTTPS origin (HTTP loopback for development). The first verified
 login becomes owner. Restrict initial access or set Config.OwnerEmail before
 exposing the server. After bootstrap, verified logins matching
 both the imported address and current directory email can claim their imported
 profile even with signup closed. Set Config.AllowSignup to admit new members.
+
+Keep invitation methods owner-only in the permissions policy (including
+method discovery); do not allow them as default or delegated scopes. Auth
+also checks the direct person against the bootstrap owner.
+
+- `auth.invite {email}` creates or renews a seven-day invitation. Returns
+  `{email, expires_at, sign_in_url}` with RFC3339 expiry. Share the console URL
+  manually; it contains neither an email nor a credential. No email is sent.
+- `auth.invitations {}` returns the active invitations in email order.
+- `auth.cancelInvite {email}` returns whether a live invitation was removed.
+  It does not revoke accounts or disable open signup or imported claims.
 
 Server hooks use Host.Service. With ctx context.Context and host *modkit.Host:
 

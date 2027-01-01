@@ -129,19 +129,33 @@ export async function mount(ctx) {
     }));
   }
 
-  function newHire() {
+  function settingsForm(current, save, cancel) {
     const name = input("Name", "Name your hire");
     const model = input("Model", "Exact model label on the worker");
     const instructions = area("What should this hire do? (optional)", 16384);
     instructions.required = false;
-    showDetail(div("page-head", div("heading", back(), el("h1", {}, "New Hire"))),
-      form(async () => {
-        const h = await invoke("hires.create", { name: name.value.trim(), model: model.value.trim(), instructions: instructions.value });
-        if (!signal.aborted) await show(h, "Overview");
-      }, note("The model and instructions are fixed at creation. Instructions apply to every sender. Keep private information out."),
-      row("Name", name), row("Model", model), row("Instructions", instructions),
-      div("hire-foot", button("Cancel", roster), submit("Create Hire"))));
-    name.focus();
+    if (current) {
+      name.value = current.name;
+      model.value = current.model;
+      instructions.value = current.instructions;
+    }
+    // Textareas normalize line endings. Preserve untouched instructions verbatim.
+    const initial = instructions.value;
+    return form(() => save({ name: name.value.trim(), model: model.value.trim(),
+      instructions: current && instructions.value === initial ? current.instructions : instructions.value }),
+    note("Instructions apply to every sender. Keep private information out."),
+    current && note("Changes apply to the next claim, including queued messages. Wait for running work to finish before saving. Pause before switching models and configure the worker to match before resuming."),
+    row("Name", name), row("Model", model), row("Instructions", instructions),
+    div("hire-foot", button("Cancel", cancel), submit(current ? "Save Changes" : "Create Hire")));
+  }
+
+  function newHire() {
+    const editor = settingsForm(null, async values => {
+      const h = await invoke("hires.create", values);
+      if (!signal.aborted) await show(h, "Overview");
+    }, roster);
+    showDetail(div("page-head", div("heading", back(), el("h1", {}, "New Hire"))), editor);
+    editor.querySelector("input").focus();
   }
 
   async function show(h, tab = "Activity", after = 0) {
@@ -163,6 +177,7 @@ export async function mount(ctx) {
     const tabs = {
       Activity: has("hires.history") && activity,
       Overview: overview,
+      Settings: editable && has("hires.readSettings") && has("hires.update") && settings,
       Permissions: editable && permissions,
       Tools: editable && has("hires.tools") && (() => tools(ctx, ui, h, reload)),
       Events: editable && has("hires.subscription") && (() => events(ctx, ui, h, reload)),
@@ -184,6 +199,19 @@ export async function mount(ctx) {
         row("Delegate", h.delegate || "None"), row("Finished", `${h.finished} of ${h.submitted}`),
         editable && note("Active hires need a separately configured worker using this hire ID and exact model. Active status does not mean a worker is connected."),
         editable && has("auth.listCredentials") && div("hire-foot", button("Manage Credentials", () => ctx.go("credentials"))));
+    }
+    async function settings() {
+      const current = await call("readSettings");
+      return settingsForm(current, async values => {
+        let updated;
+        try {
+          updated = await call("update", { revision: current.revision, ...values });
+        } catch (err) {
+          if (err.code !== "unavailable") throw err;
+          throw new Error("Not saved. Work may be running or the hire may have changed. Copy your edits before refreshing.");
+        }
+        if (!signal.aborted) await show(updated, "Overview");
+      }, () => show(h, "Overview"));
     }
     async function memory() {
       const snapshot = await call("readMemory");

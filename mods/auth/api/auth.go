@@ -1,4 +1,4 @@
-// Package api provides the personal credential client.
+// Package api provides the credential and invitation client.
 package api
 
 import (
@@ -11,7 +11,29 @@ const (
 	CreateKeyMethod       = Name + ".createKey"
 	ListCredentialsMethod = Name + ".listCredentials"
 	RevokeMethod          = Name + ".revoke"
+	InviteMethod          = Name + ".invite"
+	InvitationsMethod     = Name + ".invitations"
+	CancelInviteMethod    = Name + ".cancelInvite"
 )
+
+type InviteInput struct {
+	Email string `json:"email"`
+}
+type Invitation struct {
+	Email     string    `json:"email"`
+	ExpiresAt time.Time `json:"expires_at"`
+	SignInURL string    `json:"sign_in_url"`
+}
+
+func Invite(ctx modkit.Invoker, email string) (Invitation, error) {
+	return modkit.Invoke[Invitation](ctx, InviteMethod, InviteInput{Email: email})
+}
+func Invitations(ctx modkit.Invoker) ([]Invitation, error) {
+	return modkit.Invoke[[]Invitation](ctx, InvitationsMethod, struct{}{})
+}
+func CancelInvite(ctx modkit.Invoker, email string) (bool, error) {
+	return modkit.Invoke[bool](ctx, CancelInviteMethod, InviteInput{Email: email})
+}
 
 type Credential struct {
 	ID         string    `json:"id"`

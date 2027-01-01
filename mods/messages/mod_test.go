@@ -16,7 +16,8 @@ type testContext struct {
 	caller modkit.Identity
 }
 
-func (c testContext) Caller() modkit.Identity { return c.caller }
+func (c testContext) Caller() modkit.Identity  { return c.caller }
+func (c testContext) Invoker() modkit.Identity { return c.caller }
 func (c testContext) Self() modkit.Identity {
 	return modkit.Identity{ID: api.Name, Provider: true, Namespace: "org"}
 }
@@ -37,6 +38,12 @@ func TestInputBounds(t *testing.T) {
 		{"reply", `{"id":"x","body":"hi"}`},
 		{"reply", `{"id":"00000000-0000-0000-0000-000000000001","body":""}`},
 		{"read", `{"id":"x"}`},
+		{"send", `{"to":"person:p","body":"hi","attachments":[{"name":"../secret","data":"YQ=="}]}`},
+		{"send", `{"to":"person:p","body":"hi","attachments":[{"name":"a\u202etxt","data":"YQ=="}]}`},
+		{"send", `{"to":"person:p","body":"hi","attachments":[{"name":"a","data":""}]}`},
+		{"send", `{"to":"person:p","body":"hi","attachments":[{"name":"a","data":"YQ==\n"}]}`},
+		{"reply", `{"id":"00000000-0000-0000-0000-000000000001","body":"hi","attachments":[{"name":"a","data":"YR=="}]}`},
+		{"download", `{"id":"00000000-0000-0000-0000-000000000001","index":-1}`},
 		{"list", `{"after":"x"}`},
 		{"list", `{"limit":0}`},
 		{"inbox", `{"limit":17}`},

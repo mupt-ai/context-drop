@@ -10,6 +10,10 @@ func Migrations() []string {
  person_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  provider text NOT NULL, subject text NOT NULL, email text NOT NULL,
  UNIQUE(provider,subject,email)
+)`, `CREATE TABLE invitations (
+ email text PRIMARY KEY,
+ id uuid NOT NULL DEFAULT gen_random_uuid(),
+ expires_at timestamptz NOT NULL
 )`}
 }
 
@@ -29,23 +33,50 @@ func Statements() map[string]string {
  ORDER BY (to_jsonb(a)->>($1::jsonb->>'provider')) IS NULL LIMIT 1`,
 		"member":      `SELECT to_jsonb(person_id) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
 		"initialized": `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,
+		"owner":       `SELECT to_jsonb(owner) FROM accounts WHERE owner AND person_id=($1::jsonb->>'person')::uuid`,
+		"lockEmail":   `SELECT 'true'::jsonb FROM pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || ($1::jsonb->>'email'),0))`,
+		"invite": `INSERT INTO invitations(email,expires_at)
+ SELECT $1::jsonb->>'email',clock_timestamp()+interval '168 hours'
+ WHERE NOT EXISTS (SELECT FROM accounts WHERE email=$1::jsonb->>'email')
+ ON CONFLICT(email) DO UPDATE SET expires_at=excluded.expires_at,
+ id=CASE WHEN invitations.expires_at>clock_timestamp() THEN invitations.id ELSE excluded.id END
+ RETURNING to_jsonb(invitations)-'id'`,
+		"invitations": `WITH cleanup AS (DELETE FROM invitations WHERE expires_at<=statement_timestamp())
+ SELECT to_jsonb(i)-'id' FROM invitations i WHERE expires_at>statement_timestamp() AND $1::jsonb IS NOT NULL ORDER BY email`,
+		"cancelInvite": `WITH removed AS (DELETE FROM invitations WHERE email=$1::jsonb->>'email' RETURNING expires_at)
+ SELECT to_jsonb(EXISTS(SELECT FROM removed WHERE expires_at>statement_timestamp()))`,
 		// Reserve the directory ID before crossing the mod boundary. Only the
 		// same verified identity can repeat a partially completed creation.
-		"reserve": `INSERT INTO pending_signups(provider,subject,email)
- VALUES ($1::jsonb->>'provider',$1::jsonb->>'subject',$1::jsonb->>'email')
+		"reserve": `WITH invitation AS (
+ SELECT id FROM invitations WHERE email=$1::jsonb->>'email' AND expires_at>statement_timestamp()
+ ), reserved AS (
+ INSERT INTO pending_signups(provider,subject,email)
+ SELECT $1::jsonb->>'provider',$1::jsonb->>'subject',$1::jsonb->>'email'
+ WHERE NOT ($1::jsonb->>'closed')::bool OR EXISTS (SELECT FROM invitation)
  ON CONFLICT(provider,subject,email) DO UPDATE SET email=excluded.email
- RETURNING to_jsonb(person_id)`,
-		"signup": `WITH cleanup AS (DELETE FROM pending_signups WHERE email=$1::jsonb->>'email')
+ RETURNING person_id)
+ SELECT jsonb_build_object('person',person_id,'invitation',(SELECT id FROM invitation)) FROM reserved`,
+		// The directory call is outside the transaction. Check the same live
+		// invitation again and consume it only with a successful account insert.
+		"signup": `WITH locked AS (
+ SELECT id,expires_at FROM invitations WHERE email=$1::jsonb->>'email' FOR UPDATE
+ ), admitted AS (
  INSERT INTO accounts(person_id,email,github,google,owner)
- VALUES (($1::jsonb->>'person')::uuid,$1::jsonb->>'email',$1::jsonb->>'github',$1::jsonb->>'google',($1::jsonb->>'owner')::bool)
- RETURNING to_jsonb(person_id)`,
-		"link": `UPDATE accounts SET email=$1::jsonb->>'email',
+ SELECT ($1::jsonb->>'person')::uuid,$1::jsonb->>'email',$1::jsonb->>'github',$1::jsonb->>'google',($1::jsonb->>'owner')::bool
+ WHERE NOT ($1::jsonb ? 'invitation') OR EXISTS (
+ SELECT FROM locked WHERE id=($1::jsonb->>'invitation')::uuid AND expires_at>clock_timestamp())
+ RETURNING person_id,email
+ ), cleanup AS (DELETE FROM pending_signups WHERE email IN (SELECT email FROM admitted)),
+ consumed AS (DELETE FROM invitations WHERE email IN (SELECT email FROM admitted))
+ SELECT to_jsonb(person_id) FROM admitted`,
+		"link": `WITH linked AS (UPDATE accounts SET email=$1::jsonb->>'email',
  github=coalesce($1::jsonb->>'github',github),google=coalesce($1::jsonb->>'google',google)
  WHERE person_id=($1::jsonb->>'person')::uuid
  AND (github IS NULL OR NOT ($1::jsonb ? 'github') OR github=$1::jsonb->>'github')
  AND (google IS NULL OR NOT ($1::jsonb ? 'google') OR google=$1::jsonb->>'google')
  AND (email=$1::jsonb->>'email' OR github=$1::jsonb->>'github' OR google=$1::jsonb->>'google')
- RETURNING to_jsonb(person_id)`,
+ RETURNING person_id,email), consumed AS (DELETE FROM invitations WHERE email IN (SELECT email FROM linked))
+ SELECT to_jsonb(person_id) FROM linked`,
 		"issue": `WITH expired AS (UPDATE credentials SET revoked_at=now()
  WHERE kind='agent' AND label=$1::jsonb->>'label' AND revoked_at IS NULL AND expires_at<=now() RETURNING id)
  INSERT INTO credentials(person_id,kind,label,digest,expires_at)

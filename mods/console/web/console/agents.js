@@ -50,15 +50,34 @@ export async function mount(ctx) {
   const panel = $(agentsPage ? "#agents-panel" : "#machines-panel");
   const empty = $(agentsPage ? "#agents-empty" : "#machines-empty");
   const add = $(".add-machine");
-  const search = $("#agents-search");
+  const search = agentsPage ? $("#agents-search") : input({ type: "search", placeholder: "Search Machines", "aria-label": "Search Machines" });
   const filters = new Map(), cards = new Map(), folded = new Set(), pinned = new Set();
-  const people = new Map();
+  const people = new Map(), groups = new Map(), parent = new Map();
+  // Only stable principal IDs and personal layout preferences belong in storage.
+  // Retain temporarily absent machines, but never render them from storage.
+  const order = [];
+  const machineKey = id => typeof id === "string" && id.startsWith("machine:");
+  const strings = value => Array.isArray(value) ? value.filter(id => typeof id === "string") : [];
+  const normalize = () => order.sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a)));
   const layoutKey = "console:agent-layout:" + me;
   if (agentsPage) {
     try {
       const saved = JSON.parse(localStorage.getItem(layoutKey));
-      for (const id of saved?.folded || []) folded.add(id);
-      for (const id of saved?.pinned || []) pinned.add(id);
+      for (const group of Array.isArray(saved?.groups) ? saved.groups : []) {
+        if (typeof group?.id !== "string" || !group.id.startsWith("group:") || groups.has(group.id)) continue;
+        if (typeof group.name !== "string" || !group.name.trim()) continue;
+        const members = [...new Set(strings(group.members))].filter(id => machineKey(id) && !parent.has(id));
+        if (!members.length) continue;
+        groups.set(group.id, { id: group.id, name: group.name.slice(0, 48), members });
+        for (const id of members) parent.set(id, group.id);
+      }
+      const valid = id => machineKey(id) || groups.has(id);
+      for (const id of strings(saved?.folded)) if (valid(id)) folded.add(id);
+      for (const id of strings(saved?.pinned)) if (valid(id) && !parent.has(id)) pinned.add(id);
+      for (const id of new Set([...strings(saved?.order), ...groups.keys()])) {
+        if (valid(id) && !parent.has(id)) order.push(id);
+      }
+      normalize();
     } catch { /* Layout still works when browser storage is disabled. */ }
   }
   let machines = [], agents = [], byMachine = new Map(), dialog, watch, timer, revision = 0;
@@ -104,7 +123,7 @@ export async function mount(ctx) {
   }
 
   // Keep drafts on failure. A late response must never close a newer dialog.
-  function form(label, fields, submit) {
+  function form(label, fields, submit, reload = true) {
     const save = el("button", { type: "submit", class: "btn primary sm" }, label);
     const error = el("p", { class: "note", role: "alert", hidden: "" });
     return el("form", { class: "form dialog-form", onsubmit: handle(async event => {
@@ -120,7 +139,7 @@ export async function mount(ctx) {
           close();
           next?.();
         }
-        await refresh();
+        if (reload) await refresh();
       } catch (err) {
         error.hidden = false;
         error.textContent = err.message;
@@ -166,23 +185,38 @@ export async function mount(ctx) {
     }));
   }
 
+  function browseMachine(id) {
+    const roster = agents.filter(a => a.machine_id === id);
+    const choices = roster.map(a => button([
+      el("span", { class: "clip" }, a.name || short(a.id)),
+      el("span", { class: "muted" }, kindName(a.kind)), status(a.state),
+    ], () => details(a)));
+    open(machineName(id), copy(id), roster.length ? el("div", { class: "machine-roster" }, choices)
+      : note(ctx.has("agents.list") ? "No agents on this machine." : "Agent listing unavailable."));
+  }
+
   function drawMachines() {
-    panel.hidden = !machines.length;
+    const query = search.value.trim().toLowerCase();
+    const shown = machines.filter(m => !query || [m.name, machineID(m), m.revoked_at ? "revoked" : m.online ? "online" : "offline"].join(" ").toLowerCase().includes(query));
+    search.closest(".agent-filters").hidden = !machines.length && !query;
+    panel.hidden = !shown.length;
     empty.hidden = !panel.hidden;
     if (panel.hidden) {
-      empty.replaceChildren(el("h3", {}, "No Machines Yet"), el("p", {}, "Sign in with cdrop on your computer, then approve its device code here."), button("Add a Machine", setup, "primary sm"));
+      if (query) empty.replaceChildren(el("h3", {}, "No Matching Machines"), button("Clear Search", () => { search.value = ""; drawMachines(); search.focus(); }));
+      else empty.replaceChildren(el("h3", {}, "No Machines Yet"), el("p", {}, "Sign in with cdrop on your computer, then approve its device code here."), button("Add a Machine", setup, "primary sm"));
       return;
     }
     const counts = new Map();
     for (const a of agents.filter(live)) counts.set(a.machine_id, (counts.get(a.machine_id) || 0) + 1);
-    const rows = machines.map(m => {
+    const rows = shown.map(m => {
       const id = machineID(m);
       const state = m.revoked_at ? "revoked" : m.online ? "online" : "offline";
-      const key = JSON.stringify([m, counts.get(id)]);
+      const key = JSON.stringify([m, counts.get(id), duplicateNames.has(m.name)]);
       const old = cards.get(id);
       if (old?.key === key) return old.node;
       const node = el("tr", {},
-        el("td", { class: "name-cell" }, el("span", { class: "machine-cell", title: id }, icon("monitor"), m.name),
+        el("td", { class: "name-cell" }, el("button", { type: "button", class: "machine-cell machine-browse", title: id,
+          "aria-label": "Browse agents on " + machineName(id), onclick: handle(() => browseMachine(id)) }, icon("monitor"), m.name),
           duplicateNames.has(m.name) && el("span", { class: "chip" }, short(id))),
         el("td", { title: m.revoked_at && when(m.revoked_at) }, status(state)),
         el("td", { class: "num wide" }, ctx.has("agents.list") ? counts.get(id) || 0 : "–"),
@@ -236,7 +270,7 @@ export async function mount(ctx) {
     const mine = a.person_id === me;
     const read = mine && ctx.has("agents.read");
     const info = el("div", { class: "hire-row" });
-    const output = el("pre", { class: "panel scroll", tabindex: 0, style: "max-height:36vh;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px" }, "Loading output…");
+    const output = el("pre", { class: "panel scroll agent-output", tabindex: 0 }, "Loading output…");
     const actions = el("div", { class: "hire-acts" });
     let previousState;
     function paint(agent) {
@@ -282,6 +316,18 @@ export async function mount(ctx) {
     void watch();
   }
 
+  function copyCell(value, label, cls = "") {
+    return el("button", { type: "button", class: "copy-cell " + cls, title: "Copy " + value, "aria-label": "Copy " + value,
+      onclick: handle(async event => {
+        event.stopPropagation();
+        const cell = event.currentTarget;
+        await navigator.clipboard.writeText(value);
+        cell.classList.add("copied");
+        cell.title = "Copied";
+        setTimeout(() => { cell.classList.remove("copied"); cell.title = "Copy " + value; }, 1500);
+      }) }, label);
+  }
+
   function row(a) {
     const name = owner(a.person_id);
     const logo = ["claude", "codex", "pi", "opencode"].includes(a.kind) ? icon(a.kind, "agent-logo") : icon("bot", "icon agent-logo");
@@ -289,22 +335,221 @@ export async function mount(ctx) {
       el("td", { title: a.id }, el("div", { class: "agent-id" },
         el("button", { class: "sr-only", type: "button", "data-agent": a.id }, "Open " + a.name),
         el("span", { class: "agent-harness" }, logo),
-        el("span", { class: "copy-cell id", title: "Copy " + a.id, onclick: handle(async event => {
-          event.stopPropagation();
-          const cell = event.currentTarget;
-          await navigator.clipboard.writeText(a.id);
-          cell.classList.add("copied");
-        }) }, short(a.id)),
+        copyCell(a.id, short(a.id), "id"),
         running(a) && (ctx.has("messages.send") || ctx.has("messages.ask")) && el("button", { class: "icon-btn sm", type: "button", "aria-label": "Message " + a.name, onclick: handle(e => { e.stopPropagation(); compose(a); }) }, icon("message")))),
       el("td", {}, status(a.state)), el("td", { class: "muted agent-active", title: when(a.updated_at), "data-updated": a.updated_at }, age(a.updated_at)),
       el("td", { class: "agent-owner", title: name }, el("span", { class: "avatar sm" }, name.slice(0, 2).toUpperCase())),
-      el("td", { class: "path" }, kindName(a.kind)), el("td", { class: "agent-name", title: a.name }, a.name));
+      el("td", { class: "path" }, kindName(a.kind)), el("td", { class: "agent-name" }, a.name && copyCell(a.name, a.name)));
+  }
+
+  const itemName = id => groups.get(id)?.name ?? machineName(id);
+  const siblings = id => groups.get(parent.get(id))?.members ?? order;
+  const toggle = (set, id) => set.has(id) ? set.delete(id) : set.add(id);
+
+  function saveLayout(id, focus = ".item-more") {
+    for (const [key, group] of groups) {
+      if (group.members.length) continue;
+      groups.delete(key);
+      order.splice(order.indexOf(key), 1);
+      pinned.delete(key);
+      folded.delete(key);
+    }
+    normalize();
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify({ order, groups: [...groups.values()], pinned: [...pinned], folded: [...folded] }));
+    } catch { /* Keep the in-memory layout when storage is unavailable. */ }
+    drawAgents();
+    const target = cards.get(id)?.node;
+    const visible = target?.getClientRects().length ? target : cards.get(parent.get(id))?.node;
+    visible?.querySelector(focus)?.focus({ preventScroll: true });
+  }
+
+  // A machine has exactly one home. Pinning belongs to top-level items only.
+  function move(id, group, anchor, after = false) {
+    const source = siblings(id);
+    source.splice(source.indexOf(id), 1);
+    parent.delete(id);
+    if (group) {
+      pinned.delete(id);
+      parent.set(id, group);
+    }
+    const target = siblings(id);
+    const at = target.indexOf(anchor);
+    target.splice(at < 0 ? target.length : at + Number(after), 0, id);
+  }
+
+  function nameGroup(id, partner) {
+    const existing = groups.get(id);
+    const name = input({ value: existing?.name ?? "", maxlength: 48, required: "", autocomplete: "off" });
+    open(existing ? "Rename Group" : "New Group", form(existing ? "Save" : "Create Group", [field("Name", name)], () => {
+      const value = name.value.trim();
+      if (!value) throw new Error("Enter a group name.");
+      return () => {
+        if (existing) {
+          existing.name = value;
+          saveLayout(id);
+          return;
+        }
+        const key = "group:" + crypto.getRandomValues(new Uint32Array(4)).join("-");
+        const spot = partner || parent.get(id) || id;
+        order.splice(order.indexOf(spot), 0, key);
+        groups.set(key, { id: key, name: value, members: [] });
+        if (pinned.has(spot)) pinned.add(key);
+        if (partner) move(partner, key);
+        move(id, key);
+        saveLayout(key);
+      };
+    }, false));
+    name.select();
+  }
+
+  function itemActions(id) {
+    const group = groups.get(id), home = parent.get(id);
+    const items = [];
+    const action = (label, run) => items.push(button(label, () => { close(); run(); }));
+    if (!home) action(pinned.has(id) ? "Unpin" : "Pin to Top", () => { toggle(pinned, id); saveLayout(id); });
+    const adjacent = siblings(id).filter(key => pinned.has(key) === pinned.has(id) && cards.get(key)?.node.isConnected);
+    const index = adjacent.indexOf(id);
+    if (index > 0) action("Move Up", () => { move(id, home, adjacent[index - 1]); saveLayout(id); });
+    if (index + 1 < adjacent.length) action("Move Down", () => { move(id, home, adjacent[index + 1], true); saveLayout(id); });
+    if (group) {
+      action("Rename Group", () => nameGroup(id));
+      action("Ungroup", () => {
+        const members = [...group.members];
+        for (const member of members) {
+          move(member, null, id);
+          if (pinned.has(id)) pinned.add(member);
+        }
+        saveLayout(members[0]);
+      });
+    } else {
+      if (home) action("Remove from Group", () => { move(id, null, home, true); saveLayout(id); });
+      action("New Group…", () => nameGroup(id));
+      for (const target of groups.values()) {
+        if (target.id !== home) action("Move to “" + target.name + "”", () => { move(id, target.id); saveLayout(id); });
+      }
+    }
+    open(itemName(id), el("div", { class: "layout-actions" }, items));
+  }
+
+  // Native dragging provides edge scrolling and Escape cancellation. No machine
+  // identifiers or names are put on the system drag clipboard.
+  let drag;
+  function endDrag() {
+    if (!drag || signal.aborted) return;
+    drag.node.classList.remove("drag-source");
+    drag.target?.classList.remove(drag.marker);
+    drag = null;
+    drawAgents();
+  }
+
+  function dropTarget(event) {
+    if (!drag) return;
+    const { id, node } = drag;
+    drag.target?.classList.remove(drag.marker);
+    drag.target = null;
+    const machine = !groups.has(id);
+    let target = event.target.closest(machine ? "[data-item]" : ".machine-group, .agent-card");
+    if (!target || !panel.contains(target) || node.contains(target)) return;
+    if (!machine) target = target.closest(".machine-group") || target;
+    const key = target.dataset.item;
+    const rect = target.getBoundingClientRect();
+    const y = event.clientY - rect.top;
+    const after = y > rect.height / 2;
+    const center = Math.min(y, rect.height - y) > Math.min(14, rect.height / 4);
+    const into = machine && groups.has(key) && center;
+    const pair = machine && !groups.has(key) && !parent.has(key) && Math.abs(y - rect.height / 2) < Math.min(24, rect.height / 4);
+    const marker = into || pair ? "drop-into" : after ? "drop-after" : "drop-before";
+    target.classList.add(marker);
+    Object.assign(drag, { target, marker, key, after, into, pair });
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }
+
+  if (agentsPage) {
+    panel.addEventListener("dragover", dropTarget, { signal });
+    panel.addEventListener("dragleave", event => {
+      if (drag && !panel.contains(event.relatedTarget)) drag.target?.classList.remove(drag.marker);
+    }, { signal });
+    panel.addEventListener("drop", handle(event => {
+      dropTarget(event);
+      if (!drag?.target) return;
+      const { id, key, after, into, pair } = drag;
+      endDrag();
+      if (pair) return nameGroup(id, key);
+      if (into) move(id, key);
+      else move(id, parent.get(key), key, after);
+      saveLayout(id);
+    }), { signal });
+  }
+
+  function heading(node, head, tools, id, filtered) {
+    const name = itemName(id), shut = !filtered && folded.has(id);
+    node.dataset.item = id;
+    head.draggable = true;
+    head.ondragstart = event => {
+      if (drag || event.target.closest("button")) return event.preventDefault();
+      event.dataTransfer.effectAllowed = "move";
+      drag = { node, id };
+      node.classList.add("drag-source");
+    };
+    head.ondragend = endDrag;
+    head.onclick = handle(event => {
+      if (filtered || drag || event.target.closest(".item-tools button:not(.fold)")) return;
+      toggle(folded, id);
+      saveLayout(id, ".fold");
+    });
+    const tool = (cls, title, symbol, run) => el("button", { type: "button", class: "icon-btn sm " + cls,
+      title, "aria-label": title, onclick: handle(run) }, icon(symbol));
+    tools.append(el("span", { class: "item-tools" },
+      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
+      pinned.has(id) && tool("pin-btn", "Unpin " + name, "pin", () => { pinned.delete(id); saveLayout(id); }),
+      tool("item-more", "Arrange " + name, "more", () => itemActions(id))));
+  }
+
+  function drawLayout(rows, filtered) {
+    const known = new Set(order);
+    for (const { machine_id: id } of agents) {
+      if (known.has(id) || parent.has(id)) continue;
+      order.push(id);
+      known.add(id);
+    }
+    normalize();
+    const nodes = [], visible = new Set(rows.keys());
+    const render = id => card(id, rows.get(id), filtered);
+    for (const id of order) {
+      const group = groups.get(id);
+      if (!group) {
+        if (rows.has(id)) nodes.push(render(id));
+        continue;
+      }
+      const members = group.members.filter(key => rows.has(key));
+      if (!members.length) continue;
+      visible.add(id);
+      const shut = !filtered && folded.has(id);
+      const count = members.reduce((sum, key) => sum + rows.get(key).length, 0);
+      const key = JSON.stringify([group.name, members.length, count, shut, filtered, pinned.has(id)]);
+      if (cards.get(id)?.key !== key) {
+        const head = el("div", { class: "machine-group-head" }, el("span", { class: "machine-group-icon" }, icon("folder")),
+          el("span", { class: "machine-group-name", title: group.name }, group.name),
+          el("span", { class: "machine-group-detail" }, `${plural(members.length, "machine")} · ${plural(count, "agent")}`));
+        const node = el("section", { class: "machine-group" + (shut ? " folded" : "") }, head,
+          el("div", { class: "machine-group-body", hidden: shut ? "" : undefined }));
+        heading(node, head, head, id, filtered);
+        cards.set(id, { key, node });
+      }
+      const { node } = cards.get(id);
+      sync(node.lastElementChild, shut ? [] : members.map(render));
+      nodes.push(node);
+    }
+    sync(panel, nodes);
+    for (const id of cards.keys()) if (!visible.has(id)) cards.delete(id);
   }
 
   function card(id, rows, filtered) {
     const name = machineName(id), machine = byMachine.get(id);
     const shut = !filtered && folded.has(id);
-    const key = JSON.stringify([name, machine?.online, machine?.revoked_at, shut, filtered, pinned.has(id), rows]);
+    const key = JSON.stringify([name, machine?.online, machine?.revoked_at, shut, filtered, pinned.has(id), parent.get(id), rows]);
     if (cards.get(id)?.key === key) return cards.get(id).node;
     const table = $("#agents-table-template").content.firstElementChild.cloneNode(true);
     const node = el("div", { class: "agent-card" + (shut ? " folded" : ""), "data-machine": id }, table);
@@ -317,20 +562,7 @@ export async function mount(ctx) {
     table.querySelector(".agent-group-detail").textContent = [plural(rows.length, "agent"), presence].filter(Boolean).join(" · ");
     const head = table.querySelector(".agent-group-head");
     head.title = id;
-    const pin = pinned.has(id);
-    head.append(el("span", { class: "item-tools" },
-      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
-      el("button", { class: "icon-btn sm item-more", type: "button", title: (pin ? "Unpin " : "Pin ") + name, "aria-pressed": pin,
-        onclick: handle(e => { e.stopPropagation(); toggle(pinned, id, ".item-more"); }) }, icon(pin ? "pin-off" : "pin"))));
-    function toggle(set, id, focus) {
-      set.has(id) ? set.delete(id) : set.add(id);
-      try {
-        localStorage.setItem(layoutKey, JSON.stringify({ folded: [...folded], pinned: [...pinned] }));
-      } catch { /* Keep the in-memory layout. */ }
-      drawAgents();
-      cards.get(id).node.querySelector(focus).focus({ preventScroll: true });
-    }
-    table.tHead.onclick = handle(() => { if (!filtered) toggle(folded, id, ".fold"); });
+    heading(node, table.tHead, head, id, filtered);
     table.tBodies[0].hidden = shut;
     if (!shut) table.tBodies[0].append(...rows.map(row));
     cards.set(id, { key, node });
@@ -338,6 +570,7 @@ export async function mount(ctx) {
   }
 
   function drawAgents() {
+    if (drag) return; // Keep pointer targets stable across a roster refresh.
     const online = activeMachines().filter(m => m.online).length;
     const tile = (id, value, detail) => {
       $("#t-" + id).textContent = value;
@@ -350,7 +583,7 @@ export async function mount(ctx) {
     add.classList.toggle("primary", start.hidden);
     add.classList.toggle("outline", !start.hidden);
     const query = search.value.trim().toLowerCase();
-    const groups = new Map();
+    const rows = new Map();
     let filtered = !!query, count = 0;
     for (const [key, filter] of filters) {
       const { select, label, display } = filter;
@@ -366,10 +599,10 @@ export async function mount(ctx) {
       filtered ||= !!select.value;
     }
     for (const a of agents) {
-      if (query && ![a.name, a.id, a.state, a.machine_id, machineName(a.machine_id), owner(a.person_id), kindName(a.kind)].join(" ").toLowerCase().includes(query)) continue;
+      if (query && ![a.name, a.id, a.state, a.machine_id, machineName(a.machine_id), groups.get(parent.get(a.machine_id))?.name, owner(a.person_id), kindName(a.kind)].join(" ").toLowerCase().includes(query)) continue;
       if ([...filters].some(([key, f]) => f.select.value && f.select.value !== a[key])) continue;
-      if (!groups.has(a.machine_id)) groups.set(a.machine_id, []);
-      groups.get(a.machine_id).push(a);
+      if (!rows.has(a.machine_id)) rows.set(a.machine_id, []);
+      rows.get(a.machine_id).push(a);
       count++;
     }
     $("#agents-filters").hidden = !agents.length && !filtered;
@@ -386,11 +619,15 @@ export async function mount(ctx) {
         : ["No Agents Running", "Start one on your machine."];
       empty.replaceChildren(el("h3", {}, title), el("p", {}, text), ...(!filtered && !start.hidden ? [button("Start Agent", launch, "primary sm")] : []));
     }
-    const focused = document.activeElement?.dataset.agent;
-    const ids = [...groups.keys()].sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a)));
-    sync(panel, ids.map(id => card(id, groups.get(id), filtered)));
-    for (const id of cards.keys()) if (!groups.has(id)) cards.delete(id);
-    if (focused) panel.querySelector(`[data-agent="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    const active = document.activeElement;
+    const focused = active.closest("[data-item]")?.dataset.item;
+    const agent = active.closest("tr.agent")?.querySelector("[data-agent]")?.dataset.agent;
+    const control = [".fold", ".pin-btn", ".item-more", ".agent-name .copy-cell", ".copy-cell.id", ".icon-btn", "[data-agent]"].find(selector => active.matches(selector));
+    drawLayout(rows, filtered);
+    if (focused && control && active !== document.activeElement) {
+      const node = agent ? panel.querySelector(`[data-agent="${CSS.escape(agent)}"]`)?.closest("tr") : cards.get(focused)?.node;
+      node?.querySelector(control)?.focus({ preventScroll: true });
+    }
     for (const cell of panel.querySelectorAll("[data-updated]")) cell.textContent = age(cell.dataset.updated);
   }
 
@@ -421,7 +658,7 @@ export async function mount(ctx) {
   add.addEventListener("click", handle(setup), { signal });
   if (agentsPage) {
     for (const p of directory) people.set("person:" + p.id, p.name);
-    $(".page-sub").textContent = "Coding agents on the org’s machines. Open an agent to see its status and latest output.";
+    $(".page-sub").textContent = "Open an agent for details. Drag machine headings to reorder, or drop one onto the center of another to group them.";
     $("#t-working").previousElementSibling.textContent = "Running Now";
     $(".page-actions").append(start);
     const filter = (key, label, display) => {
@@ -441,7 +678,9 @@ export async function mount(ctx) {
       search.focus();
     }), { signal });
   } else {
-    $(".page-sub").textContent = "Your computers running cdrop, their presence and active agents.";
+    $(".page-sub").textContent = "Your computers running cdrop. Select a machine to browse its agents.";
+    panel.before(el("div", { class: "agent-filters" }, el("div", { class: "agent-filter agent-search" }, search)));
+    search.addEventListener("input", handle(drawMachines), { signal });
     $("#machines-panel thead tr").cells[3].textContent = "Last Seen";
     $("#th-machine-actions").hidden = false;
   }

@@ -12,7 +12,7 @@ import (
 
 func TestProviderBoundary(t *testing.T) {
 	for _, endpoint := range []string{"", "http://example.com", "https://user@example.com", "https://example.com?", "https://example.com?token=x"} {
-		if _, err := newModel(endpoint, "fixture", ""); err == nil {
+		if _, err := newModel(endpoint, "fixture", "", nil); err == nil {
 			t.Fatal(endpoint)
 		}
 	}
@@ -43,7 +43,7 @@ func TestProviderBoundary(t *testing.T) {
 	}))
 	defer srv.Close()
 	for _, path := range []string{"/redirect", "/oversized", "/incomplete", "/blank", "/nul", "/long", "/unexpected"} {
-		run, err := newModel(srv.URL+path, "fixture", "")
+		run, err := newModel(srv.URL+path, "fixture", "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

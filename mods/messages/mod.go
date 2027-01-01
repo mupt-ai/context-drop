@@ -30,17 +30,18 @@ func Mod() modkit.Definition { return New(Config{}) }
 
 func New(c Config) modkit.Definition {
 	return modkit.Definition{
-		Name: api.Name, Version: "1.0.0", Description: "Private organization mailboxes",
+		Name: api.Name, Version: "1.1.0", Description: "Private organization mailboxes",
 		Requires:    map[string]string{storage.Name: "1.1.0"},
 		Permissions: []string{storage.QueryMethod},
 		Events:      map[string]modkit.Event{"available": modkit.Emits[string]()},
 		Methods: map[string]modkit.Method{
-			"send":  modkit.Command(modkit.Handle("Send a private message", c.send), "send", "to", "body"),
-			"ask":   modkit.Command(modkit.Handle("Ask for up to 16 replies per recipient", c.ask), "ask", "to", "body"),
-			"reply": modkit.Command(modkit.Handle("Reply to a received message", c.reply), "reply", "id", "body"),
-			"list":  modkit.Handle("List sent and received messages oldest first", page("list")),
-			"inbox": modkit.Command(modkit.Handle("Fetch unread messages and record delivery", page("inbox")), "inbox"),
-			"read":  modkit.Handle("Mark a received message read", read),
+			"download": modkit.Handle("Download one private message attachment by zero-based index", download),
+			"send":     modkit.Command(modkit.Handle("Send a private message", c.send), "send", "to", "body"),
+			"ask":      modkit.Command(modkit.Handle("Ask for up to 16 replies per recipient", c.ask), "ask", "to", "body"),
+			"reply":    modkit.Command(modkit.Handle("Reply to a received message", c.reply), "reply", "id", "body"),
+			"list":     modkit.Handle("List sent and received messages oldest first", page("list")),
+			"inbox":    modkit.Command(modkit.Handle("Fetch unread messages and record delivery", page("inbox")), "inbox"),
+			"read":     modkit.Handle("Mark a received message read", read),
 		},
 	}
 }
@@ -91,7 +92,7 @@ func validBody(body string) bool {
 }
 
 func (c Config) send(ctx modkit.Context, in api.SendInput) ([]api.Message, error) {
-	return c.create(ctx, "send", in.To, in.Body, 1)
+	return c.create(ctx, "send", in.To, in.Body, 1, in.Attachments)
 }
 
 func (c Config) ask(ctx modkit.Context, in api.AskInput) ([]api.Message, error) {
@@ -99,10 +100,10 @@ func (c Config) ask(ctx modkit.Context, in api.AskInput) ([]api.Message, error) 
 	if in.MaxReplies != nil {
 		maxReplies = *in.MaxReplies
 	}
-	return c.create(ctx, "ask", in.To, in.Body, maxReplies)
+	return c.create(ctx, "ask", in.To, in.Body, maxReplies, nil)
 }
 
-func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int) ([]api.Message, error) {
+func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int, uploads []api.Upload) ([]api.Message, error) {
 	caller, err := mailbox(ctx)
 	if err != nil {
 		return nil, err
@@ -113,13 +114,16 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 	if maxReplies < 1 || maxReplies > api.MaxReplies {
 		return nil, invalid("max_replies must be between 1 and 16")
 	}
+	args, err := messageArgs(ctx, caller, body, uploads)
+	if err != nil {
+		return nil, err
+	}
 	ids, err := c.recipients(ctx, to)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := storage.Query[api.Message](ctx, "create", map[string]any{
-		"caller": caller, "invoker": ctx.Invoker().ID, "kind": kind, "body": body, "recipients": ids, "max_replies": maxReplies,
-	})
+	args["kind"], args["recipients"], args["max_replies"] = kind, ids, maxReplies
+	rows, err := storage.Query[api.Message](ctx, "create", args)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +148,7 @@ func (c Config) reply(ctx modkit.Context, in api.ReplyInput) (api.Message, error
 	if !validBody(in.Body) {
 		return api.Message{}, invalid("expected nonblank body of up to 8192 bytes without NUL")
 	}
-	m, err := one(ctx, "reply", in.ID, in.Body)
+	m, err := one(ctx, "reply", in.ID, in.Body, in.Attachments)
 	if err == nil {
 		c.notify(ctx, m)
 	}
@@ -152,10 +156,10 @@ func (c Config) reply(ctx modkit.Context, in api.ReplyInput) (api.Message, error
 }
 
 func read(ctx modkit.Context, in api.ByID) (api.Message, error) {
-	return one(ctx, "read", in.ID, "")
+	return one(ctx, "read", in.ID, "", nil)
 }
 
-func one(ctx modkit.Context, op, id, body string) (api.Message, error) {
+func one(ctx modkit.Context, op, id, body string, uploads []api.Upload) (api.Message, error) {
 	caller, err := mailbox(ctx)
 	if err != nil {
 		return api.Message{}, err
@@ -163,7 +167,12 @@ func one(ctx modkit.Context, op, id, body string) (api.Message, error) {
 	if !uuid.MatchString(id) {
 		return api.Message{}, invalid("expected message UUID")
 	}
-	rows, err := storage.Query[api.Message](ctx, op, map[string]string{"caller": caller, "invoker": ctx.Invoker().ID, "id": id, "body": body})
+	args, err := messageArgs(ctx, caller, body, uploads)
+	if err != nil {
+		return api.Message{}, err
+	}
+	args["id"] = id
+	rows, err := storage.Query[api.Message](ctx, op, args)
 	if err != nil {
 		return api.Message{}, err
 	}

@@ -8,41 +8,62 @@ import (
 )
 
 const (
-	MaxRecipients   = 16
-	MaxReplies      = 16
-	MaxDepth        = 16
-	MaxBodyBytes    = 8192
-	DefaultPageSize = 10
-	MaxPageSize     = 16
+	MaxRecipients      = 16
+	MaxReplies         = 16
+	MaxDepth           = 16
+	MaxBodyBytes       = 8192
+	MaxAttachments     = 4
+	MaxAttachmentBytes = 512 * 1024 // Combined decoded size per message.
+	MaxNameBytes       = 255
+	DefaultPageSize    = 10
+	MaxPageSize        = 16
 
-	Name        = "messages"
-	SendMethod  = Name + ".send"
-	AskMethod   = Name + ".ask"
-	ReplyMethod = Name + ".reply"
-	ListMethod  = Name + ".list"
-	ReadMethod  = Name + ".read"
-	InboxMethod = Name + ".inbox"
+	Name           = "messages"
+	DownloadMethod = Name + ".download"
+	SendMethod     = Name + ".send"
+	AskMethod      = Name + ".ask"
+	ReplyMethod    = Name + ".reply"
+	ListMethod     = Name + ".list"
+	ReadMethod     = Name + ".read"
+	InboxMethod    = Name + ".inbox"
 )
 
+type Upload struct {
+	Name string `json:"name"`
+	Data string `json:"data"` // Standard padded base64.
+}
+
+type Attachment struct {
+	Name string `json:"name"`
+	Size int    `json:"size"`
+}
+
+type DownloadInput struct {
+	ID    string `json:"id"`
+	Index int    `json:"index"` // Zero-based position in Message.Attachments.
+}
+
 type Message struct {
-	ID          string     `json:"id"`
-	Kind        string     `json:"kind"`
-	From        string     `json:"from"`
-	Invoker     string     `json:"invoker"`
-	To          string     `json:"to"`
-	Body        string     `json:"body"`
-	ParentID    string     `json:"parent_id,omitempty"`
-	Depth       int        `json:"depth"`
-	MaxReplies  int        `json:"max_replies"`
-	ReplyCount  int        `json:"reply_count"`
-	CreatedAt   time.Time  `json:"created_at"`
-	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
-	ReadAt      *time.Time `json:"read_at,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	ID          string       `json:"id"`
+	Kind        string       `json:"kind"`
+	From        string       `json:"from"`
+	Invoker     string       `json:"invoker"`
+	To          string       `json:"to"`
+	Body        string       `json:"body"`
+	ParentID    string       `json:"parent_id,omitempty"`
+	Depth       int          `json:"depth"`
+	MaxReplies  int          `json:"max_replies"`
+	ReplyCount  int          `json:"reply_count"`
+	CreatedAt   time.Time    `json:"created_at"`
+	DeliveredAt *time.Time   `json:"delivered_at,omitempty"`
+	ReadAt      *time.Time   `json:"read_at,omitempty"`
 }
 
 type SendInput struct {
-	To   string `json:"to"`
-	Body string `json:"body"`
+	Attachments []Upload `json:"attachments,omitempty"`
+	To          string   `json:"to"`
+	Body        string   `json:"body"`
 }
 type AskInput struct {
 	To         string `json:"to"`
@@ -50,8 +71,9 @@ type AskInput struct {
 	MaxReplies *int   `json:"max_replies,omitempty"`
 }
 type ReplyInput struct {
-	ID   string `json:"id"`
-	Body string `json:"body"`
+	Attachments []Upload `json:"attachments,omitempty"`
+	ID          string   `json:"id"`
+	Body        string   `json:"body"`
 }
 type ByID struct {
 	ID string `json:"id"`
@@ -61,6 +83,9 @@ type ListInput struct {
 	Limit *int   `json:"limit,omitempty"`
 }
 
+func Download(ctx modkit.Invoker, in DownloadInput) (Upload, error) {
+	return modkit.Invoke[Upload](ctx, DownloadMethod, in)
+}
 func Send(ctx modkit.Invoker, in SendInput) ([]Message, error) {
 	return modkit.Invoke[[]Message](ctx, SendMethod, in)
 }

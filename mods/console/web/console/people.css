@@ -1,4 +1,8 @@
 /* The People page, and its groups. A narrow panel turns its table into a card for each person. */
+#v-people .page-actions { flex-wrap: wrap; flex-shrink: 1; }
+#v-people > .notice { margin-bottom: 16px; overflow-wrap: anywhere; }
+#person-invites td:first-child, .cancel-invite { overflow-wrap: anywhere; }
+#person-invites td.acts { width: 48px; }
 .people-panel { container-type: inline-size; }
 .people { table-layout: fixed; }
 .people th:first-child { width: 38%; }

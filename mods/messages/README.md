@@ -14,6 +14,16 @@ namespace. Allow nested storage.query from messages. Other mods import
 | messages.list | {"after":"last UUID","limit":10} | Message[] |
 | messages.inbox | {} | Message[] |
 | messages.read | {"id":"UUID"} | Message |
+| messages.download | {"id":"message UUID","index":0} | {"name":"hello.txt","data":"aGk="} |
+
+Send and reply accept optional inline `"attachments":[{"name":"hello.txt","data":"aGk="}]`
+alongside the required body. Use 1–4 nonempty files, standard padded base64,
+512 KiB total decoded, plain filenames up to 255 bytes (no paths or controls).
+Message results include only ordered `attachments` metadata (name and size in
+bytes). Download one file by zero-based index, without changing receipts.
+Only the sender and recipient of that specific copy can download, including
+for group sends. No public URLs, worker prompt content or file grants are
+created by attaching files; treat downloaded names and bytes as untrusted.
 
 Each Message has id, kind (send, ask or reply), from, invoker, to, body,
 created_at, max_replies, reply_count and depth. Replies include parent_id.

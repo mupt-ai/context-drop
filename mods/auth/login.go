@@ -102,7 +102,7 @@ func (cfg Config) signIn(ctx modkit.Context, provider string, who identity) (str
 	if len(rows) > 0 {
 		id := rows[0].Person
 		link["person"] = id
-		if _, err := one[string](ctx, "link", link); err != nil {
+		if _, err := writeEmail[string](ctx, "link", link, denied); err != nil {
 			return "", err
 		}
 		_, err := people.Update(ctx, people.UpdateInput{ID: id, Name: &name, Email: &email, AvatarURL: &who.avatar})
@@ -117,11 +117,20 @@ func (cfg Config) signIn(ctx modkit.Context, provider string, who identity) (str
 		return "", denied
 	}
 	in := people.CreateInput{Name: name, Email: email, AvatarURL: who.avatar}
-	in.ImportedOnly = !first && !cfg.AllowSignup
+	closed := !first && !cfg.AllowSignup
+	type reservation struct {
+		Person     string `json:"person"`
+		Invitation string `json:"invitation"`
+	}
+	reserved, err := storage.Query[reservation](ctx, "reserve", args{"provider": provider, "subject": who.subject, "email": email, "closed": closed})
+	if err != nil {
+		return "", err
+	}
+	in.ImportedOnly = len(reserved) == 0
 	if !in.ImportedOnly {
-		in.SignupID, err = one[string](ctx, "reserve", args{"provider": provider, "subject": who.subject, "email": email})
-		if err != nil {
-			return "", err
+		in.SignupID = reserved[0].Person
+		if closed {
+			link["invitation"] = reserved[0].Invitation
 		}
 	}
 	p, err := people.Create(ctx, in)
@@ -130,5 +139,5 @@ func (cfg Config) signIn(ctx modkit.Context, provider string, who identity) (str
 	}
 	link["owner"] = first
 	link["person"] = p.ID
-	return one[string](ctx, "signup", link)
+	return writeEmail[string](ctx, "signup", link, denied)
 }

@@ -32,21 +32,28 @@ async function list(ctx, method, size) {
 export async function mount(ctx) {
   const { root, signal } = ctx;
   const me = ctx.session.credential.identity_id;
+  const owner = ctx.session.credential.owner === true;
+  const invite = root.querySelector("#invite-people"), invites = root.querySelector("#person-invites");
+  invite.hidden = !owner || !ctx.has("auth.invite");
   const [people, groups, agents] = await Promise.all([
     list(ctx, "people.list", 100), list(ctx, "groups.list", 16), list(ctx, "agents.list", 100),
   ]);
   if (signal.aborted) return;
 
   const rows = root.querySelector("#people-rows"), groupRows = root.querySelector("#groups-rows");
-  const create = root.querySelector("#new-group"), add = root.querySelector("#invite-people");
+  const create = root.querySelector("#new-group");
   root.querySelector(".page-sub").textContent = "Everyone in the org, their agents, and the groups you belong to.";
   const headings = root.querySelectorAll(".people th");
   headings[1].textContent = "Person ID";
   headings[3].textContent = "Shared Groups";
-  add.hidden = !ctx.has("people.create");
-  add.replaceChildren(icon("plus"), "Add a Person");
+  if (ctx.has("people.create")) {
+    invite.before(el("button", { type: "button", class: invite.hidden ? "btn primary sm" : "btn outline sm",
+      onclick: () => profile() }, icon("plus"), "Add a Person"));
+  }
+  const status = el("p", { class: "notice quiet", role: "status", hidden: "" });
+  root.querySelector(".page-head").after(status);
+  if (!invite.hidden) invite.addEventListener("click", invitePerson, { signal });
   create.hidden = !ctx.has("groups.create");
-  add.addEventListener("click", () => profile(), { signal });
   create.addEventListener("click", () => groupDialog(), { signal });
 
   const dialog = $("dialog"), body = $("dialog-body"), close = $("dialog-close");
@@ -59,6 +66,8 @@ export async function mount(ctx) {
     body.replaceChildren();
     rows.replaceChildren();
     groupRows.replaceChildren();
+    invites.replaceChildren();
+    invites.hidden = true;
   }, { once: true });
 
   function open(title, content, submit, save, destructive = false) {
@@ -108,6 +117,57 @@ export async function mount(ctx) {
       const text = el("textarea", { class: "input", rows: 5, required: "", autofocus: "", maxlength: 8192 });
       open("Message " + name, field("Message", text), "Send", () => ctx.invoke("messages.send", { to, body: text.value }));
     });
+  }
+
+  function invitePerson() {
+    const email = input({ type: "email", required: "", maxlength: 254, autofocus: "", autocomplete: "off" });
+    const signIn = window.location.origin + "/console/";
+    open("Invite a Person", [
+      note("They can join the org by signing in with this email address. Inviting again renews a pending invitation."),
+      field("Email", email),
+      note("No email is sent. Share this sign-in link with them after inviting them."),
+      field("Sign-in link", input({ value: signIn, readonly: "", onfocus: e => e.target.select() })),
+    ], "Invite", async () => {
+      const result = await ctx.invoke("auth.invite", { email: email.value.trim() });
+      refreshInvites("Invitation saved. Share the sign-in link: " + (result?.sign_in_url || signIn));
+    });
+  }
+
+  function cancelInvite(email) {
+    open("Cancel invitation?", el("p", { class: "dialog-text cancel-invite" },
+      `This cancels the pending invitation for ${email}. It does not remove an existing member.`),
+      "Cancel Invitation", async () => {
+        const canceled = await ctx.invoke("auth.cancelInvite", { email });
+        refreshInvites(canceled === false ? "That invitation is no longer pending." : "Invitation canceled.");
+      }, true);
+  }
+
+  function invitationTable(entries) {
+    return el("div", { class: "panel" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Email"), el("th", {}, "Expires"),
+        el("th", {}, el("span", { class: "sr-only" }, "Actions")))),
+      el("tbody", {}, entries.map(({ email, expires_at }) => el("tr", {},
+        el("td", {}, email), el("td", { class: "muted" }, el("time", { datetime: expires_at }, new Date(expires_at).toLocaleString())),
+        el("td", { class: "num acts" }, ctx.has("auth.cancelInvite") &&
+          action("x", "Cancel invitation for", email, () => cancelInvite(email), "danger")))))));
+  }
+
+  async function refreshInvites(message = "") {
+    if (!owner || signal.aborted) return;
+    status.textContent = message;
+    status.hidden = !message;
+    if (!ctx.has("auth.invitations")) return;
+    const content = el("div", {}, note("Loading invitations…"));
+    invites.replaceChildren(el("div", { class: "heading" }, el("h2", {}, "Pending Invitations"),
+      link("Refresh", () => refreshInvites())), content);
+    invites.hidden = false;
+    // Each request owns its container: a slow response cannot overwrite a later refresh.
+    try {
+      const entries = await ctx.invoke("auth.invitations", {});
+      if (!signal.aborted) content.replaceChildren(entries.length ? invitationTable(entries) : note("No pending invitations."));
+    } catch {
+      if (!signal.aborted) content.replaceChildren(el("p", { role: "alert", class: "notice error" }, "Could not load invitations. Try refreshing."));
+    }
   }
 
   function profile(person) {
@@ -265,4 +325,5 @@ export async function mount(ctx) {
     ctx.count(ctx.page, people.length);
   }
   draw();
+  refreshInvites();
 }

@@ -21,6 +21,15 @@ type CreateInput struct {
 	Instructions string `json:"instructions,omitempty"`
 }
 
+// Settings is a complete owner-only edit snapshot. An empty Instructions clears it.
+type Settings struct {
+	ID           string `json:"id"`
+	Revision     int64  `json:"revision"`
+	Name         string `json:"name"`
+	Model        string `json:"model"`
+	Instructions string `json:"instructions"`
+}
+
 type ByID struct {
 	ID string `json:"id"`
 }

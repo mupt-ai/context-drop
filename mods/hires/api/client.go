@@ -3,24 +3,34 @@ package api
 import "contextdrop.dev/context-drop/modkit"
 
 const (
-	Name             = "hires"
-	CreateMethod     = Name + ".create"
-	GetMethod        = Name + ".get"
-	ListMethod       = Name + ".list"
-	DelegateMethod   = Name + ".delegate"
-	PauseMethod      = Name + ".pause"
-	ResumeMethod     = Name + ".resume"
-	FireMethod       = Name + ".fire"
-	SendMethod       = Name + ".send"
-	HistoryMethod    = Name + ".history"
-	ReadMemoryMethod = Name + ".readMemory"
-	ClaimMethod      = Name + ".claim"
-	RenewMethod      = Name + ".renew"
-	FinishMethod     = Name + ".finish"
+	Name               = "hires"
+	CreateMethod       = Name + ".create"
+	ReadSettingsMethod = Name + ".readSettings"
+	UpdateMethod       = Name + ".update"
+	GetMethod          = Name + ".get"
+	ListMethod         = Name + ".list"
+	DelegateMethod     = Name + ".delegate"
+	PauseMethod        = Name + ".pause"
+	ResumeMethod       = Name + ".resume"
+	FireMethod         = Name + ".fire"
+	SendMethod         = Name + ".send"
+	HistoryMethod      = Name + ".history"
+	ReadMemoryMethod   = Name + ".readMemory"
+	ClaimMethod        = Name + ".claim"
+	RenewMethod        = Name + ".renew"
+	FinishMethod       = Name + ".finish"
 )
 
 func Create(ctx modkit.Invoker, in CreateInput) (Hire, error) {
 	return modkit.Invoke[Hire](ctx, CreateMethod, in)
+}
+
+func ReadSettings(ctx modkit.Invoker, id string) (Settings, error) {
+	return modkit.Invoke[Settings](ctx, ReadSettingsMethod, ByID{ID: id})
+}
+
+func Update(ctx modkit.Invoker, in Settings) (Hire, error) {
+	return modkit.Invoke[Hire](ctx, UpdateMethod, in)
 }
 
 func Get(ctx modkit.Invoker, in string) (Hire, error) {
