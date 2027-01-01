@@ -37,7 +37,7 @@ func New(c Config) modkit.Definition {
 		Methods: map[string]modkit.Method{
 			"download": modkit.Handle("Download one private message attachment by zero-based index", download),
 			"send":     modkit.Command(modkit.Handle("Send a private message", c.send), "send", "to", "body"),
-			"ask":      modkit.Command(modkit.Handle("Ask for up to 16 replies per recipient", c.ask), "ask", "to", "body"),
+			"ask":      modkit.Command(modkit.Handle("Ask for up to 16 replies per recipient", c.ask), "ask-live", "to", "body"),
 			"reply":    modkit.Command(modkit.Handle("Reply to a received message", c.reply), "reply", "id", "body"),
 			"list":     modkit.Handle("List sent and received messages oldest first", page("list")),
 			"inbox":    modkit.Command(modkit.Handle("Fetch unread messages and record delivery", page("inbox")), "inbox"),

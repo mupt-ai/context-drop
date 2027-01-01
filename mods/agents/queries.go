@@ -18,6 +18,7 @@ const changed = "updated_at=statement_timestamp()"
 
 func Statements() map[string]string {
 	return map[string]string{
+		"ask_target": `SELECT to_jsonb(id) FROM agents WHERE starts_with(id,'agent:' || ($1::jsonb->>'target')) OR lower(name)=lower($1::jsonb->>'target') LIMIT 2`,
 		"parent": "SELECT to_jsonb(a.machine_id) FROM agents a WHERE " + target +
 			" AND a.person_id=$1::jsonb->>'person_id' AND a.credential_id=$1::jsonb->>'credential_id' AND a.state='running'",
 		"insert": `INSERT INTO agents AS a (person_id,machine_id,kind,name,launch,state)

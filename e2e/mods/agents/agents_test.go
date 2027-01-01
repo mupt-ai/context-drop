@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -63,7 +66,49 @@ func TestLifecycle(t *testing.T) {
 	defer host.Close()
 	var issued, revoked atomic.Int32
 	var outage atomic.Bool
-	cfg := agents.Config{
+	var requests atomic.Int32
+	var redirect atomic.Bool
+	recent := strings.Repeat("x", (16<<10)-7) + "latest"
+	askServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if redirect.Load() {
+			http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer test-provider-key" {
+			t.Error("wrong provider request")
+		}
+		data, err := io.ReadAll(r.Body)
+		for _, private := range []string{"private", "agent:", "cli-test", "Review"} {
+			if bytes.Contains(data, []byte(private)) {
+				t.Error("unexpected provider context", private)
+			}
+		}
+		var req struct {
+			Model    string
+			Store    *bool
+			Messages []struct{ Role, Content string }
+			Tools    json.RawMessage
+		}
+		if err != nil || json.Unmarshal(data, &req) != nil || req.Model != "test-model" || req.Store == nil || *req.Store || req.Tools != nil || len(req.Messages) != 2 || req.Messages[0].Role != "system" || req.Messages[1].Role != "user" {
+			t.Error("expected stateless chat request without tools")
+			return
+		}
+		var input struct {
+			Question  string
+			Output    string `json:"output_snapshot"`
+			Truncated bool
+		}
+		if json.Unmarshal([]byte(req.Messages[1].Content), &input) != nil || input.Question != "what changed?" || input.Output != recent || !input.Truncated {
+			t.Error("incorrect question or UTF-8 snapshot tail")
+		}
+		io.WriteString(w, `{"choices":[{"message":{"content":"answer"}}],"metadata":"private"}`)
+	})
+	provider, err := agents.AskEnvironment(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := agents.Config{Ask: provider,
 		MachineOwner: func(_ modkit.Context, id string) (string, error) {
 			if id == "m" || id == "other" {
 				return "p", nil
@@ -105,7 +150,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	launch := api.Launch{Kind: "codex", Args: []string{"--flag", "two words", ""}, Prompt: "private prompt"}
 	input := api.StartInput{MachineID: machine.id, Launch: launch}
-	_, err := api.Start(other, input)
+	_, err = api.Start(other, input)
 	reject(err, "denied")
 	_, err = api.Register(owner, launch)
 	reject(err, "denied")
@@ -142,7 +187,7 @@ func TestLifecycle(t *testing.T) {
 	if rows, err := api.List(other, api.ListInput{MachineID: machine.id}); err != nil || len(rows) != 2 {
 		t.Fatal(rows, err)
 	}
-	report := api.ReportInput{ID: a.ID, State: "running", Output: "private output"}
+	report := api.ReportInput{ID: a.ID, State: "running", Output: "old-private€" + recent}
 	_, err = api.Report(second, report)
 	reject(err, "not_found")
 	if _, err = api.Report(machine, report); err != nil {
@@ -154,6 +199,22 @@ func TestLifecycle(t *testing.T) {
 	}
 	if s, err := api.Read(owner, a.ID); err != nil || s.Output != report.Output {
 		t.Fatal(s, err)
+	}
+	q := api.AskInput{Target: a.ID, Question: "what changed?"}
+	if _, err := api.Ask(owner, q); err == nil {
+		t.Fatal("missing consent")
+	}
+	q.SendContext = true
+	if _, err := api.Ask(other, q); err == nil || requests.Load() != 0 {
+		t.Fatal("unauthorized disclosure")
+	}
+	q.Target = strings.TrimPrefix(a.ID, "agent:")
+	if got, err := api.Ask(owner, q); err != nil || got.Answer != "answer" || !got.Truncated || got.Source != "output_snapshot" || requests.Load() != 1 {
+		t.Fatal(got, err)
+	}
+	redirect.Store(true)
+	if _, err := api.Ask(owner, q); err == nil || requests.Load() != 2 {
+		t.Fatal("provider redirect not rejected")
 	}
 	_, err = api.Read(other, a.ID)
 	reject(err, "not_found")

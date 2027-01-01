@@ -103,6 +103,7 @@ func New(c Config) (*Server, error) {
 	}
 	db := storage.Postgres(c.DatabaseURL, namespace, schemas...)
 	agentConfig := s.agentConfig()
+	agentConfig.Ask = c.Ask
 	identity := auth.Mod(auth.Config{
 		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins,
 		OnCredentialRevoke: s.revoke,
@@ -303,7 +304,7 @@ func allow(id core.Identity, a core.Access) bool {
 		return true
 	case "agents.stop":
 		return strings.HasPrefix(id.ID, "agent:") || strings.HasPrefix(id.ID, "person:")
-	case "agents.start":
+	case "agents.start", "agents.ask":
 		return strings.HasPrefix(id.ID, "person:")
 	}
 	if strings.HasPrefix(id.ID, "machine:") {

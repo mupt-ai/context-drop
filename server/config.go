@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"contextdrop.dev/context-drop/mods/agents"
 	"contextdrop.dev/context-drop/mods/auth"
 	"contextdrop.dev/context-drop/mods/organizations"
 	"errors"
@@ -12,6 +13,7 @@ import (
 )
 
 type Config struct {
+	Ask                                *agents.AskProvider
 	OrganizationDomain                 string
 	Provision                          func(context.Context, organizations.Job) error
 	Bundles                            []Bundle
@@ -22,6 +24,11 @@ type Config struct {
 
 func Environment(get func(string) string) (Config, error) {
 	c := Config{PublicURL: strings.TrimSuffix(get("SERVER_URL"), "/"), DatabaseURL: get("DATABASE_URL"), OwnerEmail: strings.TrimSpace(get("OWNER_EMAIL"))}
+	var err error
+	c.Ask, err = agents.AskEnvironment(get)
+	if err != nil {
+		return Config{}, err
+	}
 	switch get("ALLOW_SIGNUP") {
 	case "true":
 		c.AllowSignup = true
