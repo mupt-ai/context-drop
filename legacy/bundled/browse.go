@@ -1,6 +1,7 @@
 package bundled
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -72,7 +73,11 @@ func (h Host) newListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return h.OrgList(cmd, m, agentapi.ListQuery{Selector: sel, View: view, StartedBy: startedBy, Statuses: statuses, Owner: owner}, asJSON)
+					err = h.OrgList(cmd, m, agentapi.ListQuery{Selector: sel, View: view, StartedBy: startedBy, Statuses: statuses, Owner: owner}, asJSON)
+					if !errors.Is(err, agentapi.ErrLegacyRetired) || startedBy != "" || owner != "" || filters.Machine() != "" {
+						return err
+					}
+					fmt.Fprintf(cmd.ErrOrStderr(), "Showing local sessions only: %v\n", err)
 				}
 			}
 			if startedBy != "" {
