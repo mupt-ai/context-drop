@@ -212,8 +212,14 @@ func TestLifecycle(t *testing.T) {
 	if got, err := api.Ask(owner, q); err != nil || got.Answer != "answer" || !got.Truncated || got.Source != "output_snapshot" || requests.Load() != 1 {
 		t.Fatal(got, err)
 	}
+	if _, err := api.Ask(second, q); err == nil || requests.Load() != 1 {
+		t.Fatal("unrelated machine accessed output")
+	}
+	if _, err := api.Ask(machine, q); err != nil || requests.Load() != 2 {
+		t.Fatal("enrolled machine ask", err)
+	}
 	redirect.Store(true)
-	if _, err := api.Ask(owner, q); err == nil || requests.Load() != 2 {
+	if _, err := api.Ask(owner, q); err == nil || requests.Load() != 3 {
 		t.Fatal("provider redirect not rejected")
 	}
 	_, err = api.Read(other, a.ID)

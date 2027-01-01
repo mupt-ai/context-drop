@@ -304,7 +304,9 @@ func allow(id core.Identity, a core.Access) bool {
 		return true
 	case "agents.stop":
 		return strings.HasPrefix(id.ID, "agent:") || strings.HasPrefix(id.ID, "person:")
-	case "agents.start", "agents.ask":
+	case "agents.ask":
+		return strings.HasPrefix(id.ID, "person:") || strings.HasPrefix(id.ID, "machine:")
+	case "agents.start":
 		return strings.HasPrefix(id.ID, "person:")
 	}
 	if strings.HasPrefix(id.ID, "machine:") {

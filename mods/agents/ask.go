@@ -39,7 +39,7 @@ func AskEnvironment(get func(string) string) (*AskProvider, error) {
 
 func (p *AskProvider) ask(ctx modkit.Context, in api.AskInput) (api.Answer, error) {
 	var zero api.Answer
-	if ctx.Caller() != ctx.Invoker() || ctx.Caller().Provider || !is(ctx.Caller().ID, "person") {
+	if ctx.Caller() != ctx.Invoker() || ctx.Caller().Provider || (!is(ctx.Caller().ID, "person") && !is(ctx.Caller().ID, "machine")) {
 		return zero, denied
 	}
 	question := strings.TrimSpace(in.Question)
