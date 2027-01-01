@@ -161,7 +161,7 @@ for (const button of document.querySelectorAll(".command")) {
 
   function send(from, to, text) {
     inFlight++;
-    log.textContent = `cdrop send ${to.dataset.org} '${text}'`;
+    log.textContent = `cdrop send agent:${to.dataset.org} '${text}'`;
     from.classList.add("sending");
     const fr = from.getBoundingClientRect(), tr = to.getBoundingClientRect();
     let d;
@@ -229,16 +229,12 @@ for (const button of document.querySelectorAll(".command")) {
   const title = win.querySelector("[data-win-title]");
   const logo = win.querySelector("[data-win-logo]");
   const status = win.querySelector("[data-win-status]");
-  // A multiplexer start names its tab. An app has no pane: `where` is the app, and the message goes by
-  // the agent's own channel (`via`), as it does for Claude Code and Pi in any terminal.
-  const named = " --name 'Fix API Tests'";
   const scenes = {
-    tmux: { logo: "/shared/logos/tmux.svg", kind: "claude", id: "cc-6a79295a", from: "laptop", flags: named, where: "tmux pane %7", via: "claude peer socket", status: [["[context-drop]", true], ["0:claude*"], ["1:shell"]] },
-    herdr: { logo: "/shared/logos/herdr.png", kind: "pi", id: "pi-52ae10b7", from: "devbox", flags: named, where: "herdr pane w9N:p2", via: "pi extension socket", status: [["app", true], ["pi"], ["shell"]] },
-    rex: { logo: "/shared/logos/rex.png", kind: "agy", id: "ag-f6c1d29a", from: "ci", flags: named, where: "rex pane block:1", status: [["rex api", true], ["block:1 agy"], ["block:2 shell"]] },
-    // Conductor opens its composer, and the agent starts once a person sends the first message there.
-    conductor: { title: "Conductor", logo: "/shared/logos/conductor.png", kind: "claude", id: "cc-9d2e41b7", from: "laptop", flags: "", opening: "opening conductor; send the first message there to start it", where: "conductor", via: "claude peer socket", cwd: "~/conductor/workspaces/api/denver", status: [["Conductor", true], ["api"], ["denver"]] },
-    t3: { title: "T3 Code", logo: "/shared/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", flags: " --prompt 'Fix the API tests'", where: "t3 code", via: "codex steer, else queue", status: [["T3 Code", true], ["api"], ["codex"]] },
+    tmux: { logo: "/shared/logos/tmux.svg", kind: "claude", id: "cc-6a79295a", from: "laptop", where: "tmux pane %7", via: "claude peer socket", status: [["[context-drop]", true], ["0:claude*"], ["1:shell"]] },
+    herdr: { logo: "/shared/logos/herdr.png", kind: "pi", id: "pi-52ae10b7", from: "devbox", where: "herdr pane w9N:p2", via: "pi extension socket", status: [["app", true], ["pi"], ["shell"]] },
+    rex: { logo: "/shared/logos/rex.png", kind: "agy", id: "ag-f6c1d29a", from: "ci", where: "rex pane block:1", status: [["rex api", true], ["block:1 agy"], ["block:2 shell"]] },
+    conductor: { title: "Conductor", logo: "/shared/logos/conductor.png", kind: "claude", id: "cc-9d2e41b7", from: "laptop", where: "conductor", via: "claude peer socket", cwd: "~/conductor/workspaces/api/denver", status: [["Conductor", true], ["api"], ["denver"]] },
+    t3: { title: "T3 Code", logo: "/shared/logos/t3.png", kind: "codex", id: "cx-4be07f1c", from: "devbox", where: "t3 code", via: "codex steer, else queue", status: [["T3 Code", true], ["api"], ["codex"]] },
   };
   // `run` counts the scenes begun, so a scene knows when another has replaced it. `auto` holds until a
   // person picks or focuses a tab; `waiting` is the tab to show once the window is in view: the first,
@@ -288,18 +284,14 @@ for (const button of document.querySelectorAll(".command")) {
     shell.classList.add("active");
     agent.classList.remove("active");
 
-    if (!await typed(line(shell, ["i", "$ "]), `cdrop start ${s.kind} --in ${name}${s.flags}`, 26)) return;
+    if (!await typed(line(shell, ["i", "$ "]), `cdrop start ${s.kind} --name 'Fix API Tests' --wait`, 26)) return;
     if (!await pause(300)) return;
-    if (s.opening) {
-      line(shell, ["", s.opening]);
-      if (!await pause(900)) return;
-    }
     line(shell, ["", `started ${s.id} in ${s.where}`]);
     line(agent, ["b", s.kind], ["i", "  " + (s.cwd || "~/code/api")]);
     line(agent, ["i", "─".repeat(24)]);
     const prompt = line(agent, ["i", "> "]);
     if (!await pause(700)) return;
-    if (!await typed(line(shell, ["i", "$ "]), `cdrop send ${s.id} 'Your migration broke the API tests'`, 20)) return;
+    if (!await typed(line(shell, ["i", "$ "]), `cdrop send agent:${s.id} 'Your migration broke the API tests'`, 20)) return;
     if (!await pause(250)) return;
     line(shell, ["", `sent to ${s.id} via ${s.via || s.where}`]);
     shell.classList.remove("active");
