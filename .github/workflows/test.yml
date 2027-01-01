@@ -30,6 +30,13 @@ jobs:
       - run: make -C legacy coverage
       - run: make test-modkit
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Native console workflows
+        working-directory: e2e/mods/console
+        run: npm ci --ignore-scripts && npm test
+
       - name: Multiplexers end to end (tmux)
         run: sudo apt-get install -y --no-install-recommends tmux && make -C legacy e2e
 
