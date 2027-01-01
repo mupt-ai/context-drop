@@ -68,12 +68,19 @@ export async function mount(ctx) {
     }
   }
 
-  // Re-read the tail for receipts and reply limits, using list (not the
-  // delivery-consuming inbox method). Never advance beyond a concurrent send.
-  let tail;
+  // Poll new mail and rotate through one older page per tick. Receipts and
+  // reply counts can change anywhere, but reloading the whole mailbox every
+  // six seconds would make polling cost proportional to mailbox size.
+  let tail, refreshAfter;
   async function fetchMail() {
     const rows = await pages("messages.list", 16, { limit: 16, after: tail });
-    if (rows.length > 16) tail = rows.at(-17).id;
+    const nextTail = rows.length > 16 ? rows.at(-17).id : tail;
+    if (tail) {
+      const older = await invoke("messages.list", { limit: 16, after: refreshAfter }) || [];
+      refreshAfter = older.length < 16 || older.some(m => m.id === tail) ? undefined : older.at(-1).id;
+      rows.push(...older);
+    }
+    tail = nextTail;
     let changed = false;
     for (const m of rows) {
       const old = mail.get(m.id);
