@@ -15,7 +15,8 @@ var workerCredential string
 var toolsMigration string
 
 func Migrations() []string {
-	return []string{initial, attempts, workerCredential, toolsMigration, "ALTER TABLE hires ADD COLUMN subscription jsonb"}
+	return []string{initial, attempts, workerCredential, toolsMigration, "ALTER TABLE hires ADD COLUMN subscription jsonb",
+		"ALTER TABLE hires ADD COLUMN settings_revision bigint NOT NULL DEFAULT 1"}
 }
 
 const (
@@ -64,7 +65,17 @@ func StatementsWithWorkerGuards(bindGuard, leaseGuard string) map[string]string 
 		"list": `SELECT ` + profile + ` FROM hires h WHERE ` + visible + `
  AND (NOT ($1::jsonb ? 'after') OR h.id > ($1::jsonb->>'after')::uuid)
  ORDER BY h.id LIMIT 50`,
-		"get":        "SELECT " + profile + " FROM hires h WHERE " + target + " AND " + visible,
+		"get": "SELECT " + profile + " FROM hires h WHERE " + target + " AND " + visible,
+		"readSettings": `SELECT jsonb_build_object('id',h.id,'revision',h.settings_revision,
+ 'name',h.name,'model',h.model,'instructions',h.instructions)
+ FROM hires h WHERE ` + owned + ` AND h.state <> 'fired'`,
+		// The same row serializes claims and edits. Only accept leases already
+		// expired at statement start; never reset the retry budget or lease.
+		"update": `UPDATE hires h SET name=$1::jsonb->>'name',model=$1::jsonb->>'model',
+ instructions=$1::jsonb->>'instructions',settings_revision=settings_revision+1
+ WHERE ` + owned + ` AND h.state <> 'fired'
+ AND h.settings_revision=($1::jsonb->>'revision')::bigint
+ AND (h.lease IS NULL OR h.expires_at <= statement_timestamp()) RETURNING ` + profile,
 		"readMemory": "SELECT " + snapshot + " FROM hires h WHERE " + owned,
 		"delegate": `UPDATE hires h SET delegate = $1::jsonb->>'principal',
  delegate_epoch=delegate_epoch+CASE WHEN delegate=$1::jsonb->>'principal' THEN 0 ELSE 1 END,

@@ -38,7 +38,7 @@ host. This mod starts no sandbox, calls no model provider and handles no billing
 | Caller | Methods |
 | --- | --- |
 | Person | `create` sets the caller as permanent owner |
-| Owner | `delegate`, `pause`, `resume`, `fire`, `readMemory` |
+| Owner | `delegate`, `pause`, `resume`, `fire`, `readMemory`, `readSettings`, `update` |
 | Owner and current delegate | `get`, `list`, `send`, `history`, `activity` and sender-only `steer` |
 | Matching worker | `claim`, `renew`, `tool`, `finish` |
 
@@ -50,6 +50,15 @@ finish, but its old assignment cannot populate a new delegate's memory.
 An agent sending on behalf of another hire gets fresh memory on every turn.
 Instructions apply to every sender. Keep private facts out of instructions.
 Migration 004 reserves pre-upgrade shared memory for the owner.
+
+For an active or paused hire, call `hires.readSettings` with its ID. Send the
+complete result (`id`, `revision`, `name`, `model`, `instructions`) with your edits
+to `hires.update`. Creation limits apply; empty instructions clear the prompt.
+Success returns the public hire profile and advances the settings revision
+independently of memory. A stale revision, live lease or retired hire returns
+`unavailable`. Re-read before reconciling changes. Edits affect subsequent
+claims including queued messages and retries. Before changing models, let
+work finish, pause, then match the worker configuration before resuming.
 
 ## Delegate a task and get the answer
 
@@ -181,7 +190,7 @@ Set these additional environment variables before starting the executable.
 | --- | --- |
 | SERVER_URL | Organization relay origin |
 | HIRE_ID | UUID of the hire assigned to this worker |
-| HIRE_MODEL | Exact model label chosen at creation |
+| HIRE_MODEL | Exact model label in hire settings |
 | HIRE_MODEL_URL | Full Chat Completions endpoint supporting JSON object mode |
 | HIRE_MODEL_KEY | Optional provider bearer, separate from the worker credential |
 
