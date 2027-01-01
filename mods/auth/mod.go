@@ -64,6 +64,9 @@ func Mod(cfg Config) modkit.Definition {
 		Permissions: []string{storage.QueryMethod, storage.TransactionMethod, people.CreateMethod, people.UpdateMethod, people.GetMethod, api.RevokeMethod},
 		Start:       cfg.validate, Routes: routes,
 		Methods: map[string]modkit.Method{
+			"invite":          modkit.Handle("Invite or renew a verified email for seven days; share the sign-in URL manually", cfg.invite),
+			"invitations":     modkit.Handle("List active invitations as the organization owner", cfg.invitations),
+			"cancelInvite":    modkit.Handle("Cancel a pending invitation by email", cancelInvite),
 			"createKey":       modkit.Handle("Create a personal API key and return its bearer once", createKey),
 			"listCredentials": modkit.Handle("List up to 100 active personal credentials after an optional ID", list),
 			"revoke":          modkit.Handle("Revoke a personal credential by ID", cfg.revoke),

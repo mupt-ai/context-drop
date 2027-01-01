@@ -124,7 +124,7 @@ func read[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 	}
 	return out
 }
-func login(t *testing.T, h *modkit.Host, p *provider, name string, status int) *http.Cookie {
+func beginLogin(t *testing.T, h *modkit.Host, p *provider, name string) func() *httptest.ResponseRecorder {
 	t.Helper()
 	start := request(h, "/auth/"+name+"/start?next=/auth/device", "", "", nil, "")
 	check(t, start, 302)
@@ -142,9 +142,15 @@ func login(t *testing.T, h *modkit.Host, p *provider, name string, status int) *
 	path += "?code=ok&state=" + q.Get("state")
 	check(t, request(h, path, "", "", nil, ""), 400)
 	check(t, request(h, path+"x", "", "", cookie, ""), 400)
-	cb := request(h, path, "", "", cookie, "")
+	return func() *httptest.ResponseRecorder { return request(h, path, "", "", cookie, "") }
+}
+
+func login(t *testing.T, h *modkit.Host, p *provider, name string, status int) *http.Cookie {
+	t.Helper()
+	callback := beginLogin(t, h, p, name)
+	cb := callback()
 	check(t, cb, status)
-	check(t, request(h, path, "", "", cookie, ""), 400)
+	check(t, callback(), 400)
 	if status != 302 {
 		return nil
 	}
