@@ -18,6 +18,7 @@ function reset() {
   drawer(false)
   closeMenus()
   if ($('dialog').open) $('dialog').close()
+  $('dialog-title').textContent = ''
   $('dialog-body').replaceChildren()
   for (const [page, template] of templates) $('v-' + page).replaceWith(template.cloneNode(true))
   for (const node of document.querySelectorAll('.count, #account-name, #account-sub, #avatar, #error')) node.textContent = ''
