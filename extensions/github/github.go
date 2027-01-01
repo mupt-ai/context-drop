@@ -149,15 +149,20 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 		}
 		Comment struct{ Body string }
 		PR      struct {
-			Number int
-			Title  string
-			Merged bool
+			Number     int
+			Title      string
+			Merged     bool
+			Base, Head struct{ Ref string }
 		} `json:"pull_request"`
 		Check struct {
 			Name, Conclusion string
 			Pulls            []struct {
 				Number int
-				Base   struct{ Repo struct{ ID int64 } }
+				Base   struct {
+					Ref  string
+					Repo struct{ ID int64 }
+				}
+				Head struct{ Ref string }
 			} `json:"pull_requests"`
 		} `json:"check_run"`
 	}
@@ -166,6 +171,7 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 	}
 	kind := h.Get("X-GitHub-Event")
 	n, text := e.Issue.Number, e.Issue.Title
+	var thread string
 	switch kind {
 	case "issue_comment":
 		if e.Action != "created" || e.Sender.Type == "Bot" {
@@ -175,6 +181,10 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 	case "issues":
 	case "pull_request":
 		n, text = e.PR.Number, e.PR.Title
+		if e.Action == "merged" {
+			return bridge.Event{}, bridge.ErrProvider
+		}
+		thread = github.BranchThread(e.PR.Base.Ref, e.PR.Head.Ref)
 		if e.Action == "closed" && e.PR.Merged {
 			e.Action = "merged"
 		}
@@ -182,7 +192,9 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 		if e.Action != "completed" || len(e.Check.Pulls) != 1 || e.Repository.ID <= 0 || e.Check.Pulls[0].Base.Repo.ID != e.Repository.ID || e.Check.Conclusion == "" {
 			return bridge.Event{Ignore: true}, nil
 		}
-		n, text = e.Check.Pulls[0].Number, e.Check.Name+": "+e.Check.Conclusion
+		pull := e.Check.Pulls[0]
+		thread = github.BranchThread(pull.Base.Ref, pull.Head.Ref)
+		n, text = pull.Number, e.Check.Name+": "+e.Check.Conclusion
 	default:
 		return bridge.Event{Ignore: true}, nil
 	}
@@ -190,5 +202,5 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 	if !targetPattern.MatchString(target) || e.Installation.ID <= 0 || e.Action == "" {
 		return bridge.Event{}, bridge.ErrProvider
 	}
-	return bridge.Event{Incoming: extensions.Incoming{Account: strconv.FormatInt(e.Installation.ID, 10), Kind: kind + "." + e.Action, Sender: e.Sender.Login, Target: target, Text: text}}, nil
+	return bridge.Event{Incoming: extensions.Incoming{Account: strconv.FormatInt(e.Installation.ID, 10), Kind: kind + "." + e.Action, Sender: e.Sender.Login, Target: target, Thread: thread, Text: text}}, nil
 }

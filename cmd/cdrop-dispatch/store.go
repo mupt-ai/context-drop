@@ -36,16 +36,22 @@ func openStore(path string) (*store, error) {
 }
 
 type checkpoint struct {
-	After   int64  `json:"after"`
-	Pending int64  `json:"pending"`
-	Check   string `json:"check"`
-	key     [32]byte
+	After      int64  `json:"after"`
+	Pending    int64  `json:"pending"`
+	Generation string `json:"generation,omitempty"`
+	Check      string `json:"check"`
+	key        [32]byte
 }
 
 // Bind the checksum to this route without recording its addresses, credentials
 // or payload. This detects accidents, not malicious edits by the operator.
 func (c checkpoint) encode() []byte {
-	c.Check = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%x:%d:%d", c.key, c.After, c.Pending)))
+	data := fmt.Appendf(nil, "%x:%d:%d", c.key, c.After, c.Pending)
+	// Preserve the original checksum for non-watch routes.
+	if c.Generation != "" {
+		data = fmt.Appendf(data, ":%s", c.Generation)
+	}
+	c.Check = fmt.Sprintf("%x", sha256.Sum256(data))
 	b, _ := json.Marshal(c)
 	return append(b, '\n')
 }
