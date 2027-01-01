@@ -16,7 +16,8 @@ type testContext struct {
 	caller modkit.Identity
 }
 
-func (c testContext) Caller() modkit.Identity { return c.caller }
+func (c testContext) Caller() modkit.Identity  { return c.caller }
+func (c testContext) Invoker() modkit.Identity { return c.caller }
 func (c testContext) Self() modkit.Identity {
 	return modkit.Identity{ID: api.Name, Provider: true, Namespace: "org"}
 }
