@@ -112,6 +112,80 @@ test('retry after failed discovery restores the requested screen; navigation and
   assert.doesNotMatch($('#app').textContent, /Ada Lovelace|person:grace/)
 })
 
+const orgMethods = [{name: 'organizations.list'}, {name: 'organizations.create'}]
+function orgSession(owner, methods, invoke) {
+  return (path, body) => {
+    if (path === '/auth/session') return Response.json({credential: {identity_id: 'person:ada', owner}})
+    if (path === '/discover') return Response.json({result: methods})
+    if (path === '/invoke') return invoke(body)
+    if (path === '/auth/logout') return new Response(null, {status: 204})
+    throw Error(`Unexpected request: ${path}`)
+  }
+}
+
+for (const owner of [false, true]) {
+  test(`organization management requires ${owner ? 'callable methods' : 'ownership'}`, async t => {
+    const methods = owner ? orgMethods.map(m => ({...m, event: true})) : orgMethods
+    const {$, visible, calls} = await openConsole(t, '#org-settings', orgSession(owner, methods))
+    await visible('#org-btn')
+    $('#org-btn').click()
+    await visible('#org-menu a[href="#org-settings"]')
+    assert.equal($('#create-org').hidden, true)
+    assert.equal(calls.some(c => c.path === '/invoke'), false)
+  })
+}
+
+test('owners create, check pending setup and retry failed provisioning without forwarding credentials', async t => {
+  const org = {slug: 'acme', url: 'https://acme.example/path?private=1#private', status: 'pending'}
+  let unavailable = true
+  const {$, visible, calls} = await openConsole(t, '?private=2#org-settings', orgSession(true, orgMethods, body => {
+    if (body.name === 'organizations.create') return Response.json({result: org})
+    if (unavailable) return new Response(null, {status: 503})
+    return Response.json({result: [org, {slug: 'unsafe', status: 'ready', url: 'javascript:alert(1)'}]})
+  }))
+  await visible('#org-btn')
+  $('#org-btn').click()
+  await visible('#org-switcher button')
+  unavailable = false
+  $('#org-switcher button').click()
+  await t.waitFor(() => assert.match($('#org-switcher').textContent, /Pending/))
+  assert.equal($('#org-switcher a'), null)
+  $('#create-org').click()
+  await visible('dialog[open] input[name=slug]')
+  $('#dialog input').value = 'acme'
+  $('#dialog form').requestSubmit()
+  await visible('#dialog [role=status]')
+  assert.match($('#dialog').textContent, /pending/i)
+  assert.equal($('#dialog a'), null)
+  $('#dialog-close').click()
+  org.status = 'failed'
+  $('#org-btn').click()
+  await visible('#org-switcher button')
+  assert.match($('#org-switcher button').textContent, /Failed/)
+  $('#org-switcher button').click()
+  assert.equal($('#dialog input').value, 'acme')
+  org.status = 'ready'
+  $('#dialog form').requestSubmit()
+  await visible('#dialog a')
+  assert.equal($('#dialog a').href, 'https://acme.example/console/')
+  $('#dialog-close').click()
+  $('#org-btn').click()
+  await visible('#org-switcher a')
+  assert.equal($('#org-switcher a').href, 'https://acme.example/console/')
+  assert.equal($('#org-switcher a').getAttribute('referrerpolicy'), 'no-referrer')
+  const create = {name: 'organizations.create', input: {slug: 'acme'}}
+  const requests = calls.filter(c => c.path === '/invoke').map(c => c.body)
+  assert.deepEqual(requests.filter(b => b.name === create.name), [create, create])
+  for (const body of requests.filter(b => b.name !== create.name)) {
+    assert.deepEqual(body, {name: 'organizations.list', input: {}})
+  }
+  $('#account-btn').click()
+  $('#account-signout').click()
+  await visible('#signin')
+  assert.doesNotMatch(document.body.textContent, /acme/)
+  assert.equal(document.querySelector('a[href*="acme.example"]'), null)
+})
+
 test('an expired session during message submission discards the open draft and directory', async t => {
   const {$, visible, calls} = await openConsole(t, '#people', (path, body) => {
     if (path === '/auth/session') return current()

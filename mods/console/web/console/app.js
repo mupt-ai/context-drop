@@ -1,4 +1,5 @@
 import { $, show } from '../shared/dom.js'
+import { organizations } from './organizations.js'
 
 // One server is one organization. No organization or credential is selected
 // by a fragment, query parameter or client-side profile.
@@ -10,9 +11,10 @@ const screens = new Map(Object.entries({
 }))
 const templates = new Map([...screens.keys()].map(page => [page, $('v-' + page).cloneNode(true)]))
 const links = document.querySelectorAll('.nav-item[data-view]')
-let session, methods, pageController
+let session, methods, pageController, shellController
 
 function reset() {
+  shellController?.abort()
   pageController?.abort()
   session = methods = null
   drawer(false)
@@ -74,6 +76,13 @@ async function route() {
     $('error').textContent = err?.message || String(err)
     show('error', true)
   }
+  try {
+    const screen = await import(`./${screens.get(page)}.js`)
+    if (!signal.aborted) await screen.mount({page, root, session, methods, count, go, error, ...actions(signal)})
+  } catch (err) { error(err) }
+}
+
+function actions(signal) {
   const has = name => methods?.some(m => m.name === name && !m.event) ?? false
   const invoke = async (name, input = {}) => {
     signal.throwIfAborted()
@@ -82,10 +91,7 @@ async function route() {
     signal.throwIfAborted()
     return response.result
   }
-  try {
-    const screen = await import(`./${screens.get(page)}.js`)
-    if (!signal.aborted) await screen.mount({page, root, session, methods, signal, count, go, error, has, invoke})
-  } catch (err) { error(err) }
+  return {signal, has, invoke}
 }
 
 async function start() {
@@ -99,6 +105,8 @@ async function start() {
     if (!Array.isArray(catalog.result)) throw new Error('Invalid discovery response.')
     methods = catalog.result.filter(m => !['auth.createKey', 'hires.workerKey', 'hires.rotateWorkerKey'].includes(m.name))
     session = current
+    shellController = new AbortController()
+    if (current.credential.owner === true) organizations(actions(shellController.signal))
     const org = window.location.hostname
     $('org-name').textContent = $('topbar-org').textContent = org
     $('org-letter').textContent = org[0]?.toUpperCase() || 'C'

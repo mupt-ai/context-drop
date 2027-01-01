@@ -147,7 +147,11 @@
           <span class="clip" id="org-name"></span>
           <svg class="icon" aria-hidden="true"><use href="#i-updown"/></svg>
         </button>
-        <div class="menu down" id="org-menu" role="menu" aria-label="Organization" hidden><a class="menu-item" role="menuitem" href="#org-settings">Organization settings</a></div>
+        <div class="menu down" id="org-menu" role="menu" aria-label="Organization" hidden>
+          <div id="org-switcher" role="group" aria-label="Organizations" hidden></div>
+          <button type="button" class="menu-item" role="menuitem" id="create-org" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Create an Org</button>
+          <a class="menu-item" role="menuitem" href="#org-settings">Organization settings</a>
+        </div>
       </div>
     </div>
     <nav class="sb-body" aria-label="Pages">
