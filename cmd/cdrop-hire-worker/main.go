@@ -55,7 +55,11 @@ func run(ctx context.Context, get func(string) string) error {
 	if path != "" {
 		relay = fileRelay{ctx, endpoint, path}
 	}
-	model, err := newModel(get("HIRE_MODEL_URL"), get("HIRE_MODEL"), get("HIRE_MODEL_KEY"))
+	box, err := configureSandbox(ctx, get)
+	if err != nil {
+		return err
+	}
+	model, err := newModel(get("HIRE_MODEL_URL"), get("HIRE_MODEL"), get("HIRE_MODEL_KEY"), box)
 	if err != nil {
 		return err
 	}
