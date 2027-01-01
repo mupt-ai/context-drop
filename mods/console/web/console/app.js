@@ -60,6 +60,7 @@ async function route() {
   const {signal} = pageController
   const hash = window.location.hash.slice(1).split(/[/?]/)[0]
   const page = screens.has(hash) ? hash : 'agents'
+  $('content').classList.toggle('fill', page === 'inbox' || page === 'messages')
   const root = templates.get(page).cloneNode(true)
   $('v-' + page).replaceWith(root)
   for (const name of screens.keys()) show('v-' + name, name === page)

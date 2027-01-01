@@ -136,7 +136,9 @@ export async function mount(ctx) {
     return el("span", { class: "ava", title: id }, span("ava-face", face));
   }
   const matches = (text, q) => text.toLowerCase().includes(q);
-  const history = () => [...mail.values()].filter(m => !agents || isAgent(peer(m)));
+  // Local sends may be visible before earlier incoming mail arrives on poll.
+  const history = () => [...mail.values()].filter(m => !agents || isAgent(peer(m)))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   function row(id, last, count, q) {
     const profile = contacts.get(id);
     const sub = hires.has(id) ? "Hire · " + profile.state : [id, profile?.email, profile?.state].filter(Boolean).join(" · ");
