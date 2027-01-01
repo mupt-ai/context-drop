@@ -19,8 +19,11 @@ const (
 func Client() api.Client { return api.Client{Name: Name} }
 
 const (
-	HistoryMethod = Name + ".history"
-	ReactMethod   = Name + ".react"
+	HistoryMethod   = Name + ".history"
+	ThreadMethod    = Name + ".thread"
+	ReactMethod     = Name + ".react"
+	UnreactMethod   = Name + ".unreact"
+	ReactionsMethod = Name + ".reactions"
 )
 
 type HistoryInput struct {
@@ -39,10 +42,41 @@ type History struct {
 	Messages []Message `json:"messages"`
 	Cursor   string    `json:"cursor,omitempty"`
 }
+
+// ThreadInput requires a root timestamp even on subsequent pages.
+type ThreadInput struct {
+	Account string `json:"account,omitempty"`
+	Target  string `json:"target"`
+	Thread  string `json:"thread"`
+	Cursor  string `json:"cursor,omitempty"`
+}
+
+type MessageTarget struct {
+	Account string `json:"account,omitempty"`
+	Target  string `json:"target"`
+	TS      string `json:"ts"`
+}
+
+type ReactionCount struct {
+	Emoji string `json:"emoji"`
+	Count int    `json:"count"`
+}
+
 type Reaction struct {
 	Target string `json:"target"`
 	TS     string `json:"ts"`
 	Emoji  string `json:"emoji"`
 }
 
-func (in HistoryInput) ExpectedAccount() string { return in.Account }
+// ReactionInput optionally pins the installation without changing Reaction literals.
+type ReactionInput struct {
+	Account string `json:"account,omitempty"`
+	Target  string `json:"target"`
+	TS      string `json:"ts"`
+	Emoji   string `json:"emoji"`
+}
+
+func (in HistoryInput) ExpectedAccount() string  { return in.Account }
+func (in ThreadInput) ExpectedAccount() string   { return in.Account }
+func (in MessageTarget) ExpectedAccount() string { return in.Account }
+func (in ReactionInput) ExpectedAccount() string { return in.Account }
