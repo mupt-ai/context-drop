@@ -2,7 +2,10 @@
 package server
 
 import (
+	"context"
+	"contextdrop.dev/context-drop/mods/agents"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/organizations"
 	"errors"
 	"net"
 	"net/url"
@@ -10,6 +13,9 @@ import (
 )
 
 type Config struct {
+	Ask                                *agents.AskProvider
+	OrganizationDomain                 string
+	Provision                          func(context.Context, organizations.Job) error
 	Bundles                            []Bundle
 	PublicURL, DatabaseURL, OwnerEmail string
 	AllowSignup                        bool
@@ -18,6 +24,11 @@ type Config struct {
 
 func Environment(get func(string) string) (Config, error) {
 	c := Config{PublicURL: strings.TrimSuffix(get("SERVER_URL"), "/"), DatabaseURL: get("DATABASE_URL"), OwnerEmail: strings.TrimSpace(get("OWNER_EMAIL"))}
+	var err error
+	c.Ask, err = agents.AskEnvironment(get)
+	if err != nil {
+		return Config{}, err
+	}
 	switch get("ALLOW_SIGNUP") {
 	case "true":
 		c.AllowSignup = true
@@ -43,6 +54,9 @@ func Environment(get func(string) string) (Config, error) {
 }
 
 func (c Config) validate() error {
+	if (c.OrganizationDomain == "") != (c.Provision == nil) {
+		return errors.New("organization domain and provisioner must be configured together")
+	}
 	u, err := url.Parse(c.PublicURL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme+"://"+u.Host != c.PublicURL ||
 		(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()))) {

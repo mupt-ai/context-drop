@@ -16,13 +16,14 @@ import (
 // Callbacks use raw IDs. MachineOwner must reject revoked machines.
 // Issue must bind the credential to agent:<agentID> only. Revoke is idempotent.
 type Config struct {
+	Ask          *AskProvider
 	MachineOwner func(ctx modkit.Context, machineID string) (personID string, err error)
 	Issue        func(ctx context.Context, personID, agentID string, ttl time.Duration) (token, credentialID string, err error)
 	Revoke       func(ctx context.Context, credentialID string) error
 }
 
 func Mod(c Config) modkit.Definition {
-	return modkit.Definition{
+	d := modkit.Definition{
 		Name: api.Name, Version: "1.0.0", Description: "Managed agents and machine control",
 		Requires:    map[string]string{storage.Name: "1.1.0", "machines": "1.0.0"},
 		Permissions: []string{storage.QueryMethod, "machines.get"},
@@ -42,6 +43,10 @@ func Mod(c Config) modkit.Definition {
 			"list":     modkit.Handle("Discover up to 100 agents in ID order", list),
 			"read":     modkit.Handle("Read the latest output snapshot", read),
 		}}
+	if c.Ask != nil {
+		d.Methods["ask"] = modkit.Command(modkit.Handle("Send question and latest 16 KiB of output to the configured model, without contacting the live agent", c.Ask.ask), "ask", "target", "question")
+	}
+	return d
 }
 
 var (

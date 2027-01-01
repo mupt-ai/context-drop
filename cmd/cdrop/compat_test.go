@@ -96,6 +96,31 @@ func TestWaitTimeoutDoesNotResend(t *testing.T) {
 	}
 }
 
+func TestDiscoveredAsk(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/discover" {
+			io.WriteString(w, `{"result":[{"name":"agents.ask","input":{"x-cdrop-aliases":["ask"],"x-cdrop-positionals":["target","question"],"properties":{"target":{"type":"string"},"question":{"type":"string"},"send-context":{"type":"boolean"}}}}]}`)
+			return
+		}
+		calls.Add(1)
+		var req struct {
+			Name  string
+			Input map[string]any
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Name != "agents.ask" || len(req.Input) != 3 || req.Input["target"] != "Review" || req.Input["question"] != "what changed?" || req.Input["send-context"] != true {
+			t.Error("unexpected relay call")
+		}
+		io.WriteString(w, `{"result":{"answer":"done","source":"output_snapshot","truncated":false}}`)
+	}))
+	defer s.Close()
+	t.Setenv("CDROP_RELAY_URL", s.URL)
+	t.Setenv("CDROP_RELAY_TOKEN", "cli-test")
+	if err := run(t.Context(), io.Discard, []string{"ask", "Review", "what", "changed?", "--send-context"}); err != nil || calls.Load() != 1 {
+		t.Fatal(err, calls.Load())
+	}
+}
+
 func TestNoImplicitLiveMailbox(t *testing.T) {
 	var calls atomic.Int32
 	commandRelay(t, func(name string, body json.RawMessage) any {

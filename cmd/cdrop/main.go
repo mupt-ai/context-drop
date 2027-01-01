@@ -24,6 +24,7 @@ const usage = `Usage:
   cdrop daemon [SERVER]
   cdrop list [SEARCH...] [-a|--all] [--agent KIND] [--status STATE,...] [--owner ID] [--local|--machine ID] [--json]
   cdrop read TARGET [-n LINES] [--json]
+  cdrop ask TARGET QUESTION... --send-context [--print-json]  (send output snapshot to configured provider)
   cdrop start KIND --name NAME [--machine ID] [--cwd DIR] [--prompt TEXT] [--wait] [--timeout D] [--json] [-- ARGS...]
   cdrop stop TARGET [--timeout D] [--json]
   cdrop send ADDRESS MESSAGE... [--wait] [--timeout D] [--json]
@@ -91,11 +92,6 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 	switch args[0] {
 	case "list", "read", "start", "stop":
 		return agentCommand(cmd, args[0], args[1:])
-	case "ask":
-		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
-			return showUsage()
-		}
-		return errors.New("isolated ask is unavailable; nothing sent (messages.ask contacts the live mailbox)")
 	case "setup", "whoami", "login", "servers", "use", "logout", "daemon":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			return showUsage()

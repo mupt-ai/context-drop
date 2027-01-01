@@ -98,7 +98,7 @@ The distribution wires group expansion through the groups API. The CLI
 reads aliases and positional fields directly from the discovered schema.
 
     cdrop send agent:ID "Ready"
-    cdrop ask group:UUID "Review this change"
+    cdrop messages.ask group:UUID "Review this change"
     cdrop inbox
     cdrop reply MESSAGE_UUID "Looks good"
 

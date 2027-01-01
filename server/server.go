@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"contextdrop.dev/context-drop/mods/hires"
 	"contextdrop.dev/context-drop/mods/machines"
 	"contextdrop.dev/context-drop/mods/messages"
+	"contextdrop.dev/context-drop/mods/organizations"
 	"contextdrop.dev/context-drop/mods/people"
 	"contextdrop.dev/context-drop/mods/permissions"
 	"contextdrop.dev/context-drop/mods/storage"
@@ -34,16 +36,18 @@ type activity struct {
 }
 
 type Server struct {
-	origin      string
-	relay       *core.Runtime
-	host        *modkit.Host
-	policy      *permissions.Policy
-	sockets     sockets
-	activityMu  sync.RWMutex
-	active      map[string]map[string]activity // principal -> credential -> activity
-	credentials sync.RWMutex
-	bootstrap   sync.Mutex
-	initialized bool
+	stopProvision context.CancelFunc
+	workers       sync.WaitGroup
+	origin        string
+	relay         *core.Runtime
+	host          *modkit.Host
+	policy        *permissions.Policy
+	sockets       sockets
+	activityMu    sync.RWMutex
+	active        map[string]map[string]activity // principal -> credential -> activity
+	credentials   sync.RWMutex
+	bootstrap     sync.Mutex
+	initialized   bool
 }
 
 func New(c Config) (*Server, error) {
@@ -94,8 +98,12 @@ func New(c Config) (*Server, error) {
 			schemas = append(schemas, storage.Schema{Mod: b.Definition.Name, Migrations: b.Migrations, Statements: b.Statements})
 		}
 	}
+	if c.Provision != nil {
+		schemas = append(schemas, storage.Schema{Mod: "organizations", Migrations: organizations.Migrations(), Statements: organizations.Statements()})
+	}
 	db := storage.Postgres(c.DatabaseURL, namespace, schemas...)
 	agentConfig := s.agentConfig()
+	agentConfig.Ask = c.Ask
 	identity := auth.Mod(auth.Config{
 		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins,
 		OnCredentialRevoke: s.revoke,
@@ -122,6 +130,9 @@ func New(c Config) (*Server, error) {
 	for _, b := range c.Bundles {
 		defs = append(defs, b.settingsDefinition())
 	}
+	if c.Provision != nil {
+		defs = append(defs, organizations.Mod(organizations.Config{DomainSuffix: c.OrganizationDomain, VerifiedEmail: func(ctx modkit.Context) (string, error) { return auth.VerifiedOwnerEmail(ctx, s.host, ctx.Caller().ID) }}))
+	}
 	if err := s.host.Install(defs...); err != nil {
 		s.Close()
 		return nil, err
@@ -132,9 +143,32 @@ func New(c Config) (*Server, error) {
 		s.Close()
 		return nil, err
 	}
+	if c.Provision != nil {
+		run, stop := context.WithCancel(context.Background())
+		s.stopProvision = stop
+		s.workers.Go(func() {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-run.Done():
+					return
+				case <-ticker.C:
+					_, err := organizations.ProcessOne(run, s.host, c.Provision)
+					if err != nil && run.Err() == nil {
+						log.Print("organization provisioning attempt failed; check the queue and operator service")
+					}
+				}
+			}
+		})
+	}
 	return s, nil
 }
 func (s *Server) Close() error {
+	if s.stopProvision != nil {
+		s.stopProvision()
+		s.workers.Wait()
+	}
 	s.relay.Close()
 	return s.host.Close()
 }
@@ -230,7 +264,7 @@ func allow(id core.Identity, a core.Access) bool {
 		case "http":
 			return id.ID == "auth" || id.ID == "console"
 		case "service":
-			return id.ID == "auth" || id.ID == "agents" || id.ID == "machines" || id.ID == "hires"
+			return id.ID == "organizations" || id.ID == "auth" || id.ID == "agents" || id.ID == "machines" || id.ID == "hires"
 		case "publish":
 			return (id.ID == "messages" || id.ID == "hires") && a.Name == "messages.available"
 		case "invoke":
@@ -270,6 +304,8 @@ func allow(id core.Identity, a core.Access) bool {
 		return true
 	case "agents.stop":
 		return strings.HasPrefix(id.ID, "agent:") || strings.HasPrefix(id.ID, "person:")
+	case "agents.ask":
+		return strings.HasPrefix(id.ID, "person:") || strings.HasPrefix(id.ID, "machine:")
 	case "agents.start":
 		return strings.HasPrefix(id.ID, "person:")
 	}

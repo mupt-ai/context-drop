@@ -34,6 +34,7 @@ import (
 
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/organizations"
 	"contextdrop.dev/context-drop/server"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -109,7 +110,15 @@ func TestOwnerSession(t *testing.T) {
 	origin := "http://" + ts.Listener.Addr().String()
 	cfgSlack := extensions.Config{Transport: readTimeoutFixture{}, AuthorizeURL: provider.URL + "/install", TokenURL: provider.URL + "/slack-token", APIURL: provider.URL + "/api", RedirectURL: origin + "/slack/oauth", ClientID: "app", ClientSecret: "local", WebhookSecret: "hook", Key: bytes.Repeat([]byte("k"), 32)}
 	bundle := server.Bundle{Definition: slack.Mod(cfgSlack), Migrations: slack.Migrations(), Statements: slack.Statements()}
-	app, err := server.New(server.Config{Bundles: []server.Bundle{bundle, mailingBundle("mailing", true), mailingBundle("limited", false)}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
+	provisioned := make(chan organizations.Job, 1)
+	app, err := server.New(server.Config{OrganizationDomain: "teams.example.org", Provision: func(ctx context.Context, job organizations.Job) error {
+		select {
+		case provisioned <- job:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, Bundles: []server.Bundle{bundle, mailingBundle("mailing", true), mailingBundle("limited", false)}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +195,21 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("CreateOrganization", func(t *testing.T) {
+		var org organizations.Organization
+		ownerCall("organizations.create", map[string]string{"slug": "apricot"}, &org)
+		if org.URL != "https://apricot.teams.example.org" {
+			t.Fatal("wrong organization origin")
+		}
+		select {
+		case job := <-provisioned:
+			if job.OwnerEmail != "owner@example.com" || job.URL != org.URL || job.ID == "" {
+				t.Fatal("provisioner did not receive verified owner and stable job")
+			}
+		case <-time.After(12 * time.Second):
+			t.Fatal("provisioner not called")
+		}
+	})
 	if imported {
 		t.Run("ImportedHire", func(t *testing.T) {
 			var list []hires.Hire

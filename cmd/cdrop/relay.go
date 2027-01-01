@@ -158,6 +158,10 @@ func callRelay(cmd client, name string, args []string) error {
 		return err
 	}
 	m, args, err := resolve(list, name, args)
+	// Older servers advertised a live mailbox operation under this isolated alias.
+	if err == nil && name == "ask" && m.Name != "agents.ask" {
+		return errors.New("isolated ask unavailable on this server")
+	}
 	if err != nil {
 		return err
 	}

@@ -132,8 +132,14 @@ function controls(ctx, button, provider, body, status, render) {
   }
   if (status && !status.connected) return;
   if (status?.by) body.append(el("p", { class: "conn-line" }, "Connected by " + status.by));
-  if (has("read") || has("send")) {
+  const slack = name === "slack";
+  const canBrowse = slack && (has("thread") || has("history"));
+  const canReact = slack && (has("react") || has("unreact") || has("reactions"));
+  if (has("read") || has("send") || canBrowse || canReact) {
     const target = el("input", { class: "input", type: "text", autocomplete: "off" });
+    const thread = el("input", { class: "input", autocomplete: "off" });
+    const ts = el("input", { class: "input", autocomplete: "off" });
+    const emoji = el("input", { class: "input", autocomplete: "off", placeholder: "eyes" });
     const message = el("textarea", { class: "input", rows: 4 });
     const result = el("div", { class: "conn-line", role: "status" });
     const buttons = el("div", { class: "conn-acts" });
@@ -147,17 +153,59 @@ function controls(ctx, button, provider, body, status, render) {
       result.replaceChildren(el("p", {}, item.text || item.id));
       if (/^https:\/\//i.test(item.url)) result.append(el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "Open in " + title));
     }));
+    const account = status?.account;
+    if (canBrowse) {
+      async function browse(cursor) {
+        const root = thread.value.trim();
+        if (!root && !has("history")) throw new Error("Enter the thread root timestamp first.");
+        const method = root && has("thread") ? "thread" : "history";
+        const page = await invoke(method, { account, target: destination(), thread: root || undefined, cursor });
+        if (ctx.signal.aborted) return;
+        result.replaceChildren(...page.messages.map(m => el("p", {},
+          el("strong", {}, [m.user, m.id].filter(Boolean).join(" · ")), " ", m.text)));
+        if (!page.messages.length) result.textContent = "No messages on this page.";
+        if (page.cursor) result.append(command("outline", "Next Page", () => browse(page.cursor)));
+      }
+      buttons.append(command("outline", has("history") ? "Read History" : "Read Thread", () => browse()));
+      for (const field of [target, thread]) field.addEventListener("input", () => result.replaceChildren());
+    }
+    if (canReact) {
+      const selected = () => {
+        if (!ts.value.trim()) throw new Error("Enter the exact message timestamp first.");
+        return { account, target: destination(), ts: ts.value.trim() };
+      };
+      if (has("reactions")) buttons.append(command("outline", "Read Reactions", async () => {
+        const counts = await invoke("reactions", selected());
+        if (!ctx.signal.aborted) result.textContent = counts.map(r => `:${r.emoji}: ${r.count}`).join(" · ") || "No reactions.";
+      }));
+      for (const [method, label] of [["react", "Add Reaction"], ["unreact", "Remove Reaction"]]) {
+        if (!has(method)) continue;
+        buttons.append(command("outline", label, async () => {
+          const input = { ...selected(), emoji: emoji.value.trim() };
+          if (!input.emoji) throw new Error("Enter an emoji name first.");
+          if (!window.confirm(`${label} :${input.emoji}: on ${input.target} · ${input.ts} as the connected Slack bot?`)) return;
+          await invoke(method, input);
+          if (!ctx.signal.aborted) result.textContent = `Reaction updated on ${input.target} · ${input.ts}.`;
+        }));
+      }
+    }
     if (has("send")) buttons.append(command("primary", name === "slack" ? "Send Message" : "Post Comment", async () => {
       const to = destination();
       if (!message.value.trim()) throw new Error("Write a message first.");
-      if (!window.confirm(`Post to ${to} on ${title} from the org’s connected account?`)) return;
-      const receipt = await invoke("send", { target: to, text: message.value });
+      const root = slack ? thread.value.trim() : "";
+      const where = root ? `${to} · thread ${root}` : to;
+      if (!window.confirm(`Post to ${where} on ${title} from the org’s connected account?`)) return;
+      const receipt = await invoke("send", { target: to, text: message.value, ...(root && { thread: root }) });
       if (ctx.signal.aborted) return;
       message.value = "";
       result.textContent = "Posted to " + to + (receipt.id ? " · " + receipt.id : "");
     }));
     body.append(el("div", { class: "conn-block conn-form" },
       el("label", { class: "field left" }, provider.target, target),
+      (canBrowse || (slack && has("send"))) && el("label", { class: "field left" },
+        has("history") ? "Thread root timestamp (blank for channel)" : "Thread root timestamp", thread),
+      canReact && el("label", { class: "field left" }, "Message timestamp for reactions", ts),
+      canReact && (has("react") || has("unreact")) && el("label", { class: "field left" }, "Emoji name", emoji),
       has("send") && el("label", { class: "field left" }, name === "slack" ? "Message" : "Comment", message), buttons, result));
   }
   if (has("disconnect")) body.append(el("div", { class: "conn-off" }, command("outline danger", "Disconnect " + title, async () => {

@@ -20,7 +20,12 @@ func Mod(c extensions.Config) modkit.Definition { return bridge.Mod(linear.Name,
 func Migrations() []string                      { return bridge.Migrations() }
 func Statements() map[string]string             { return bridge.Statements() }
 
-type provider struct{}
+// ModWithIssueUpdates additionally exposes the separately permissioned issue editor.
+func ModWithIssueUpdates(c extensions.Config) modkit.Definition {
+	return bridge.Mod(linear.Name, c, provider{updates: true})
+}
+
+type provider struct{ updates bool }
 
 func (provider) Authorize(q url.Values) {
 	q.Set("scope", "read,write")
@@ -107,9 +112,17 @@ func (provider) Event(secret string, h http.Header, raw []byte) (bridge.Event, e
 	return bridge.Event{Incoming: extensions.Incoming{Account: e.OrganizationID, Kind: e.Type, Sender: d.UserID, Target: d.IssueID, Thread: d.ParentID, Text: d.Body, Delivery: d.ID}}, nil
 }
 
-func (provider) Tools(b *bridge.Bridge) map[string]modkit.Method {
-	return map[string]modkit.Method{"details": bridge.ReadTool(b, "Read one Linear issue and its latest comments", details)}
+func (p provider) Tools(b *bridge.Bridge) map[string]modkit.Method {
+	methods := map[string]modkit.Method{
+		"details": bridge.ReadTool(b, "Read one Linear issue and its latest comments", details),
+		"search":  bridge.ReadTool(b, "Search issues in the exact Linear account from status, 20 at a time", search),
+	}
+	if p.updates {
+		methods["update_issue"] = bridge.Tool(b, "Replace title or description on one issue UUID in the specified account; requires confirm=true", updateIssue)
+	}
+	return methods
 }
+
 func details(ctx context.Context, c bridge.Client, g bridge.Grant, in api.Target) (linear.Details, error) {
 	if strings.TrimSpace(in.Target) == "" {
 		return linear.Details{}, bridge.ErrProvider

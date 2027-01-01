@@ -48,3 +48,37 @@ bearer token. Rotate tokens only within the same organization and identity.
 Stop and reconcile before reinstalling a provider or restoring the relay;
 `events` cannot detect a new installation with the same account ID. A
 custom provider Deliver callback bypasses the inbox this command consumes.
+
+## Watch one GitHub PR and branch pair
+
+Use a separate directory and grant only `github.feed` and `messages.send`.
+Enable the corresponding GitHub App webhook and upgrade the relay before
+initializing. Use the exact installation ID, case-sensitive repository name,
+PR number, short base and head branch names (in that order), and one kind:
+
+```sh
+mkdir -m 700 "$HOME/pr-state"
+watch_pr() {
+  cdrop-dispatch "$HOME/pr-state" github 42 'org/repo#7' agent:triage \
+    watch main fix/x pull_request.merged "$@"
+}
+watch_pr init
+watch_pr run
+```
+
+Watch `init` reads the current feed tip and installation generation, without
+replay or delivery. Schedule `run` only. Use `watch_pr ack 17` for manual
+recovery as above. Changing any constraint or reinstalling requires a new
+watch after reconciliation. The relay filters by account, target and kind;
+the dispatcher verifies those fields and consumes up to 100 matching feed
+entries per run. It skips entries with different or missing branch evidence,
+including events ingested by older relays. GitHub PR and check events carry
+an opaque hash of both webhook refs in `Thread`; this allows comparison,
+not secrecy against guessing. Matching is at event time, not a live check
+of branch ownership, fork identity, or current PR state.
+
+Choose `pull_request.opened`, `pull_request.reopened`, `pull_request.synchronize`,
+`pull_request.ready_for_review`, `pull_request.closed` (unmerged),
+`pull_request.merged` or `check_run.completed`. A completed check is not
+aggregate CI success. Notifications omit sender and text. No GitHub writes,
+subscription service or background polling are started.

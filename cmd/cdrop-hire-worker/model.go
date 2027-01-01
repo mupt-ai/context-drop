@@ -42,10 +42,16 @@ func newModel(endpoint, name, key string, box *sandbox) (worker.Runner, error) {
 		}
 		rules := j.Instructions + "\n" + contract
 		var grants []api.Grant
-		local := box != nil && j.Turn.Sender == box.sender
-		if local {
-			grants = append(grants, api.Grant{Sender: box.sender, Method: sandboxMethod, Target: sandboxTarget})
-			rules += sandboxContract
+		var capability api.Grant
+		if box != nil && j.Turn.Sender == box.sender {
+			capability = api.Grant{Sender: box.sender, Method: sandboxMethod, Target: sandboxTarget}
+			if box.remote != nil {
+				capability.Method, capability.Target = workspaceMethod, "sh"
+				rules += workspaceContract
+			} else {
+				rules += sandboxContract
+			}
+			grants = append(grants, capability)
 		}
 		if j.Tools != nil {
 			grants = append(grants, j.Tools.Grants...)
@@ -80,8 +86,8 @@ func newModel(endpoint, name, key string, box *sandbox) (worker.Runner, error) {
 				break
 			}
 			var obs api.Observation
-			if answer.Method == sandboxMethod {
-				if !local || answer.Target != sandboxTarget || answer.Text == "" {
+			if answer.Method == sandboxMethod || answer.Method == workspaceMethod {
+				if answer.Method != capability.Method || answer.Target != capability.Target || answer.Text == "" {
 					break
 				}
 				obs, err = box.execute(ctx, answer.Text)

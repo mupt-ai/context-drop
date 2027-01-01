@@ -1,4 +1,9 @@
-# Optional local computation for a hire
+# Optional computation for a hire
+
+Choose at most one mode: [persistent remote workspace](WORKSPACE.md) or
+fresh local JavaScript. There is no fallback between them.
+
+## Local JavaScript
 
 Off by default. The worker can offer one exact **person** sender a fresh
 JavaScript interpreter per call. It is not a shell, workspace, provider or
