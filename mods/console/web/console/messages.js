@@ -8,6 +8,13 @@ const chip = (action, text) => el("button", { type: "button", class: "msg-chip",
 const button = (glyph, label, action) => el("button", {
   type: "button", class: "icon-btn", title: label, "aria-label": label, ...action,
 }, icon(glyph));
+const fileSize = size => size < 1024 ? size + " B" : Math.ceil(size / 1024) + " KiB";
+async function upload(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return { name: file.name, data: btoa(binary) };
+}
 const day = date => date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 const time = (iso, brief = false) => {
   if (!iso) return null;
@@ -126,7 +133,9 @@ export async function mount(ctx) {
   const box = el("textarea", { class: "input growing", rows: 1, "aria-label": "Message" });
   const submit = button("send-up", "Send (Enter)", { type: "submit", class: "btn primary" });
   const tray = div("draft-files"), status = el("span", { class: "send-status", role: "status" });
-  const form = el("form", { class: "chat-composer" }, tray, box, status, submit);
+  const attach = button("plus", "Attach files (4 files, 512 KiB total)", {});
+  const picker = el("input", { type: "file", multiple: "", hidden: "" });
+  const form = el("form", { class: "chat-composer" }, tray, picker, attach, box, status, submit);
   reply.append(form);
   get("jump-text").textContent = "Latest";
   get("day").removeAttribute("aria-hidden");
@@ -222,6 +231,12 @@ export async function mount(ctx) {
       span("clip", name(m.from)), icon("to", "icon between"), span("clip", name(m.to)));
     const content = div("bubble", m.kind === "ask" && div("bubble-tag", icon("help"), "Question"),
       parent && chip({ "data-hit": parent.id }, span("clip", "↩ " + unmarked(parent.body).slice(0, 72))), div("md", prose(m.body)));
+    m.attachments?.forEach((file, index) => {
+      const action = has("messages.download");
+      const attrs = action ? { type: "button", "data-download": m.id, "data-index": index } : {};
+      content.append(div("file-card", el(action ? "button" : "div", { class: "file-name", ...attrs },
+        el("bdi", {}, file.name), el("small", {}, action && "Download · ", fileSize(file.size)))));
+    });
     const foot = [];
     if (canReply(m)) foot.push(chip({ "data-reply": m.id }, "Reply"));
     if (m.status) foot.push(span("msg-state", m.status));
@@ -276,6 +291,7 @@ export async function mount(ctx) {
     const draft = drafts.get(current);
     if (!draft) return;
     const busy = draft.busy, bytes = new TextEncoder().encode(box.value).length;
+    attach.disabled = !!busy;
     box.readOnly = !!busy;
     box.style.height = "auto";
     box.style.height = Math.min(box.scrollHeight, 180) + "px";
@@ -289,8 +305,11 @@ export async function mount(ctx) {
     reply.hidden = !current || !(hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent);
     box.placeholder = (draft.parent ? "Reply to " : "Message ") + name(current);
     box.value = draft.text;
+    attach.hidden = !!hire || !has("messages.download");
     tray.replaceChildren();
     if (draft.parent) tray.append(chip({ "data-cancel": "" }, [span("clip", "↩ " + draft.parent.body.slice(0, 80)), icon("x")]));
+    draft.files?.forEach((file, index) => tray.append(chip({ "data-remove": index, title: "Remove " + file.name },
+      [span("clip", file.name, " · ", fileSize(file.size)), icon("x")])));
     fit();
   }
 
@@ -371,8 +390,11 @@ export async function mount(ctx) {
     try {
       if (hire) await invoke("hires.send", { id: hire.id, text: body });
       else {
-        const sent = draft.parent ? [await invoke("messages.reply", { id: draft.parent.id, body })]
-          : await invoke("messages.send", { to: id, body });
+        const input = { body };
+        if (draft.files?.length) input.attachments = await Promise.all(draft.files.map(upload));
+        if (signal.aborted) return;
+        const sent = draft.parent ? [await invoke("messages.reply", { id: draft.parent.id, ...input })]
+          : await invoke("messages.send", { to: id, ...input });
         for (const m of sent) mail.set(m.id, m);
         if (draft.parent) {
           const parent = mail.get(draft.parent.id);
@@ -392,6 +414,23 @@ export async function mount(ctx) {
     }
   }
 
+  let pickingFor;
+  on(attach, "click", () => {
+    pickingFor = current;
+    picker.click();
+  });
+  on(picker, "change", () => {
+    const draft = drafts.get(current), selected = Array.from(picker.files);
+    picker.value = "";
+    if (current !== pickingFor || draft.busy || attach.hidden) return;
+    const files = [...(draft.files || []), ...selected];
+    if (files.length > 4 || files.some(f => !f.size) || files.reduce((n, f) => n + f.size, 0) > 512 * 1024) {
+      throw new Error("Choose up to 4 nonempty files totaling at most 512 KiB.");
+    }
+    draft.files = files;
+    composer();
+    box.focus();
+  });
   on(form, "submit", send);
   on(box, "input", () => { drafts.get(current).text = box.value; fit(); });
   on(box, "keydown", e => {
@@ -424,6 +463,20 @@ export async function mount(ctx) {
       delete drafts.get(current).parent;
       composer();
       box.focus();
+    } else if (data.remove !== undefined && !drafts.get(current).busy) {
+      drafts.get(current).files.splice(Number(data.remove), 1);
+      composer();
+      box.focus();
+    } else if (data.download) {
+      target.disabled = true;
+      try {
+        const file = await invoke("messages.download", { id: data.download, index: Number(data.index) });
+        if (signal.aborted) return;
+        const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
+        const href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+        setTimeout(() => URL.revokeObjectURL(href), 30000);
+        el("a", { href, download: file.name }).click();
+      } finally { target.disabled = false; }
     } else if (data.copy !== undefined) {
       await navigator.clipboard.writeText(data.copy);
       if (!signal.aborted) target.replaceChildren(icon("check"));

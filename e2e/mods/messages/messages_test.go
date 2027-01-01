@@ -3,6 +3,7 @@ package messages_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -193,6 +194,65 @@ func TestOfflineDelivery(t *testing.T) {
 	if got := page(t, from, false, all, 3)[0]; got.ReadAt == nil || !got.ReadAt.Equal(*read.ReadAt) {
 		t.Fatal(got)
 	}
+}
+
+func TestPrivateAttachments(t *testing.T) {
+	r, _ := start(t, demo.FreshDatabase(t), "primary", messages.Config{Resolve: func(modkit.Context, string) ([]string, error) { return []string{person, agent}, nil }})
+	from, human, bot := client{r, sender}, client{r, person}, client{r, agent}
+	// Two copies of a full-size attachment would overflow a relay response if
+	// send or list returned the file contents instead of metadata.
+	big := api.Upload{Name: "sample.bin", Data: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 512*1024))}
+	small := api.Upload{Name: "note.txt", Data: "aGk="}
+	send := api.SendInput{To: "group:team", Body: "review", Attachments: []api.Upload{big, small}}
+	_, err := api.Send(from, send)
+	reject(t, err, "invalid_input")
+	send.Attachments = []api.Upload{big}
+	copies, err := api.Send(from, send)
+	if err != nil || len(copies) != 2 {
+		t.Fatal(err, len(copies))
+	}
+	first := copies[0].ID
+	for _, c := range []client{human, from} {
+		got, err := api.Download(c, api.DownloadInput{ID: first})
+		if err != nil || got != big {
+			t.Fatalf("download for %s: %v, %d encoded bytes", c.id, err, len(got.Data))
+		}
+	}
+	for _, id := range []string{first, copies[1].ID} {
+		_, err := api.Download(client{r, "key:two"}, api.DownloadInput{ID: id})
+		reject(t, err, "not_found")
+	}
+	// Even a recipient of the same group send cannot use another copy.
+	_, err = api.Download(bot, api.DownloadInput{ID: first})
+	reject(t, err, "not_found")
+	listed := page(t, from, false, api.ListInput{}, 2)
+	if listed[0].DeliveredAt != nil || listed[0].ReadAt != nil {
+		t.Fatal("download changed receipts")
+	}
+	inbox := page(t, human, true, api.ListInput{}, 1)
+	for _, m := range []api.Message{copies[0], listed[1], inbox[0]} {
+		if !slices.Equal(m.Attachments, []api.Attachment{{Name: big.Name, Size: 512 * 1024}}) {
+			t.Fatal(m.Attachments)
+		}
+	}
+	reply := api.ReplyInput{ID: first, Body: "done", Attachments: []api.Upload{small, small, small, small, small}}
+	_, err = api.Reply(human, reply)
+	reject(t, err, "invalid_input")
+	reply.Attachments = []api.Upload{{Name: "zero", Data: "AA=="}, small}
+	child, err := api.Reply(human, reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := api.DownloadInput{ID: child.ID, Index: 1}
+	got, err := api.Download(from, get)
+	if err != nil || got != small {
+		t.Fatal(got, err)
+	}
+	_, err = api.Download(bot, get)
+	reject(t, err, "not_found")
+	get.Index = 2
+	_, err = api.Download(from, get)
+	reject(t, err, "not_found")
 }
 
 func TestReplyBounds(t *testing.T) {
