@@ -1,120 +1,137 @@
-// Offline DOM fixture. No HTTP server, account or browser binary required.
+// Run the shipped HTML and native ES modules offline; only the HTTP boundary is fake.
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
-const vm = require('node:vm')
+const {readFileSync} = require('node:fs')
 const {Window} = require('happy-dom')
-const asset = file => fs.readFileSync(__dirname + '/../../../mods/console/' + file, 'utf8')
-const tick = () => new Promise(resolve => setImmediate(resolve))
-const object = {type: 'object', properties: {}}
-const catalog = ['people.list', 'messages.list', 'machines.list', 'hires.list',
-  'permissions.list', 'auth.createKey', 'hires.workerKey', 'hires.rotateWorkerKey'].map(name => ({name, input: object}))
-const settings = ['github.status', 'slack.connect', 'linear.disconnect', 'fixture.status']
-for (const name of settings) catalog.push({name, input: {...object, 'x-cdrop-settings': true}})
-catalog.push({name: 'messages.sent', event: true}, {
-  name: 'messages.send', input: {type: 'object', required: ['to', 'body'],
-    properties: {to: {type: 'string'}, body: {type: 'string'}}},
-}, {name: 'example.echo', input: {type: 'string'}})
+const html = readFileSync(__dirname + '/../../../mods/console/index.html', 'utf8')
+const origin = 'https://team.example'
+const unauthorized = () => new Response(null, {status: 401})
+const current = () => Response.json({credential: {identity_id: 'person:ada'}, person: {name: 'Ada Lovelace'}})
+let visit = 0
 
-async function fixture(t, signedIn = true) {
-  const window = new Window({settings: {disableJavaScriptFileLoading: true,
-    disableJavaScriptEvaluation: true, disableCSSFileLoading: true}})
-  t.after(() => window.close())
-  const document = window.document
-  document.write(asset('index.html'))
+async function openConsole(t, url, respond) {
+  const window = new Window({url: origin + '/console/' + url, settings: {
+    disableJavaScriptFileLoading: true, disableCSSFileLoading: true, disableJavaScriptEvaluation: true,
+  }})
+  const {document, Node} = window
   const calls = []
-  const fetch = async (url, options) => {
+  const fetch = async (path, options = {}) => {
     const body = options.body && JSON.parse(options.body)
-    calls.push({url, body, options})
-    if (!signedIn) return new Response(null, {status: 401})
-    switch (url) {
-      case '/auth/session': return Response.json({credential: {identity_id: 'person:ada'}})
-      case '/discover': return Response.json({result: catalog})
-      case '/invoke': return Response.json({result: [{name: '<img src=x>', id: 'a'}]})
-      case '/auth/logout': return new Response(null, {status: 204})
-      case '/auth/device/approve': return Response.json({machine: 'test'})
-      default: throw Error('Unexpected request')
+    calls.push({path, options, body})
+    return respond(path, body)
+  }
+  const globals = {window, document, Node, matchMedia: window.matchMedia.bind(window), fetch}
+  const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
+  t.after(() => {
+    window.close()
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete globalThis[key]
     }
-  }
-  vm.runInNewContext(asset('console.js'), {document, window, fetch})
-  await tick()
+    for (const {path, options} of calls) {
+      assert.equal(new URL(path, origin).origin, origin)
+      assert.equal(options.credentials, 'same-origin')
+      assert.equal(options.mode, 'same-origin')
+      assert.equal(options.redirect, 'error')
+      assert.equal(new Headers(options.headers).has('Authorization'), false)
+    }
+  })
+  Object.assign(globalThis, globals)
+  document.write(html)
+  // Re-run startup for each document, leaving relative screen imports to Node.
+  await import(`../../../mods/console/web/console/app.js?visit=${++visit}`)
   const $ = selector => document.querySelector(selector)
-  const tab = async name => {
-    Array.from($('nav').children).find(b => b.textContent === name).click()
-    await tick()
-  }
-  return {$, tab, calls, expire() { signedIn = false }}
+  const visible = selector => t.waitFor(() => {
+    const node = $(selector)
+    assert.ok(node && !node.closest('[hidden]'), `expected visible ${selector}`)
+  })
+  return {$, visible, calls}
 }
 
-test('signed-out users see local OAuth links before discovery', async t => {
-  const {$, calls} = await fixture(t, false)
-  assert.deepEqual(calls.map(c => c.url), ['/auth/session'])
-  assert.equal($('#login').hidden, false)
-  assert.equal($('a').getAttribute('href'), '/auth/github/start?next=/console/')
+test('anonymous visits offer only local OAuth starts without discovering private methods', async t => {
+  const {$, visible, calls} = await openConsole(t, '?next=https://other.example/#login=untrusted', unauthorized)
+  await visible('#signin')
+  assert.equal($('#app').hidden, true)
+  assert.deepEqual(calls.map(c => c.path), ['/auth/session'])
+  for (const provider of ['github', 'google']) {
+    await visible('#login-' + provider)
+    const link = new URL($('#login-' + provider).href)
+    assert.equal(link.origin + link.pathname, `${origin}/auth/${provider}/start`)
+    assert.equal(link.searchParams.get('next'), '/console/')
+  }
 })
 
-test('authorized lists, message composition, device approval and logout', async t => {
-  const {$, tab, calls} = await fixture(t)
-  assert.equal($('#viewer').textContent, 'person:ada')
-  assert.equal($('#results td').textContent, '<img src=x>')
-  assert.equal($('img'), null)
-  assert.equal(calls.at(-1).body.name, 'people.list')
-  for (const [name, method] of Object.entries({Hires: 'hires.list',
-    'Admin settings': 'permissions.list', Machines: 'machines.list', Messages: 'messages.list'})) {
-    await tab(name)
-    if (name === 'Hires') assert.ok(!Array.from($('select').options).some(o => /workerkey/i.test(o.value)))
-    if (name === 'Admin settings') {
-      const options = Array.from($('select').options, option => option.value)
-      for (const action of settings) assert.ok(options.includes(action))
-      assert.ok(!options.includes('auth.createKey'))
-      assert.ok(!options.includes('example.echo'))
+test('retry after failed discovery restores the requested screen; navigation and sign-out clear private content', async t => {
+  let unavailable = true
+  const name = 'Grace <img src=x>'
+  const {$, visible, calls} = await openConsole(t, '?org=other.example#people', (path, body) => {
+    switch (path) {
+      case '/auth/session': return current()
+      case '/discover': return unavailable
+        ? Response.json({error: {message: 'Catalog unavailable'}}, {status: 503})
+        : Response.json({result: [{name: 'people.list'}, {name: 'people.create', event: true}, {name: 'messages.list'}]})
+      case '/invoke':
+        if (body.name === 'people.list') return Response.json({result: [{id: 'grace', name}]})
+        if (body.name === 'messages.list') return Response.json({result: [{kind: 'send', from: 'person:ada',
+          to: 'person:grace', created_at: '2025-01-01T00:00:00Z', body: 'private message'}]})
+        break
+      case '/auth/logout': return new Response(null, {status: 204})
     }
-    assert.deepEqual(calls.at(-1).body, {name: method, input: {}})
-  }
-  $('select').value = 'messages.send'
-  $('select').onchange()
-  $('#actions input').value = 'person:b'
-  $('#actions textarea').value = 'Hello'
-  $('#actions form').requestSubmit()
-  await tick()
-  assert.deepEqual(calls.at(-1).body, {name: 'messages.send', input: {to: 'person:b', body: 'Hello'}})
-  await tab('Machines')
-  $('#device input').value = 'ABCD-EFGH'
-  $('#device').requestSubmit()
-  await tick()
-  assert.equal(calls.at(-1).url, '/auth/device/approve')
-  assert.deepEqual(calls.at(-1).body, {code: 'ABCD-EFGH'})
-  $('#logout').click()
-  await tick()
-  assert.equal(calls.at(-1).url, '/auth/logout')
-  assert.equal($('#results').textContent, '')
-  assert.equal($('#login').hidden, false)
-  for (const {options} of calls) {
-    assert.equal(options.credentials, 'same-origin')
-    assert.equal(options.mode, 'same-origin')
-    assert.equal(new Headers(options.headers).has('Authorization'), false)
-  }
+    throw Error(`Unexpected request: ${path} ${body?.name}`)
+  })
+  await visible('#solo-error')
+  assert.match($('#solo-error').textContent, /Catalog unavailable/)
+  assert.equal($('#app').hidden, true)
+  unavailable = false
+  await visible('#retry')
+  $('#retry').click()
+  await visible('#people-rows tr')
+  assert.equal($('#org-name').textContent, 'team.example')
+  assert.equal($('#account-name').textContent, 'Ada Lovelace')
+  assert.ok($('#people-rows').textContent.includes(name))
+  assert.equal($('#people-rows img'), null)
+  assert.equal($('#invite-people').hidden, true, 'events do not authorize actions')
+
+  const activity = $('a[href="#activity"]')
+  await visible('a[href="#activity"]')
+  activity.click()
+  await visible('#activity-rows tr')
+  assert.equal(activity.getAttribute('aria-current'), 'page')
+  assert.equal($('#v-people').hidden, true)
+  assert.match($('#activity-rows').textContent, /person:grace/)
+  assert.doesNotMatch($('#v-activity').textContent, /private message/)
+  assert.deepEqual(calls.filter(c => c.path === '/invoke').map(c => c.body.name), ['people.list', 'messages.list'])
+
+  $('#account-btn').click()
+  await visible('#account-signout')
+  $('#account-signout').click()
+  await visible('#signin')
+  assert.equal(calls.at(-1).path, '/auth/logout')
+  assert.equal(calls.at(-1).options.method, 'POST')
+  assert.equal($('#app').hidden, true)
+  assert.doesNotMatch($('#app').textContent, /Ada Lovelace|person:grace/)
 })
 
-test('generic JSON invocation, invalid input and expiry', async t => {
-  const {$, tab, calls, expire} = await fixture(t)
-  await tab('Methods')
-  assert.doesNotMatch($('select').textContent, /auth.createKey|messages.sent/)
-  $('select').value = 'example.echo'
-  $('select').onchange()
-  const before = calls.length
-  $('textarea').value = '{'
-  $('#actions form').requestSubmit()
-  await tick()
-  assert.equal(calls.length, before)
-  assert.match($('#results').textContent, /JSON/)
-  $('textarea').value = '"hello"'
-  $('#actions form').requestSubmit()
-  await tick()
-  assert.deepEqual(calls.at(-1).body, {name: 'example.echo', input: 'hello'})
-  expire()
-  await tab('Members')
-  assert.equal($('#workspace').hidden, true)
-  assert.equal($('#results').textContent, '')
-  assert.equal($('#viewer').textContent, '')
+test('an expired session during message submission discards the open draft and directory', async t => {
+  const {$, visible, calls} = await openConsole(t, '#people', (path, body) => {
+    if (path === '/auth/session') return current()
+    if (path === '/discover') return Response.json({result: [{name: 'people.list'}, {name: 'messages.send'}]})
+    if (body?.name === 'people.list') return Response.json({result: [{id: 'bob', name: 'Bob'}]})
+    if (body?.name === 'messages.send') return unauthorized()
+    throw Error(`Unexpected request: ${path}`)
+  })
+  const message = 'button[aria-label="Message Bob"]'
+  await visible(message)
+  $(message).click()
+  await visible('dialog[open] textarea')
+  assert.match($('#dialog-title').textContent, /Bob/)
+  $('#dialog textarea').value = 'confidential draft'
+  $('#dialog form').requestSubmit()
+  await visible('#signin')
+  assert.equal(calls.at(-1).path, '/invoke')
+  assert.deepEqual(calls.at(-1).body, {name: 'messages.send', input: {to: 'person:bob', body: 'confidential draft'}})
+  assert.equal($('#dialog').open, false)
+  assert.doesNotMatch($('#dialog-title').textContent, /Bob/)
+  assert.equal($('#dialog textarea'), null)
+  assert.doesNotMatch($('#app').textContent, /person:bob|Ada Lovelace/)
 })
