@@ -4,11 +4,35 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"contextdrop.dev/context-drop/legacy/agentapi"
 )
+
+func TestListAfterLegacyRetirement(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	id := f.agent(42, "/work/app")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusGone)
+		io.WriteString(w, `{"error":"legacy_endpoint_retired"}`)
+	}))
+	defer server.Close()
+	old := membership
+	defer func() { membership = old }()
+	membership = func() (agentapi.Membership, error) {
+		return agentapi.Membership{Server: server.URL, Machine: "laptop", Org: "acme"}, nil
+	}
+	out, said, err := executeRoot(t, "list", "--json")
+	if err != nil || !json.Valid([]byte(out)) || !strings.Contains(out, id) || !strings.Contains(said, "local sessions only") {
+		t.Fatalf("local fallback: %v %s %s", err, out, said)
+	}
+	if _, _, err := executeRoot(t, "list", "--machine", "remote"); err == nil {
+		t.Fatal("remote selection silently fell back to local sessions")
+	}
+}
 
 func TestListInAnOrgShowsEverySessionHereAndSaysWhichTheOrgCannotReach(t *testing.T) {
 	f := newFakeMachine(t, "darwin")

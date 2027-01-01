@@ -406,6 +406,14 @@ func do(ctx context.Context, client *http.Client, url, credential, approval stri
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
+		if resp.StatusCode == http.StatusGone {
+			var retired struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(raw, &retired) == nil && retired.Error == "legacy_endpoint_retired" {
+				return ErrLegacyRetired
+			}
+		}
 		var e struct {
 			Error *Error `json:"error"`
 		}
@@ -419,6 +427,9 @@ func do(ctx context.Context, client *http.Client, url, credential, approval stri
 	}
 	return json.Unmarshal(raw, out)
 }
+
+// ErrLegacyRetired means this server no longer accepts legacy CLI requests.
+var ErrLegacyRetired = errors.New("this server retired the legacy API; use the native CLI and run cdrop login with your organization's server URL")
 
 // NameSystem is the namer's instructions, for the org server's model as for the programs here.
 const NameSystem = "You name coding agents, the way you would give a teammate a nickname for their job, so that " +
