@@ -31,7 +31,15 @@ func configureExtensions(c *server.Config, get func(string) string) error {
 			cfg.SlackReactions = value("REACTIONS") == "true"
 			b = server.Bundle{Definition: slack.Mod(cfg), Migrations: slack.Migrations(), Statements: slack.Statements()}
 		case "linear":
-			b = server.Bundle{Definition: linear.Mod(cfg), Migrations: linear.Migrations(), Statements: linear.Statements()}
+			makeMod := linear.Mod
+			switch value("ISSUE_UPDATES") {
+			case "true":
+				makeMod = linear.ModWithIssueUpdates
+			case "", "false":
+			default:
+				return errors.New("EXT_LINEAR_ISSUE_UPDATES must be true or false")
+			}
+			b = server.Bundle{Definition: makeMod(cfg), Migrations: linear.Migrations(), Statements: linear.Statements()}
 		case "github":
 			data, err := os.ReadFile(value("PRIVATE_KEY_FILE"))
 			if err != nil {

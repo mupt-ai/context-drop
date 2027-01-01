@@ -31,10 +31,11 @@ func Statements() map[string]string {
  WHERE to_jsonb(a)->>($1::jsonb->>'provider')=$1::jsonb->>'subject'
  OR (email=$1::jsonb->>'email' AND to_jsonb(a)->>($1::jsonb->>'provider') IS NULL)
  ORDER BY (to_jsonb(a)->>($1::jsonb->>'provider')) IS NULL LIMIT 1`,
-		"member":      `SELECT to_jsonb(person_id) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
-		"initialized": `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,
-		"owner":       `SELECT to_jsonb(owner) FROM accounts WHERE owner AND person_id=($1::jsonb->>'person')::uuid`,
-		"lockEmail":   `SELECT 'true'::jsonb FROM pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || ($1::jsonb->>'email'),0))`,
+		"member":         `SELECT to_jsonb(person_id) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
+		"verified_owner": `SELECT to_jsonb(email) FROM accounts WHERE owner AND person_id=($1::jsonb->>'person')::uuid AND (github IS NOT NULL OR google IS NOT NULL)`,
+		"initialized":    `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,
+		"owner":          `SELECT to_jsonb(owner) FROM accounts WHERE owner AND person_id=($1::jsonb->>'person')::uuid`,
+		"lockEmail":      `SELECT 'true'::jsonb FROM pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || ($1::jsonb->>'email'),0))`,
 		"invite": `INSERT INTO invitations(email,expires_at)
  SELECT $1::jsonb->>'email',clock_timestamp()+interval '168 hours'
  WHERE NOT EXISTS (SELECT FROM accounts WHERE email=$1::jsonb->>'email')

@@ -2,7 +2,9 @@
 package server
 
 import (
+	"context"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/organizations"
 	"errors"
 	"net"
 	"net/url"
@@ -10,6 +12,8 @@ import (
 )
 
 type Config struct {
+	OrganizationDomain                 string
+	Provision                          func(context.Context, organizations.Job) error
 	Bundles                            []Bundle
 	PublicURL, DatabaseURL, OwnerEmail string
 	AllowSignup                        bool
@@ -43,6 +47,9 @@ func Environment(get func(string) string) (Config, error) {
 }
 
 func (c Config) validate() error {
+	if (c.OrganizationDomain == "") != (c.Provision == nil) {
+		return errors.New("organization domain and provisioner must be configured together")
+	}
 	u, err := url.Parse(c.PublicURL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme+"://"+u.Host != c.PublicURL ||
 		(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()))) {

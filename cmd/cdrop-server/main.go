@@ -30,6 +30,9 @@ func run() error {
 	if err := configureExtensions(&cfg, os.Getenv); err != nil {
 		return err
 	}
+	if err := configureProvisioning(&cfg, os.Getenv); err != nil {
+		return err
+	}
 	app, err := server.New(cfg)
 	if err != nil {
 		return err
