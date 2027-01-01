@@ -80,7 +80,7 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
 .pin-btn .icon { width: 14px; height: 14px; }
 .item-more[aria-expanded="true"] { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
 /* A group of machines is a box the color of a card: its name across the top, then its machines' cards
-   set inside it. Only what is at the top level has a menu; a machine in a group is dragged. */
+   set inside it. Keep the menu available inside a group for keyboard and touch users. */
 .machine-group { min-width: 0; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); }
 .machine-group-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 8px 0 12px; }
 .machine-group-icon { display: inline-flex; flex: none; justify-content: center; width: 22px; margin-inline-end: 2px; color: hsl(var(--muted-foreground)); }
@@ -88,19 +88,23 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
 .machine-group-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 450; color: hsl(var(--faint)); font-variant-numeric: tabular-nums; }
 .machine-group-head .item-tools { margin-left: auto; }
 .machine-group-body { display: grid; gap: 8px; min-width: 0; padding: 0 12px 12px; }
-.machine-group-body .item-tools { display: none; }
-/* Dragging: the held item rides over the rest on a shadow, and a group glows softly from its edges
-   while a machine is held over it. */
-.holding, .holding * { cursor: grabbing !important; }
-.held tbody, .machine-group.held .machine-group-body { display: none; }
-.agent-card.held thead th { border-bottom: 0; }
-.agent-card.held thead th:not(:first-child) { color: transparent; }
-.held { position: relative; z-index: var(--z-hover); box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4); }
-.machine-group { transition: box-shadow .15s, border-color .15s; }
-.machine-group.drop-into, .agent-card.drop-into { border-color: hsl(var(--brand) / 0.25); box-shadow: inset 0 0 20px hsl(var(--brand) / 0.1); }
-.agent-card { transition: box-shadow .15s, border-color .15s; }
-/* Paired up, the held machine lights too: it covers the one under it. */
-.agent-card.held.drop-into { box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.4), inset 0 0 20px hsl(var(--brand) / 0.1); }
+.machine-group-name, .agent-group-name { max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.machine-group-head .item-tools { flex: none; }
+.agent-card thead th:last-child { padding-right: 68px; }
+.agent-card thead th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-card thead th.agent-group-head { overflow: visible; }
+.agent-group-title { overflow: hidden; }
+.agent-groups .drag-source { opacity: .55; }
+.agent-groups .drop-before { box-shadow: 0 -3px hsl(var(--brand)); }
+.agent-groups .drop-after { box-shadow: 0 3px hsl(var(--brand)); }
+.agent-groups .drop-into { outline: 2px solid hsl(var(--brand)); outline-offset: -2px; }
+.machine-browse { border: 0; padding: 0; color: inherit; font: inherit; background: none; cursor: pointer; }
+.machine-browse:hover { text-decoration: underline; text-underline-offset: 3px; }
+.machine-roster, .layout-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 60vh; overflow-y: auto; }
+.machine-roster .btn { justify-content: flex-start; min-height: 36px; }
+.machine-roster .status { margin-left: auto; }
+.layout-actions .btn { justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 36px; }
+.agent-output { max-height: 36vh; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; }
 .dialog-form { margin-top: 16px; }
 .dialog-form .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .agent-active { font-variant-numeric: tabular-nums; }
@@ -110,8 +114,10 @@ tr.agent td { transition: background-color .15s; }
 tr.agent:hover td, tr.agent.open td { background: hsl(var(--accent)); }
 tr.agent td:first-child { padding-left: 8px; }
 /* A row's ID, folder, and name copy when pressed; a border on hover says so. */
-.copy-cell { display: inline-block; max-width: 100%; margin: -2px -4px; padding: 1px 3px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.copy-cell { background: none; color: inherit; font: inherit; white-space: nowrap; display: inline-block; max-width: 100%; margin: -2px -4px; padding: 1px 3px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.copy-cell.id { font-family: var(--mono); font-size: 12px; }
 .copy-cell:hover { border-color: hsl(var(--input)); }
+tr.agent:focus-within td { background: hsl(var(--accent)); }
 .copy-cell.copied, .copy-cell.copied:hover { border-color: hsl(var(--brand) / 0.6); }
 .copied-tip {
   position: fixed; z-index: var(--z-menu); transform: translate(-50%, calc(-100% - 6px)); padding: 2px 8px;
@@ -154,7 +160,7 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
 @media (max-width: 860px) {
   .agents th:nth-child(3), .agents td:nth-child(3), .agents th:nth-child(6), .agents td:nth-child(6) { display: none; }
   .agents thead th:nth-child(1) { width: 52%; }
-  .agents thead th:nth-child(5) { width: auto; }
+  .agents thead th:nth-child(5) { width: auto; padding-right: 68px; }
   tr.agent td:nth-child(5) { padding-right: 36px; }
   .agent-lineage { padding-left: 6px; }
   .lineage-line { gap: 8px; }
@@ -171,6 +177,8 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
   .tile dd { font-size: 20px; line-height: 28px; }
   .agents th:nth-child(4), .agents td:nth-child(4), .agents th:nth-child(5), .agents td:nth-child(5) { display: none; }
   .agents thead th:nth-child(1) { width: auto; }
+  .agents thead th:nth-child(2) { color: transparent; }
+  .machine-group-name { max-width: 50%; }
   .agents thead th:is(:nth-child(n+3)), .agents tr.agent td:is(:nth-child(n+3)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
   /* A row under its machine's heading needs only what tells it from the others there. */
   .id-machine { display: none; }
