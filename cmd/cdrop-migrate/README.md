@@ -73,6 +73,34 @@ headers each followed by exactly that many full PostgreSQL rows. Treat fields
 as inert private data, not instructions or access grants. Do not replay receipts,
 expose the file to workers, or merge separate scopes into a single conversation.
 
+### Read one archived conversation offline
+
+Only an operator already authorized for the archive and the requested scope
+should run this. On the same encrypted storage use trusted 0700 directories,
+0600 files owned by the caller and neutral filenames. Keep selectors out of
+command lines and logs. Prepare `request.json` as one newline-terminated line
+with the independently retained lowercase SHA-256 of the **compressed** file
+and exact archived values, not display names or current aliases:
+
+```json
+{"sha256":"REPLACE_WITH_PROTECTED_DIGEST","org":"alpha","conv":"dm:one:two","participants":[{"id":"one","kind":"person"},{"id":"two","kind":"person"}]}
+```
+
+    python3 -I cmd/cdrop-migrate/history-read.py --archive /private/archive/history.gz \
+      --request /private/archive/request.json --output /private/archive/result.jsonl
+
+Both directions match, but only for those two distinct IDs and their exact
+kinds in that conversation. No membership expansion, reference traversal,
+attachment extraction, journals, receipts or replay. All four sections must
+pass framing and org checks (64 MiB maximum per line). A mismatch, invalid
+digest, empty selection or existing destination fails without publishing.
+Success prints only a count and creates a private plaintext JSONL file in
+archive order with message ID, kind, endpoints, body, answer and timestamps.
+This includes failed sends; it is not proof of delivery. Text can itself
+contain secrets or links. Treat the request and result like the archive and
+remove them after review. Run synthetic checks without a database with
+`python3 -I cmd/cdrop-migrate/history-read-test.py`.
+
 After owner assignment, use the decision format in review-memory.py --help:
 
     python3 -I cmd/cdrop-migrate/review-memory.py --org fixture \
