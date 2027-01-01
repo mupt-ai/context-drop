@@ -26,10 +26,11 @@ const (
 For sandbox.exec, target js, supply up to 8192 bytes of JavaScript in text. Use print(value) for output (8192 bytes maximum). Each call starts empty, offline, without files or credentials. Do not include secrets. sandbox_failed gives no result.`
 )
 
-// This is an operator capability for pure computation, not a relay grant.
+// This is an operator capability, not a relay grant.
 // Neither the runtime nor the module nor their options come from a turn.
 type sandbox struct {
 	sender, runtime, module, digest string
+	remote                          *workspace
 }
 
 func configureSandbox(ctx context.Context, get func(string) string) (*sandbox, error) {
@@ -38,11 +39,22 @@ func configureSandbox(ctx context.Context, get func(string) string) (*sandbox, e
 		sender: get("HIRE_SANDBOX_SENDER"), runtime: get("HIRE_SANDBOX_WASMTIME"),
 		module: get("HIRE_SANDBOX_MODULE"), digest: get("HIRE_SANDBOX_SHA256"),
 	}
-	if mode == "" && *b == (sandbox{}) {
+	id, key := get("HIRE_E2B_SANDBOX_ID"), get("HIRE_E2B_API_KEY")
+	if mode == "" && *b == (sandbox{}) && id == "" && key == "" {
 		return nil, nil
 	}
-	if mode != "wasmtime" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") ||
-		!regexp.MustCompile(`^person:[a-zA-Z0-9_.-]{1,128}$`).MatchString(b.sender) ||
+	if !regexp.MustCompile(`^person:[a-zA-Z0-9_.-]{1,128}$`).MatchString(b.sender) {
+		return nil, errors.New("invalid HIRE_SANDBOX_SENDER")
+	}
+	if mode == "e2b" && b.runtime == "" && b.module == "" && b.digest == "" {
+		remote, err := newWorkspace(get("HIRE_ID"), b.sender, id, key)
+		if err != nil {
+			return nil, err
+		}
+		b.remote = remote
+		return b, nil
+	}
+	if mode != "wasmtime" || id != "" || key != "" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") ||
 		!filepath.IsAbs(b.runtime) || !filepath.IsAbs(b.module) || len(b.digest) != 64 {
 		return nil, errors.New("invalid HIRE_SANDBOX configuration")
 	}
@@ -86,6 +98,9 @@ func (b *sandbox) matchesModule(f *os.File) bool {
 func (b *sandbox) execute(ctx context.Context, script string) (api.Observation, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Observation{}, err
+	}
+	if b.remote != nil {
+		return b.remote.execute(ctx, script)
 	}
 	module, err := b.openModule()
 	if err != nil {
