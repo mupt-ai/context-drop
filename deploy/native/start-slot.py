@@ -7,13 +7,18 @@ import sys
 from pathlib import Path
 
 
+def valid_owner(email):
+    local, _, domain = email.partition('@')
+    return bool(local and domain and '@' not in domain and not any(c.isspace() for c in email))
+
+
 def activate(slot):
     raw = (slot / 'requests/binding.json').read_bytes()
     job = json.loads(raw)
     origin = (slot / 'origin').read_text().strip()
     if not (origin == job['url'] == os.environ['SERVER_URL'] and
             job['slug'] == slot.name and origin.startswith('https://' + slot.name + '.') and
-            re.fullmatch(r'[^@\s]+@[^@\s]+', job['owner_email']) and
+            valid_owner(job['owner_email']) and
             re.fullmatch('[0-9a-f-]{36}', job['id'])):
         raise ValueError('unexpected tenant')
     # Refuse rebinding even if the controller loses its request directory.
