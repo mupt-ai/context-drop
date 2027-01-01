@@ -104,6 +104,13 @@ func (p *Policy) Authorize(ctx context.Context, subject core.Identity, a core.Ac
 			return false
 		}
 	}
+	// Membership changes are not delegable through method grants or mods.
+	switch a.Name {
+	case "auth.invite", "auth.invitations", "auth.cancelInvite":
+		s := p.current.Load()
+		return a.Action == "invoke" && !a.Caller.Provider && len(a.Via) == 0 && s != nil &&
+			s.Directory.Owner == a.Caller.ID && p.active(a.Caller.ID)
+	}
 	if a.Caller.Provider {
 		if len(a.Via) == 0 {
 			return a.Action == "subscribe" && p.provider(a.Caller, a)
