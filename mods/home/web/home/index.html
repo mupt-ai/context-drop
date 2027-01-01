@@ -189,40 +189,38 @@
     <div class="extend">
       <article>
         <h3><svg class="icon" aria-hidden="true"><use href="#i-puzzle"/></svg>Mods</h3>
-        <p>One TypeScript file becomes a command and a tool for every agent.</p>
+        <p>Write a Go mod and register it with the server. Agents discover the methods they can use.</p>
         <div class="snip">
-          <div class="snip-bar">stuck.ts</div>
-          <pre class="snip-body"><i>import</i> { mod, z } <i>from</i> <em>"@contextdrop/mod"</em>
+          <div class="snip-bar">hello.go</div>
+          <pre class="snip-body"><i>func</i> hello(ctx modkit.Context, in Input) (string, error) {
+  <i>return</i> <em>"Hello, "</em> + in.Name, nil
+}
 
-<i>export default</i> mod({
-  name: <em>"stuck"</em>,
-  description: <em>"Agents that are blocked"</em>,
-  input: z.object({ machine: z.string().optional() }),
-  can: [<em>"list"</em>],
-  <i>async</i> run({ machine }, cd) {
-    <i>return</i> (<i>await</i> cd.list({ machine }))
-      .filter((a) => a.status === <em>"blocked"</em>)
+<i>var</i> greeting = modkit.Definition{
+  Name: <em>"greeting"</em>, Version: <em>"1.0.0"</em>,
+  Methods: map[string]modkit.Method{
+    <em>"hello"</em>: modkit.Handle(<em>"Say hello"</em>, hello),
   },
-})</pre>
-          <pre class="snip-run"><i>$</i> cdrop deploy stuck.ts
-<i>$</i> cdrop stuck --machine devbox</pre>
+}</pre>
+          <pre class="snip-run"><i>$</i> cdrop mods
+<i>$</i> cdrop agents.list --help</pre>
         </div>
-        <a class="extend-link" href="https://docs.cdrop.dev/mods">Write a Mod<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="extend-link" href="https://github.com/mupt-ai/context-drop/tree/main/modkit">Write a Mod<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </article>
       <article>
         <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>Extensions</h3>
-        <p>Slack, Linear, and GitHub, or your own over HTTP.</p>
+        <p>Connect Slack, Linear, and GitHub with separate permissions for each action.</p>
         <div class="snip">
           <ul class="snip-body ext-list">
             <li><img src="/shared/logos/slack.svg" alt="" width="16" height="16"><b>Slack</b><span><code>#deploys</code><code>@maya</code></span></li>
             <li><img src="/shared/logos/linear.svg" alt="" width="16" height="16"><b>Linear</b><span><code>linear:ENG-123</code></span></li>
-            <li><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><b>GitHub</b><span><code>github_read_pr</code><code>github_list_runs</code></span></li>
+            <li><svg class="logo mono" aria-hidden="true"><use href="#i-github"/></svg><b>GitHub</b><span><code>github.read_pr</code><code>github.watch_pr</code></span></li>
             <li><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><b>Yours</b><span><code>pd:INC-1</code><code>pd_incidents</code></span></li>
           </ul>
-          <pre class="snip-run"><i>$</i> cdrop extension add https://pagerduty-ext.example.com --secret "$EXT_SECRET"
-<i>$</i> cdrop send pd:INC-1 'Rolled back. Resolve?'</pre>
+          <pre class="snip-run"><i>$</i> cdrop linear.search --help
+<i>$</i> cdrop slack.thread --help</pre>
         </div>
-        <a class="extend-link" href="https://docs.cdrop.dev/extensions">Build an Extension<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="extend-link" href="https://github.com/mupt-ai/context-drop/tree/main/extensions">Build an Extension<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </article>
     </div>
   </section>
