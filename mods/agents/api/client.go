@@ -64,6 +64,9 @@ type ReportInput struct {
 	ID     string `json:"id"`
 	State  string `json:"state"`
 	Output string `json:"output,omitempty"`
+	// Only for opted-in registrations. Omit both to clear the previous copy.
+	Transcript         string `json:"transcript,omitempty"`
+	TranscriptComplete bool   `json:"transcript_complete,omitempty"`
 }
 type Snapshot struct {
 	Agent  Agent  `json:"agent"`
@@ -71,6 +74,7 @@ type Snapshot struct {
 }
 
 const MaxOutput = 32 << 10
+const MaxTranscript = 128 << 10
 
 func Start(ctx modkit.Invoker, in StartInput) (Agent, error) {
 	return modkit.Invoke[Agent](ctx, StartMethod, in)

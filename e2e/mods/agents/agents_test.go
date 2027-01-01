@@ -65,9 +65,10 @@ func TestLifecycle(t *testing.T) {
 	host := modkit.NewHost(relay, ns)
 	defer host.Close()
 	var issued, revoked atomic.Int32
-	var outage atomic.Bool
+	var outage, machineRevoked atomic.Bool
 	var requests atomic.Int32
 	var redirect atomic.Bool
+	transcript := "first-turn" + strings.Repeat("€", (api.MaxTranscript-14)/3) + "end!"
 	recent := strings.Repeat("x", (16<<10)-7) + "latest"
 	askServer(t, func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -95,11 +96,20 @@ func TestLifecycle(t *testing.T) {
 			return
 		}
 		var input struct {
-			Question  string
-			Output    string `json:"output_snapshot"`
-			Truncated bool
+			Question   string
+			Output     string `json:"output_snapshot"`
+			Truncated  bool
+			Transcript string
 		}
-		if json.Unmarshal([]byte(req.Messages[1].Content), &input) != nil || input.Question != "what changed?" || input.Output != recent || !input.Truncated {
+		if json.Unmarshal([]byte(req.Messages[1].Content), &input) != nil {
+			t.Error("invalid provider payload")
+			return
+		}
+		if input.Question == "full history?" {
+			if input.Transcript != transcript || input.Output != "" || input.Truncated {
+				t.Error("missing, clipped or mixed transcript")
+			}
+		} else if input.Question != "what changed?" || input.Output != recent || !input.Truncated || input.Transcript != "" {
 			t.Error("incorrect question or UTF-8 snapshot tail")
 		}
 		io.WriteString(w, `{"choices":[{"message":{"content":"answer"}}],"metadata":"private"}`)
@@ -110,7 +120,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	cfg := agents.Config{Ask: provider,
 		MachineOwner: func(_ modkit.Context, id string) (string, error) {
-			if id == "m" || id == "other" {
+			if (id == "m" && !machineRevoked.Load()) || id == "other" {
 				return "p", nil
 			}
 			return "", errors.New("revoked")
@@ -218,6 +228,10 @@ func TestLifecycle(t *testing.T) {
 	if _, err := api.Ask(machine, q); err != nil || requests.Load() != 2 {
 		t.Fatal("enrolled machine ask", err)
 	}
+	managedCopy := report
+	managedCopy.Transcript, managedCopy.TranscriptComplete = "not eligible", true
+	_, err = api.Report(machine, managedCopy)
+	reject(err, "not_found")
 	redirect.Store(true)
 	if _, err := api.Ask(owner, q); err == nil || requests.Load() != 3 {
 		t.Fatal("provider redirect not rejected")
@@ -245,6 +259,81 @@ func TestLifecycle(t *testing.T) {
 	local, err := api.Register(machine, launch)
 	if err != nil || local.Agent.MachineID != machine.id || local.Token == "" {
 		t.Fatal("registration failed", err)
+	}
+	redirect.Store(false)
+	// An opted-in local registration can supply a complete isolated copy.
+	{
+		id := local.Agent.ID
+		copyReport := api.ReportInput{ID: id, State: "running", Output: report.Output, Transcript: transcript, TranscriptComplete: true}
+		_, err := api.Report(second, copyReport)
+		reject(err, "not_found")
+		for _, bad := range []api.ReportInput{
+			{ID: id, State: "running", Transcript: "partial"},
+			{ID: id, State: "running", TranscriptComplete: true},
+			{ID: id, State: "running", Transcript: transcript + "!", TranscriptComplete: true},
+		} {
+			_, err := api.Report(machine, bad)
+			reject(err, "invalid_input")
+		}
+		data, err := json.Marshal(copyReport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Inspect raw wire replies; typed clients would silently drop extra fields.
+		byID := []byte(`{"id":"` + id + `"}`)
+		for _, call := range []struct {
+			as     client
+			method string
+			input  []byte
+		}{
+			{machine, api.ReportMethod, data},
+			{other, api.GetMethod, byID},
+			{other, api.ListMethod, []byte("{}")},
+			{owner, api.ReadMethod, byID},
+			{client{relay, id}, api.ReadMethod, byID},
+		} {
+			raw, err := call.as.Invoke(call.method, call.input)
+			if err != nil || !bytes.Contains(raw, []byte(id)) || bytes.Contains(raw, []byte("first-turn")) || bytes.Contains(raw, []byte("transcript")) {
+				t.Fatalf("unexpected %s disclosure or failure: %v", call.method, err)
+			}
+		}
+		full := api.AskInput{Target: id, Question: "full history?", Context: "transcript", SendContext: true, SendTranscript: true}
+		blocked := func(as client, q api.AskInput, code string) {
+			t.Helper()
+			before := requests.Load()
+			_, err := api.Ask(as, q)
+			reject(err, code)
+			if requests.Load() != before {
+				t.Fatal("contacted provider for rejected transcript request")
+			}
+		}
+		noConsent := full
+		noConsent.SendTranscript = false
+		blocked(owner, noConsent, "invalid_input")
+		noConsent = full
+		noConsent.SendContext = false
+		blocked(owner, noConsent, "invalid_input")
+		ambiguous := full
+		ambiguous.Context = ""
+		blocked(owner, ambiguous, "invalid_input")
+		blocked(other, full, "not_found")
+		blocked(second, full, "not_found")
+		blocked(client{relay, id}, full, "denied")
+		machineRevoked.Store(true)
+		blocked(owner, full, "denied")
+		machineRevoked.Store(false)
+		if got, err := api.Ask(owner, api.AskInput{Target: id, Question: "what changed?", SendContext: true}); err != nil || got.Source != "output_snapshot" {
+			t.Fatal("default must remain snapshot", err)
+		}
+		for _, as := range []client{owner, machine} {
+			if got, err := api.Ask(as, full); err != nil || got.Source != "transcript" || got.Truncated || got.Answer != "answer" {
+				t.Fatal("complete transcript unavailable", err)
+			}
+		}
+		if _, err := api.Report(machine, api.ReportInput{ID: id, State: "running", Output: "still available"}); err != nil {
+			t.Fatal(err)
+		}
+		blocked(owner, full, "not_found")
 	}
 	// Discard a successful poll reply before starting the child. An
 	// authoritative worker inventory must recover it without relaunching.
