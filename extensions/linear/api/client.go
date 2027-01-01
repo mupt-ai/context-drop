@@ -18,7 +18,41 @@ const (
 
 func Client() api.Client { return api.Client{Name: Name} }
 
-const DetailsMethod = Name + ".details"
+const (
+	DetailsMethod     = Name + ".details"
+	SearchMethod      = Name + ".search"
+	UpdateIssueMethod = Name + ".update_issue"
+)
+
+type SearchInput struct {
+	Account string `json:"account"`
+	Query   string `json:"query"`
+	Cursor  string `json:"cursor,omitempty"`
+}
+
+func (in SearchInput) ExpectedAccount() string { return in.Account }
+
+type Issue struct {
+	ID         string `json:"id"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+}
+
+type SearchResult struct {
+	Issues []Issue `json:"issues"`
+	Cursor string  `json:"cursor,omitempty"`
+}
+
+type UpdateIssueInput struct {
+	Account     string  `json:"account"`
+	Target      string  `json:"target"`
+	Confirm     bool    `json:"confirm"`
+	Title       *string `json:"title,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
+
+func (in UpdateIssueInput) ExpectedAccount() string { return in.Account }
 
 type Comment struct {
 	ID   string `json:"id"`
