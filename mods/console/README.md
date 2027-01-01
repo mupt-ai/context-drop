@@ -4,7 +4,7 @@ Install `console.ForProviders` with the configured login providers. The console 
 
 The browser uses `/auth/session`, `/auth/logout`, `/auth/device/approve`, the configured sign-in routes, GET `/discover` and POST `/invoke`. The server authenticates the HttpOnly cookie, checks same-origin requests and authorizes each invocation. Discovery is not authorization. Each screen uses the signed-in caller's own permissions. Agent Messages and Activity are not organization-wide transcript or audit access.
 
-One origin serves one organization. The console does not provision organizations, run workers, issue bearer credentials or deploy mods. Provider controls require the corresponding native bundles. The presence of a page does not imply an integration is configured. See `deploy/native/parity.md` for remaining cutover requirements.
+One origin serves one organization. When configured, the owner can request an organization and track its provisioning status (see `deploy/native/organizations.md`). The console does not run workers, issue bearer credentials or deploy mods. Provider controls require the corresponding native bundles. The presence of a page does not imply an integration is configured. See `deploy/native/parity.md` for remaining cutover requirements.
 
 ## Tests
 
