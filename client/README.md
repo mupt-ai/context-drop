@@ -48,6 +48,12 @@ sessions keep their terminal output local and report completion on exit.
 They check for remote stops every second while connected. A stop terminates
 the direct child only, preserving the shared foreground process group.
 
+`CDROP_CAPTURE_TRANSCRIPT=1 cdrop pi` explicitly shares the current launch's
+user and assistant text with the signed-in relay for isolated questions.
+This includes sensitive text even if nobody asks a question. Leave it unset
+unless you trust the relay with the whole conversation. See [capture limits
+and session scope](../mods/harnesses/README.md#interactive-transcript).
+
 Remote launch polling is opt-in. Only start a daemon with CDROP_ALLOW_START=1
 when you trust the server to run programs on this machine. A managed launch
 can choose the working directory and native arguments. Child processes

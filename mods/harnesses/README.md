@@ -57,6 +57,27 @@ Run `go test -count=1 -v ./mods/harnesses` to exercise argument forwarding,
 environment isolation, output capture, exit and stop using the test binary
 as each harness. No provider CLI or account is required.
 
+## Interactive transcript
+
+For **one fresh signed-in Pi launch**, run `CDROP_CAPTURE_TRANSCRIPT=1 cdrop pi`
+without arguments. By default no transcript is sent. The opt-in sends all
+user and assistant text from that launch (including delivered user messages)
+to the relay on status reports after settled turns and a clean quit. This is
+separate from permission to send it to the isolated ask provider. Treat text
+as sensitive and unredacted. Never put secrets in a captured conversation.
+
+The extension uses an inherited anonymous pipe, not the terminal, host
+journals or a saved session. It excludes thinking, tool calls/results and
+system prompts. Capture requires Pi with `agent_settled`, `session_start`
+and `session_shutdown` reasons, an interactive UI and a launcher preserving
+fd 3. Other harnesses, native arguments and daemon jobs have no such capture.
+A session change, reload, tree navigation, aborted run, unsupported content,
+literal agent token or overflow (128 KiB including role labels) disables
+capture rather than sending a partial transcript. During a run or after an
+unclean exit reports omit the transcript. The relay sees the last successful
+report, so changes are not instantaneous and disconnection may leave a prior
+copy. Start a fresh launch to restart capture.
+
 ## Live inbox
 
 Set `CDROP_LIVE_MESSAGES=1` locally when launching a signed-in harness
