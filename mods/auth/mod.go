@@ -16,10 +16,10 @@ import (
 )
 
 type Config struct {
-	PublicURL   string
-	Logins      []*Login
-	OwnerEmail  string
-	AllowSignup bool
+	PublicURL                  string
+	Logins                     []*Login
+	OwnerEmail                 string
+	AllowSignup, DirectoryOnly bool
 	// OnMachineRevoke receives the full identity after commit, including on retries.
 	OnMachineRevoke    func(context.Context, string) error
 	OnRevoke           func(identityID string)
@@ -45,10 +45,12 @@ func Mod(cfg Config) modkit.Definition {
 	routes := []modkit.Route{
 		{Method: "GET", Path: "/session", Handler: cfg.session},
 		{Method: "POST", Path: "/logout", Handler: cfg.logout},
-		{Method: "GET", Path: "/device", Handler: cfg.devicePage},
-		{Method: "POST", Path: "/device/start", Handler: cfg.deviceStart},
-		{Method: "POST", Path: "/device/approve", Handler: cfg.deviceApprove},
-		{Method: "POST", Path: "/device/poll", Handler: devicePoll},
+	}
+	if !cfg.DirectoryOnly {
+		routes = append(routes, modkit.Route{Method: "GET", Path: "/device", Handler: cfg.devicePage},
+			modkit.Route{Method: "POST", Path: "/device/start", Handler: cfg.deviceStart},
+			modkit.Route{Method: "POST", Path: "/device/approve", Handler: cfg.deviceApprove},
+			modkit.Route{Method: "POST", Path: "/device/poll", Handler: devicePoll})
 	}
 	for _, l := range cfg.Logins {
 		if l == nil {
@@ -103,7 +105,7 @@ func (cfg Config) session(ctx modkit.Context, w http.ResponseWriter, r *http.Req
 		w.WriteHeader(503)
 		return
 	}
-	respond(w, args{"credential": c, "person": p})
+	respond(w, args{"credential": c, "person": p, "directory_only": cfg.DirectoryOnly})
 }
 
 func (cfg Config) logout(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {

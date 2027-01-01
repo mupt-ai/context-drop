@@ -180,6 +180,37 @@ function orgSession(owner, methods, invoke) {
   }
 }
 
+test('signup opens a private directory instead of a workspace', async t => {
+  const org = {slug: 'acme', url: 'https://acme.example', status: 'pending'}
+  let created = false
+  const {$, visible} = await openConsole(t, '#people', (path, body) => {
+    if (path === '/auth/session') return Response.json({directory_only: true, credential: {identity_id: 'person:ada'}})
+    if (path === '/discover') return Response.json({result: orgMethods})
+    if (path === '/auth/logout') return new Response(null, {status: 204})
+    if (body.name === 'organizations.create') {
+      created = true
+      return Response.json({result: org})
+    }
+    assert.equal(body.name, 'organizations.list')
+    return Response.json({result: created ? [org] : []})
+  })
+  await visible('#directory-create')
+  assert.equal($('#app').hidden, true)
+  $('#directory-create').click()
+  $('#dialog input').value = 'acme'
+  $('#dialog form').requestSubmit()
+  await visible('#dialog [role=status]')
+  $('#dialog-close').click()
+  await t.waitFor(() => assert.match($('#directory-list').textContent, /Pending/))
+  org.status = 'ready'
+  $('#directory-refresh').click()
+  await visible('#directory-list a')
+  assert.equal($('#directory-list a').href, 'https://acme.example/console/')
+  $('#directory-signout').click()
+  await visible('#signin')
+  assert.equal($('#directory-list').textContent, '')
+})
+
 for (const owner of [false, true]) {
   test(`organization management requires ${owner ? 'callable methods' : 'ownership'}`, async t => {
     const methods = owner ? orgMethods.map(m => ({...m, event: true})) : orgMethods

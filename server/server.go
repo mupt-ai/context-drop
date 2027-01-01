@@ -55,7 +55,7 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{origin: c.PublicURL}
-	s.policy = permissions.New(permissions.Config{Namespace: namespace, Active: s.isActive, Registered: s.registered, Allow: func(id core.Identity, a core.Access) bool {
+	s.policy = permissions.New(permissions.Config{DirectoryOnly: c.DirectoryOnly, Namespace: namespace, Active: s.isActive, Registered: s.registered, Allow: func(id core.Identity, a core.Access) bool {
 		if id.Provider {
 			for _, b := range c.Bundles {
 				if b.Definition.Name == id.ID {
@@ -105,7 +105,7 @@ func New(c Config) (*Server, error) {
 	agentConfig := s.agentConfig()
 	agentConfig.Ask = c.Ask
 	identity := auth.Mod(auth.Config{
-		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, Logins: c.Logins,
+		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, DirectoryOnly: c.DirectoryOnly, Logins: c.Logins,
 		OnCredentialRevoke: s.revoke,
 		OnMachineRevoke: func(ctx context.Context, machine string) error {
 			return agentConfig.RevokeMachine(ctx, s.host, machine)
@@ -126,12 +126,17 @@ func New(c Config) (*Server, error) {
 	}
 	managed := agents.WithHires(agentConfig, s.hireMachine)
 	installed = append(installed, managed)
-	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.policy.GrantRevision, credentialID, installed...), console.ForProviders(providers...)}
+	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), console.ForProviders(providers...)}
+	if !c.DirectoryOnly {
+		defs = append(defs, s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.policy.GrantRevision, credentialID, installed...))
+	}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.settingsDefinition())
 	}
 	if c.Provision != nil {
-		defs = append(defs, organizations.Mod(organizations.Config{DomainSuffix: c.OrganizationDomain, VerifiedEmail: func(ctx modkit.Context) (string, error) { return auth.VerifiedOwnerEmail(ctx, s.host, ctx.Caller().ID) }}))
+		defs = append(defs, organizations.Mod(organizations.Config{DomainSuffix: c.OrganizationDomain, VerifiedEmail: func(ctx modkit.Context) (string, error) {
+			return auth.VerifiedAccountEmail(ctx, s.host, ctx.Caller().ID)
+		}}))
 	}
 	if err := s.host.Install(defs...); err != nil {
 		s.Close()

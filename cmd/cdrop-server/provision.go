@@ -17,6 +17,13 @@ import (
 // The provisioner is a fixed operator executable, never a command from an
 // organization. Pass the durable request on stdin, not in process arguments.
 func configureProvisioning(c *server.Config, get func(string) string) error {
+	switch get("ORG_DIRECTORY_ONLY") {
+	case "true":
+		c.DirectoryOnly = true
+	case "false", "":
+	default:
+		return errors.New("ORG_DIRECTORY_ONLY must be true or false")
+	}
 	domain, path := get("ORG_DOMAIN"), get("ORG_PROVISIONER")
 	if domain == "" && path == "" {
 		return nil
