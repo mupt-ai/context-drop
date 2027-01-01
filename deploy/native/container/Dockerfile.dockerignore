@@ -15,5 +15,6 @@
 !mods/console/index.html
 !mods/console/web/**
 !mods/harnesses/inbox.ts
+!mods/harnesses/transcript.js
 **/*_test.go
 **/.env*
