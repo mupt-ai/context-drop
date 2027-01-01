@@ -14,13 +14,16 @@ async function openConsole(t, url, respond) {
     disableJavaScriptFileLoading: true, disableCSSFileLoading: true, disableJavaScriptEvaluation: true,
   }})
   const {document, Node} = window
+  // happy-dom lacks HTMLTableSectionElement.rows on the cloned agent table.
+  const section = Object.getPrototypeOf(document.createElement('thead'))
+  if (!('rows' in section)) Object.defineProperty(section, 'rows', {get() { return this.querySelectorAll(':scope > tr') }})
   const calls = []
   const fetch = async (path, options = {}) => {
     const body = options.body && JSON.parse(options.body)
     calls.push({path, options, body})
     return respond(path, body)
   }
-  const globals = {window, document, Node, matchMedia: window.matchMedia.bind(window), fetch}
+  const globals = {window, document, Node, matchMedia: window.matchMedia.bind(window), getSelection: window.getSelection.bind(window), fetch}
   const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   t.after(() => {
     window.close()
@@ -111,6 +114,60 @@ test('retry after failed discovery restores the requested screen; navigation and
   assert.equal($('#app').hidden, true)
   assert.doesNotMatch($('#app').textContent, /Ada Lovelace|person:grace/)
 })
+
+for (const available of [false, true]) {
+  test(available ? 'isolated questions require consent per attempt and never fall back to live mail'
+    : 'live messaging alone does not offer isolated questions', async t => {
+    const agent = {id: 'agent:review', name: 'Review', machine_id: 'machine:dev', person_id: 'person:ada',
+      state: 'running', kind: 'pi', updated_at: '2025-01-01T00:00:00Z'}
+    const methods = ['agents.list', 'agents.read', 'messages.ask', 'messages.send']
+    if (available) methods.push('agents.ask')
+    const answer = 'Failed: <img src=x>'
+    let unavailable = true
+    const {$, visible, calls} = await openConsole(t, '#agents', (path, body) => {
+      if (path === '/auth/session') return Response.json({credential: {identity_id: 'person:ada'}, person: {id: 'ada', name: 'Ada'}})
+      if (path === '/auth/logout') return new Response(null, {status: 204})
+      if (path === '/discover') return Response.json({result: methods.map(name => ({name}))})
+      if (body?.name === 'agents.list') return Response.json({result: [agent]})
+      if (body?.name === 'agents.read') return Response.json({result: {agent, output: 'private output'}})
+      if (body?.name === 'agents.ask') return unavailable ? new Response(null, {status: 503})
+        : Response.json({result: {source: 'output_snapshot', truncated: true, answer}})
+      throw Error(`Unexpected request: ${path} ${body?.name}`)
+    })
+    try {
+      await visible('[data-agent="agent:review"]')
+      $('[data-agent="agent:review"]').click()
+      const box = () => $('dialog[open]')
+      await t.waitFor(() => assert.match(box().textContent, /private output/))
+      const ask = [...box().querySelectorAll('button')].find(b => !b.hidden && /ask/i.test(b.textContent))
+      if (!available) return assert.equal(ask, undefined)
+      ask.click()
+      assert.match(box().textContent, /unredacted/i)
+      assert.match(box().textContent, /provider.*retention/i)
+      const consent = box().querySelector('input[type=checkbox]')
+      const form = box().querySelector('form')
+      form.querySelector('textarea').value = 'What failed?'
+      const submissions = () => calls.filter(c => c.path === '/invoke' && !['agents.list', 'agents.read'].includes(c.body.name)).map(c => c.body)
+      form.requestSubmit()
+      assert.deepEqual(submissions(), [])
+      consent.click()
+      form.requestSubmit()
+      await visible('dialog[open] [role=alert]')
+      const request = {name: 'agents.ask', input: {target: agent.id, question: 'What failed?', 'send-context': true}}
+      assert.deepEqual(submissions(), [request])
+      assert.equal(consent.checked, false)
+      unavailable = false
+      consent.click()
+      form.requestSubmit()
+      await t.waitFor(() => assert.ok(box().textContent.includes(answer)))
+      assert.match(box().textContent, /truncated/i)
+      assert.equal(box().querySelector('img'), null)
+      assert.deepEqual(submissions(), [request, request])
+    } finally {
+      await $('#account-signout').onclick() // Stop agent polling before restoring globals.
+    }
+  })
+}
 
 const orgMethods = [{name: 'organizations.list'}, {name: 'organizations.create'}]
 function orgSession(owner, methods, invoke) {
