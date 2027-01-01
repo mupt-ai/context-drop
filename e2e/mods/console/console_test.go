@@ -28,8 +28,11 @@ func TestHostRoutes(t *testing.T) {
 		mime, contains string
 	}{
 		{"GET", console.Path, 200, "text/html", "/console/app"},
-		{"GET", "/console/styles", 200, "text/css", "#workspace"},
-		{"GET", "/console/app", 200, "text/javascript", "/discover"},
+		{"GET", "/console/styles", 200, "text/css", ".shell"},
+		{"GET", "/console/app", 200, "text/javascript", "./console/app.js"},
+		{"GET", "/console/console/app.js", 200, "text/javascript", "/discover"},
+		{"GET", "/console/shared/fonts/geist.woff2", 200, "font/woff2", "wOF2"},
+		{"GET", "/console/shared/dom.js", 200, "text/javascript", "export"},
 		{"GET", "/console/other", 404, "", ""},
 		{"POST", console.Path, 404, "", ""},
 		{"GET", "/discover", 401, "", ""},

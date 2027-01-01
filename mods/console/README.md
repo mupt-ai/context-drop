@@ -1,30 +1,15 @@
 # Organization console
 
-Install `console.Mod()` from `contextdrop.dev/context-drop/mods/console` on the
-organization's modkit host. Serve that host at the origin root. Link to
-`console.Path` (`/console/`, trailing slash required). Allow the console provider
-the `http` action for GET on `/console/`, `/console/styles` and `/console/app`.
-All three assets are embedded. No build step, database or service calls are
-needed by this mod.
+Install `console.ForProviders` with the configured login providers. The console is served at `/console/` on the organization's origin. Allow the console provider the `http` action on its registered GET routes under `/console/`, including nested JS, CSS, images and fonts. The static web tree is embedded directly in the native binary; no other server, bundler or external asset host is required. Never put configuration or private data in `web/`.
 
-Serve auth on the same origin. The sign-in page links to GitHub and Google
-with a fixed return path. Only configured providers will work. Auth owns
-`/auth/session`, `/auth/logout`, device approval and the HttpOnly cookie.
-The server must bridge that cookie to the relay for same-origin requests
-to GET `/discover` and POST `/invoke`, including same-origin browser GETs
-that omit Origin. Keep authentication and authorization on the server.
+The browser uses `/auth/session`, `/auth/logout`, `/auth/device/approve`, the configured sign-in routes, GET `/discover` and POST `/invoke`. The server authenticates the HttpOnly cookie, checks same-origin requests and authorizes each invocation. Discovery is not authorization. Each screen uses the signed-in caller's own permissions. Agent Messages and Activity are not organization-wide transcript or audit access.
 
-Members, Messages, Machines, Hires and Admin settings load the corresponding
-discovered list methods for people, messages, machines, hires and permissions.
-Refresh repeats discovery. Use the Action menu for other operations and
-pagination inputs. Methods accepts raw JSON for discovered calls, excluding
-events and `auth.createKey` because it issues a bearer credential. The UI
-shows returned data to the caller. Grant access only to browser-safe methods.
+One origin serves one organization. The console does not provision organizations, run workers, issue bearer credentials or deploy mods. Provider controls require the corresponding native bundles. The presence of a page does not imply an integration is configured. See `deploy/native/parity.md` for remaining cutover requirements.
 
-Run from the repository root with Go and, for the optional offline DOM suite,
-Node 22.13+ with Happy DOM 20 available via Node module resolution or NODE_PATH.
+## Tests
 
 ```sh
-go test -race -count=1 ./mods/console/... ./e2e/mods/console/...
+go test -p 1 -race ./mods/console ./e2e/mods/console
+# With happy-dom 21 on the Node module path:
 node --test e2e/mods/console/console.test.cjs
 ```

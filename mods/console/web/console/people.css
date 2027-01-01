@@ -1,0 +1,34 @@
+/* The People page, and its groups. A narrow panel turns its table into a card for each person. */
+.people-panel { container-type: inline-size; }
+.people { table-layout: fixed; }
+.people th:first-child { width: 38%; }
+.people th:nth-child(3) { width: 104px; }
+.people th:nth-child(4) { width: 132px; }
+.people th:last-child { width: 118px; }
+.people td { padding-block: 14px; }
+.person-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.person-text { min-width: 0; line-height: 18px; }
+.person-line { display: flex; align-items: center; gap: 8px; font-weight: 550; }
+.person-line .chip { margin: 0; font-weight: 450; }
+.person-email { margin-top: 2px; font-size: 12px; color: hsl(var(--faint)); }
+.people td.acts { text-align: left; }
+.person-handle { color: hsl(var(--muted-foreground)); }
+
+@container (max-width: 760px) {
+  .people, .people tbody { display: block; }
+  .people thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .people tr { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px 6px; padding: 14px 12px; }
+  .people tr + tr { border-top: 1px solid hsl(var(--border)); }
+  .people td { min-width: 0; height: auto; padding: 0; border: 0; }
+  .people td:first-child, .person-handle { grid-column: 1 / -1; }
+  .person-handle { font-size: 12px; }
+  .people td .select.sm { margin: 0; }
+  .people td.acts { padding: 0; }
+  .person-agents { font-size: 13px; }
+}
+
+.groups td:last-child { width: 118px; }
+.groups td:nth-child(2) { overflow-wrap: anywhere; }
+.group-members { display: grid; gap: 2px; }
+.group-members li { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 32px; }
+.group-members .icon-btn { margin-left: auto; }

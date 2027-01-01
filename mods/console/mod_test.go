@@ -13,8 +13,8 @@ func TestStaticDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Routes) != 3 || len(d.Methods)+len(d.Permissions)+len(d.Requires) != 0 {
-		t.Fatalf("expected three static routes only: %+v", d.Manifest())
+	if len(d.Methods)+len(d.Permissions)+len(d.Requires) != 0 {
+		t.Fatalf("expected only static resources: %+v", d.Manifest())
 	}
 	for _, route := range d.Routes {
 		if route.Method != "GET" || !strings.HasPrefix(route.Path, "/") {
