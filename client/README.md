@@ -1,3 +1,25 @@
+# Setup and identity
+
+Run `cdrop setup --join --server SERVER --yes` for browser approval and a
+background daemon. Supply an HTTPS origin (HTTP only on loopback); no public
+server is selected by default. Use `--name NAME` to override the initial host
+label, `--no-browser` for manual approval, or `--json` for one approval event
+and a final done event without opening a browser. `--no-daemon` skips startup;
+it doesn't stop a running daemon or prevent later relay commands starting one.
+Repeat `cdrop setup --yes` for the active profile, or specify a saved server
+to select it without re-enrolling. Use login to replace revoked credentials.
+
+Setup installs a CLI skill in detected harnesses and allows cdrop commands
+in Claude, Codex and Antigravity, including Context Drop tool rules in Claude
+and Antigravity. Use `--no-agents` to leave harness settings alone. On a machine
+without saved logins, `cdrop setup --local --yes` configures only the harnesses;
+it does not contact a server, start a daemon, or enable remote launch.
+
+`cdrop whoami` prints the registered agent ID in a native agent environment,
+otherwise the active machine label or, before enrollment, the host label.
+Use `--json` for machine ID and origin when signed in. This is an offline
+report of local configuration, not proof of authentication.
+
 # Machine login
 
 Run `cdrop login SERVER`, sign in and type the displayed device code at

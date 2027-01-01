@@ -55,6 +55,10 @@ func profileCommand(cmd client, args []string) error {
 		arg = args[1]
 	}
 	switch args[0] {
+	case "setup":
+		return setupCommand(cmd, store, args[1:])
+	case "whoami":
+		return whoamiCommand(cmd, store, args[1:])
 	case "login":
 		if arg == "" || len(args) > 3 || len(args) == 3 && args[2] != "--no-browser" {
 			return errors.New("usage: cdrop login SERVER [--no-browser]")

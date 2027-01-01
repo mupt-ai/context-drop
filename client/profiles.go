@@ -178,8 +178,24 @@ func (s Store) Servers() ([]Profile, error) {
 	slices.SortFunc(out, func(a, b Profile) int { return strings.Compare(a.Server, b.Server) })
 	return out, nil
 }
-func (s Store) save(server, name, machine, token string) (v Profile, err error) {
+
+// MachineName resolves the display label for this exact login, not a later replacement.
+func (s Store) MachineName(v Profile) (string, error) {
+	l, err := s.credential(v)
+	if err != nil {
+		return "", err
+	}
+	if !identifier.MatchString(l.Name) {
+		return "", errors.New("invalid machine name")
+	}
+	return l.Name, nil
+}
+
+func (s Store) save(server, name, machine, token string, replace bool) (v Profile, err error) {
 	err = s.update(func(p *profiles) error {
+		if _, exists := p.Servers[server]; exists && !replace {
+			return errors.New("another login completed during setup; rerun setup")
+		}
 		p.Servers[server] = login{name, machine, token, rand.Text()[:16]}
 		p.Active = server
 		v, _ = p.profile(server)
@@ -192,7 +208,14 @@ func (s Store) Use(raw string) (v Profile, err error) {
 	if err != nil {
 		return v, err
 	}
+	return s.selectLogin(server, "")
+}
+
+func (s Store) selectLogin(server, generation string) (v Profile, err error) {
 	err = s.update(func(p *profiles) error {
+		if generation != "" && p.Servers[server].Generation != generation {
+			return errors.New("login changed during setup")
+		}
 		p.Active = server
 		var e error
 		v, e = p.profile(server)
