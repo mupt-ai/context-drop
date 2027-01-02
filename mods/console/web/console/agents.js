@@ -158,16 +158,58 @@ export async function mount(ctx) {
     }) }, fields, error, el("div", { class: "actions" }, button("Cancel", close), save));
   }
 
-  function copy(text, command = false) {
+  function copy(text) {
     const box = el("button", { type: "button", class: "command", title: "Copy", onclick: handle(async () => {
       await navigator.clipboard.writeText(text);
       box.title = "Copied";
       box.lastChild.replaceWith(icon("check"));
-    }) }, command && el("span", { class: "prompt", "aria-hidden": "true" }, "$"), el("span", { class: "text" }, text), icon("copy"));
+    }) }, el("span", { class: "text" }, text), icon("copy"));
     return el("div", { class: "copy" }, box);
   }
 
   function setupSteps(code) {
+    let lastCommand;
+    function copyLogin(text) {
+      const payload = el("span", { class: "text" }, text);
+      const feedback = el("div", { class: "machine-copy-feedback", role: "status" });
+      let reset, pending = false;
+      const clear = () => {
+        feedback.textContent = "";
+        if (box.classList.contains("copied")) {
+          box.classList.remove("copied");
+          box.title = "Copy";
+          box.lastChild.replaceWith(icon("copy"));
+        }
+      };
+      const box = el("button", { type: "button", class: "command", title: "Copy", onclick: async () => {
+        lastCommand = box;
+        if (pending) return;
+        pending = true;
+        clearTimeout(reset);
+        clear();
+        const focus = document.activeElement;
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch { /* Select the original text instead of involving the clipboard again. */ }
+        pending = false;
+        if (!box.isConnected || box.closest("[hidden], details:not([open]), dialog:not([open])")) return;
+        if (copied) {
+          box.classList.add("copied");
+          box.title = "Copied";
+          box.lastChild.replaceWith(icon("check"));
+          feedback.textContent = "Copied to clipboard";
+          reset = setTimeout(clear, 2000);
+        } else {
+          // A delayed denial must not replace the selection after the user moves on.
+          if (lastCommand === box && document.activeElement === focus) getSelection().selectAllChildren(payload);
+          feedback.textContent = "Clipboard unavailable. Copy manually, or press the command to select it again.";
+        }
+      } }, el("span", { class: "prompt", "aria-hidden": "true" }, "$"), payload, icon("copy"));
+      return el("div", { class: "copy machine-login-copy" }, box, feedback);
+    }
+
     const step = (n, text, ...body) => el("li", { class: "step" }, el("div", { class: "step-head" }, el("span", { class: "step-n", "aria-hidden": "true" }, n), text), body);
     const guide = el("a", { class: "link", href: "https://github.com/mupt-ai/context-drop/blob/main/client/release/transition.md#choose-and-verify-the-package",
       target: "_blank", rel: "noopener noreferrer" }, "Install the native cdrop CLI");
@@ -175,10 +217,10 @@ export async function mount(ctx) {
     const sideBySide = el("details", { class: "machine-side-by-side" },
       el("summary", {}, "Installed using the guide in step 1?"),
       note("Run this instead in a fresh terminal on the new machine. It keeps the native login separate from your legacy profile."),
-      copy(`CDROP_HOME="$HOME/.cdrop-native/state" "$HOME/.cdrop-native/bin/cdrop" ${login}`, true));
+      copyLogin(`CDROP_HOME="$HOME/.cdrop-native/state" "$HOME/.cdrop-native/bin/cdrop" ${login}`));
     return el("ol", { class: "steps-list copies" },
       step(1, guide),
-      step(2, "On the new machine, if cdrop is already your native CLI", copy(`cdrop ${login}`, true), sideBySide),
+      step(2, "On the new machine, if cdrop is already your native CLI", copyLogin(`cdrop ${login}`), sideBySide),
       code && step(3, "Enter the code from your terminal", field("Device code", code)));
   }
 

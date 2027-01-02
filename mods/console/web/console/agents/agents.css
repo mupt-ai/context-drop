@@ -120,6 +120,9 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
 .machine-side-by-side { margin-top: 8px; font-size: 13px; color: hsl(var(--muted-foreground)); }
 .machine-side-by-side summary { cursor: pointer; }
 .machine-side-by-side .note { margin-block: 8px; }
+.machine-login-copy .text { -webkit-user-select: text; user-select: text; }
+.machine-copy-feedback { font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.machine-copy-feedback:not(:empty) { margin-top: 4px; }
 @media (max-width: 560px) {
   #machines-panel :is(th, td) { padding-inline: 8px; }
   #machines-panel td:is(.name-cell, .machine-seen) { white-space: normal; overflow-wrap: anywhere; }
