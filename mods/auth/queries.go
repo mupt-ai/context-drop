@@ -22,6 +22,8 @@ const inspectSQL = `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(
 
 func Statements() map[string]string {
 	return map[string]string{
+		"handoff": `WITH cleanup AS (DELETE FROM oauth WHERE expires_at <= now())
+ INSERT INTO oauth(proof,next,expires_at) VALUES ($1::jsonb->>'proof',$1::jsonb->>'next',statement_timestamp()+interval '60 seconds')`,
 		"begin": `WITH cleanup AS (DELETE FROM oauth WHERE expires_at <= now())
  INSERT INTO oauth(proof,next) VALUES ($1::jsonb->>'proof',$1::jsonb->>'next')`,
 		"finish": `DELETE FROM oauth WHERE proof=$1::jsonb->>'proof' AND expires_at > now() RETURNING to_jsonb(next)`,

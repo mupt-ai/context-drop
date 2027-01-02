@@ -13,6 +13,7 @@ import (
 )
 
 type Config struct {
+	GoogleBroker                       bool
 	Ask                                *agents.AskProvider
 	OrganizationDomain                 string
 	Provision                          func(context.Context, organizations.Job) error
@@ -35,6 +36,23 @@ func Environment(get func(string) string) (Config, error) {
 	case "false", "":
 	default:
 		return Config{}, errors.New("ALLOW_SIGNUP must be true or false")
+	}
+	switch get("GOOGLE_BROKER_ENABLED") {
+	case "true":
+		c.GoogleBroker = true
+	case "", "false":
+	default:
+		return Config{}, errors.New("invalid GOOGLE_BROKER_ENABLED")
+	}
+	if broker := get("GOOGLE_BROKER_URL"); broker != "" {
+		if c.GoogleBroker || get("GOOGLE_CLIENT_ID") != "" || get("GOOGLE_CLIENT_SECRET") != "" || c.AllowSignup {
+			return Config{}, errors.New("broker tenants require closed signup and no Google secret")
+		}
+		l, err := auth.GoogleBrokerLogin(c.PublicURL, broker)
+		if err != nil {
+			return Config{}, err
+		}
+		c.Logins = append(c.Logins, l)
 	}
 	for _, provider := range []string{"GITHUB", "GOOGLE"} {
 		id, secret := get(provider+"_CLIENT_ID"), get(provider+"_CLIENT_SECRET")

@@ -18,6 +18,7 @@ import (
 
 // Login is one way to sign in.
 type Login struct {
+	brokered bool
 	// Name is "github" or "google"; it is in the callback URL, /auth/NAME/callback.
 	Name                   string
 	ClientID, ClientSecret string

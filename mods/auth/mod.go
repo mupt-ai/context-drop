@@ -16,6 +16,7 @@ import (
 )
 
 type Config struct {
+	GoogleBroker               bool
 	PublicURL                  string
 	Logins                     []*Login
 	OwnerEmail                 string
@@ -32,10 +33,23 @@ func (cfg Config) validate(context.Context) error {
 		!(u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())) {
 		return errors.New("auth requires an HTTPS origin or HTTP loopback origin")
 	}
+	var google bool
 	for _, l := range cfg.Logins {
+		if l != nil && l.Name == "google" {
+			google = true
+		}
+		if l != nil && l.brokered {
+			if cfg.GoogleBroker || l.ClientID != cfg.PublicURL || cfg.AllowSignup || cfg.DirectoryOnly {
+				return errors.New("brokered Google requires a closed tenant")
+			}
+			continue
+		}
 		if l == nil || (l.Name != "github" && l.Name != "google") || l.ClientID == "" || l.ClientSecret == "" {
 			return errors.New("invalid OAuth provider")
 		}
+	}
+	if cfg.GoogleBroker && (!google || cfg.PublicURL != brokerOrigin) {
+		return errors.New("Google broker requires console origin and direct Google login")
 	}
 	return nil
 }
@@ -55,6 +69,9 @@ func Mod(cfg Config) modkit.Definition {
 	for _, l := range cfg.Logins {
 		if l == nil {
 			continue
+		}
+		if cfg.GoogleBroker && l.Name == "google" {
+			routes = append(routes, modkit.Route{Method: "GET", Path: "/broker/start", Handler: cfg.brokerStart(l)}, modkit.Route{Method: "POST", Path: "/broker/redeem", Handler: l.redeem})
 		}
 		routes = append(routes,
 			modkit.Route{Method: "GET", Path: "/" + l.Name + "/start", Handler: cfg.start(l)},
