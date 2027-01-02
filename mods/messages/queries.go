@@ -43,9 +43,9 @@ func Statements() map[string]string {
     INSERT INTO message_payloads (files)
     SELECT $1::jsonb->'payload' WHERE $1::jsonb ? 'payload' RETURNING id
  ), copies AS (
-    INSERT INTO messages (kind, "from", invoker, "to", body, max_replies, reply_bounded, attachments, payload_id)
+    INSERT INTO messages (kind, "from", invoker, "to", body, max_replies, attachments, payload_id)
     SELECT $1::jsonb->>'kind', $1::jsonb->>'caller', $1::jsonb->>'invoker',
-           recipient, $1::jsonb->>'body', ($1::jsonb->>'max_replies')::int, $1::jsonb->>'kind' = 'ask',
+           recipient, $1::jsonb->>'body', ($1::jsonb->>'max_replies')::int,
            $1::jsonb->'attachments', (SELECT id FROM payload)
     FROM jsonb_array_elements_text($1::jsonb->'recipients') WITH ORDINALITY AS r(recipient, pos)
     ORDER BY pos RETURNING *
@@ -54,15 +54,15 @@ func Statements() map[string]string {
 		"reply": `WITH parent AS (
     UPDATE messages SET reply_count = reply_count + 1
     WHERE id = ($1::jsonb->>'id')::uuid AND ` + incoming + `
-      AND depth < 16 AND ((NOT reply_bounded AND kind <> 'ask') OR reply_count < max_replies)
-    RETURNING id, "from", "to", depth, (reply_bounded OR kind = 'ask') AS bounded
+      AND depth < 16 AND (NOT reply_bounded OR reply_count < max_replies)
+    RETURNING id, "from", "to", depth
  ), payload AS (
     INSERT INTO message_payloads (files)
     SELECT $1::jsonb->'payload' FROM parent WHERE $1::jsonb ? 'payload' RETURNING id
  )
- INSERT INTO messages (kind, "from", invoker, "to", body, parent_id, depth, max_replies, reply_bounded, attachments, payload_id)
+ INSERT INTO messages (kind, "from", invoker, "to", body, parent_id, depth, max_replies, attachments, payload_id)
  SELECT 'reply', "to", $1::jsonb->>'invoker', "from", $1::jsonb->>'body',
-        id, depth + 1, CASE WHEN depth = 15 THEN 0 ELSE 1 END, bounded,
+        id, depth + 1, CASE WHEN depth = 15 THEN 0 ELSE 1 END,
         $1::jsonb->'attachments', (SELECT id FROM payload)
  FROM parent RETURNING to_jsonb(messages) - 'seq' - 'payload_id' - 'client_id'`,
 		"list": `SELECT to_jsonb(m) - 'seq' - 'payload_id' - 'client_id' FROM messages m WHERE ` + participant + after(participant),
