@@ -24,7 +24,9 @@
         <h1>Machine Approved</h1>
         <p>Return to your terminal on <strong>{{.Machine}}</strong> to finish connecting. You can close this tab.</p>
       </div>
-      <a class="btn outline lg block" href="/console/#machines">View Machines</a>
+      <div class="after">
+        <a class="btn primary lg block" href="/console/#machines">View Machines</a>
+      </div>
       {{else if .SignedIn}}
       <div class="screen-head">
         <h1>Connect a Machine</h1>
