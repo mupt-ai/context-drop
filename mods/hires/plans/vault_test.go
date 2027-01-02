@@ -420,10 +420,14 @@ func TestAccountLockCancellationAndRemovalFence(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() { _, err := complete(f.v, ctx, "alice", slow); finished <- err }()
 	waitFile(t, filepath.Join(filepath.Dir(f.executable), "entered"))
+	check, end := context.WithTimeout(ctx, time.Second)
+	defer end()
+	if err := f.v.Validate(check, "alice", alias(slow)); err != nil {
+		t.Fatalf("model validation blocked by inference: %v", err)
+	}
 	for name, operation := range map[string]func(context.Context) error{
-		"validate": func(ctx context.Context) error { return f.v.Validate(ctx, "alice", alias(slow)) },
-		"rename":   func(ctx context.Context) error { return f.v.Rename(ctx, "alice", slow.ID, "Blocked") },
-		"remove":   func(ctx context.Context) error { return f.v.Remove(ctx, "alice", slow.ID) },
+		"rename": func(ctx context.Context) error { return f.v.Rename(ctx, "alice", slow.ID, "Blocked") },
+		"remove": func(ctx context.Context) error { return f.v.Remove(ctx, "alice", slow.ID) },
 	} {
 		deadline, stop := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		err := operation(deadline)

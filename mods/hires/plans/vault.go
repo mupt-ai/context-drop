@@ -298,11 +298,9 @@ func (v *Vault) Validate(ctx context.Context, owner, model string) error {
 	if !plain(owner, 256) || !ok {
 		return ErrInvalid
 	}
-	release, err := v.lock(ctx, fileName(owner, id))
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer release()
 	account, err := v.load(owner, id)
 	if err != nil {
 		return err
