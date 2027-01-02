@@ -13,7 +13,11 @@ export function sidebarPins(session, methods, request, signal) {
   function clear() {
     for (const item of items) item.remove()
   }
+  function updateNotice() {
+    notice.hidden = !notice.textContent || !/^#mods(?:[/?]|$)/.test(window.location.hash)
+  }
   function select() {
+    updateNotice()
     if (window.location.hash.startsWith('#mods/')) catalog.setAttribute('aria-current', 'page')
     for (const item of items) {
       const link = item.firstChild
@@ -89,14 +93,15 @@ export function sidebarPins(session, methods, request, signal) {
     control(ctx, button, name) {
       const toggle = button('btn outline sm', '', () => {
         const pin = !pins.includes(name)
-        notice.hidden = true
+        notice.textContent = ''
+        updateNotice()
         pending.add(name)
         syncControl()
         // Keep writes across detail navigation, but never across a shell reset.
         saves = saves.then(() => save(name, pin)).catch(err => {
           if (signal.aborted) return
           notice.textContent = err.message
-          notice.hidden = false
+          updateNotice()
         }).finally(() => {
           pending.delete(name)
           syncControl()
