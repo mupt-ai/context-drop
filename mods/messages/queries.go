@@ -17,7 +17,7 @@ var directSendKeys string
 func Migrations() []string { return []string{initial, cursorOrder, attachments, directSendKeys} }
 
 // Statements run in the namespace and schema chosen by storage.
-// Never expose seq, including through cursors belonging to other mailboxes.
+// Do not expose seq, payload_id or client_id in message results.
 func Statements() map[string]string {
 	const incoming = `"to" = ($1::jsonb->>'caller')`
 	const participant = `(` + incoming + ` OR "from" = ($1::jsonb->>'caller'))`
@@ -44,7 +44,7 @@ func Statements() map[string]string {
            $1::jsonb->'attachments', (SELECT id FROM payload)
     FROM jsonb_array_elements_text($1::jsonb->'recipients') WITH ORDINALITY AS r(recipient, pos)
     ORDER BY pos RETURNING *
- ) SELECT to_jsonb(c) - 'seq' - 'payload_id' FROM copies c ORDER BY seq`,
+ ) SELECT to_jsonb(c) - 'seq' - 'payload_id' - 'client_id' FROM copies c ORDER BY seq`,
 		// PostgreSQL rechecks the predicate after waiting for concurrent updates.
 		"reply": `WITH parent AS (
     UPDATE messages SET reply_count = reply_count + 1
@@ -59,19 +59,19 @@ func Statements() map[string]string {
  SELECT 'reply', "to", $1::jsonb->>'invoker', "from", $1::jsonb->>'body',
         id, depth + 1, CASE WHEN depth = 15 THEN 0 ELSE 1 END,
         $1::jsonb->'attachments', (SELECT id FROM payload)
- FROM parent RETURNING to_jsonb(messages) - 'seq' - 'payload_id'`,
-		"list": `SELECT to_jsonb(m) - 'seq' - 'payload_id' FROM messages m WHERE ` + participant + after(participant),
+ FROM parent RETURNING to_jsonb(messages) - 'seq' - 'payload_id' - 'client_id'`,
+		"list": `SELECT to_jsonb(m) - 'seq' - 'payload_id' - 'client_id' FROM messages m WHERE ` + participant + after(participant),
 		"read": `UPDATE messages SET
     delivered_at = coalesce(delivered_at, statement_timestamp()),
     read_at = coalesce(read_at, greatest(delivered_at, statement_timestamp()))
  WHERE id = ($1::jsonb->>'id')::uuid AND ` + incoming + `
- RETURNING to_jsonb(messages) - 'seq' - 'payload_id'`,
+ RETURNING to_jsonb(messages) - 'seq' - 'payload_id' - 'client_id'`,
 		// Lock in page order. Already delivered rows remain visible until read.
 		"inbox": `WITH page AS (
     SELECT id FROM messages WHERE read_at IS NULL AND ` + incoming + after(incoming) + ` FOR UPDATE
  ), delivered AS (
     UPDATE messages m SET delivered_at = coalesce(m.delivered_at, statement_timestamp())
     FROM page WHERE m.id = page.id RETURNING m.*
- ) SELECT to_jsonb(d) - 'seq' - 'payload_id' FROM delivered d ORDER BY seq`,
+ ) SELECT to_jsonb(d) - 'seq' - 'payload_id' - 'client_id' FROM delivered d ORDER BY seq`,
 	}
 }
