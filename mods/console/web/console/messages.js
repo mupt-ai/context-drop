@@ -650,7 +650,7 @@ export async function mount(ctx) {
       else if (search.value) { search.value = ""; list(); }
       else if (root.classList.contains("reading")) {
         if (phone.matches) return follow("");
-        if (current && history().length) return follow("all");
+        if (current) return follow(history().length ? "all" : "");
       }
     } else if (e.key === "/" && !e.target.closest("input,textarea,[contenteditable]")) {
       e.preventDefault();
@@ -675,7 +675,7 @@ export async function mount(ctx) {
     } catch { missing = true; }
     if (missing) return open("", undefined, { explicit: false });
     if (id) return open(id, hit);
-    const newest = messages.length ? peer(messages.at(-1)) : hires.keys().next().value || "";
+    const newest = messages.length ? peer(messages.at(-1)) : "";
     return open(phone.matches ? "" : newest, undefined, { explicit: false });
   }
   async function poll() {
