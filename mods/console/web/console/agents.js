@@ -644,6 +644,17 @@ export async function mount(ctx) {
   }
 
   const compactFilters = matchMedia("(max-width: 560px)");
+  const firstAgentMachine = agentsPage ? [
+    el("h3", {}, "No Machines Yet"),
+    el("p", {}, "Connect a machine to run your first agent."),
+    el("ol", { class: "steps-list agent-setup-steps", role: "list" }, [
+      ["Set Up the Native CLI", "Follow the setup guide on the computer you want to connect."],
+      ["Approve the Device", "Enter the code from your terminal using Add a Machine."],
+    ].map(([title, text], i) => el("li", {},
+      el("div", { class: "step-head" }, el("span", { class: "step-n", "aria-hidden": "true" }, i + 1), title),
+      el("p", {}, text)))),
+    el("a", { class: "btn outline sm agent-setup-link", href: "#machines" }, "See Setup on Machines", icon("chevron")),
+  ] : [];
 
   function drawAgents() {
     if (drag) return; // Keep pointer targets stable across a roster refresh.
@@ -702,6 +713,8 @@ export async function mount(ctx) {
     empty.hidden = !!count;
     if (!count && !ctx.has("agents.list")) {
       empty.replaceChildren(el("h3", {}, "Agent listing unavailable"));
+    } else if (!count && !filtered && ctx.has("machines.list") && !machines.length) {
+      sync(empty, firstAgentMachine);
     } else if (!count) {
       const [title, text] = filtered ? ["No Matching Agents", "Try a different search or clear the filters."]
         : !activeMachines().length ? ["No Machines Yet", "Add a machine to run your first agent."]
