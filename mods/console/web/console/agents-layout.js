@@ -1,8 +1,21 @@
 // An Agents remount waits for this session's writes and can report a late failure.
 const saves = new WeakMap();
+const dirty = new Set();
 
-function readLocal(key) {
-  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+function warnBeforeUnload(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function markDirty(key, pending) {
+  if (pending) dirty.add(key);
+  else dirty.delete(key);
+  if (dirty.size) window.addEventListener("beforeunload", warnBeforeUnload);
+  else window.removeEventListener("beforeunload", warnBeforeUnload);
+}
+
+function readSaved(key, inTab = false) {
+  try { return JSON.parse((inTab ? sessionStorage : localStorage).getItem(key)); } catch { return null; }
 }
 
 function change(layout) {
@@ -11,7 +24,7 @@ function change(layout) {
 
 export async function loadAgentsLayout(ctx, key, notify) {
   const { session, signal } = ctx;
-  const localOnly = () => ({ layout: readLocal(key), save(layout) {
+  const localOnly = () => ({ layout: readSaved(key), save(layout) {
     try { localStorage.setItem(key, JSON.stringify(layout)); } catch { /* In-memory layout still works. */ }
   } });
   const id = session.credential?.id;
@@ -38,25 +51,24 @@ export async function loadAgentsLayout(ctx, key, notify) {
   }
   if (typeof initial?.revision !== "string") return { layout: null, save() { notify(unavailable); } };
 
-  // This browser's latest intent survives a reload/close. Replaying the exact
-  // in-flight write first is safe even if its response was lost. A different
-  // browser's newer revision still wins; never rebase an old local snapshot.
+  // Pending edits survive reload in this tab, without sharing an outbox with
+  // stale tabs. Replay the exact in-flight write before submitting newer edits.
   const journal = key + ":pending";
-  const saved = readLocal(journal);
+  const saved = readSaved(journal, true);
   const isChange = value => typeof value?.change === "string" && !!value.layout;
-  const recover = typeof saved?.owner === "string" && typeof saved.revision === "string" &&
+  const recover = typeof saved?.revision === "string" &&
     (isChange(saved.sent) || isChange(saved.next)) && (!saved.sent || isChange(saved.sent)) && (!saved.next || isChange(saved.next));
   const state = {
-    owner: crypto.randomUUID(), revision: recover ? saved.revision : initial.revision,
+    revision: recover ? saved.revision : initial.revision,
     sent: recover ? saved.sent : null, next: recover ? saved.next : null,
     blocked: false, writing: null, failedAfterLeaving: false,
   };
-  function remember(takeOwnership = false) {
+  function remember() {
+    const { revision, sent, next } = state;
+    markDirty(journal, !!(sent || next) && !state.blocked);
     try {
-      if (!takeOwnership && readLocal(journal)?.owner !== state.owner) return;
-      const { owner, revision, sent, next } = state;
-      if (sent || next) localStorage.setItem(journal, JSON.stringify({ owner, revision, sent, next }));
-      else localStorage.removeItem(journal);
+      if (sent || next) sessionStorage.setItem(journal, JSON.stringify({ revision, sent, next }));
+      else sessionStorage.removeItem(journal);
     } catch { /* Sync still works without browser storage, but not recovery on reload. */ }
   }
   function show(message) {
@@ -83,10 +95,8 @@ export async function loadAgentsLayout(ctx, key, notify) {
         continue;
       }
       state.blocked = true;
-      if (response?.status === 412 || response?.status === 409 || response?.status === 401) {
-        state.sent = state.next = null;
-        remember();
-      }
+      if (response?.status === 412) state.sent = state.next = null;
+      remember();
       if (response?.status === 412) show("Your Agents layout changed in another browser. Reopen Agents to load it before editing again.");
       else if (response?.status === 409 || response?.status === 401) show(signedOut);
       else show("Couldn’t confirm the Agents layout was saved. Reopen Agents before editing again.");
@@ -97,15 +107,15 @@ export async function loadAgentsLayout(ctx, key, notify) {
     if (!state.writing) state.writing = drain().finally(() => { state.writing = null; });
     saves.set(session, state);
   }
-  const layout = state.next?.layout ?? state.sent?.layout ?? initial.layout ?? readLocal(key);
+  const layout = state.next?.layout ?? state.sent?.layout ?? initial.layout ?? readSaved(key);
   if (recover) {
-    remember(true);
+    remember();
     start();
   }
   return { layout, save(layout) {
     if (state.blocked) return;
     state.next = change(layout);
-    remember(true);
+    remember();
     start();
   } };
 }

@@ -36,7 +36,7 @@ for viewport in desktop mobile; do
     sleep .1
   done
   [[ $(wc -l < "$scratch/origins") -eq 2 ]]
-  VIEWPORT="$viewport" node "$here/browser.cjs" "$scratch/origins" || fail=1
+  VIEWPORT="$viewport" node "$here/browser.cjs" "$scratch/origins" "$scratch" || fail=1
   kill "$server_pid"
   wait "$server_pid" 2>/dev/null || true
   unset server_pid

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -17,9 +18,18 @@ func (cfg Config) agentsLayout(ctx modkit.Context, w http.ResponseWriter, r *htt
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	c, err := current(ctx, r)
+	cookie, err := r.Cookie(SessionCookie)
 	if err != nil {
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	c, err := inspect(ctx, cookie.Value)
+	switch {
+	case errors.Is(err, denied), err == nil && c.Kind != "session":
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	case err != nil:
+		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	// The session in the cookie can change while this page is still open.

@@ -12,7 +12,7 @@ Open **Mods**, choose a mod, then **Pin to sidebar**. Pin up to eight; choose **
 
 ## Personal Agents layout
 
-Arrange machine cards and groups with the existing Agents controls. Order, groups, pin-to-top and folding follow your account across browsers in this organization. Search and filters are not saved. Opening Agents still shows the default layout if you've never arranged it. If this browser already has a local layout and the organization has no saved layout for you, it is shown here and carried over on your next arrangement change. Reopen Agents to pick up another browser's changes. With browser storage available, pending edits can resume when you reopen the console; they do not overwrite a newer saved layout. If your edit conflicts with another browser's save, the console asks you to reopen Agents rather than overwrite it.
+Arrange machine cards and groups with the existing Agents controls. Order, groups, pin-to-top and folding follow your account across browsers in this organization. Search and filters are not saved. Opening Agents still shows the default layout if you've never arranged it. If this browser already has a local layout and the organization has no saved layout for you, it is shown here and carried over on your next arrangement change. Reopen Agents to pick up another browser's changes. With tab storage available, pending edits can resume when you reload the same tab; they do not overwrite a newer saved layout. While an edit is saving, the browser may warn before leaving the tab. If your edit conflicts with another browser's save, the console asks you to reopen Agents rather than overwrite it.
 
 ## Tests
 

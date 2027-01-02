@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
@@ -194,6 +195,27 @@ async function check(browser, mobile, receiver) {
       assert.equal((await post({ ...valid, layout: { ...blank, groups: [{ id: 'group:1-2-3-4', name: 'x'.repeat(140000), members: [desk] }] } })).status(), 400);
       assert.deepEqual(await (await read()).json(), before);
 
+      // Stop the real credential query temporarily inside this disposable DB.
+      const socket = process.argv[3];
+      assert.match(socket, /^\/tmp\/agents-layout\.[a-zA-Z0-9]+$/);
+      const sql = statement => execFileSync('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', '-h', socket, '-p', '5432', '-U', 'fixture', '-d', 'red', '-c', statement], { encoding: 'utf8' }).trim();
+      const schema = sql("SELECT schemaname FROM pg_tables WHERE tablename='credentials'");
+      assert.match(schema, /^[a-z0-9_]+$/);
+      sql(`ALTER TABLE "${schema}".credentials RENAME TO offline_credentials`);
+      try {
+        write = saved(p);
+        await fold(p, 'Collapse Ada field kit');
+        assert.equal((await write).status(), 503);
+        await p.getByText(/Couldn’t confirm the Agents layout/).waitFor();
+      } finally { sql(`ALTER TABLE "${schema}".offline_credentials RENAME TO credentials`); }
+      write = saved(p);
+      await p.reload();
+      assert.equal((await write).status(), 200);
+      await button(p, 'Expand Ada field kit').waitFor();
+      write = saved(p);
+      await fold(p, 'Expand Ada field kit');
+      assert.equal((await write).status(), 200);
+
       // The first request commits but its response never reaches the old document.
       // The second edit must still arrive after reload, not merely look right in this tab.
       let releaseResponse, committed;
@@ -206,13 +228,23 @@ async function check(browser, mobile, receiver) {
         await heldResponse;
         await route.fulfill({ response }).catch(() => {});
       }, { times: 1 });
+      const stale = await context.newPage();
       try {
+        await open(stale);
+        await button(stale, 'Collapse Ada field kit').waitFor();
         await fold(p, 'Collapse Ada field kit');
         assert.equal(await didCommit, 200);
         await click(p, 'Arrange Ada field kit');
         await click(p, 'Pin to Top');
+        const staleWrite = saved(stale);
+        await fold(stale, 'Collapse Ada field kit');
+        assert.equal((await staleWrite).status(), 412);
+        p.once('dialog', dialog => dialog.accept());
         await p.reload();
-      } finally { releaseResponse(); }
+      } finally {
+        releaseResponse();
+        await stale.close();
+      }
       await button(p, 'Unpin Ada field kit').waitFor();
       const deadline = Date.now() + 4000;
       while (!(await (await read()).json()).layout?.pinned.length) {
