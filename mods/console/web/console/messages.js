@@ -224,7 +224,8 @@ export async function mount(ctx) {
       span("side-label", name(m.from), " · ", time(m.created_at, true)), snippet(unmarked(m.body), q))) : [note("No matching messages.")]));
   }
 
-  const canReply = m => m && !m.turn && m.to === me && m.depth < 16 && m.reply_count < m.max_replies && has("messages.reply");
+  const canReply = m => m && !m.turn && m.to === me && m.depth < 16
+    && (m.reply_bounded === false || m.reply_count < m.max_replies) && has("messages.reply");
   function bubble(m, first) {
     const mine = m.from === me, parent = mail.get(m.parent_id);
     const who = current ? span("msg-who", name(m.from)) : el("a", { class: "msg-who", href: "#" + page, "data-open": peer(m), "data-hit": m.id },

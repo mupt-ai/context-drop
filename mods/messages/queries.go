@@ -14,7 +14,12 @@ var attachments string
 //go:embed migrations/004_direct_send_keys.sql
 var directSendKeys string
 
-func Migrations() []string { return []string{initial, cursorOrder, attachments, directSendKeys} }
+//go:embed migrations/005_ordinary_followups.sql
+var ordinaryFollowups string
+
+func Migrations() []string {
+	return []string{initial, cursorOrder, attachments, directSendKeys, ordinaryFollowups}
+}
 
 // Statements run in the namespace and schema chosen by storage.
 // Do not expose seq, payload_id or client_id in message results.
@@ -49,7 +54,7 @@ func Statements() map[string]string {
 		"reply": `WITH parent AS (
     UPDATE messages SET reply_count = reply_count + 1
     WHERE id = ($1::jsonb->>'id')::uuid AND ` + incoming + `
-      AND reply_count < max_replies AND depth < 16
+      AND depth < 16 AND (NOT reply_bounded OR reply_count < max_replies)
     RETURNING id, "from", "to", depth
  ), payload AS (
     INSERT INTO message_payloads (files)

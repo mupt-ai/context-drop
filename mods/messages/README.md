@@ -32,7 +32,8 @@ another copy or wakeup. Changing the body or the ordered attachment names or
 bytes for that key returns `conflict`. Omitted or empty IDs do not deduplicate.
 
 Each Message has id, kind (send, ask or reply), from, invoker, to, body,
-created_at, max_replies, reply_count and depth. Replies include parent_id.
+created_at, max_replies, reply_bounded, reply_count and depth. Replies include
+parent_id. Use max_replies as a budget only when reply_bounded is true.
 Optional delivered_at and read_at are first receipts. List shows both sides
 without changing receipts. Inbox takes the same optional pagination as list
 (oldest first, 10 default, 16 maximum), returns unread incoming messages and
@@ -43,8 +44,10 @@ The relay caller owns the mailbox. person:, machine:, agent: and key: IDs
 are separate even with the same suffix. Direct addresses require no lookup.
 Resolve expands other names into up to 16 typed IDs in the caller's org.
 Each unique recipient gets a private copy atomically. Only that recipient
-can reply, always to the original sender. Each copy accepts one reply by
-default. Ask permits 1–16. Chains stop at depth 16. Bodies are 1–8192 bytes
+can reply, always to the original sender. Ordinary sends and their replies
+can receive multiple follow-ups. An ask accepts one reply per copy by
+default (or 1–16 explicitly); each reply in an ask thread accepts at most
+one follow-up. All chains still stop at depth 16. Bodies are 1–8192 bytes
 with non-whitespace content.
 
 Notify is a best-effort post-commit wakeup for a trusted host adapter.
