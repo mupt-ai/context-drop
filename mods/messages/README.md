@@ -12,6 +12,7 @@ namespace. Allow nested storage.query from messages. Other mods import
 | messages.ask | {"to":"person:p","body":"Ready?","max_replies":2} | Message[] |
 | messages.reply | {"id":"parent UUID","body":"Yes"} | Message |
 | messages.list | {"after":"last UUID","limit":10} | Message[] |
+| messages.group_batch | {"id":"outgoing copy UUID"} | [{"id":"saved copy UUID","to":"person:bob"}] |
 | messages.inbox | {} | Message[] |
 | messages.read | {"id":"UUID"} | Message |
 | messages.download | {"id":"message UUID","index":0} | {"name":"hello.txt","data":"aGk="} |
@@ -54,7 +55,20 @@ Each unique recipient gets a private copy atomically. Ordinary sends to a
 `group:` address omit the sender from delivery, but the sender can see all
 sent copies in list. A group containing only the sender returns
 `invalid_input`. Asks still include the sender if in the group, and direct
-sends to one's own ID are unchanged. Only the addressed recipient can reply,
+sends to one's own ID are unchanged.
+
+In `messages.list`, an outgoing copy from a new ordinary group send has
+`"has_group_batch":true`. Pass that copy's UUID to `messages.group_batch` to
+get every saved copy from the same send, including the selected copy, in
+send order. Each result gives the exact copy ID and its typed recipient.
+No group or batch ID is exposed, and the read does not consult current group
+membership, record delivery, or report notification. Only the original
+sender in the same organization can reopen a batch. An unknown, inaccessible
+or unbatched UUID returns `not_found`. Older rows are not backfilled. Direct
+sends, asks and replies do not create batches; recipients never receive the
+marker for incoming copies.
+
+Only the addressed recipient can reply,
 always to the original sender. Ordinary sends and their replies
 can receive multiple follow-ups. An ask accepts one reply per copy by
 default (or 1–16 explicitly); each reply in an ask thread accepts at most
