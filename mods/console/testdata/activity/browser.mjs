@@ -102,15 +102,21 @@ try {
       await screenshot('messages');
       // Log the mismatch before asserting so the same fixture can document its red run.
       const event = id => row(id).getByRole('cell').nth(1).innerText();
-      const sample = await Promise.all([1, 2, 3, 4, 52].map(n => event(agent(n))).concat(event(missing), event(lookalike)));
-      console.log(`${width}x${mobile ? 844 : 900}: ${JSON.stringify(sample)}`);
-      assert.match(sample[0], new RegExp(`${duplicate}.*${agent(1)}.*→.*${name}.*${me}`, 's'));
-      assert.match(sample[1], new RegExp(`${name}.*${me}.*→.*${duplicate}.*${agent(2)}`, 's'));
-      assert.match(sample[2], new RegExp(`${distinct}.*${agent(3)}`, 's'));
-      assert.doesNotMatch(sample[3], new RegExp(denied));
-      assert.doesNotMatch(sample[5], new RegExp(duplicate), 'a person with the same raw ID is not a hire');
-      assert.doesNotMatch(sample[4], new RegExp(duplicate + '|' + distinct));
-      assert.doesNotMatch(sample[6], new RegExp(late), 'a hire outside the loaded roster has only a typed ID');
+      const caller = `${name} (${me})`;
+      const cases = [
+        ['same-named hire as sender', agent(1), `${duplicate} (${agent(1)}) → ${caller}`],
+        ['same-named hire as recipient', agent(2), `${caller} → ${duplicate} (${agent(2)})`],
+        ['distinct hire', agent(3), `${distinct} (${agent(3)}) → ${caller}`],
+        ['denied hire', agent(4), `${agent(4)} → ${caller}`],
+        ['unloaded hire', agent(52), `${agent(52)} → ${caller}`],
+        ['missing identity', missing, `${missing} → ${caller}`],
+        ['same ID with different principal type', lookalike, `${lookalike} → ${caller}`],
+      ];
+      for (const [scenario, principal, participants] of cases) {
+        const text = await event(principal);
+        console.log(`${width}x${mobile ? 844 : 900} ${scenario}: ${JSON.stringify(text)}`);
+        assert.ok(text.startsWith(participants), `${scenario}: expected event to start with ${participants}`);
+      }
       assert.doesNotMatch(await activity.innerText(), new RegExp(`${privateText}|${denied}|outside`));
       await fit();
       await selector.selectOption({ label: 'Load more hires…' });
