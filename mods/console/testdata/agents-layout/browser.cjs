@@ -75,7 +75,7 @@ function saved(p) {
   return p.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.request().method() === 'POST');
 }
 async function fold(p, name) {
-  await button(p, name).focus();
+  await button(p, name).and(p.locator('button:enabled')).focus();
   await p.keyboard.press('Enter');
 }
 async function defaultLayout(p, member = false) {
@@ -89,6 +89,7 @@ async function check(browser, mobile, receiver) {
     const id = await login(context, red, 'ada');
     await open(p);
     await defaultLayout(p);
+    await button(p, 'Arrange Desk').and(p.locator('button:enabled')).waitFor();
     if (process.env.SHOTS) {
       await p.evaluate(() => document.fonts.ready);
       await p.screenshot({ path: path.join(process.env.SHOTS, label + '-default.png'), animations: 'disabled' });
@@ -200,6 +201,20 @@ async function check(browser, mobile, receiver) {
       assert.equal((await post({ ...valid, layout: { ...blank, folded: ['not-a-principal'] } })).status(), 400);
       assert.equal((await post({ ...valid, layout: { ...blank, groups: [{ id: 'group:1-2-3-4', name: 'x'.repeat(140000), members: [desk] }] } })).status(), 400);
       assert.deepEqual(await (await read()).json(), before);
+
+      // The roster stays available while the preference read is held back.
+      let releaseRead;
+      const holdRead = new Promise(resolve => { releaseRead = resolve; });
+      await q.route('**' + endpoint, async route => {
+        if (route.request().method() === 'GET') await holdRead;
+        await route.fallback();
+      }, { times: 1 });
+      try {
+        await q.reload();
+        await q.locator('[aria-label="Agents on Desk"]').waitFor();
+        assert(await button(q, 'Arrange Desk').isDisabled());
+      } finally { releaseRead(); }
+      await button(q, 'Arrange Ada field kit').and(q.locator('button:enabled')).waitFor();
 
       // A preference read can fail independently of the Agents roster.
       await q.route('**' + endpoint, route => route.request().method() === 'GET'

@@ -84,7 +84,8 @@ export async function mount(ctx) {
     }
     normalize();
   }
-  let layout, layoutLocked = false;
+  let layout, layoutPending = agentsPage, layoutLocked = false;
+  const layoutDisabled = () => layoutPending || layoutLocked;
   let machines = [], agents = [], byMachine = new Map(), dialog, watch, timer, revision = 0;
   const activeMachines = () => machines.filter(m => !m.revoked_at);
   const duplicateNames = new Set();
@@ -557,23 +558,23 @@ export async function mount(ctx) {
   function heading(node, head, tools, id, filtered) {
     const name = itemName(id), shut = !layoutLocked && !filtered && folded.has(id);
     node.dataset.item = id;
-    head.draggable = !layoutLocked;
+    head.draggable = !layoutDisabled();
     head.ondragstart = event => {
-      if (layoutLocked || drag || event.target.closest("button")) return event.preventDefault();
+      if (layoutDisabled() || drag || event.target.closest("button")) return event.preventDefault();
       event.dataTransfer.effectAllowed = "move";
       drag = { node, id };
       node.classList.add("drag-source");
     };
     head.ondragend = endDrag;
     head.onclick = handle(event => {
-      if (layoutLocked || filtered || drag || event.target.closest(".item-tools button:not(.fold)")) return;
+      if (layoutDisabled() || filtered || drag || event.target.closest(".item-tools button:not(.fold)")) return;
       toggle(folded, id);
       saveLayout(id, ".fold");
     });
     const tool = (cls, title, symbol, run) => el("button", { type: "button", class: "icon-btn sm " + cls,
-      title, "aria-label": title, disabled: layoutLocked ? "" : undefined, onclick: handle(() => { if (!layoutLocked) run(); }) }, icon(symbol));
+      title, "aria-label": title, disabled: layoutDisabled() ? "" : undefined, onclick: handle(() => { if (!layoutDisabled()) run(); }) }, icon(symbol));
     tools.append(el("span", { class: "item-tools" },
-      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, disabled: layoutLocked ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
+      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, disabled: layoutDisabled() ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
       pinned.has(id) && tool("pin-btn", "Unpin " + name, "pin", () => { pinned.delete(id); saveLayout(id); }),
       tool("item-more", "Arrange " + name, "more", () => itemActions(id))));
   }
@@ -599,7 +600,7 @@ export async function mount(ctx) {
       visible.add(id);
       const shut = !layoutLocked && !filtered && folded.has(id);
       const count = members.reduce((sum, key) => sum + rows.get(key).length, 0);
-      const key = JSON.stringify([group.name, members.length, count, shut, filtered, pinned.has(id), layoutLocked]);
+      const key = JSON.stringify([group.name, members.length, count, shut, filtered, pinned.has(id), layoutDisabled()]);
       if (cards.get(id)?.key !== key) {
         const head = el("div", { class: "machine-group-head" }, el("span", { class: "machine-group-icon" }, icon("folder")),
           el("span", { class: "machine-group-name", title: group.name }, group.name),
@@ -620,7 +621,7 @@ export async function mount(ctx) {
   function card(id, rows, filtered) {
     const name = machineName(id), machine = byMachine.get(id);
     const shut = !layoutLocked && !filtered && folded.has(id);
-    const key = JSON.stringify([name, machine?.online, machine?.revoked_at, shut, filtered, pinned.has(id), parent.get(id), layoutLocked, rows]);
+    const key = JSON.stringify([name, machine?.online, machine?.revoked_at, shut, filtered, pinned.has(id), parent.get(id), layoutDisabled(), rows]);
     if (cards.get(id)?.key === key) return cards.get(id).node;
     const table = $("#agents-table-template").content.firstElementChild.cloneNode(true);
     const node = el("div", { class: "agent-card" + (shut ? " folded" : ""), "data-machine": id }, table);
@@ -760,15 +761,23 @@ export async function mount(ctx) {
       else if (layout) drawAgents();
     }
   };
-  if (agentsPage) panel.before(layoutNotice);
-  const [directory, harnesses, savedLayout] = await Promise.all([
+  if (agentsPage) {
+    panel.before(layoutNotice);
+    // A healthy roster is useful even while preference storage is slow.
+    void loadAgentsLayout(ctx, "console:agent-layout:" + me, notifyLayout).then(saved => {
+      if (signal.aborted) return;
+      layout = saved;
+      layoutPending = false;
+      order.length = 0;
+      restoreLayout(saved.layout);
+      if (revision) drawAgents();
+    }).catch(report);
+  }
+  const [directory, harnesses] = await Promise.all([
     agentsPage ? list(ctx, "people.list") : [],
     agentsPage && ctx.has("harnesses.list") ? ctx.invoke("harnesses.list") : [],
-    agentsPage && loadAgentsLayout(ctx, "console:agent-layout:" + me, notifyLayout),
   ]);
   if (signal.aborted) return;
-  layout = savedLayout;
-  if (agentsPage) restoreLayout(layout.layout);
   add.addEventListener("click", handle(setup), { signal });
   if (agentsPage) {
     for (const p of directory) people.set("person:" + p.id, p.name);
