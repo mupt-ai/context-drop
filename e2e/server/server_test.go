@@ -126,7 +126,7 @@ func testSession(t *testing.T, directory bool) {
 	if directory {
 		bundles = nil
 	}
-	app, err := server.New(server.Config{DirectoryOnly: directory, AllowSignup: directory, OrganizationDomain: "teams.example.org", Provision: func(ctx context.Context, job organizations.Job) error {
+	app, err := server.New(server.Config{HirePlans: fixturePlans(t, directory), DirectoryOnly: directory, AllowSignup: directory, OrganizationDomain: "teams.example.org", Provision: func(ctx context.Context, job organizations.Job) error {
 		select {
 		case provisioned <- job:
 			if directory {
@@ -374,6 +374,7 @@ func testSession(t *testing.T, directory bool) {
 	}
 	t.Run("HireMachine", func(t *testing.T) { testHireMachine(t, origin, ownerCall, request) })
 	testHireWorker(t, origin, ownerCall)
+	t.Run("SubscriptionWorker", func(t *testing.T) { testSubscriptionWorker(t, origin, ownerCall) })
 	t.Run("HireTools", func(t *testing.T) { testHireTools(t, origin, ownerCall) })
 	var hire hires.Hire
 	ownerCall("hires.create", hires.CreateInput{Name: "Fixture", Model: "synthetic"}, &hire)

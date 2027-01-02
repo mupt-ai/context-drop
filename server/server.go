@@ -139,7 +139,7 @@ func New(c Config) (*Server, error) {
 	installed = append(installed, managed)
 	defs := []modkit.Definition{db, people.Mod(), identity, s.policy.Mod(), console.ForProviders(providers...)}
 	if !c.DirectoryOnly {
-		defs = append(defs, s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(), installed...), s.policy.GrantRevision, credentialID, installed...))
+		defs = append(defs, s.machines(), managed, harnesses.Mod(), groups.Mod(), files.Mod(), mail, hires.WithFeeds(hires.WithMail(s.hires(c.HirePlans), installed...), s.policy.GrantRevision, credentialID, installed...))
 	}
 	for _, b := range c.Bundles {
 		defs = append(defs, b.settingsDefinition())
@@ -316,7 +316,7 @@ func allow(id core.Identity, a core.Access) bool {
 		return false
 	}
 	if a.Owner.ID == "hires" {
-		if a.Name == "hires.claim" || a.Name == "hires.renew" || a.Name == "hires.finish" || a.Name == "hires.tool" {
+		if a.Name == "hires.planComplete" || a.Name == "hires.claim" || a.Name == "hires.renew" || a.Name == "hires.finish" || a.Name == "hires.tool" {
 			return strings.HasPrefix(id.ID, "agent:")
 		}
 		return strings.HasPrefix(id.ID, "person:") || a.Name == "hires.send" || a.Name == "hires.history" || a.Name == "hires.get" || a.Name == "hires.list" || a.Name == "hires.activity" || a.Name == "hires.steer"
@@ -369,7 +369,7 @@ func (s *Server) authorize(ctx context.Context, id core.Identity, a core.Access)
 	}
 	if strings.HasPrefix(a.Caller.ID, "agent:") && len(a.Via) == 0 {
 		switch a.Name {
-		case "hires.claim", "hires.renew", "hires.finish", "hires.tool":
+		case "hires.planComplete", "hires.claim", "hires.renew", "hires.finish", "hires.tool":
 		default:
 			if !s.machineAgent(ctx, a.Caller.ID) {
 				return false

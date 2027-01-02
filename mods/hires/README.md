@@ -1,5 +1,22 @@
 # Hosted hires
 
+## Personal model subscriptions
+
+On a configured tenant, open **Credentials**, select a provider and approve the device code on the provider's site. Choose your account and model in **Hires** when creating a hire or editing its settings. This is separate from event subscriptions. A sender you authorize to message the hire can consume your plan; revoke unwanted delegations before switching. Disconnecting prevents future completions, not calls already sent. Select a new account in settings before resuming. Disconnect locally and revoke at the provider to fully invalidate access.
+
+The hires mod exposes `plans`, `planStart`, `planFinish`, `planRename` and `planRemove` to direct human callers. The model field stores `plan:<account UUID>:<model>`, not credentials. Only a bound hire worker with a live lease can invoke `planComplete`; it cannot select a different payer or model. Up to five provider requests per lease are admitted, including retries. A worker is still required. A plan-only worker can omit HIRE_MODEL, HIRE_MODEL_KEY and HIRE_MODEL_URL. The worker never receives sign-in state or provider credentials. The selected provider processes the hire's model context, including relevant memory and tool results.
+
+### Operator setup
+
+Install the [trusted device-code adapter](gateway/README.md) and its pinned dependencies outside writable tenant paths. Set these on the **tenant server only**:
+
+- HIRE_PLANS_ADAPTER: absolute path to its executable index.mjs, with Node on the service PATH.
+- HIRE_PLANS_DIR: durable, private 0700 directory owned by the server user. No shared mounts between tenants.
+- HIRE_PLANS_KEY: base64 of 32 random bytes unique to this tenant, delivered via a protected service environment file. Do not pass on the command line or add to a worker environment.
+
+Omit all three to disable subscription methods. Keep the directory and key through upgrades. Back up encrypted state and key separately, restore together, and avoid stale restores that resurrect disconnected accounts. Losing the key requires reconnecting accounts. Do not log RPC bodies or adapter output. Treat device links and codes as private.
+
+
 A hire owns one FIFO inbox and sender-scoped memory in its organization's
 Postgres schema. A new hire starts active
 with empty memory at revision zero, even when another hire has the same name

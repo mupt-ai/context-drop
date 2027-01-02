@@ -9,10 +9,11 @@ import (
 	"contextdrop.dev/context-drop/mods/auth"
 	"contextdrop.dev/context-drop/mods/hires"
 	"contextdrop.dev/context-drop/mods/hires/api"
+	"contextdrop.dev/context-drop/mods/hires/plans"
 	"contextdrop.dev/context-drop/mods/storage"
 )
 
-func (s *Server) hires() modkit.Definition {
+func (s *Server) hires(v *plans.Vault) modkit.Definition {
 	d := hires.WithCredentials(func(ctx context.Context, person, id string) (string, error) {
 		issued, err := auth.IssueAgent(ctx, s.host, person, id, time.Hour)
 		if err != nil {
@@ -35,7 +36,7 @@ func (s *Server) hires() modkit.Definition {
 		}
 		return auth.Revoke(ctx, s.host, cred.ID)
 	}, s.rotateWorker)
-	return hires.WithBoundLeaseUpdates(d, credentialID)
+	return hires.WithBoundLeaseUpdates(hires.WithPlans(d, v), credentialID)
 }
 
 func (s *Server) rotateWorker(ctx context.Context, person string, in api.RotateWorkerKeyInput) (string, error) {

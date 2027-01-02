@@ -157,7 +157,7 @@ func ClaimEventSQL(guard string) string {
  ), authorized AS MATERIALIZED (
  SELECT h.id FROM locked h WHERE (` + guard + `)
  ), next AS (
- UPDATE hires h SET submitted=submitted+1,attempts=1,lease=gen_random_uuid(),
+ UPDATE hires h SET submitted=submitted+1,attempts=1,plan_calls=0,lease=gen_random_uuid(),
  expires_at=clock_timestamp()+interval '2 minutes',lease_limit=clock_timestamp()+interval '12 minutes',
  subscription=subscription||jsonb_build_object('cursor',$1::jsonb->'cursor','status','ready')
  FROM authorized a WHERE h.id=a.id

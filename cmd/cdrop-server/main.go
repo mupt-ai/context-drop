@@ -27,6 +27,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if cfg.HirePlans != nil {
+		defer cfg.HirePlans.Close()
+	}
 	if err := configureExtensions(&cfg, os.Getenv); err != nil {
 		return err
 	}

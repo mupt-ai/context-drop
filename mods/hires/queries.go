@@ -16,7 +16,8 @@ var toolsMigration string
 
 func Migrations() []string {
 	return []string{initial, attempts, workerCredential, toolsMigration, "ALTER TABLE hires ADD COLUMN subscription jsonb",
-		"ALTER TABLE hires ADD COLUMN settings_revision bigint NOT NULL DEFAULT 1"}
+		"ALTER TABLE hires ADD COLUMN settings_revision bigint NOT NULL DEFAULT 1",
+		"ALTER TABLE hires ADD COLUMN plan_calls integer NOT NULL DEFAULT 0"}
 }
 
 const (
@@ -52,6 +53,10 @@ func StatementsWithWorkerGuards(bindGuard, leaseGuard string) map[string]string 
  SELECT h.id,h.expires_at,h.finished FROM locked h WHERE (` + leaseGuard + `)
  )`
 	statements := map[string]string{
+		"planComplete": queueLease + `
+ UPDATE hires h SET plan_calls=h.plan_calls+1 FROM authorized a
+ WHERE h.id=a.id AND a.expires_at>clock_timestamp() AND h.plan_calls<5 AND h.model LIKE 'plan:%'
+ RETURNING jsonb_build_object('owner',h.owner,'model',h.model)`,
 		"bindWorker": `WITH locked AS MATERIALIZED (
  SELECT h.id,h.owner FROM hires h WHERE ` + owned + ` AND h.state='active' FOR UPDATE
  )
@@ -119,7 +124,7 @@ func StatementsWithWorkerGuards(bindGuard, leaseGuard string) map[string]string 
  UPDATE turns t SET status='failed' FROM exhausted
  WHERE t.id=exhausted.id AND t.sequence=exhausted.finished
  )
- UPDATE hires h SET lease=gen_random_uuid(), expires_at=clock_timestamp()+interval '2 minutes',
+ UPDATE hires h SET plan_calls=0,lease=gen_random_uuid(), expires_at=clock_timestamp()+interval '2 minutes',
  lease_limit=clock_timestamp()+interval '12 minutes', attempts=head.attempts+1
  FROM ready head CROSS JOIN LATERAL (SELECT (head.current_turn).*) t
  WHERE h.id=head.id AND NOT head.abandoned
