@@ -121,14 +121,15 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 		return nil, err
 	}
 	if clientID != "" {
-		if !requestID.MatchString(clientID) {
-			return nil, invalid("expected client_id to be 32 lowercase hex digits")
-		}
 		if !identity.MatchString(to) {
 			return nil, invalid("client_id requires a direct recipient ID")
 		}
-		args["client_id"], args["to"] = clientID, to
-		return c.sendOnce(ctx, args)
+		args["to"] = to
+		m, err := c.sendOnce(ctx, args, clientID)
+		if err != nil {
+			return nil, err
+		}
+		return []api.Message{m}, nil
 	}
 	ids, err := c.recipients(ctx, to)
 	if err != nil {
@@ -145,28 +146,44 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 	return rows, nil
 }
 
-func (c Config) sendOnce(ctx modkit.Context, args map[string]any) ([]api.Message, error) {
+func (c Config) sendOnce(ctx modkit.Context, args map[string]any, clientID string) (api.Message, error) {
+	if !requestID.MatchString(clientID) {
+		return api.Message{}, invalid("expected client_id to be 32 lowercase hex digits")
+	}
+	args["client_id"] = clientID
 	type result struct {
-		Message api.Message `json:"message"`
-		Created bool        `json:"created"`
+		Message     api.Message `json:"message"`
+		Created     bool        `json:"created"`
+		Unavailable bool        `json:"unavailable"`
+		Retry       bool        `json:"retry"`
 	}
-	rows, err := storage.Query[result](ctx, "send_once", args)
-	var e *modkit.Error
-	if errors.As(err, &e) && e.Code == "conflict" {
-		// A repeatable-read transaction can miss the winner in its snapshot.
-		// A unique violation rolls it back; check again in a fresh transaction.
-		rows, err = storage.Query[result](ctx, "send_once", args)
+	for attempt := 0; attempt < 3; attempt++ {
+		rows, err := storage.Query[result](ctx, "send_once", args)
+		// Under repeatable read a stale snapshot may miss a key or parent
+		// update. Retry the rolled-back write in a fresh transaction.
+		var e *modkit.Error
+		if errors.As(err, &e) && e.Code == "conflict" {
+			continue
+		}
+		if err != nil {
+			return api.Message{}, err
+		}
+		if len(rows) == 0 {
+			return api.Message{}, &modkit.Error{Code: "conflict", Message: "client_id was already used for a different message"}
+		}
+		r := rows[0]
+		if r.Retry {
+			continue
+		}
+		if r.Unavailable {
+			return api.Message{}, unavailable()
+		}
+		if r.Created {
+			c.notify(ctx, r.Message)
+		}
+		return r.Message, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return nil, &modkit.Error{Code: "conflict", Message: "client_id was already used for a different message"}
-	}
-	if rows[0].Created {
-		c.notify(ctx, rows[0].Message)
-	}
-	return []api.Message{rows[0].Message}, nil
+	return api.Message{}, &modkit.Error{Code: "conflict", Message: "concurrent message update; retry the request"}
 }
 
 func (c Config) notify(ctx modkit.Context, m api.Message) {
@@ -184,7 +201,14 @@ func (c Config) reply(ctx modkit.Context, in api.ReplyInput) (api.Message, error
 	if !validBody(in.Body) {
 		return api.Message{}, invalid("expected nonblank body of up to 8192 bytes without NUL")
 	}
-	m, err := one(ctx, "reply", in.ID, in.Body, in.Attachments)
+	args, err := byID(ctx, in.ID, in.Body, in.Attachments)
+	if err != nil {
+		return api.Message{}, err
+	}
+	if in.ClientID != "" {
+		return c.sendOnce(ctx, args, in.ClientID)
+	}
+	m, err := one(ctx, "reply", args)
 	if err == nil {
 		c.notify(ctx, m)
 	}
@@ -192,31 +216,41 @@ func (c Config) reply(ctx modkit.Context, in api.ReplyInput) (api.Message, error
 }
 
 func read(ctx modkit.Context, in api.ByID) (api.Message, error) {
-	return one(ctx, "read", in.ID, "", nil)
-}
-
-func one(ctx modkit.Context, op, id, body string, uploads []api.Upload) (api.Message, error) {
-	caller, err := mailbox(ctx)
+	args, err := byID(ctx, in.ID, "", nil)
 	if err != nil {
 		return api.Message{}, err
 	}
+	return one(ctx, "read", args)
+}
+
+func byID(ctx modkit.Context, id, body string, uploads []api.Upload) (map[string]any, error) {
+	caller, err := mailbox(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if !uuid.MatchString(id) {
-		return api.Message{}, invalid("expected message UUID")
+		return nil, invalid("expected message UUID")
 	}
 	args, err := messageArgs(ctx, caller, body, uploads)
 	if err != nil {
-		return api.Message{}, err
+		return nil, err
 	}
 	args["id"] = id
+	return args, nil
+}
+
+func one(ctx modkit.Context, op string, args map[string]any) (api.Message, error) {
 	rows, err := storage.Query[api.Message](ctx, op, args)
 	if err != nil {
 		return api.Message{}, err
 	}
 	if len(rows) == 0 {
-		return api.Message{}, &modkit.Error{Code: "not_found", Message: "message unavailable"}
+		return api.Message{}, unavailable()
 	}
 	return rows[0], nil
 }
+
+func unavailable() error { return &modkit.Error{Code: "not_found", Message: "message unavailable"} }
 
 func page(op string) func(modkit.Context, api.ListInput) ([]api.Message, error) {
 	return func(ctx modkit.Context, in api.ListInput) ([]api.Message, error) {

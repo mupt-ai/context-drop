@@ -25,11 +25,14 @@ Only the sender and recipient of that specific copy can download, including
 for group sends. No public URLs, worker prompt content or file grants are
 created by attaching files; treat downloaded names and bytes as untrusted.
 
-A direct send may include `"client_id":"0123456789abcdef0123456789abcdef"`
+A direct send or reply may include `"client_id":"0123456789abcdef0123456789abcdef"`
 (32 lowercase hexadecimal digits). Retrying with the same organization,
 sender, direct recipient, and ID returns the original message without creating
-another copy or wakeup. Changing the body or the ordered attachment names or
-bytes for that key returns `conflict`. Omitted or empty IDs do not deduplicate.
+another copy or wakeup. A reply's recipient is the parent sender. An exact
+retry works even after the ask budget runs out and uses no additional slot.
+Changing the body, ordered attachment names or bytes, or parent within that
+scope returns `conflict`, as does switching between a direct send and a reply.
+Omitted or empty IDs do not deduplicate.
 
 Each Message has id, kind (send, ask or reply), from, invoker, to, body,
 created_at, max_replies, reply_bounded, reply_count and depth. Replies include
@@ -91,8 +94,8 @@ event carries message data. Delivery means the server selected the message
 for inbox or read. Only explicit read acknowledges it. A repeated read
 returns the original timestamps. Poll unread from the start after each sweep
 since concurrent writes may commit out of sequence. A cursor outside the
-caller's view yields an empty page. A missing, inaccessible or exhausted
-reply target returns `not_found`. At depth 16, max_replies is zero.
+caller's view yields an empty page. For new replies, a missing, inaccessible
+or exhausted reply target returns `not_found`. At depth 16, max_replies is zero.
 
 ## Verification
 
