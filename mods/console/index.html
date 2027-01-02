@@ -482,60 +482,10 @@
       <div class="page-head">
         <div class="heading page-title">
           <h1>Settings</h1>
-          <p class="page-sub">Your org's name, photo, and file link access.</p>
+          <p class="page-sub">Your organization and file access.</p>
         </div>
       </div>
-      <div class="settings-stack">
-        <section class="settings-card org-card" aria-label="Org">
-          <div class="org-card-top" id="org-name-view">
-            <button type="button" class="org-photo-btn" id="org-photo-upload" aria-label="Change the Org's Photo" title="Change Photo"><span class="org-letter" id="org-photo-mark" aria-hidden="true"></span></button>
-            <div class="org-card-name">
-              <p class="clip" id="org-name-text"></p>
-            </div>
-            <button type="button" class="icon-btn" id="org-name-edit" aria-label="Edit Org Name" title="Edit Org Name"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg></button>
-          </div>
-          <form class="org-card-edit" id="org-name-form" hidden>
-            <label class="sr-only" for="org-name-input">Org Name</label>
-            <p class="org-card-sub">This name appears throughout the console and in the org switcher.</p>
-            <input class="input" id="org-name-input" maxlength="64" autocomplete="off" spellcheck="false" required>
-            <div class="org-card-actions">
-              <button type="button" class="btn outline sm" id="org-name-cancel">Cancel</button>
-              <button type="submit" class="btn primary sm" id="org-name-save">Save Changes</button>
-            </div>
-          </form>
-          <div id="org-error" class="notice error" role="alert" hidden></div>
-          <dl class="org-facts">
-            <div><dt>ID</dt><dd><code id="org-id-text"></code></dd></div>
-            <div><dt>Your Role</dt><dd>Owner</dd></div>
-            <div><dt>Photo</dt><dd class="org-photo-acts"><button type="button" class="link-btn" id="org-photo-change">Upload</button><button type="button" class="link-btn" id="org-photo-remove" hidden>Remove</button></dd></div>
-          </dl>
-        </section>
-        <section class="settings-card" aria-labelledby="file-title" id="file-settings" hidden>
-          <div>
-            <h2 id="file-title">File Link Access</h2>
-            <p class="org-card-sub">Choose who can open new uploads. Existing links keep their access until they expire.</p>
-          </div>
-          <form class="file-form" id="file-form">
-            <div class="policy-options" role="radiogroup" aria-labelledby="file-title">
-              <label><input type="radio" name="policy" value="private"><span>Always Private<small>Only signed-in members of this org.</small></span></label>
-              <label><input type="radio" name="policy" value="public"><span>Always Public<small>Anyone with the link, without signing in.</small></span></label>
-              <label><input type="radio" name="policy" value="decide"><span>Agent Can Decide<small>Choose per upload. Links are private unless marked public.</small></span></label>
-            </div>
-            <div class="notice error" role="alert" id="file-error" hidden></div>
-            <div class="org-card-actions"><button type="submit" class="btn primary sm" id="file-save" disabled>Save Changes</button></div>
-          </form>
-        </section>
-        <section class="settings-card danger-card" id="delete-org" hidden>
-          <div class="heading">
-            <h2>Danger Zone</h2>
-            <span class="help">
-              <button type="button" aria-label="About Danger Zone" aria-describedby="tip-delete-org"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
-              <span class="tip" role="tooltip" id="tip-delete-org">Removes the org for everyone. Its machines stop working, and its people, invites, mods, connections, and activity are deleted. This can't be undone.</span>
-            </span>
-          </div>
-          <button type="button" class="btn danger-outline sm" id="delete-org-btn">Delete Org</button>
-        </section>
-      </div>
+      <p role="status">Loading organization settings…</p>
     </section>
 
     <section id="v-api-keys" class="page" hidden>
