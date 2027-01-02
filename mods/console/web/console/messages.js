@@ -66,7 +66,7 @@ export async function mount(ctx) {
     else for (const [id, draft] of drafts) {
       // The request may already have committed. Never re-offer submitted
       // text or attachments as an unsent draft after an aborted request.
-      if (draft.busy) drafts.set(id, { text: "", interrupted: true });
+      if (draft.busy) drafts.set(id, draft.submitted ? { text: "", interrupted: true } : { ...draft, busy: false });
     }
     root.classList.remove("reading", "none", "list-closed", "with-side");
     root.replaceChildren(...original);
@@ -480,6 +480,13 @@ export async function mount(ctx) {
     setAddress(id, hit);
     await open(id, hit, { parent, focus: true });
   }
+  async function activatePreview() {
+    if (opened || !current || picking || phone.matches) return;
+    opened = true;
+    root.classList.add("reading");
+    setAddress(current);
+    await markRead();
+  }
   async function send(event) {
     event.preventDefault();
     const id = current, draft = drafts.get(id), hire = hires.get(id);
@@ -488,11 +495,14 @@ export async function mount(ctx) {
     draft.busy = true;
     fit();
     try {
-      if (hire) await invoke("hires.send", { id: hire.id, text: body });
-      else {
+      if (hire) {
+        draft.submitted = true;
+        await invoke("hires.send", { id: hire.id, text: body });
+      } else {
         const input = { body };
         if (draft.files?.length) input.attachments = await Promise.all(draft.files.map(upload));
         if (signal.aborted) return;
+        draft.submitted = true;
         const sent = draft.parent ? [await invoke("messages.reply", { id: draft.parent.id, ...input })]
           : await invoke("messages.send", { to: id, ...input });
         for (const m of sent) mail.set(m.id, m);
@@ -510,7 +520,7 @@ export async function mount(ctx) {
         else if (loadingInitialTurns !== generation) await loadTurns(true);
       } else list();
     } finally {
-      draft.busy = false;
+      draft.busy = draft.submitted = false;
       if (!signal.aborted && current === id) fit();
     }
   }
@@ -533,6 +543,8 @@ export async function mount(ctx) {
     box.focus();
   });
   on(form, "submit", send);
+  on(form, "focusin", activatePreview);
+  on(scroll, "pointerdown", activatePreview);
   on(box, "input", () => { drafts.get(current).text = box.value; fit(); });
   on(box, "keydown", e => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
@@ -613,7 +625,10 @@ export async function mount(ctx) {
         detailsToggle.focus();
       } else if (picking) pick();
       else if (search.value) { search.value = ""; list(); }
-      else if (root.classList.contains("reading")) return follow("");
+      else if (root.classList.contains("reading")) {
+        if (phone.matches) return follow("");
+        if (current) return follow("all");
+      }
     } else if (e.key === "/" && !e.target.closest("input,textarea,[contenteditable]")) {
       e.preventDefault();
       if (root.classList.contains("list-closed")) toggle.click();
