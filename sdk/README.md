@@ -85,4 +85,38 @@ relay's acknowledgment. Publication requires separate permission. The
 counter demo permits only the mod to publish its own event. See the
 [issue triage app](../examples/triage/main.go) for direct publication.
 
-See [the walkthrough and test commands](../examples/README.md).
+## Run an independent provider
+
+Use a client with a **provider** bearer, not an ordinary CLI or session token.
+`c.ServeProvider(ctx, sdk.ProviderOptions{}, exports...)` registers each `sdk.Export` on one WebSocket
+and then serves calls until canceled or disconnected. Each export describes a
+method and its wire schemas (`sdk.Method`) and supplies a handler; event
+exports have `Event: true` and no handler. The relay still validates schemas
+and authorizes every operation. `call.Access()` exposes server-supplied caller
+and routing identity. Pass `call` directly to typed mod clients for nested
+calls, or use `call.Invoke` and `call.Publish`. Use `call.Context()` for
+cancellation; handlers run concurrently and should stop promptly.
+
+The relay host must provision a distinct, namespace-scoped provider identity
+and grant its registrations and nested calls explicitly. Reserve native mod
+IDs for their native providers. The native product server does not currently
+issue remote-provider credentials; the walkthrough uses the standalone relay.
+
+If the relay has a custom frame size limit, set `ProviderOptions.MaxFrameBytes`
+to match it. Oversized child requests and handler responses fail that call
+with `frame_too_large` without dropping the provider socket.
+
+Registration is per export, not atomic. Closing the connection removes its
+registrations; an invocation interrupted by a disconnect may have had side
+effects. The SDK neither replays invocations nor reconnects automatically.
+Use a process supervisor or call `ServeProvider` again with backoff. For
+replacements, stop the old provider and wait for its registrations to disappear
+before starting the new process. There is a gap in availability for those
+methods. Other providers and the relay don't need to restart.
+
+Remote providers register methods and events only. This does not install native
+`modkit.Definition` values, storage migrations, or HTTP routes such as `/console/`,
+and does not upload or host user code.
+
+See [the remote provider walkthrough](../examples/README.md#remote-mod) and
+[`examples/remote-mod/main.go`](../examples/remote-mod/main.go).

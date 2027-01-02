@@ -95,11 +95,10 @@ func (c *Client) Publish(ctx context.Context, name string, input any) error {
 func (c *Client) open(ctx context.Context, q core.Request) (*Subscription, error) {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, c.base.JoinPath("ws").String(), &websocket.DialOptions{HTTPClient: transport, HTTPHeader: map[string][]string{"Authorization": {"Bearer " + c.token}}})
+	conn, err := c.dialRelay(ctx)
 	if err != nil {
 		return nil, err
 	}
-	conn.SetReadLimit(maxResponse)
 	s := &Subscription{conn: conn, events: make(chan Event, 64)}
 	if err = s.start(ctx, q); err != nil {
 		conn.CloseNow()
@@ -108,14 +107,25 @@ func (c *Client) open(ctx context.Context, q core.Request) (*Subscription, error
 	return s, nil
 }
 
-func (s *Subscription) start(ctx context.Context, q core.Request) error {
+func (c *Client) dialRelay(ctx context.Context) (*websocket.Conn, error) {
+	conn, _, err := websocket.Dial(ctx, c.base.JoinPath("ws").String(), &websocket.DialOptions{HTTPClient: transport, HTTPHeader: map[string][]string{"Authorization": {"Bearer " + c.token}}})
+	if err != nil {
+		return nil, err
+	}
+	conn.SetReadLimit(maxResponse)
 	var hello core.Response
-	if err := wsjson.Read(ctx, s.conn, &hello); err != nil {
-		return err
+	if err := wsjson.Read(ctx, conn, &hello); err != nil {
+		conn.CloseNow()
+		return nil, err
 	}
 	if hello.Op != "connected" || hello.ID == "" {
-		return errors.New("sdk: invalid relay greeting")
+		conn.CloseNow()
+		return nil, errors.New("sdk: invalid relay greeting")
 	}
+	return conn, nil
+}
+
+func (s *Subscription) start(ctx context.Context, q core.Request) error {
 	if err := wsjson.Write(ctx, s.conn, q); err != nil {
 		return err
 	}
