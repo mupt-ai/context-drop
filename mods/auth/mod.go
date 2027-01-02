@@ -64,6 +64,8 @@ func Mod(cfg Config) modkit.Definition {
 	if !cfg.DirectoryOnly {
 		routes = append(routes,
 			modkit.Route{Method: "POST", Path: "/console-pins", Handler: cfg.saveConsolePins},
+			modkit.Route{Method: "GET", Path: "/agents-layout", Handler: cfg.agentsLayout},
+			modkit.Route{Method: "POST", Path: "/agents-layout", Handler: cfg.agentsLayout},
 			modkit.Route{Method: "GET", Path: "/device", Handler: cfg.devicePage},
 			modkit.Route{Method: "POST", Path: "/device/start", Handler: cfg.deviceStart},
 			modkit.Route{Method: "POST", Path: "/device/approve", Handler: cfg.deviceApprove},

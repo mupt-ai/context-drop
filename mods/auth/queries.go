@@ -15,7 +15,8 @@ func Migrations() []string {
  id uuid NOT NULL DEFAULT gen_random_uuid(),
  expires_at timestamptz NOT NULL
 )`, `ALTER TABLE accounts ADD COLUMN last_opened timestamptz`,
-		`ALTER TABLE accounts ADD COLUMN console_pins jsonb NOT NULL DEFAULT '[]'`}
+		`ALTER TABLE accounts ADD COLUMN console_pins jsonb NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE accounts ADD COLUMN agents_layout jsonb, ADD COLUMN agents_layout_revision bigint NOT NULL DEFAULT 0, ADD COLUMN agents_layout_change text`}
 }
 
 const inspectSQL = `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(id)
@@ -27,6 +28,15 @@ func Statements() map[string]string {
 		"saveConsolePins": `UPDATE accounts SET console_pins=$1::jsonb->'pins'
  WHERE person_id=($1::jsonb->>'person')::uuid AND console_pins=$1::jsonb->'previous'
  RETURNING console_pins`,
+		"agentsLayout": `SELECT jsonb_build_object('layout', agents_layout, 'revision', agents_layout_revision::text)
+ FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
+		// Accept an exact retry of the last write, including one interrupted by a browser reload.
+		"saveAgentsLayout": `UPDATE accounts SET agents_layout=$1::jsonb->'layout', agents_layout_change=$1::jsonb->>'change',
+ agents_layout_revision=CASE WHEN agents_layout_change=$1::jsonb->>'change' THEN agents_layout_revision ELSE agents_layout_revision+1 END
+ WHERE person_id=($1::jsonb->>'person')::uuid AND (
+   (agents_layout_revision=($1::jsonb->>'revision')::bigint AND agents_layout_change IS DISTINCT FROM ($1::jsonb->>'change')) OR
+   (agents_layout_revision-1=($1::jsonb->>'revision')::bigint AND agents_layout_change=$1::jsonb->>'change' AND agents_layout=$1::jsonb->'layout')
+ ) RETURNING jsonb_build_object('revision', agents_layout_revision::text)`,
 		"subject":    `SELECT to_jsonb(google) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid AND google IS NOT NULL`,
 		"visit":      `UPDATE accounts SET last_opened=statement_timestamp() WHERE person_id=($1::jsonb->>'person')::uuid AND google IS NOT NULL RETURNING to_jsonb(google)`,
 		"membership": `SELECT to_jsonb(coalesce((extract(epoch FROM last_opened)*1000000)::bigint,0)) FROM accounts WHERE google IS NOT NULL AND encode(sha256(convert_to(($1::jsonb->>'slug') || ':' || google,'UTF8')),'hex')=$1::jsonb->>'key'`,
@@ -37,10 +47,12 @@ func Statements() map[string]string {
 		"finish": `DELETE FROM oauth WHERE proof=$1::jsonb->>'proof' AND expires_at > now() RETURNING to_jsonb(next)`,
 		// Prefer the immutable provider subject. Only link a second provider
 		// when that slot is empty and the verified address matches.
-		"lookup": `SELECT to_jsonb(a) FROM accounts a
- WHERE to_jsonb(a)->>($1::jsonb->>'provider')=$1::jsonb->>'subject'
- OR (email=$1::jsonb->>'email' AND to_jsonb(a)->>($1::jsonb->>'provider') IS NULL)
- ORDER BY (to_jsonb(a)->>($1::jsonb->>'provider')) IS NULL LIMIT 1`,
+		"lookup": `SELECT jsonb_build_object('person_id', person_id) FROM (
+   SELECT person_id, email, CASE $1::jsonb->>'provider' WHEN 'github' THEN github WHEN 'google' THEN google END AS subject
+   FROM accounts
+ ) a
+ WHERE subject=$1::jsonb->>'subject' OR (email=$1::jsonb->>'email' AND subject IS NULL)
+ ORDER BY subject IS NULL LIMIT 1`,
 		"member":           `SELECT to_jsonb(person_id) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
 		"verified_account": `SELECT to_jsonb(email) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid AND (github IS NOT NULL OR google IS NOT NULL)`,
 		"initialized":      `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,
