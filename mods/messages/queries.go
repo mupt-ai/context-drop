@@ -11,7 +11,10 @@ var cursorOrder string
 //go:embed migrations/003_attachments.sql
 var attachments string
 
-func Migrations() []string { return []string{initial, cursorOrder, attachments} }
+//go:embed migrations/004_direct_send_keys.sql
+var directSendKeys string
+
+func Migrations() []string { return []string{initial, cursorOrder, attachments, directSendKeys} }
 
 // Statements run in the namespace and schema chosen by storage.
 // Never expose seq, including through cursors belonging to other mailboxes.
@@ -30,6 +33,7 @@ func Statements() map[string]string {
  FROM messages JOIN message_payloads p ON p.id = payload_id
  WHERE messages.id = ($1::jsonb->>'id')::uuid AND ` + participant + `
    AND ($1::jsonb->>'index')::int BETWEEN 0 AND jsonb_array_length(files)-1`,
+		"send_once": `SELECT send_direct_once($1::jsonb)`,
 		"create": `WITH payload AS (
     INSERT INTO message_payloads (files)
     SELECT $1::jsonb->'payload' WHERE $1::jsonb ? 'payload' RETURNING id
