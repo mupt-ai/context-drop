@@ -409,8 +409,8 @@ export async function mount(ctx) {
           el("button", { class: "sr-only", type: "button", "data-agent": a.id }, "Open " + (a.name || short(a.id))),
           el("span", { class: "agent-harness" }, logo),
           copyCell(a.id, short(a.id), "id"),
-          running(a) && (ctx.has("messages.send") || ctx.has("messages.ask")) && el("button", { class: "icon-btn sm", type: "button", "aria-label": "Message " + a.name, onclick: handle(e => { e.stopPropagation(); compose(a); }) }, icon("message"))),
-        a.name && el("span", { class: "agent-compact-name clip" }, a.name)),
+          running(a) && (ctx.has("messages.send") || ctx.has("messages.ask")) && el("button", { class: "icon-btn sm agent-message", type: "button", "aria-label": "Message " + (a.name || short(a.id)), onclick: handle(e => { e.stopPropagation(); compose(a); }) }, icon("message")),
+          a.name && el("span", { class: "agent-compact-name clip", title: a.name }, a.name))),
       el("td", {}, status(a.state)), el("td", { class: "muted agent-active", title: when(a.updated_at), "data-updated": a.updated_at }, age(a.updated_at)),
       el("td", { class: "agent-owner", title: name }, ownerMark(a.person_id), el("span", { class: "sr-only" }, name)),
       el("td", { class: "muted agent-kind" }, kindName(a.kind)), el("td", { class: "agent-name" }, a.name && copyCell(a.name, a.name)));
@@ -643,6 +643,8 @@ export async function mount(ctx) {
     return node;
   }
 
+  const compactFilters = matchMedia("(max-width: 560px)");
+
   function drawAgents() {
     if (drag) return; // Keep pointer targets stable across a roster refresh.
     const online = activeMachines().filter(m => m.online).length;
@@ -653,8 +655,8 @@ export async function mount(ctx) {
     tile("agents", agents.length, plural(new Set(agents.map(a => a.machine_id)).size, "machine"));
     const failed = agents.filter(a => a.state === "failed").length;
     const queued = agents.filter(a => a.state === "queued").length;
-    tile("working", agents.filter(running).length, `${queued} queued`);
-    if (failed) $("#t-working-d").append(" · ", el("span", { class: "warn" }, `${failed} failed`));
+    tile("working", agents.filter(running).length, queued || !failed ? `${queued} queued` : "");
+    if (failed) $("#t-working-d").append(queued ? " · " : "", el("span", { class: "warn" }, `${failed} failed`));
     tile("machines", online, `of ${activeMachines().length} owned`);
     start.hidden = !activeMachines().length || !harnesses.length || !ctx.has("agents.start");
     add.classList.toggle("primary", start.hidden);
@@ -664,12 +666,12 @@ export async function mount(ctx) {
     const rows = new Map();
     let filtered = !!query, count = 0;
     for (const [key, filter] of filters) {
-      const { select, label, display } = filter;
+      const { select, label, compactLabel, display } = filter;
       const current = select.value;
       // Keep a selected value (including a linked owner) when the roster stops listing it.
       const values = [...new Set([...agents.map(a => a[key]), current].filter(Boolean))];
       values.sort((a, b) => display(a).localeCompare(display(b)));
-      const options = [option("", label), ...values.map(value => option(value, display(value)))];
+      const options = [option("", compactFilters.matches ? compactLabel : label), ...values.map(value => option(value, display(value)))];
       const signature = JSON.stringify(options.map(o => [o.value, o.textContent]));
       if (signature !== filter.signature) {
         select.replaceChildren(...options);
@@ -680,6 +682,7 @@ export async function mount(ctx) {
         filter.lead.replaceChildren(ownerMark(current));
         filter.leadValue = current;
       }
+      select.title = current ? display(current) : label;
       filtered ||= !!current;
     }
     for (const a of agents) {
@@ -748,7 +751,7 @@ export async function mount(ctx) {
     if (ctx.has("people.list")) ctx.count("people", directory.length);
     $("#t-working").previousElementSibling.textContent = "Running Now";
     $(".page-actions").append(start);
-    const filter = (key, label, display, initial) => {
+    const filter = (key, label, compactLabel, display, initial) => {
       const select = el("select", { class: "input", "aria-label": label, onchange: handle(() => {
         if (key === "person_id" && select.value !== linkedOwner) clearLinkedOwner();
         drawAgents();
@@ -756,13 +759,14 @@ export async function mount(ctx) {
         option("", label), initial && option(initial, display(initial)));
       if (initial) select.value = initial;
       const lead = key === "person_id" && el("span", { class: "agent-filter-owner", "aria-hidden": "true" });
-      filters.set(key, { select, label, display, lead });
-      $("#agents-filters").append(el("div", { class: "agent-filter select" }, select, lead, icon("down")));
+      filters.set(key, { select, label, compactLabel, display, lead });
+      $("#agents-filters").append(el("div", { class: "agent-filter select" + (key === "machine_id" ? " agent-filter-machine" : "") }, select, lead, icon("down")));
     };
-    filter("machine_id", "All Machines", machineName);
-    filter("person_id", "All Owners", owner, linkedOwner);
-    filter("kind", "All Harnesses", kindName);
-    filter("state", "All Statuses", state => state[0].toUpperCase() + state.slice(1));
+    filter("machine_id", "All Machines", "Machines", machineName);
+    filter("person_id", "All Owners", "Owners", owner, linkedOwner);
+    filter("kind", "All Harnesses", "Harness", kindName);
+    filter("state", "All Statuses", "Status", state => state[0].toUpperCase() + state.slice(1));
+    compactFilters.addEventListener("change", handle(drawAgents), { signal });
     search.addEventListener("input", handle(drawAgents), { signal });
     $("#agents-clear").addEventListener("click", handle(() => {
       search.value = "";
