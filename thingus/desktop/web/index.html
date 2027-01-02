@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Thingus · This computer</title>
+    <link rel="icon" href="mark.svg" />
+    <link rel="stylesheet" href="desktop.css" />
+    <script src="desktop.js" type="module"></script>
+  </head>
+  <body>
+    <header>
+      <img src="mark.svg" width="34" height="34" alt="" />
+      <strong>Thingus</strong><span class="scope">This computer</span>
+      <button id="refresh">Refresh</button>
+      <button id="quit">Quit</button>
+    </header>
+    <main>
+      <p id="status" role="status" tabindex="-1">Checking this computer…</p>
+      <div id="content"></div>
+      <div id="approval" aria-live="polite"></div>
+    </main>
+    <footer>
+      This window runs locally and closes its connection after an hour. Quitting
+      leaves the settings you saved in place.
+    </footer>
+    <dialog aria-labelledby="question">
+      <h2 id="question"></h2>
+      <div id="details"></div>
+      <form method="dialog">
+        <button value="no" autofocus>Cancel</button>
+        <button class="primary" value="yes">Continue</button>
+      </form>
+    </dialog>
+  </body>
+</html>

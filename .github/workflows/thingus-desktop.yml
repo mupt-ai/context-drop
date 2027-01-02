@@ -1,0 +1,25 @@
+name: Thingus Desktop
+on:
+  pull_request:
+    paths:
+      - 'thingus/desktop/**'
+      - '.github/workflows/thingus-desktop.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: thingus/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      - run: node --check web/desktop.js
+      - run: go vet ./... && go test -race ./...
+      - run: ./build.sh linux amd64
+      - run: GOOS=windows GOARCH=amd64 go build -o /tmp/Thingus.exe .
+      - run: GOOS=darwin GOARCH=arm64 go build -o /tmp/Thingus .
