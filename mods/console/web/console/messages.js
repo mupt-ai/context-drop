@@ -379,7 +379,7 @@ export async function mount(ctx) {
     fit();
   }
 
-  let turnRequest = 0, completed = 0, loadingInitialTurns;
+  let turnRequest = 0, completed = 0, initialTurns;
   async function loadTurns(initial) {
     const key = current, token = generation, hire = hires.get(key), request = ++turnRequest;
     const after = initial ? 0 : completed;
@@ -446,9 +446,10 @@ export async function mount(ctx) {
       (row || search).focus({ preventScroll: true });
     }
     if (hires.has(current)) {
-      loadingInitialTurns = token;
-      try { await loadTurns(true); }
-      finally { if (loadingInitialTurns === token) loadingInitialTurns = undefined; }
+      const pending = { token, done: loadTurns(true) };
+      initialTurns = pending;
+      try { await pending.done; }
+      finally { if (initialTurns === pending) initialTurns = undefined; }
     }
     if (signal.aborted || token !== generation) return;
     if (hit && !jump(hit)) {
@@ -519,7 +520,12 @@ export async function mount(ctx) {
         composer();
         box.focus();
         if (!hire) render(true);
-        else if (loadingInitialTurns !== generation) await loadTurns(true);
+        else {
+          const token = generation;
+          // Let the initial read resolve its linked turn before refreshing.
+          if (initialTurns?.token === token) await initialTurns.done.catch(() => {});
+          if (!signal.aborted && token === generation) await loadTurns(true);
+        }
       } else list();
     } finally {
       draft.busy = draft.submitted = false;
@@ -665,7 +671,7 @@ export async function mount(ctx) {
       if (signal.aborted) return;
       if (changed) render();
       if (hires.has(current)) {
-        if (loadingInitialTurns !== generation) await loadTurns(false);
+        if (initialTurns?.token !== generation) await loadTurns(false);
       } else if (current && visible.some(m => unread(mail.get(m.id)))) await markRead();
     } finally { polling = false; }
   }
