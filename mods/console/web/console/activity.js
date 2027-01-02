@@ -5,6 +5,15 @@ const id = (name) => el("span", { class: "id" }, name);
 const chip = (text) => el("span", { class: "chip" }, text);
 const status = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+function identity(principal, labels) {
+  if (!principal) return id("Unknown identity");
+  const name = labels.get(principal);
+  const raw = el("bdi", { class: "id", dir: "ltr" }, principal);
+  return el("span", { "data-activity-principal": principal }, name
+    ? [el("bdi", { class: "activity-identity-name" }, name), " ", el("span", { class: "activity-identity-id" }, "(", raw, ")")]
+    : raw);
+}
+
 function eventRow(when, description, detail) {
   return el("tr", {}, when,
     el("td", {}, el("div", { class: "event" }, description,
@@ -13,24 +22,24 @@ function eventRow(when, description, detail) {
 }
 
 // Use list, never inbox or read: looking at activity shouldn't acknowledge messages.
-function messageRow(message) {
+function messageRow(message, labels) {
   const date = new Date(message.created_at);
   const when = el("td", { title: date.toLocaleString() }, date.toLocaleString([], {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   }));
   const kind = { send: "Message", ask: "Question", reply: "Reply" }[message.kind];
   const state = message.read_at ? "Read" : message.delivered_at ? "Delivered" : "Sent";
-  return eventRow(when, [id(message.from), " → ", id(message.to), chip(kind || message.kind)], state);
+  return eventRow(when, [identity(message.from, labels), " → ", identity(message.to, labels), chip(kind || message.kind)], state);
 }
 
-function turnRow(hire, turn, canInspect) {
+function turnRow(hire, turn, canInspect, labels) {
   const tools = canInspect && button("Tool activity");
   if (tools) {
     tools.dataset.sequence = turn.sequence;
     tools.setAttribute("aria-expanded", "false");
   }
   return eventRow(el("td", {}, `#${turn.sequence}`), [
-    id(turn.sender), " → ", hire.name, tools && el("div", { class: "activity-tools" }, tools),
+    identity(turn.sender, labels), " → ", identity(hire.agent, labels), tools && el("div", { class: "activity-tools" }, tools),
   ], status(turn.status));
 }
 
@@ -68,11 +77,23 @@ export async function mount(ctx) {
   // Both histories page forward. Hire turns have sequence numbers, not timestamps,
   // so keep them separate from messages and from other hires.
   const profiles = new Map();
+  // Use exact principals from this session and the history picker, not a directory or a suffix match.
+  const labels = new Map();
+  const person = ctx.session?.person;
+  const caller = ctx.session?.credential?.identity_id;
+  if (person?.id && caller === `person:${person.id}`) labels.set(caller, person.name);
   let lastHire;
   async function loadHires() {
     const page = await ctx.invoke("hires.list", lastHire ? { after: lastHire } : {});
     if (signal.aborted) return;
-    for (const hire of page || []) profiles.set(hire.id, hire);
+    for (const hire of page || []) {
+      profiles.set(hire.id, hire);
+      if (hire.agent) labels.set(hire.agent, hire.name);
+    }
+    // An explicit roster page can name existing rows without re-reading their histories.
+    for (const node of rows.querySelectorAll("[data-activity-principal]")) {
+      node.replaceWith(identity(node.dataset.activityPrincipal, labels));
+    }
     lastHire = page?.length === 50 ? page.at(-1).id : undefined;
     source.replaceChildren();
     if (messages) source.append(el("option", { value: "" }, "My messages"));
@@ -109,7 +130,7 @@ export async function mount(ctx) {
       : "Only histories you can access appear here.";
     headings.replaceChildren(el("th", {}, hire ? "Turn" : "When"), el("th", {}, "Event"),
       el("th", { class: "wide" }, "Status"));
-    rows.replaceChildren(...items.map(item => hire ? turnRow(hire, item, inspect) : messageRow(item)));
+    rows.replaceChildren(...items.map(item => hire ? turnRow(hire, item, inspect, labels) : messageRow(item, labels)));
     panel.hidden = !items.length;
     empty.hidden = !!items.length;
     empty.replaceChildren(el("h3", {}, "Nothing Yet"), el("p", {}, hire

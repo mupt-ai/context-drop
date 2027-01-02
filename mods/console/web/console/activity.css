@@ -13,6 +13,8 @@
 .activity td.activity-status { width: 1%; white-space: nowrap; font-size: 12px; color: hsl(var(--muted-foreground)); }
 .activity .event { line-height: 20px; overflow-wrap: anywhere; }
 .activity .event .id { font-size: 12px; }
+.activity-identity-name { display: inline-block; max-width: 100%; font-weight: 550; }
+.activity-identity-id { color: hsl(var(--muted-foreground)); }
 .activity .event .chip { margin: 0 0 0 8px; }
 .activity-compact-status { display: none; }
 .activity-tools { margin-top: 6px; }
