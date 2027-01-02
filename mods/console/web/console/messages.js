@@ -151,6 +151,9 @@ export async function mount(ctx) {
     root.querySelector(".chat-main").append(div("chat-foot", reply));
   }
   reply.classList.add("chat-reply");
+  const interrupted = el("p", { class: "chat-note", role: "status", hidden: "" },
+    "Send outcome unknown. Check the conversation before sending again.");
+  reply.before(interrupted);
   first.hidden = start.hidden = !canSend;
   get("empty").replaceChildren(el("h3", {}, "No Messages Yet"), canSend && el("p", {}, "Start a conversation with a new message."));
   const box = el("textarea", { class: "input growing", rows: 1, "aria-label": "Message" });
@@ -209,9 +212,9 @@ export async function mount(ctx) {
     root.classList.toggle("none", empty);
     get("none").hidden = !empty;
     all.textContent = picking ? "New Message" : "Chats";
-    if (!picking && (new Set([...chats.keys(), ...hires.keys()]).size > 1 || missing || location.hash === href("all"))) all.href = href("all");
+    if (!picking && chats.size > 1) all.href = href("all");
     else all.removeAttribute("href");
-    if (location.hash === href("all")) all.setAttribute("aria-current", "true");
+    if (all.hasAttribute("href") && location.hash === href("all")) all.setAttribute("aria-current", "true");
     else all.removeAttribute("aria-current");
     search.placeholder = picking ? (agents ? "Agent name or ID" : "Name, email or identity") : "Search";
     start.replaceChildren(icon(picking ? "x" : "pencil"));
@@ -366,8 +369,7 @@ export async function mount(ctx) {
     box.readOnly = !!busy;
     box.style.height = "auto";
     box.style.height = Math.min(box.scrollHeight, 180) + "px";
-    status.textContent = busy ? "Sending…" : bytes > 8192 ? `${bytes} / 8192 bytes` : draft.interrupted
-      ? "Send outcome unknown. Check the conversation before sending again." : "";
+    status.textContent = busy ? "Sending…" : bytes > 8192 ? `${bytes} / 8192 bytes` : "";
     submit.disabled = !!busy || !box.value.trim() || bytes > 8192;
   }
   function composer() {
@@ -375,6 +377,7 @@ export async function mount(ctx) {
     if (!drafts.has(current)) drafts.set(current, { text: "" });
     const draft = drafts.get(current);
     reply.hidden = picking || !current || !(hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent);
+    interrupted.hidden = picking || !current || !draft.interrupted;
     box.placeholder = (draft.parent ? "Reply to " : "Message ") + name(current);
     box.value = draft.text;
     attach.hidden = !!hire || !has("messages.download");
@@ -647,7 +650,7 @@ export async function mount(ctx) {
       else if (search.value) { search.value = ""; list(); }
       else if (root.classList.contains("reading")) {
         if (phone.matches) return follow("");
-        if (current) return follow("all");
+        if (current && history().length) return follow("all");
       }
     } else if (e.key === "/" && !e.target.closest("input,textarea,[contenteditable]")) {
       e.preventDefault();
