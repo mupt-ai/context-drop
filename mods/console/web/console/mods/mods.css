@@ -41,6 +41,7 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 .mod-required { display: block; font-size: 12px; font-weight: 400; color: hsl(var(--muted-foreground)); }
 .mod-input-note { padding: 6px 12px 10px; color: hsl(var(--muted-foreground)); font-size: 13px; overflow-wrap: anywhere; }
 .mod-input .mod-input-note { padding-inline: 0; }
+.mod-input code, .mod-input-note code { white-space: pre-wrap; }
 #mods-panel, #mod-detail .panel { overflow-x: auto; }
 #mod-detail .mod-can { flex-wrap: wrap; }
 .mod-source { margin-top: 22px; }
