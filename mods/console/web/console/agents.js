@@ -44,6 +44,13 @@ async function list(ctx, method) {
 export async function mount(ctx) {
   const { root, signal, page } = ctx;
   const agentsPage = page === "agents";
+  let linkedOwner = agentsPage ? new URLSearchParams(window.location.hash.split("?")[1]).get("owner") : null;
+  if (!linkedOwner?.startsWith("person:")) linkedOwner = null;
+  function clearLinkedOwner() {
+    if (!linkedOwner) return;
+    window.history.replaceState(window.history.state, "", "#agents");
+    linkedOwner = null;
+  }
   const me = "person:" + ctx.session.person.id;
   const $ = selector => root.querySelector(selector);
   const original = root.cloneNode(true);
@@ -648,9 +655,12 @@ export async function mount(ctx) {
     let filtered = !!query, count = 0;
     for (const [key, filter] of filters) {
       const { select, label, display } = filter;
-      const values = [...new Set(agents.map(a => a[key]))].sort((a, b) => display(a).localeCompare(display(b)));
-      const options = [option("", label), ...values.map(value => option(value, display(value)))];
       const current = select.value;
+      const values = [...new Set(agents.map(a => a[key]))];
+      // A linked owner can have no visible agents by the time this screen loads.
+      if (key === "person_id" && linkedOwner && !values.includes(linkedOwner)) values.push(linkedOwner);
+      values.sort((a, b) => display(a).localeCompare(display(b)));
+      const options = [option("", label), ...values.map(value => option(value, display(value)))];
       const signature = JSON.stringify(options.map(o => [o.value, o.textContent]));
       if (signature !== filter.signature) {
         select.replaceChildren(...options);
@@ -722,18 +732,24 @@ export async function mount(ctx) {
     if (ctx.has("people.list")) ctx.count("people", directory.length);
     $("#t-working").previousElementSibling.textContent = "Running Now";
     $(".page-actions").append(start);
-    const filter = (key, label, display) => {
-      const select = el("select", { class: "input", "aria-label": label, onchange: handle(drawAgents) });
+    const filter = (key, label, display, initial) => {
+      const select = el("select", { class: "input", "aria-label": label, onchange: handle(() => {
+        if (key === "person_id" && select.value !== linkedOwner) clearLinkedOwner();
+        drawAgents();
+      }) },
+        option("", label), initial && option(initial, display(initial)));
+      if (initial) select.value = initial;
       filters.set(key, { select, label, display });
       $("#agents-filters").append(el("div", { class: "agent-filter" }, select));
     };
     filter("state", "All Statuses", state => state[0].toUpperCase() + state.slice(1));
     filter("kind", "All Harnesses", kindName);
     filter("machine_id", "All Machines", machineName);
-    filter("person_id", "All Owners", owner);
+    filter("person_id", "All Owners", owner, linkedOwner);
     search.addEventListener("input", handle(drawAgents), { signal });
     $("#agents-clear").addEventListener("click", handle(() => {
       search.value = "";
+      clearLinkedOwner();
       for (const { select } of filters.values()) select.value = "";
       drawAgents();
       search.focus();
