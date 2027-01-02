@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/signal"
 
-	"contextdrop.dev/context-drop/cmd/cdrop-migrate/migration"
+	"contextdrop.dev/context-drop/server/migration"
 )
 
 func main() {

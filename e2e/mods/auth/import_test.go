@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"contextdrop.dev/context-drop/cmd/cdrop-migrate/migration"
 	"contextdrop.dev/context-drop/e2e/mods/internal/demo"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/server/migration"
 	"github.com/jackc/pgx/v5"
 )
 

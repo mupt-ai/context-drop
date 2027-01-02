@@ -7,10 +7,21 @@ library and a JSON Schema validator.
 ```sh
 go test -race ./...
 go build ./cmd/context-drop-relay
+go build ./cmd/cdrop
 RELAY_CLIENT_TOKEN="$(openssl rand -hex 32)"
 RELAY_PROVIDER_TOKEN="$(openssl rand -hex 32)"
 export RELAY_CLIENT_TOKEN RELAY_PROVIDER_TOKEN
 ./context-drop-relay
+```
+
+Both binaries build from this directory alone. The standalone `cdrop` CLI uses HTTP for discovery and invocation. It has no login, daemon or harness integration. In another terminal with the same client token, run:
+
+```sh
+export CDROP_RELAY_URL=http://127.0.0.1:8080
+export CDROP_RELAY_TOKEN="$RELAY_CLIENT_TOKEN"
+./cdrop mods --json
+# After a provider registers echo as shown below:
+./cdrop call echo --json '"hello"'
 ```
 
 The example executable listens on loopback port 8080 by default. Use `-port` to select a different port. It starts empty.
