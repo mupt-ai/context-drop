@@ -274,6 +274,26 @@ async function check(browser, mobile, receiver) {
       await fold(p, 'Expand Ada field kit');
       assert.equal((await write).status(), 200);
 
+      // A late transient failure is recovered when this tab returns to Agents.
+      let releaseLate;
+      const holdLate = new Promise(resolve => { releaseLate = resolve; });
+      await p.route('**' + endpoint, async route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        await holdLate;
+        await route.fulfill({ status: 503 });
+      }, { times: 1 });
+      try {
+        await fold(p, 'Collapse Ada field kit');
+        await p.evaluate(() => { location.hash = '#machines'; });
+        await p.locator('#v-machines').waitFor();
+        await p.evaluate(() => { location.hash = '#agents'; });
+      } finally { releaseLate(); }
+      await button(p, 'Expand Ada field kit').and(p.locator('button:enabled')).waitFor();
+      assert.equal(await p.getByText(/previous visit may not have been saved/).count(), 0);
+      write = saved(p);
+      await fold(p, 'Expand Ada field kit');
+      assert.equal((await write).status(), 200);
+
       // The first request commits but its response never reaches the old document.
       // The second edit must still arrive after reload, not merely look right in this tab.
       let releaseResponse, committed;

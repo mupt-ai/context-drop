@@ -160,7 +160,7 @@ export async function loadAgentsLayout(ctx, key, notify) {
     if (state.conflict) {
       state.blocked = false;
       notify("A pending Agents layout edit was not saved. The newer layout is shown.");
-    } else if (recoveryNotice) notify(recoveryNotice, state.blocked);
+    } else notify(recoveryNotice, state.blocked);
   }
   return { layout: initial.layout ?? readSaved(key), save(layout) {
     if (state.blocked) return;
