@@ -78,8 +78,9 @@ export async function loadAgentsLayout(ctx, key, notify) {
   const state = {
     revision: recover ? saved.revision : initial.revision,
     sent: recover ? saved.sent : null, next: recover ? saved.next : null,
-    blocked: false, writing: null, failedAfterLeaving: false,
+    blocked: false, conflict: false, writing: null, failedAfterLeaving: false,
   };
+  let recovering = recover, recoveryNotice = "";
   function remember() {
     const { revision, sent, next } = state;
     markDirty(journal, !!(sent || next) && !state.blocked);
@@ -90,6 +91,7 @@ export async function loadAgentsLayout(ctx, key, notify) {
   }
   function show(message) {
     if (signal.aborted) state.failedAfterLeaving = !!message;
+    else if (recovering) recoveryNotice = message;
     else notify(message, state.blocked);
   }
   async function drain() {
@@ -112,7 +114,8 @@ export async function loadAgentsLayout(ctx, key, notify) {
         continue;
       }
       state.blocked = true;
-      if (response?.status === 412) state.sent = state.next = null;
+      state.conflict = response.status === 412;
+      if (state.conflict) state.sent = state.next = null;
       remember();
       if (response?.status === 412) show("Your Agents layout changed in another browser. Reopen Agents to load it before editing again.");
       else if (response?.status === 409 || response?.status === 401) show(signedOut);
@@ -124,12 +127,28 @@ export async function loadAgentsLayout(ctx, key, notify) {
     if (!state.writing) state.writing = drain().finally(() => { state.writing = null; });
     saves.set(session, state);
   }
-  const layout = state.next?.layout ?? state.sent?.layout ?? initial.layout ?? readSaved(key);
   if (recover) {
     remember();
     start();
+    await state.writing;
+    signal.throwIfAborted();
+    // Do not show or accept edits against a pending snapshot while its
+    // revision is still in dispute. Read the saved layout after replay.
+    const refreshed = await request({ headers }, signal);
+    signal.throwIfAborted();
+    recovering = false;
+    if (typeof refreshed.data?.revision !== "string") {
+      notify(unavailable, true);
+      return { layout: initial.layout };
+    }
+    initial = refreshed.data;
+    state.revision = initial.revision;
+    if (state.conflict) {
+      state.blocked = false;
+      notify("A pending Agents layout edit was not saved. The newer layout is shown.");
+    } else if (recoveryNotice) notify(recoveryNotice, state.blocked);
   }
-  return { layout, save(layout) {
+  return { layout: initial.layout ?? readSaved(key), save(layout) {
     if (state.blocked) return;
     state.next = change(layout);
     remember();

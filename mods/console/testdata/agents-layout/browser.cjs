@@ -224,6 +224,7 @@ async function check(browser, mobile, receiver) {
         await fold(p, 'Collapse Ada field kit');
         assert.equal((await write).status(), 503);
         await p.getByText(/Couldn’t confirm the Agents layout/).waitFor();
+        await p.locator('[aria-label="Agents on Desk"]').waitFor();
       } finally { sql(`ALTER TABLE "${schema}".offline_credentials RENAME TO credentials`); }
       write = saved(p);
       await p.reload();
@@ -274,6 +275,27 @@ async function check(browser, mobile, receiver) {
       write = saved(p);
       await fold(p, 'Expand Ada field kit');
       assert.equal((await write).status(), 200);
+
+      // Hold an uncommitted fold across reload, while another browser saves a newer layout.
+      let releaseStale;
+      const holdStale = new Promise(resolve => { releaseStale = resolve; });
+      await p.route('**' + endpoint, async route => {
+        if (route.request().method() === 'POST') await holdStale;
+        await route.fallback().catch(() => {});
+      }, { times: 1 });
+      try {
+        await fold(p, 'Collapse Ada field kit');
+        await q.reload();
+        write = saved(q);
+        await click(q, 'Unpin Ada field kit');
+        assert.equal((await write).status(), 200);
+        p.once('dialog', dialog => dialog.accept());
+        await p.reload();
+        await p.getByText(/The newer layout is shown/).waitFor();
+        assert(await button(p, 'Arrange Ada field kit').isEnabled());
+        assert.equal(await button(p, 'Unpin Ada field kit').count(), 0);
+        await p.locator('[aria-label="Agents on Desk"]').waitFor();
+      } finally { releaseStale(); }
 
       // Same tab, fresh cookie, stale JS. A click must not use Bob's account.
       const b = await login(context, red, 'bob');

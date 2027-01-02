@@ -555,7 +555,7 @@ export async function mount(ctx) {
   }
 
   function heading(node, head, tools, id, filtered) {
-    const name = itemName(id), shut = !filtered && folded.has(id);
+    const name = itemName(id), shut = !layoutLocked && !filtered && folded.has(id);
     node.dataset.item = id;
     head.draggable = !layoutLocked;
     head.ondragstart = event => {
@@ -597,7 +597,7 @@ export async function mount(ctx) {
       const members = group.members.filter(key => rows.has(key));
       if (!members.length) continue;
       visible.add(id);
-      const shut = !filtered && folded.has(id);
+      const shut = !layoutLocked && !filtered && folded.has(id);
       const count = members.reduce((sum, key) => sum + rows.get(key).length, 0);
       const key = JSON.stringify([group.name, members.length, count, shut, filtered, pinned.has(id), layoutLocked]);
       if (cards.get(id)?.key !== key) {
@@ -619,7 +619,7 @@ export async function mount(ctx) {
 
   function card(id, rows, filtered) {
     const name = machineName(id), machine = byMachine.get(id);
-    const shut = !filtered && folded.has(id);
+    const shut = !layoutLocked && !filtered && folded.has(id);
     const key = JSON.stringify([name, machine?.online, machine?.revoked_at, shut, filtered, pinned.has(id), parent.get(id), layoutLocked, rows]);
     if (cards.get(id)?.key === key) return cards.get(id).node;
     const table = $("#agents-table-template").content.firstElementChild.cloneNode(true);
