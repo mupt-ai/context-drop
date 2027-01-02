@@ -1,4 +1,5 @@
 import { $, show } from '../shared/dom.js'
+import { sidebarPins } from './pins.js'
 import { organizations } from './organizations.js'
 
 // One server is one organization. No organization or credential is selected
@@ -11,12 +12,12 @@ const screens = new Map(Object.entries({
 }))
 const templates = new Map([...screens.keys()].map(page => [page, $('v-' + page).cloneNode(true)]))
 const links = document.querySelectorAll('.nav-item[data-view]')
-let session, methods, pageController, shellController
+let session, methods, pins, pageController, shellController
 
 function reset() {
   shellController?.abort()
   pageController?.abort()
-  session = methods = null
+  session = methods = pins = null
   drawer(false)
   closeMenus()
   if ($('dialog').open) $('dialog').close()
@@ -74,6 +75,7 @@ async function route() {
     if (link.dataset.view === page) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
+  pins?.select()
   show('error', false)
   const error = err => {
     if (signal.aborted) return
@@ -82,7 +84,7 @@ async function route() {
   }
   try {
     const screen = await import(`./${screens.get(page)}.js`)
-    if (!signal.aborted) await screen.mount({page, root, session, methods, count, go, error, ...actions(signal)})
+    if (!signal.aborted) await screen.mount({page, root, session, methods, pins, count, go, error, ...actions(signal)})
   } catch (err) { error(err) }
 }
 
@@ -125,6 +127,7 @@ async function start() {
     $('account-sub').textContent = current.person?.email || ''
     $('avatar').textContent = name.slice(0, 1).toUpperCase()
     for (const link of links) link.parentElement.hidden = !screens.has(link.dataset.view)
+    if (Array.isArray(current.console_pins)) pins = sidebarPins(current, methods, request, shellController.signal)
     show('solo', false)
     show('app', true)
     await route()

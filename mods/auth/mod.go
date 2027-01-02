@@ -62,7 +62,9 @@ func Mod(cfg Config) modkit.Definition {
 		{Method: "POST", Path: "/logout", Handler: cfg.logout},
 	}
 	if !cfg.DirectoryOnly {
-		routes = append(routes, modkit.Route{Method: "GET", Path: "/device", Handler: cfg.devicePage},
+		routes = append(routes,
+			modkit.Route{Method: "POST", Path: "/console-pins", Handler: cfg.saveConsolePins},
+			modkit.Route{Method: "GET", Path: "/device", Handler: cfg.devicePage},
 			modkit.Route{Method: "POST", Path: "/device/start", Handler: cfg.deviceStart},
 			modkit.Route{Method: "POST", Path: "/device/approve", Handler: cfg.deviceApprove},
 			modkit.Route{Method: "POST", Path: "/device/poll", Handler: devicePoll})
@@ -124,6 +126,12 @@ func (cfg Config) session(ctx modkit.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	result := args{"credential": c, "person": p, "directory_only": cfg.DirectoryOnly}
+	if !cfg.DirectoryOnly {
+		// Don't block sign-in or offer to overwrite an unreadable preference.
+		if pins, err := one[[]string](ctx, "consolePins", args{"person": c.PersonID}); err == nil {
+			result["console_pins"] = pins
+		}
+	}
 	if cfg.Memberships != nil {
 		statement := "visit"
 		if cfg.DirectoryOnly {
