@@ -14,13 +14,18 @@ const pending = status => ['pending', 'queued', 'provisioning'].includes(status)
 const linkAttrs = {rel: 'noopener noreferrer', referrerpolicy: 'no-referrer'}
 const menuItem = {class: 'menu-item', role: 'menuitem'}
 
-export function organizations({has, invoke, signal}) {
-  const list = $('org-switcher'), create = $('create-org')
+export function organizations({has, invoke, signal}, directory = false) {
+  const list = $(directory ? 'directory-list' : 'org-switcher')
+  const create = $(directory ? 'directory-create' : 'create-org')
+  let revision = 0
   const canCreate = has('organizations.create'), canList = has('organizations.list')
   create.hidden = !canCreate
   list.hidden = !canList
   if (canCreate) create.onclick = openForm
-  if (canList) $('org-btn').addEventListener('click', () => {
+  if (directory && canList) {
+    $('directory-refresh').addEventListener('click', refresh, {signal})
+    refresh()
+  } else if (canList) $('org-btn').addEventListener('click', () => {
     if ($('org-menu').hidden) refresh()
   }, {signal})
   signal.addEventListener('abort', () => {
@@ -31,6 +36,7 @@ export function organizations({has, invoke, signal}) {
 
   function row(org) {
     const href = destination(org)
+    if (directory && href) return el('a', {...linkAttrs, href, class: 'btn outline lg block'}, org.slug)
     const mark = el('span', {class: 'org-letter', 'aria-hidden': 'true'}, org.slug[0].toUpperCase())
     const name = el('span', {title: org.slug}, org.slug)
     if (href) {
@@ -39,10 +45,10 @@ export function organizations({has, invoke, signal}) {
         mark, name, current && icon('check', 'icon check'))
     }
     const status = pending(org.status) ? 'Pending' : org.status === 'failed' ? 'Failed' : 'Unavailable'
+    if (directory) return el('p', {}, org.slug + ' — ' + status)
     return el('div', {...menuItem, 'aria-disabled': 'true'}, mark, name, status)
   }
 
-  let revision = 0
   async function refresh() {
     const request = ++revision
     const label = el('div', {class: 'menu-label', role: 'status'}, 'Loading organizations…')
@@ -97,7 +103,7 @@ export function organizations({has, invoke, signal}) {
       try {
         const org = await invoke('organizations.create', {slug})
         if (signal.aborted) return
-        if (canList && !$('org-menu').hidden) refresh()
+        if (canList && (directory || !$('org-menu').hidden)) refresh()
         if (org?.status === 'failed') {
           form.replaceChildren(el('p', {role: 'alert'}, 'Setup failed. Contact your operator to reconcile this reservation.'))
           return
@@ -106,7 +112,7 @@ export function organizations({has, invoke, signal}) {
         const status = href ? 'Organization ready.' : pending(org?.status) ? 'Organization setup pending.' : 'Console unavailable.'
         form.replaceChildren(el('p', {role: 'status'}, status))
         if (href) form.append(el('a', {...linkAttrs, class: 'btn primary', href}, 'Open console'))
-        else if (canList) form.append(el('p', {class: 'dialog-text'}, 'Reopen the organization menu to check progress.'))
+        else if (canList) form.append(el('p', {class: 'dialog-text'}, directory ? 'Close this dialog and refresh status to check progress.' : 'Reopen the organization menu to check progress.'))
       } catch (err) {
         if (signal.aborted) return
         submit.textContent = 'Retry'

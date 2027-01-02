@@ -25,6 +25,7 @@ function reset() {
   for (const [page, template] of templates) $('v-' + page).replaceWith(template.cloneNode(true))
   for (const node of document.querySelectorAll('.count, #account-name, #account-sub, #avatar, #error')) node.textContent = ''
   show('app', false)
+  show('directory', false)
   show('solo', true)
   show('signin', true)
   show('solo-error', false)
@@ -56,7 +57,7 @@ function go(page) {
 }
 
 async function route() {
-  if (!session) return
+  if (!session || session.directory_only) return
   pageController?.abort()
   pageController = new AbortController()
   const {signal} = pageController
@@ -106,7 +107,13 @@ async function start() {
     methods = catalog.result.filter(m => !['auth.createKey', 'hires.workerKey', 'hires.rotateWorkerKey'].includes(m.name))
     session = current
     shellController = new AbortController()
-    if (current.credential.owner === true) organizations(actions(shellController.signal))
+    if (current.directory_only || current.credential.owner === true) {
+      organizations(actions(shellController.signal), current.directory_only)
+    }
+    if (current.directory_only) {
+      show('directory', true)
+      return
+    }
     const org = window.location.hostname
     $('org-name').textContent = $('topbar-org').textContent = org
     $('org-letter').textContent = org[0]?.toUpperCase() || 'C'
@@ -157,12 +164,13 @@ $('drawer-open').onclick = () => drawer(true)
 matchMedia('(min-width: 861px)').addEventListener('change', e => { if (e.matches) drawer(false) })
 $('dialog-close').onclick = () => $('dialog').close()
 $('retry').onclick = start
-$('account-signout').onclick = async () => {
+$('directory-signout').onclick = $('account-signout').onclick = async () => {
   try { await request('/auth/logout', {}); reset() }
   catch (err) {
     if (!session) return
-    $('error').textContent = err.message
-    show('error', true)
+    const target = session.directory_only ? 'solo-error' : 'error'
+    $(target).textContent = err.message
+    show(target, true)
   }
 }
 window.addEventListener('hashchange', route)

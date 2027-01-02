@@ -18,7 +18,7 @@ type Config struct {
 	Provision                          func(context.Context, organizations.Job) error
 	Bundles                            []Bundle
 	PublicURL, DatabaseURL, OwnerEmail string
-	AllowSignup                        bool
+	AllowSignup, DirectoryOnly         bool
 	Logins                             []*auth.Login
 }
 
@@ -54,6 +54,9 @@ func Environment(get func(string) string) (Config, error) {
 }
 
 func (c Config) validate() error {
+	if c.DirectoryOnly && (c.Provision == nil || !c.AllowSignup || len(c.Bundles) != 0) {
+		return errors.New("directory-only mode requires provisioning, open signup and no workspace bundles")
+	}
 	if (c.OrganizationDomain == "") != (c.Provision == nil) {
 		return errors.New("organization domain and provisioner must be configured together")
 	}

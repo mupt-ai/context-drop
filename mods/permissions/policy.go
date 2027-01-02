@@ -15,7 +15,8 @@ import (
 )
 
 type Config struct {
-	Namespace string
+	DirectoryOnly bool
+	Namespace     string
 	// Active must be a concurrent, local lookup by full principal ID.
 	// Return false for unknown, disabled or unavailable principals.
 	Active func(string) bool
@@ -103,6 +104,10 @@ func (p *Policy) Authorize(ctx context.Context, subject core.Identity, a core.Ac
 		if !v.Provider || v.Namespace != ns || v.ID == "" || !p.provider(v, a) {
 			return false
 		}
+	}
+	// On a signup directory, even the bootstrap owner has no workspace.
+	if p.cfg.DirectoryOnly && !a.Caller.Provider && len(a.Via) == 0 {
+		return a.Action == "invoke" && (a.Name == "organizations.create" || a.Name == "organizations.list") && isPerson(a.Caller.ID) && p.active(a.Caller.ID)
 	}
 	// Membership changes are not delegable through method grants or mods.
 	switch a.Name {

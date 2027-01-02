@@ -219,8 +219,8 @@ func (cfg Config) revoke(ctx modkit.Context, in api.RevokeInput) (bool, error) {
 	return err == nil, err
 }
 
-// VerifiedOwnerEmail reads the OAuth account, not the editable directory profile.
-func VerifiedOwnerEmail(ctx context.Context, h *modkit.Host, principal string) (string, error) {
+// VerifiedAccountEmail reads the OAuth account, not the editable directory profile.
+func VerifiedAccountEmail(ctx context.Context, h *modkit.Host, principal string) (string, error) {
 	person, ok := strings.CutPrefix(principal, "person:")
 	if !ok {
 		return "", denied
@@ -228,7 +228,7 @@ func VerifiedOwnerEmail(ctx context.Context, h *modkit.Host, principal string) (
 	var email string
 	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
 		var err error
-		email, err = one[string](call, "verified_owner", args{"person": person})
+		email, err = one[string](call, "verified_account", args{"person": person})
 		return err
 	})
 	return email, err

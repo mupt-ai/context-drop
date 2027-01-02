@@ -40,13 +40,15 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-func TestOwnerSession(t *testing.T) {
+func TestOwnerSession(t *testing.T)    { testSession(t, false) }
+func TestSignupDirectory(t *testing.T) { testSession(t, true) }
+func testSession(t *testing.T, directory bool) {
 	db := harness.FreshDatabase(t)
 	cfg, err := pgx.ParseConfig(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	imported := filepath.IsAbs(cfg.Host) && cfg.Port == 5432
+	imported := !directory && filepath.IsAbs(cfg.Host) && cfg.Port == 5432
 	if imported {
 		snapshot, err := os.ReadFile("testdata/import.json")
 		if err != nil {
@@ -95,8 +97,16 @@ func TestOwnerSession(t *testing.T) {
 			}
 			fmt.Fprint(w, `{"ok":true,"ts":"222"}`)
 		case "/token":
+			if r.FormValue("code") == "member" {
+				fmt.Fprint(w, `{"access_token":"member"}`)
+				return
+			}
 			fmt.Fprint(w, `{"access_token":"synthetic"}`)
 		case "/who":
+			if r.Header.Get("Authorization") == "Bearer member" {
+				fmt.Fprint(w, `{"sub":"member","email":"member@example.com","email_verified":true}`)
+				return
+			}
 			fmt.Fprint(w, `{"sub":"owner","email":"owner@example.com","email_verified":true,"name":"Test Owner"}`)
 		default:
 			http.NotFound(w, r)
@@ -111,14 +121,18 @@ func TestOwnerSession(t *testing.T) {
 	cfgSlack := extensions.Config{Transport: readTimeoutFixture{}, AuthorizeURL: provider.URL + "/install", TokenURL: provider.URL + "/slack-token", APIURL: provider.URL + "/api", RedirectURL: origin + "/slack/oauth", ClientID: "app", ClientSecret: "local", WebhookSecret: "hook", Key: bytes.Repeat([]byte("k"), 32)}
 	bundle := server.Bundle{Definition: slack.Mod(cfgSlack), Migrations: slack.Migrations(), Statements: slack.Statements()}
 	provisioned := make(chan organizations.Job, 1)
-	app, err := server.New(server.Config{OrganizationDomain: "teams.example.org", Provision: func(ctx context.Context, job organizations.Job) error {
+	bundles := []server.Bundle{bundle, mailingBundle("mailing", true), mailingBundle("limited", false)}
+	if directory {
+		bundles = nil
+	}
+	app, err := server.New(server.Config{DirectoryOnly: directory, AllowSignup: directory, OrganizationDomain: "teams.example.org", Provision: func(ctx context.Context, job organizations.Job) error {
 		select {
 		case provisioned <- job:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-	}, Bundles: []server.Bundle{bundle, mailingBundle("mailing", true), mailingBundle("limited", false)}, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
+	}, Bundles: bundles, PublicURL: origin, DatabaseURL: db, OwnerEmail: "owner@example.com", Logins: []*auth.Login{login}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,14 +187,14 @@ func TestOwnerSession(t *testing.T) {
 	request("POST", "/invoke", "{}", "https://other.example", 403)
 	res := request("GET", "/discover", "", origin, 200)
 	data, _ := io.ReadAll(res.Body)
-	if !bytes.Contains(data, []byte("x-cdrop-settings")) || !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query")) {
+	if !directory && (!bytes.Contains(data, []byte("x-cdrop-settings")) || !bytes.Contains(data, []byte("permissions.grant")) || bytes.Contains(data, []byte("storage.query"))) {
 		t.Fatalf("unexpected owner discovery %.200s", data)
 	}
 	page, err := io.ReadAll(request("GET", "/console/", "", "", 200).Body)
 	if err != nil || !bytes.Contains(page, []byte("/auth/google/start")) || bytes.Contains(page, []byte("/auth/github/start")) {
 		t.Fatal("unexpected sign-in links", err)
 	}
-	ownerCall := func(name string, input any, out any) {
+	sessionCall := func(name string, input any, out any) {
 		t.Helper()
 		payload, err := json.Marshal(map[string]any{"name": name, "input": input})
 		if err != nil {
@@ -195,21 +209,53 @@ func TestOwnerSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Run("CreateOrganization", func(t *testing.T) {
+	createOrg := func(t *testing.T, email string) organizations.Organization {
+		t.Helper()
 		var org organizations.Organization
-		ownerCall("organizations.create", map[string]string{"slug": "apricot"}, &org)
+		sessionCall("organizations.create", map[string]string{"slug": "apricot"}, &org)
 		if org.URL != "https://apricot.teams.example.org" {
 			t.Fatal("wrong organization origin")
 		}
 		select {
 		case job := <-provisioned:
-			if job.OwnerEmail != "owner@example.com" || job.URL != org.URL || job.ID == "" {
+			if job.OwnerEmail != email || job.URL != org.URL || job.ID == "" {
 				t.Fatal("provisioner did not receive verified owner and stable job")
 			}
 		case <-time.After(12 * time.Second):
 			t.Fatal("provisioner not called")
 		}
-	})
+		return org
+	}
+	if directory {
+		if bytes.Contains(data, []byte("people.list")) {
+			t.Fatal("directory exposed people")
+		}
+		client.Jar, _ = cookiejar.New(nil)
+
+		next, err := request("GET", "/auth/google/start", "", "", 302).Location()
+		if err != nil {
+			t.Fatal(err)
+		}
+		request("GET", "/auth/google/callback?code=member&state="+next.Query().Get("state"), "", "", 302)
+		data, _ := io.ReadAll(request("GET", "/discover", "", origin, 200).Body)
+		if !bytes.Contains(data, []byte("organizations.create")) || bytes.Contains(data, []byte("people.list")) {
+			t.Fatal("member should be able to create organizations but not list other users")
+		}
+		org := createOrg(t, "member@example.com")
+		var rows []organizations.Organization
+		sessionCall("organizations.list", struct{}{}, &rows)
+		if len(rows) != 1 || rows[0].Slug != org.Slug {
+			t.Fatal(rows)
+		}
+		client.Jar = jar
+		sessionCall("organizations.list", struct{}{}, &rows)
+		if len(rows) != 0 {
+			t.Fatal("controller owner saw another person's organizations")
+		}
+		return
+	}
+	ownerCall := sessionCall
+	t.Run("CreateOrganization", func(t *testing.T) { createOrg(t, "owner@example.com") })
 	if imported {
 		t.Run("ImportedHire", func(t *testing.T) {
 			var list []hires.Hire
