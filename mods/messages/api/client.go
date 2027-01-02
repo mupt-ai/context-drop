@@ -18,14 +18,15 @@ const (
 	DefaultPageSize    = 10
 	MaxPageSize        = 16
 
-	Name           = "messages"
-	DownloadMethod = Name + ".download"
-	SendMethod     = Name + ".send"
-	AskMethod      = Name + ".ask"
-	ReplyMethod    = Name + ".reply"
-	ListMethod     = Name + ".list"
-	ReadMethod     = Name + ".read"
-	InboxMethod    = Name + ".inbox"
+	Name             = "messages"
+	DownloadMethod   = Name + ".download"
+	SendMethod       = Name + ".send"
+	AskMethod        = Name + ".ask"
+	ReplyMethod      = Name + ".reply"
+	ListMethod       = Name + ".list"
+	GroupBatchMethod = Name + ".group_batch"
+	ReadMethod       = Name + ".read"
+	InboxMethod      = Name + ".inbox"
 )
 
 type Upload struct {
@@ -59,7 +60,14 @@ type Message struct {
 	DeliveredAt *time.Time   `json:"delivered_at,omitempty"`
 	ReadAt      *time.Time   `json:"read_at,omitempty"`
 
-	ReplyBounded bool `json:"reply_bounded"`
+	ReplyBounded  bool `json:"reply_bounded"`
+	HasGroupBatch bool `json:"has_group_batch,omitempty"` // Only set in outgoing list history.
+}
+
+// SavedCopy identifies an exact stored recipient copy, not a notification result.
+type SavedCopy struct {
+	ID string `json:"id"`
+	To string `json:"to"`
 }
 
 type SendInput struct {
@@ -101,6 +109,11 @@ func Reply(ctx modkit.Invoker, in ReplyInput) (Message, error) {
 }
 func List(ctx modkit.Invoker, in ListInput) ([]Message, error) {
 	return modkit.Invoke[[]Message](ctx, ListMethod, in)
+}
+
+// GroupBatch reopens a new ordinary group send by the ID of any outgoing copy.
+func GroupBatch(ctx modkit.Invoker, id string) ([]SavedCopy, error) {
+	return modkit.Invoke[[]SavedCopy](ctx, GroupBatchMethod, ByID{ID: id})
 }
 func Read(ctx modkit.Invoker, id string) (Message, error) {
 	return modkit.Invoke[Message](ctx, ReadMethod, ByID{ID: id})

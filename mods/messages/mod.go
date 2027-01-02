@@ -37,13 +37,14 @@ func New(c Config) modkit.Definition {
 		Permissions: []string{storage.QueryMethod},
 		Events:      map[string]modkit.Event{"available": modkit.Emits[string]()},
 		Methods: map[string]modkit.Method{
-			"download": modkit.Handle("Download one private message attachment by zero-based index", download),
-			"send":     modkit.Command(modkit.Handle("Send a private message", c.send), "send", "to", "body"),
-			"ask":      modkit.Command(modkit.Handle("Ask for up to 16 replies per recipient", c.ask), "ask-live", "to", "body"),
-			"reply":    modkit.Command(modkit.Handle("Reply to a received message", c.reply), "reply", "id", "body"),
-			"list":     modkit.Handle("List sent and received messages oldest first", page("list")),
-			"inbox":    modkit.Command(modkit.Handle("Fetch unread messages and record delivery", page("inbox")), "inbox"),
-			"read":     modkit.Handle("Mark a received message read", read),
+			"download":    modkit.Handle("Download one private message attachment by zero-based index", download),
+			"send":        modkit.Command(modkit.Handle("Send a private message", c.send), "send", "to", "body"),
+			"ask":         modkit.Command(modkit.Handle("Ask for up to 16 replies per recipient", c.ask), "ask-live", "to", "body"),
+			"reply":       modkit.Command(modkit.Handle("Reply to a received message", c.reply), "reply", "id", "body"),
+			"list":        modkit.Handle("List sent and received messages oldest first", page("list")),
+			"group_batch": modkit.Handle("List exact saved copies of an outgoing group send by copy ID", groupBatch),
+			"inbox":       modkit.Command(modkit.Handle("Fetch unread messages and record delivery", page("inbox")), "inbox"),
+			"read":        modkit.Handle("Mark a received message read", read),
 		},
 	}
 }
@@ -147,6 +148,7 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 		if len(ids) == 0 {
 			return nil, invalid("group has no recipients other than the sender")
 		}
+		args["group_send"] = true
 	}
 	args["kind"], args["recipients"], args["max_replies"] = kind, ids, maxReplies
 	rows, err := storage.Query[api.Message](ctx, "create", args)
@@ -226,6 +228,21 @@ func (c Config) reply(ctx modkit.Context, in api.ReplyInput) (api.Message, error
 		c.notify(ctx, m)
 	}
 	return m, err
+}
+
+func groupBatch(ctx modkit.Context, in api.ByID) ([]api.SavedCopy, error) {
+	caller, err := mailbox(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !uuid.MatchString(in.ID) {
+		return nil, invalid("expected message UUID")
+	}
+	rows, err := storage.Query[api.SavedCopy](ctx, "group_batch", map[string]any{"caller": caller, "id": in.ID})
+	if err == nil && len(rows) == 0 {
+		return nil, unavailable()
+	}
+	return rows, err
 }
 
 func read(ctx modkit.Context, in api.ByID) (api.Message, error) {

@@ -20,15 +20,20 @@ var ordinaryFollowups string
 //go:embed migrations/006_reply_keys.sql
 var replyKeys string
 
+//go:embed migrations/007_group_send_batches.sql
+var groupSendBatches string
+
 func Migrations() []string {
-	return []string{initial, cursorOrder, attachments, directSendKeys, ordinaryFollowups, replyKeys}
+	return []string{initial, cursorOrder, attachments, directSendKeys, ordinaryFollowups, replyKeys, groupSendBatches}
 }
 
 // Statements run in the namespace and schema chosen by storage.
 // Do not expose seq, payload_id or client_id in message results.
 func Statements() map[string]string {
-	const incoming = `"to" = ($1::jsonb->>'caller')`
-	const participant = `(` + incoming + ` OR "from" = ($1::jsonb->>'caller'))`
+	const caller = `($1::jsonb->>'caller')`
+	const incoming = `"to" = ` + caller
+	const outgoing = `"from" = ` + caller
+	const participant = `(` + incoming + ` OR ` + outgoing + `)`
 	after := func(visible string) string {
 		return ` AND (($1::jsonb->>'after') = '' OR seq > (
  SELECT seq FROM messages WHERE id = nullif($1::jsonb->>'after','')::uuid AND ` + visible + `))
@@ -52,6 +57,10 @@ func Statements() map[string]string {
            $1::jsonb->'attachments', (SELECT id FROM payload)
     FROM jsonb_array_elements_text($1::jsonb->'recipients') WITH ORDINALITY AS r(recipient, pos)
     ORDER BY pos RETURNING *
+ ), batch AS (
+    -- The first saved copy is a unique internal batch key, not a group address.
+    INSERT INTO group_send_copies (message_id, batch_id)
+    SELECT id, first_value(id) OVER (ORDER BY seq) FROM copies WHERE $1::jsonb @> '{"group_send":true}'
  ) SELECT to_jsonb(c) - 'seq' - 'payload_id' - 'client_id' FROM copies c ORDER BY seq`,
 		// PostgreSQL rechecks the predicate after waiting for concurrent updates.
 		"reply": `WITH parent AS (
@@ -68,7 +77,17 @@ func Statements() map[string]string {
         id, depth + 1, CASE WHEN depth = 15 THEN 0 ELSE 1 END,
         $1::jsonb->'attachments', (SELECT id FROM payload)
  FROM parent RETURNING to_jsonb(messages) - 'seq' - 'payload_id' - 'client_id'`,
-		"list": `SELECT to_jsonb(m) - 'seq' - 'payload_id' - 'client_id' FROM messages m WHERE ` + participant + after(participant),
+		"list": `SELECT (to_jsonb(m) - 'seq' - 'payload_id' - 'client_id') ||
+ CASE WHEN ` + outgoing + ` AND EXISTS (SELECT 1 FROM group_send_copies WHERE message_id = m.id)
+      THEN '{"has_group_batch":true}'::jsonb ELSE '{}'::jsonb END
+ FROM messages m WHERE ` + participant + after(participant),
+		"group_batch": `SELECT jsonb_build_object('id', m.id, 'to', m."to")
+ FROM messages anchor
+ JOIN group_send_copies batch ON batch.message_id = anchor.id
+ JOIN group_send_copies sibling ON sibling.batch_id = batch.batch_id
+ JOIN messages m ON m.id = sibling.message_id
+ WHERE anchor.id = ($1::jsonb->>'id')::uuid AND anchor."from" = ` + caller + ` AND m."from" = ` + caller + `
+ ORDER BY m.seq`,
 		"read": `UPDATE messages SET
     delivered_at = coalesce(delivered_at, statement_timestamp()),
     read_at = coalesce(read_at, greatest(delivered_at, statement_timestamp()))
