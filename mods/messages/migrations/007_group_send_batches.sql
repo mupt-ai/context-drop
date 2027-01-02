@@ -1,6 +1,4 @@
--- Store links only for new ordinary group sends. Existing mail needs no rewrite or backfill.
-CREATE TABLE group_send_copies (
-    message_id uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-    batch_id uuid NOT NULL
-);
-CREATE INDEX group_send_copies_batch_idx ON group_send_copies (batch_id);
+-- The private cohort travels with its copy. Old rows have no batch.
+ALTER TABLE messages ADD COLUMN group_batch_id uuid;
+CREATE INDEX messages_group_batch ON messages ("from", group_batch_id, seq)
+    WHERE group_batch_id IS NOT NULL;

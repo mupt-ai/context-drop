@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/messages"
@@ -72,9 +73,11 @@ func TestGroupSendHistory(t *testing.T) {
 	// rows visible to the recipient. Every expected UUID comes from a send or
 	// the old schema, not the read under test.
 	type historyCopy struct {
-		ID            string `json:"id"`
-		To            string `json:"to"`
-		HasGroupBatch *bool  `json:"has_group_batch"`
+		ID            string     `json:"id"`
+		To            string     `json:"to"`
+		HasGroupBatch *bool      `json:"has_group_batch"`
+		DeliveredAt   *time.Time `json:"delivered_at"`
+		ReadAt        *time.Time `json:"read_at"`
 	}
 	history, err := modkit.Invoke[[]historyCopy](from, api.ListMethod, api.ListInput{Limit: new(16)})
 	wantIDs := slices.Clone(old)
@@ -106,6 +109,9 @@ func TestGroupSendHistory(t *testing.T) {
 	for i, h := range incoming {
 		if h.ID != wantIncoming[i] || h.HasGroupBatch != nil {
 			t.Fatalf("recipient history disclosed batch provenance or another copy: %+v", h)
+		}
+		if h.DeliveredAt != nil || h.ReadAt != nil {
+			t.Fatalf("reopening sender history changed recipient receipts: %+v", h)
 		}
 	}
 	self, err := api.Inbox(from, api.ListInput{})
