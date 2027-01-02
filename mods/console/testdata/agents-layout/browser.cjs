@@ -387,7 +387,10 @@ async function migration(browser) {
     ];
     const headers = { 'X-Console-Session': id };
     const load = async () => (await context.request.get(blue + endpoint, { headers })).json();
-    await p.addInitScript(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), { key, value: { ...blank, order: ['machine:bad'], groups } });
+    const history = Array.from({ length: 3000 }, (_, i) => `machine:66666666-3333-4333-8333-${String(i).padStart(12, '0')}`);
+    await p.addInitScript(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), {
+      key, value: { ...blank, order: ['machine:bad', ...history], groups },
+    });
     await open(p, blue);
     await button(p, 'Arrange Existing local group').waitFor();
     assert.deepEqual(await load(), { revision: '0', layout: null });
@@ -396,8 +399,9 @@ async function migration(browser) {
     assert.equal((await write).status(), 200);
     const first = await load();
     assert.deepEqual(first.layout.groups, [groups[0]]);
-    assert(!first.layout.order.includes('machine:bad'));
+    assert.deepEqual(first.layout.order, [groups[0].id]);
     assert.deepEqual(first.layout.folded, [groups[0].id]);
+    await p.getByRole('alert').filter({ hasText: /This Agents layout is large/ }).waitFor();
 
     // A valid ID can still be submitted with an invalid PostgreSQL text value.
     async function rename(name) {

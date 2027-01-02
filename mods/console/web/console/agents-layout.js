@@ -1,6 +1,10 @@
 // An Agents remount waits for this session's writes and can report a late failure.
 const saves = new WeakMap();
 const dirty = new Set();
+// Leave headroom for the revision/change envelope within the auth body limit.
+const layoutBudget = (128 << 10) - 256;
+const layoutBytes = layout => new TextEncoder().encode(JSON.stringify(layout)).length;
+const compactNotice = "This Agents layout is large. Group membership, pins and folding are saved, but custom positions of unpinned machine cards only apply in this view.";
 
 function warnBeforeUnload(event) {
   event.preventDefault();
@@ -19,7 +23,16 @@ function readSaved(key, inTab = false) {
 }
 
 function change(layout) {
-  return { change: crypto.randomUUID(), layout: structuredClone(layout) };
+  let compacted = false;
+  if (layoutBytes(layout) > layoutBudget) {
+    // The roster appends implicit machine IDs to its draw order. Do not let
+    // that unbounded array prevent saving a small number of preferences.
+    const placed = new Set([...layout.pinned, ...layout.groups.map(group => group.id)]);
+    const order = layout.order.filter(id => placed.has(id));
+    compacted = order.length < layout.order.length;
+    layout = { ...layout, order };
+  }
+  return { change: crypto.randomUUID(), layout: structuredClone(layout), compacted };
 }
 
 export async function loadAgentsLayout(ctx, key, notify) {
@@ -101,16 +114,17 @@ export async function loadAgentsLayout(ctx, key, notify) {
         state.next = null;
         remember();
       }
+      const { change, layout, compacted } = state.sent;
       const response = await request({
         headers: { ...headers, "Content-Type": "application/json" }, method: "POST",
-        body: JSON.stringify({ revision: state.revision, ...state.sent }),
+        body: JSON.stringify({ revision: state.revision, change, layout }),
       });
       const result = response.data;
       if (typeof result?.revision === "string" || response?.status === 400) {
         state.sent = null;
         if (result?.revision) state.revision = result.revision;
         remember();
-        show(result?.revision ? "" : "This Agents layout couldn’t be synced. It is too large or contains invalid entries.");
+        show(result?.revision ? (compacted ? compactNotice : "") : "This Agents layout couldn’t be synced. It is too large or contains invalid entries.");
         continue;
       }
       state.blocked = true;
