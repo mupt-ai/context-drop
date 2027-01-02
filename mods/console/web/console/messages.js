@@ -313,7 +313,13 @@ export async function mount(ctx) {
       for (const marker of days) marker.firstElementChild.textContent = dayName(marker.dataset.at);
     }
     const top = scroll.getBoundingClientRect().top;
-    const active = days.findLast(marker => marker.getBoundingClientRect().top <= top) || days[0];
+    let low = 0, high = days.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (days[mid].getBoundingClientRect().top <= top) low = mid + 1;
+      else high = mid;
+    }
+    const active = days[Math.max(0, low - 1)];
     peerLabel.hidden = !active || !current;
     dayLabel.textContent = active?.textContent || (current ? name(current) : "All Messages");
   }
@@ -388,7 +394,7 @@ export async function mount(ctx) {
     fit();
   }
 
-  let turnRequest = 0, completed = 0, initialTurns;
+  let turnRequest = 0, completed = 0, initialTurns, hireHit;
   async function loadTurns(initial) {
     const key = current, token = generation, hire = hires.get(key), request = ++turnRequest;
     const after = initial ? 0 : completed;
@@ -408,6 +414,14 @@ export async function mount(ctx) {
     if (initial || JSON.stringify(next) !== JSON.stringify(turns)) {
       turns = next;
       render(initial);
+    }
+    if (hireHit) {
+      const hit = hireHit;
+      hireHit = undefined;
+      if (!jump(hit)) {
+        missing = true;
+        await open("", undefined, { explicit: false });
+      }
     }
   }
 
@@ -443,6 +457,7 @@ export async function mount(ctx) {
     picking = false;
     turns = [];
     completed = 0;
+    hireHit = undefined;
     search.value = sideSearch.value = "";
     root.classList.toggle("reading", explicit && !!id);
     side(roomy.matches && docked && !!current);
@@ -455,12 +470,13 @@ export async function mount(ctx) {
       (row || search).focus();
     }
     if (hires.has(current)) {
+      hireHit = hit;
       const pending = { token, done: loadTurns(true) };
       initialTurns = pending;
       try { await pending.done; }
       finally { if (initialTurns === pending) initialTurns = undefined; }
+      return;
     }
-    if (signal.aborted || token !== generation) return;
     if (hit && !jump(hit)) {
       missing = true;
       return open("", undefined, { explicit: false });
