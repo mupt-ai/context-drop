@@ -187,7 +187,8 @@ document.addEventListener('keydown', e => {
     return
   }
   const menu = document.querySelector('#account-menu:not([hidden]), #org-menu:not([hidden])')
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && (menu || $('app').classList.contains('drawer'))) {
+    e.preventDefault()
     closeMenus()
     if (menu) document.querySelector(`[aria-controls="${menu.id}"]`).focus()
     else drawer(false)
