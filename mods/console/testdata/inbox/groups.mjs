@@ -96,6 +96,8 @@ try {
     const receipt = sender.getByRole('dialog', {name: 'Saved 2 copies'});
     await receipt.waitFor();
     assert.equal(await box(sender).inputValue(), '');
+    assert.ok(await receipt.evaluate(node => node === document.activeElement));
+    await sender.keyboard.press('Tab');
     assert.ok(await receipt.getByRole('button', {name: 'Close'}).evaluate(node => node === document.activeElement));
     await sender.keyboard.press('Escape');
     await receipt.waitFor({state: 'hidden'});
@@ -105,6 +107,8 @@ try {
     assert.ok(out.every(m => m.from === owner && m.reply_bounded === false));
     assert.deepEqual(received.map(m => m.id), out.filter(m => m.to === member).map(m => m.id), 'member sees only their own copy');
     assert.deepEqual(await mail(outsider, body), []);
+    // The router also accepts a literal colon from a pasted group bookmark.
+    await sender.goto(org + '/console/#inbox/' + address);
     const next = `Next draft ${width}`;
     await box(sender).fill(next);
     await send(sender).click();

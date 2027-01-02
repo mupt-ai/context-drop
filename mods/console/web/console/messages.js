@@ -563,8 +563,8 @@ export async function mount(ctx) {
     // Each returned copy already has a concrete mailbox peer and message ID.
     const rows = copies.map(({ to, id }) => el("li", {}, el("a", { class: "batch-row", href: href(to, id) },
       avatar(to), span("who-text", name(to)), span("msg-state", icon("chevron")))));
-    const close = button("x", "Close", { autofocus: "", onclick: () => dialog.close() });
-    const dialog = el("dialog", { "aria-labelledby": title.id },
+    const close = button("x", "Close", { onclick: () => dialog.close() });
+    const dialog = el("dialog", { "aria-labelledby": title.id, autofocus: "" },
       div("dialog-in", div("dialog-head", title, close), el("ul", { class: "batch group-copies", role: "list" }, rows)));
     dialog.onclose = () => dialog.remove();
     root.append(dialog);
@@ -575,7 +575,8 @@ export async function mount(ctx) {
     event.preventDefault();
     const id = current, draft = drafts.get(id), hire = hires.get(id), group = groupAddress(id);
     if (!id || submit.disabled || draft.busy || reply.hidden) return;
-    const body = draft.text, route = generation;
+    const body = draft.text, route = generation, address = location.hash;
+    const sameView = () => generation === route && !picking && location.hash === address;
     draft.busy = true;
     let copies;
     fit();
@@ -613,7 +614,7 @@ export async function mount(ctx) {
       drafts.delete(id);
       if (current === id) {
         composer();
-        if (!group || (route === generation && !picking)) box.focus();
+        if (!group || sameView()) box.focus();
         if (!hire) render(true);
         else {
           const token = generation;
@@ -632,7 +633,7 @@ export async function mount(ctx) {
       draft.busy = draft.submittedUnkeyed = false;
       if (!signal.aborted && current === id) fit();
     }
-    if (copies?.length && route === generation && !picking && location.hash === href(id)) showCopies(copies);
+    if (copies?.length && sameView()) showCopies(copies);
   }
 
   let pickingFor;
