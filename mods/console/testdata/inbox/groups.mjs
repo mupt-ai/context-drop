@@ -93,18 +93,38 @@ try {
     else await box(sender).press('Enter');
     assert.deepEqual((await request).postDataJSON().input, {to: address, body: whitespace,
       attachments: [{name: body, data: Buffer.from(contents).toString('base64')}]});
-    const receipt = inbox(sender).getByRole('status').filter({hasText: 'Sent to 2 members.'});
+    const receipt = sender.getByRole('dialog', {name: 'Saved 2 copies'});
     await receipt.waitFor();
     assert.equal(await box(sender).inputValue(), '');
-    await box(sender).fill('Next draft');
+    assert.ok(await receipt.getByRole('button', {name: 'Close'}).evaluate(node => node === document.activeElement));
+    await sender.keyboard.press('Escape');
     await receipt.waitFor({state: 'hidden'});
+    assert.ok(await box(sender).evaluate(node => node === document.activeElement));
     const out = await mail(sender, body), received = await mail(receiver, body);
     assert.deepEqual(out.map(m => m.to).sort(), [member, offline].sort(), 'sender has outgoing history but no self copy');
     assert.ok(out.every(m => m.from === owner && m.reply_bounded === false));
     assert.deepEqual(received.map(m => m.id), out.filter(m => m.to === member).map(m => m.id), 'member sees only their own copy');
     assert.deepEqual(await mail(outsider, body), []);
-    await sender.goto(org + '/console/#inbox/' + encodeURIComponent(member));
+    const next = `Next draft ${width}`;
+    await box(sender).fill(next);
+    await send(sender).click();
+    await receipt.waitFor();
+    const copies = await mail(sender, next);
+    assert.equal(await receipt.getByRole('listitem').count(), 2);
+    assert.equal(await receipt.getByRole('link').count(), 2);
+    for (const [id, label] of [[member, 'Sam Member'], [offline, offline]]) {
+      const link = receipt.getByRole('link', {name: label, exact: true});
+      assert.equal(await link.getAttribute('href'), `#inbox/${encodeURIComponent(id)}/${copies.find(m => m.to === id).id}`);
+    }
+    assert.equal(await receiver.getByRole('dialog').count(), 0);
+    await receipt.getByRole('link', {name: 'Sam Member'}).click();
+    await receipt.waitFor({state: 'hidden'});
+    await inbox(sender).locator('[data-message]:focus').filter({hasText: next}).waitFor();
     await inbox(sender).getByRole('button', {name: body + ' Download'}).waitFor();
+    await sender.goBack();
+    await box(sender).waitFor();
+    assert.equal(await box(sender).inputValue(), '');
+    assert.equal(await receipt.count(), 0, 'Back returns to compose without reconstructing a receipt');
 
     const question = `Bounded group question at ${width}px`;
     const asked = await invoke(sender, 'messages.ask', {to: address, body: question, max_replies: 1});
@@ -122,7 +142,7 @@ try {
     assert.equal(await bubble.getByRole('button', {name: 'Reply', exact: true}).count(), 0, 'exhausted ask cannot be replied to again');
     assert.deepEqual((await mail(sender, answer)).map(m => m.parent_id), [parent.id]);
 
-    console.log(`${width}px: member-only picker, attachment-only ordinary group send and bounded reply passed; no self copy, private outgoing history`);
+    console.log(`${width}px: member-only picker, attachment-only ordinary group send and bounded reply passed; sender-only exact receipt, restored focus, Back without a receipt`);
     await pick(receiver, group.name);
     await groupRow(receiver).click();
     await invoke(sender, 'groups.remove', {id: group.id, member});
@@ -131,6 +151,7 @@ try {
     await send(receiver).click();
     await receiver.getByRole('alert').filter({hasText: 'group unavailable'}).waitFor();
     assert.equal(await box(receiver).inputValue(), denied);
+    assert.equal(await receiver.getByRole('dialog').count(), 0);
     assert.deepEqual(await mail(sender, denied), []);
     await pick(receiver, address);
     await inbox(receiver).getByText('No matches.', {exact: true}).waitFor();

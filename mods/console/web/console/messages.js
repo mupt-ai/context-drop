@@ -180,8 +180,7 @@ export async function mount(ctx) {
   }
   reply.classList.add("chat-reply");
   const interrupted = el("p", { class: "chat-note", role: "status", hidden: "" });
-  const groupReceipt = el("p", { class: "chat-note", role: "status", hidden: "" });
-  reply.before(interrupted, groupReceipt);
+  reply.before(interrupted);
   first.hidden = start.hidden = !canSend;
   get("empty").replaceChildren(el("h3", {}, "No Messages Yet"), canSend && el("p", {}, "Start a conversation with a new message."));
   const box = el("textarea", { class: "input growing", rows: 1, "aria-label": "Message" });
@@ -425,7 +424,6 @@ export async function mount(ctx) {
     interrupted.hidden = picking || !current || !draft.interrupted;
     interrupted.textContent = group ? "Send outcome unknown. Check individual chats before sending again."
       : "Send outcome unknown. Check the conversation before sending again.";
-    groupReceipt.hidden = true;
     box.placeholder = (draft.parent ? "Reply to " : "Message ") + name(current);
     box.value = draft.text;
     attach.hidden = !!hire || !has("messages.download");
@@ -560,14 +558,26 @@ export async function mount(ctx) {
     setAddress(current);
     await markRead();
   }
+  function showCopies(copies) {
+    const title = el("h2", { id: "chat-copies" }, `Saved ${copies.length} ${copies.length === 1 ? "copy" : "copies"}`);
+    // Each returned copy already has a concrete mailbox peer and message ID.
+    const rows = copies.map(({ to, id }) => el("li", {}, el("a", { class: "batch-row", href: href(to, id) },
+      avatar(to), span("who-text", name(to)), span("msg-state", icon("chevron")))));
+    const close = button("x", "Close", { autofocus: "", onclick: () => dialog.close() });
+    const dialog = el("dialog", { "aria-labelledby": title.id },
+      div("dialog-in", div("dialog-head", title, close), el("ul", { class: "batch group-copies", role: "list" }, rows)));
+    dialog.onclose = () => dialog.remove();
+    root.append(dialog);
+    dialog.showModal();
+  }
+
   async function send(event) {
     event.preventDefault();
     const id = current, draft = drafts.get(id), hire = hires.get(id), group = groupAddress(id);
     if (!id || submit.disabled || draft.busy || reply.hidden) return;
-    const body = draft.text;
+    const body = draft.text, route = generation;
     draft.busy = true;
-    groupReceipt.hidden = true;
-    let sentTo;
+    let copies;
     fit();
     try {
       // Submitting a restored draft may be the first action in the preview.
@@ -593,7 +603,7 @@ export async function mount(ctx) {
         const sent = draft.parent ? [await invoke("messages.reply", { id: draft.parent.id, ...input })]
           : await invoke("messages.send", { to: id, ...input });
         for (const m of sent) mail.set(m.id, m);
-        if (group) sentTo = sent.length;
+        if (group) copies = sent;
         if (draft.parent) {
           const parent = mail.get(draft.parent.id);
           parent.reply_count = Math.max(parent.reply_count, draft.parent.reply_count + 1);
@@ -603,11 +613,7 @@ export async function mount(ctx) {
       drafts.delete(id);
       if (current === id) {
         composer();
-        if (!picking && sentTo) {
-          groupReceipt.textContent = `Sent to ${sentTo} ${sentTo === 1 ? "member" : "members"}.`;
-          groupReceipt.hidden = false;
-        }
-        box.focus();
+        if (!group || (route === generation && !picking)) box.focus();
         if (!hire) render(true);
         else {
           const token = generation;
@@ -626,6 +632,7 @@ export async function mount(ctx) {
       draft.busy = draft.submittedUnkeyed = false;
       if (!signal.aborted && current === id) fit();
     }
+    if (copies?.length && route === generation && !picking && location.hash === href(id)) showCopies(copies);
   }
 
   let pickingFor;
@@ -651,7 +658,6 @@ export async function mount(ctx) {
         !event.target.closest("button,a")) return activatePreview();
   });
   on(box, "input", () => {
-    groupReceipt.hidden = true;
     drafts.get(current).text = box.value;
     fit();
     return activatePreview();
