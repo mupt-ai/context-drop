@@ -1,4 +1,4 @@
-/* The mods page: a row per mod; each mod's own page shows what every deploy changed. */
+/* Mods catalog and read-only command details. */
 .mods td { padding-top: 12px; padding-bottom: 12px; vertical-align: top; font-size: 13px; }
 .mods .mod-main { width: 100%; }
 .mods .mod-main p { margin-top: 4px; line-height: 20px; }
@@ -27,6 +27,20 @@ th[aria-sort="descending"] .th-sort::after { content: "▼"; }
 .mod-params td { height: 40px; font-size: 13px; }
 .mod-params td:first-child { white-space: nowrap; }
 .mod-params tr:last-child { border-bottom: 0; }
+.mod-command + .mod-command { border-top: 1px solid hsl(var(--border)); }
+.mod-command > summary { padding: 10px 12px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; cursor: pointer; }
+.mod-command > summary:hover { background: hsl(var(--accent)); }
+.mod-command > summary > span { margin-inline-start: 8px; color: hsl(var(--muted-foreground)); }
+.mods .mod-title:focus-visible, #mod-detail .back:focus-visible, .mod-command > summary:focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: -2px; }
+.mod-input { padding: 0 12px 10px; }
+.mod-input table { table-layout: fixed; overflow-wrap: anywhere; }
+.mod-input caption { padding: 6px 0; text-align: left; font-size: 13px; font-weight: 550; }
+.mod-input th, .mod-input td { height: auto; padding: 6px; vertical-align: top; white-space: normal; }
+.mod-input thead th:nth-child(2) { width: 25%; }
+.mod-input tbody th { color: inherit; font-size: 13px; }
+.mod-required { display: block; font-size: 12px; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.mod-input-note { padding: 6px 12px 10px; color: hsl(var(--muted-foreground)); font-size: 13px; overflow-wrap: anywhere; }
+.mod-input .mod-input-note { padding-inline: 0; }
 #mods-panel, #mod-detail .panel { overflow-x: auto; }
 #mod-detail .mod-can { flex-wrap: wrap; }
 .mod-source { margin-top: 22px; }
