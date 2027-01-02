@@ -46,7 +46,7 @@ export async function mount(ctx) {
   const original = Array.from(root.childNodes, n => n.cloneNode(true));
   const contacts = new Map(), mail = new Map(), hires = new Map();
   const canSend = has("messages.send"), canGroup = !agents && canSend && has("groups.list");
-  let groups = new Map(), groupLoad;
+  let groups = new Map(), groupLoad, groupLookupFailed = false;
   const saved = historyDrafts.get(session);
   const drafts = saved?.page === page ? saved.drafts : new Map();
   historyDrafts.set(session, { page, drafts });
@@ -103,20 +103,24 @@ export async function mount(ctx) {
 
   function loadGroups() {
     if (!canGroup) return;
-    groupLoad ??= pages("groups.list", 16).catch(err => {
-      report(err);
-      return [];
-    }).then(rows => {
-      groupLoad = undefined;
+    groupLoad ??= pages("groups.list", 16).then(rows => {
       if (signal.aborted) return;
+      groupLookupFailed = false;
       const previous = groups.get(current);
-      // Retain names only; each message still belongs to a private chat.
-      groups = new Map(rows.map(group => ["group:" + group.id, group.name]));
-      if (picking) list();
-      else if (previous !== groups.get(current)) {
+      // Native send validates the full roster (max 16) before omitting the sender.
+      // Keep only eligible names; copies belong to individual chats, not groups.
+      groups = new Map(rows.filter(group => group.members.length > 1 && group.members.length <= 16)
+        .map(group => ["group:" + group.id, group.name]));
+      if (!picking && previous !== groups.get(current)) {
         composer();
         render();
       }
+    }, () => {
+      groupLookupFailed = true;
+      report(new Error("Could not load groups. Try New Message again."));
+    }).finally(() => {
+      groupLoad = undefined;
+      if (!signal.aborted && picking) list();
     });
     return groupLoad;
   }
@@ -246,7 +250,7 @@ export async function mount(ctx) {
     const ids = new Set([...chats.keys()].reverse());
     if (current && !groupAddress(current)) ids.add(current);
     for (const id of picking ? contacts.keys() : hires.keys()) if (id !== me) ids.add(id);
-    if (picking && !groupLoad) for (const id of groups.keys()) ids.add(id);
+    if (picking && !groupLoad && !groupLookupFailed) for (const id of groups.keys()) ids.add(id);
     const address = search.value.trim();
     if (picking && typedRecipient(address)) ids.add(address);
     for (const id of ids) {
@@ -749,6 +753,7 @@ export async function mount(ctx) {
       if (id && groupAddress(id) && parts.length === 2 && canGroup) {
         await loadGroups();
         if (signal.aborted || generation || picking) return;
+        if (groupLookupFailed) return open("", undefined, { explicit: false });
       }
       const known = id === "all" || (id && (!agents || isAgent(id)) &&
         (groups.has(id) || hires.has(id) || contacts.has(id) || messages.some(m => peer(m) === id) || (canSend && typedRecipient(id))));

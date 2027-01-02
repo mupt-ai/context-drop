@@ -30,6 +30,10 @@ try {
   const groupRow = page => recipient(page, new RegExp('^' + group.name + ' Group'));
   await pick(setup, group.name);
   await groupRow(setup).waitFor();
+  const ineligible = [
+    await invoke(setup, 'groups.create', {name: 'Sender only'}),
+    await invoke(setup, 'groups.create', {name: 'Oversized team', members: Array.from({length: 16}, (_, i) => 'person:offline-' + i)}),
+  ];
   await setup.context().close();
   await bob.context().close();
   await other.context().close();
@@ -48,8 +52,26 @@ try {
 
     await pick(receiver, group.name);
     await groupRow(receiver).waitFor();
+    for (const {id} of ineligible) {
+      await sender.goto(org + '/console/#inbox/' + encodeURIComponent('group:' + id));
+      await inbox(sender).getByText(/link doesn’t match/).waitFor();
+      assert.equal(await box(sender).isVisible(), false);
+    }
     await pick(sender, address);
     await groupRow(sender).click();
+    if (width === 1440) {
+      const failLookup = route => route.request().postDataJSON()?.name === 'groups.list'
+        ? route.abort('failed') : route.fallback();
+      await box(sender).fill('Draft during directory outage');
+      await sender.route(org + '/invoke', failLookup);
+      await pick(sender, address);
+      await sender.getByRole('alert').filter({hasText: 'Could not load groups'}).waitFor();
+      assert.equal(await groupRow(sender).count(), 0, 'do not offer a stale picker result');
+      await inbox(sender).getByRole('button', {name: 'Cancel', exact: true}).click();
+      assert.equal(await box(sender).inputValue(), 'Draft during directory outage');
+      await sender.unroute(org + '/invoke', failLookup);
+      console.log('Group lookup failure does not invalidate an open draft or offer stale picker entries');
+    }
     const body = `Ordinary group send at ${width}px`;
     await box(sender).fill(body);
     const request = sender.waitForRequest(r => r.url() === org + '/invoke' && r.postDataJSON()?.name === 'messages.send');

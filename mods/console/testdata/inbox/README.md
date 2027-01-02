@@ -18,4 +18,6 @@ PostgreSQL. Both scripts exercise desktop and mobile viewports.
   submissions reuse or replace the request ID.
 - `groups.mjs` exercises a paginated, membership-scoped Inbox recipient picker,
   group fanout without a sender inbox copy, and bounded ask replies. It checks
-  that a removed member cannot send even from an already-open composer.
+  that unsupported group sizes cannot be composed to, a temporary directory
+  outage preserves an open draft, and a removed member cannot send even from
+  an already-open composer.
