@@ -30,6 +30,9 @@
 .org-photo-acts { display: flex; gap: 14px; }
 .settings-handle { display: flex; gap: 8px; margin-top: 6px; }
 .settings-card label { font-size: 13px; font-weight: 550; }
+.settings-profile, .settings-profile .input, .settings-profile .photo-now-text { min-width: 0; }
+.settings-profile .btn { flex-shrink: 0; }
+@media (max-width: 420px) { .settings-profile .photo-now { gap: 8px; } }
 .settings-card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 #settings-links li { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; border-top: 1px solid hsl(var(--border)); }
 #settings-links:empty { display: none; }
