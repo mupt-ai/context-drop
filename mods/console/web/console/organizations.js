@@ -115,6 +115,15 @@ export function organizations({has, invoke, signal}, session) {
       submit.disabled = input.disabled = false
       input.focus()
     }
+    function existing(href) {
+      submit.textContent = 'Create Org'
+      fail('You already have an organization with this name. ')
+      message.append(el('a', {...linkAttrs, href}, 'Open organization'))
+    }
+    input.oninput = () => {
+      message.hidden = true
+      message.replaceChildren()
+    }
     form.onsubmit = async event => {
       event.preventDefault()
       if (submit.disabled) return
@@ -122,12 +131,20 @@ export function organizations({has, invoke, signal}, session) {
       if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(slug) || slug.includes('--')) {
         return fail('Enter a valid organization slug.')
       }
+      if (members.includes(slug)) return existing(consoleURL(slug))
       message.hidden = true
       submit.disabled = input.disabled = true
       submit.textContent = 'Creating…'
       try {
         const org = await invoke('organizations.create', {slug})
         if (signal.aborted) return
+        // New reservations always start queued. An immediately ready result
+        // is the caller's existing reservation, even with a stale session.
+        if (org?.slug === slug && org.status === 'ready') {
+          const href = destination(org)
+          if (!href) return fail('Console unavailable.')
+          return existing(directory ? href + '?open' : href)
+        }
         if (directory) {
           let result = org
           for (let i = 0; canList && pending(result?.status) && i < 90; i++) {
