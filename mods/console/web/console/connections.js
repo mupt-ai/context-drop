@@ -337,6 +337,70 @@ function pullEntry(view, entry) {
   return el("p", {}, el("strong", {}, [entry.user?.login, entry.state, entry.path, entry.line, entry.submitted_at || entry.created_at].filter(Boolean).join(" · ")), " ", entry.body);
 }
 
+const inputFieldLimit = 24;
+const inputTextLimit = 160;
+const clipInput = text => text.length > inputTextLimit ? text.slice(0, inputTextLimit) + "…" : text;
+const schemaObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function inputType(schema) {
+  const type = schema?.type;
+  if (typeof type === "string" && type) return clipInput(type);
+  if (Array.isArray(type)) {
+    const types = type.slice(0, 7).filter(t => typeof t === "string" && t).map(clipInput);
+    if (types.length) return clipInput(types.join(" | ") + (type.length > 7 ? " | …" : ""));
+  }
+  return "Not specified";
+}
+
+function defaultPreview(value, depth = 0) {
+  if (typeof value === "string") {
+    return clipInput(JSON.stringify(value.slice(0, inputTextLimit)) + (value.length > inputTextLimit ? "…" : ""));
+  }
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  const array = Array.isArray(value);
+  const keys = array ? null : Object.keys(value);
+  const size = array ? value.length : keys.length;
+  const limit = Math.min(size, depth < 3 ? 4 : 0);
+  const items = [];
+  for (let i = 0; i < limit; i++) {
+    items.push(array ? defaultPreview(value[i], depth + 1)
+      : defaultPreview(keys[i]) + ":" + defaultPreview(value[keys[i]], depth + 1));
+  }
+  if (limit < size) items.push("…");
+  return clipInput((array ? "[" : "{") + items.join(",") + (array ? "]" : "}"));
+}
+
+function commandInputs(schema) {
+  const properties = schemaObject(schema?.properties) ? schema.properties : {};
+  const fields = Object.keys(properties);
+  const documentedDefault = field => schemaObject(field) && Object.hasOwn(field, "default")
+    ? el("code", {}, defaultPreview(field.default)) : "Not specified";
+  if (!fields.length) return el("div", { class: "mod-input-note" },
+    el("p", {}, "No named input fields declared."),
+    el("p", {}, "Type: ", inputType(schema), " · Default: ", documentedDefault(schema)));
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  return el("div", { class: "mod-input" },
+    el("table", {}, el("caption", {}, "Top-level input fields"),
+      el("thead", {}, el("tr", {}, ["Field", "Type", "Default"].map(label => el("th", { scope: "col" }, label)))),
+      el("tbody", {}, fields.slice(0, inputFieldLimit).map(name => el("tr", {},
+        el("th", { scope: "row" }, el("code", {}, name ? clipInput(name) : '\"\"'),
+          required.has(name) && el("span", { class: "mod-required" }, "Required")),
+        el("td", {}, inputType(properties[name])), el("td", {}, documentedDefault(properties[name])))))),
+    fields.length > inputFieldLimit && el("p", { class: "mod-input-note" }, `Showing the first ${inputFieldLimit} fields.`));
+}
+
+function commandDetail(method) {
+  const entry = el("details", { class: "mod-command" },
+    el("summary", {}, el("code", {}, method.name), method.description && el("span", {}, method.description)));
+  // Build the preview only when this disclosure is opened.
+  entry.addEventListener("toggle", function render() {
+    if (!entry.open) return;
+    entry.removeEventListener("toggle", render);
+    entry.append(commandInputs(method.input));
+  });
+  return entry;
+}
+
 function mods(ctx, button, action) {
   const find = selector => ctx.root.querySelector(selector);
   const list = find("#mods-list");
@@ -405,8 +469,10 @@ function mods(ctx, button, action) {
       const entries = methods.filter(m => !!m.event === event);
       if (!entries.length) continue;
       detail.append(el("div", { class: "section" }, el("div", { class: "heading" }, el("h2", {}, event ? "Events" : "Commands")),
-        el("div", { class: "panel" }, el("table", { class: "mod-params" }, el("tbody", {}, entries.map(m =>
-          el("tr", {}, el("td", {}, el("code", {}, m.name)), el("td", {}, m.description))))))));
+        el("div", { class: "panel" }, event
+          ? el("table", { class: "mod-params" }, el("tbody", {}, entries.map(m =>
+              el("tr", {}, el("td", {}, el("code", {}, m.name)), el("td", {}, m.description)))))
+          : entries.map(commandDetail))));
     }
     list.hidden = true;
     detail.hidden = false;
