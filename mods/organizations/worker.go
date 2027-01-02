@@ -3,11 +3,29 @@ package organizations
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/modkit"
 	storage "contextdrop.dev/context-drop/mods/storage/api"
 )
+
+// ReadyOrigin returns only a provisioned origin on this directory's configured domain.
+func ReadyOrigin(ctx context.Context, host *modkit.Host, domain, name string) string {
+	if !slug.MatchString(name) || strings.Contains(name, "--") {
+		return ""
+	}
+	var rows []string
+	err := host.Service(ctx, Name, func(c modkit.Context) error {
+		var err error
+		rows, err = storage.Query[string](c, "ready", map[string]string{"slug": name})
+		return err
+	})
+	if err != nil || len(rows) != 1 || rows[0] != "https://"+name+"."+domain {
+		return ""
+	}
+	return rows[0]
+}
 
 const provisionTimeout = 4 * time.Minute
 

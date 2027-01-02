@@ -4,6 +4,12 @@ An alternative to [prepared slots](../organizations.md) on one **dedicated** hos
 
 Each approved name gets a new local PostgreSQL database, peer role, Unix user and native server unit on first delivery. No preallocated runtime. This is process and database isolation for trusted server code, **not** VM isolation or a sandbox for tenant-supplied code. The host, proxy, PostgreSQL administrator and controller are in the trust boundary. Do not run arbitrary workloads here.
 
+## Directory with a Google broker and managed TLS edge
+
+This mode requires a tenant binary supporting GOOGLE_BROKER_URL, and a separately configured broker. Instead of per-host clients, configure clients.json as e.g. `{"domain":"orgs.test","google_broker":"https://console.example.test","reserved":["legacy"]}`. Reserve **all** existing DNS names, including mail and other services. Do not reuse a suffix containing untrusted hosts. Never install Google secrets on these tenants.
+
+Instead of the wildcard nginx TLS setup below, terminate HTTPS at the trusted edge. Pass the exact tenant Host to nginx on 127.0.0.1:799, reject mismatched authorities, and use a default server returning 404 on that listener. Include generated routes and the WebSocket connection map. Permit outbound HTTPS to the public host for readiness. The probe checks the login redirect without following it. A successful job makes only its exact origin public at GET /.well-known/cdrop/tenants/SLUG on the directory host. Do not forward cookies or credentials to that lookup. Verify actual broker sign-in separately before opening intake.
+
 ## Operator prerequisites
 
 * Debian-style Linux, Python 3.11+, systemd 252+ with unified cgroups and enforced BPF socket bind filters, nginx 1.22+, PostgreSQL 15+ on the default local socket/port. Install the audited native binary at `/opt/cdrop/current/bin/cdrop-server`. Use root-controlled paths throughout, no writable parents, service drop-ins, global provider settings or inherited application secrets. Keep the controller's service identity separate from every tenant. No untrusted local users.

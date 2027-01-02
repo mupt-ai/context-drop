@@ -88,6 +88,18 @@ class Delivery(unittest.TestCase):
             adapter.provision(JOB, CONFIG)
         self.assertEqual(len(list(adapter.UNITS.iterdir())), 1)
 
+    def test_broker_tenant_uses_its_own_origin_without_provider_credentials(self):
+        cfg = dict(domain='orgs.test', google_broker='https://login.example.test', reserved=['south'])
+        with self.assertRaises(ValueError):
+            adapter.provision(SOUTH, cfg)
+        empty = [None, '', '']
+        self.resources.side_effect = [empty, empty, [801, '10', '11']]
+        adapter.provision(JOB, cfg)
+        env = dict(pair.split('=', 1) for pair in shlex.split(next(adapter.STATE.glob('*.env')).read_text()))
+        self.assertEqual(env['GOOGLE_BROKER_URL'], cfg['google_broker'])
+        self.assertEqual(env['SERVER_URL'], JOB['url'])
+        self.assertNotIn('GOOGLE_CLIENT_SECRET', env)
+
     def test_distinct_runtime_configuration_and_private_owner_binding(self):
         empty = [None, '', '']
         self.resources.side_effect = [empty, empty, [801, '10', '11'], empty, empty, [802, '12', '13']]

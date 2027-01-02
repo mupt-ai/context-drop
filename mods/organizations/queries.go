@@ -10,6 +10,7 @@ func Migrations() []string { return []string{initial} }
 func Statements() map[string]string {
 	return map[string]string{
 		"create": `SELECT * FROM reserve($1::jsonb)`,
+		"ready":  `SELECT to_jsonb(url) FROM reservations WHERE slug=$1::jsonb->>'slug' AND status='ready'`,
 		"list": `SELECT jsonb_build_object('slug',slug,'url',url,'status',status)
  FROM reservations WHERE owner_id = $1::jsonb->>'owner' ORDER BY slug`,
 		// A crashed last attempt also needs to leave the queue. Return it marked
