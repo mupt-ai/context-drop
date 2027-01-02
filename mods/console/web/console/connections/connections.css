@@ -3,6 +3,7 @@
 .conn-list { display: grid; align-content: start; gap: 2px; padding: 8px; border-right: 1px solid hsl(var(--border)); }
 .conn-pick {
   display: flex; align-items: center; gap: 10px; min-width: 0; height: 40px; padding: 0 10px; border-radius: 6px;
+  border: 0; background: transparent; font: inherit; text-align: inherit;
   color: hsl(var(--muted-foreground)); text-decoration: none; transition: background-color .15s, color .15s;
 }
 .conn-pick:hover, .conn-pick[aria-current] { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
