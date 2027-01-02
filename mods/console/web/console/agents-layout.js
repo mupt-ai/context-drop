@@ -72,9 +72,10 @@ export async function loadAgentsLayout(ctx, key, notify) {
   if (loaded.status === 404) return localOnly();
   initial = loaded.data;
   if (loaded.status === 409 || loaded.status === 401) unavailable = signedOut;
-  if (previous?.failedAfterLeaving) {
-    notify("An Agents layout change from your previous visit may not have been saved.");
-    previous.failedAfterLeaving = false;
+  if (previous?.deferred) {
+    const { message, failed } = previous.deferred;
+    notify(failed ? "An Agents layout change from your previous visit may not have been saved." : message);
+    previous.deferred = null;
   }
   if (typeof initial?.revision !== "string") {
     notify(unavailable, true);
@@ -91,9 +92,9 @@ export async function loadAgentsLayout(ctx, key, notify) {
   const state = {
     revision: recover ? saved.revision : initial.revision,
     sent: recover ? saved.sent : null, next: recover ? saved.next : null,
-    blocked: false, conflict: false, writing: null, failedAfterLeaving: false,
+    blocked: false, conflict: false, writing: null, deferred: null,
   };
-  let recovering = recover, recoveryNotice = "";
+  let recovering = recover;
   function remember() {
     const { revision, sent, next } = state;
     markDirty(journal, !!(sent || next) && !state.blocked);
@@ -102,9 +103,8 @@ export async function loadAgentsLayout(ctx, key, notify) {
       else sessionStorage.removeItem(journal);
     } catch { /* Sync still works without browser storage, but not recovery on reload. */ }
   }
-  function show(message) {
-    if (signal.aborted) state.failedAfterLeaving = !!message;
-    else if (recovering) recoveryNotice = message;
+  function show(message, failed = false) {
+    if (signal.aborted || recovering) state.deferred = message ? { message, failed } : null;
     else notify(message, state.blocked);
   }
   async function drain() {
@@ -124,16 +124,17 @@ export async function loadAgentsLayout(ctx, key, notify) {
         state.sent = null;
         if (result?.revision) state.revision = result.revision;
         remember();
-        show(result?.revision ? (compacted ? compactNotice : "") : "This Agents layout couldn’t be synced. It is too large or contains invalid entries.");
+        if (result?.revision) show(compacted ? compactNotice : "");
+        else show("This Agents layout couldn’t be synced. It is too large or contains invalid entries.", true);
         continue;
       }
       state.blocked = true;
       state.conflict = response.status === 412;
       if (state.conflict) state.sent = state.next = null;
       remember();
-      if (response?.status === 412) show("Your Agents layout changed in another browser. Reopen Agents to load it before editing again.");
-      else if (response?.status === 409 || response?.status === 401) show(signedOut);
-      else show("Couldn’t confirm the Agents layout was saved. Reopen Agents before editing again.");
+      if (response?.status === 412) show("Your Agents layout changed in another browser. Reopen Agents to load it before editing again.", true);
+      else if (response?.status === 409 || response?.status === 401) show(signedOut, true);
+      else show("Couldn’t confirm the Agents layout was saved. Reopen Agents before editing again.", true);
       return;
     }
   }
@@ -160,7 +161,8 @@ export async function loadAgentsLayout(ctx, key, notify) {
     if (state.conflict) {
       state.blocked = false;
       notify("A pending Agents layout edit was not saved. The newer layout is shown.");
-    } else notify(recoveryNotice, state.blocked);
+    } else notify(state.deferred?.message ?? "", state.blocked);
+    state.deferred = null;
   }
   return { layout: initial.layout ?? readSaved(key), save(layout) {
     if (state.blocked) return;
