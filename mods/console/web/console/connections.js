@@ -459,6 +459,7 @@ function mods(ctx, button) {
     const head = button("th-sort", text, () => {
       descending = sort === key ? !descending : key === "count";
       sort = key;
+      remember(entry?.focus);
       draw();
     });
     head.dataset.sort = key;
