@@ -5,7 +5,7 @@ const field = (label, input) => el("label", { class: "field left" }, el("span", 
 const input = attrs => el("input", { class: "input", ...attrs });
 const note = text => el("p", { class: "dialog-text" }, text);
 const chip = text => el("span", { class: "chip" }, text);
-const link = (text, onclick) => el("button", { type: "button", class: "link-btn", onclick }, text);
+const link = (text, onclick, extra = "") => el("button", { type: "button", class: `link-btn ${extra}`, onclick }, text);
 const action = (symbol, tip, name, onclick, extra = "") => el("button", {
   type: "button", class: "icon-btn " + extra, "data-tip": tip, title: tip,
   "aria-label": `${tip} ${name}`, onclick,
@@ -42,12 +42,10 @@ export async function mount(ctx) {
 
   const rows = root.querySelector("#people-rows"), groupRows = root.querySelector("#groups-rows");
   const create = root.querySelector("#new-group");
-  root.querySelector(".page-sub").textContent = "Everyone in the org, their agents, and the groups you belong to.";
-  const headings = root.querySelectorAll(".people th");
-  headings[1].textContent = "Person ID";
-  headings[3].textContent = "Shared Groups";
+  const heading = root.querySelector("h1");
+  heading.tabIndex = -1;
   if (ctx.has("people.create")) {
-    invite.before(el("button", { type: "button", class: invite.hidden ? "btn primary sm" : "btn outline sm",
+    invite.after(el("button", { type: "button", class: invite.hidden ? "btn primary sm" : "btn outline sm",
       onclick: () => profile() }, icon("plus"), "Add a Person"));
   }
   const status = el("p", { class: "notice quiet", role: "status", hidden: "" });
@@ -57,9 +55,13 @@ export async function mount(ctx) {
   create.addEventListener("click", () => groupDialog(), { signal });
 
   const dialog = $("dialog"), body = $("dialog-body"), close = $("dialog-close");
-  let busy = false;
-  close.addEventListener("click", () => dialog.close(), { signal });
+  let busy = false, pressedOnBackdrop = false;
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); }, { signal });
+  dialog.addEventListener("pointerdown", event => { pressedOnBackdrop = event.target === dialog; }, { signal });
+  dialog.addEventListener("click", event => {
+    if (!busy && pressedOnBackdrop && event.target === dialog) dialog.close();
+    pressedOnBackdrop = false;
+  }, { signal });
   signal.addEventListener("abort", () => {
     dialog.close();
     close.disabled = false;
@@ -71,10 +73,13 @@ export async function mount(ctx) {
   }, { once: true });
 
   function open(title, content, submit, save, destructive = false) {
+    const opener = document.activeElement;
+    const row = opener.closest("tr")?.dataset.row;
+    const tip = opener.dataset.tip;
     $("dialog-title").textContent = title;
     const error = el("div", { class: "notice error", role: "alert", hidden: "" });
     const cancel = el("button", { type: "button", class: "btn outline", onclick: () => dialog.close() }, submit ? "Cancel" : "Done");
-    const form = el("form", { class: "form" }, content, error,
+    const form = el("form", { class: "form people-form" }, content, error,
       el("div", { class: "actions" }, cancel, submit && el("button", {
         type: "submit", class: destructive ? "btn destructive" : "btn primary",
       }, submit)));
@@ -85,16 +90,26 @@ export async function mount(ctx) {
       form.inert = close.disabled = busy = true;
       try {
         await save();
-        if (!signal.aborted) dialog.close();
+        if (!signal.aborted) {
+          dialog.close();
+          if (!opener.isConnected) {
+            const restored = row && root.querySelector(`tr[data-row="${CSS.escape(row)}"]`);
+            const next = restored && tip && restored.querySelector(`button[data-tip="${CSS.escape(tip)}"]`);
+            (next || heading).focus();
+          }
+        }
       } catch (err) {
         if (signal.aborted) return;
         error.textContent = err.message;
         error.hidden = false;
-        ctx.error(err);
       } finally {
-        if (!signal.aborted) form.inert = close.disabled = busy = false;
+        if (!signal.aborted) {
+          form.inert = close.disabled = busy = false;
+          if (dialog.open) event.submitter?.focus();
+        }
       }
     };
+    pressedOnBackdrop = false;
     body.replaceChildren(form);
     dialog.showModal();
   }
@@ -190,7 +205,7 @@ export async function mount(ctx) {
   }
 
   function removePerson(person) {
-    open(`Delete ${person.name}?`, note("This deletes the directory profile. It does not remove group memberships or revoke credentials."), "Delete", async () => {
+    open(`Delete ${person.name}’s Profile?`, note("This deletes the directory profile, not the person’s organization membership or credentials."), "Delete Profile", async () => {
       await ctx.invoke("people.delete", { id: person.id });
       people.splice(people.indexOf(person), 1);
       draw();
@@ -208,22 +223,23 @@ export async function mount(ctx) {
   function personRow(person) {
     const id = personID(person), self = id === me;
     const roster = ownedAgents.get(id) || [];
-    const shared = groups.filter(group => group.members.includes(id));
-    const agentList = () => open(person.name + "’s Agents", el("ul", { class: "group-members" }, roster.map(agent =>
-      el("li", {}, icon("bot"), el("span", { class: "clip", title: agent.id }, memberName(agent.id)), chip(agent.state), copy(agent.id, memberName(agent.id))))));
-    return el("tr", {},
+    // The session vouches for our role only; a directory profile may not even have a login.
+    const role = self ? (owner ? "Owner" : "Member") : null;
+    return el("tr", { "data-row": id },
       el("td", {}, el("div", { class: "person-cell" }, avatar(person), el("div", { class: "person-text" },
         el("div", { class: "person-line" }, el("span", { class: "clip", title: person.name }, person.name), self && chip("You")),
         person.email && el("div", { class: "person-email clip", title: person.email }, person.email)))),
-      el("td", { class: "person-handle" }, el("div", { class: "clip", title: id }, el("code", {}, id))),
-      el("td", { class: "person-agents" }, roster.length ? link(`${roster.length} Agent${roster.length === 1 ? "" : "s"}`, agentList)
+      el("td", { class: "person-id" }, el("div", { class: "clip", title: id }, el("code", {}, id))),
+      el("td", { class: "person-agents" }, roster.length ? el("a", {
+        href: "#agents?" + new URLSearchParams({ owner: id }), class: "link-btn",
+        "aria-label": `Show ${roster.length} ${roster.length === 1 ? "agent" : "agents"} for ${person.name}`,
+      }, `${roster.length} Agent${roster.length === 1 ? "" : "s"}`)
         : el("span", { class: "faint" }, ctx.has("agents.list") ? "0 Agents" : "—")),
-      el("td", { class: "muted" }, shared.length ? link(`${shared.length} Group${shared.length === 1 ? "" : "s"}`, () =>
-        open(self ? "Your Groups" : "Shared Groups", el("ul", { class: "group-members" }, shared.map(group =>
-          el("li", {}, icon("users"), group.name, group.owner === id && chip("Owner")))))) : "—"),
+      el("td", { class: "muted" }, role || [el("span", { "aria-hidden": "true" }, "—"),
+        el("span", { class: "sr-only" }, "Role unavailable")]),
       el("td", { class: "num acts" }, !self && message(id, person.name), copy(id, person.name),
         ctx.has("people.update") && action("pencil", "Edit", person.name, () => profile(person)),
-        !self && ctx.has("people.delete") && action("trash", "Delete", person.name, () => removePerson(person), "danger")));
+        !self && ctx.has("people.delete") && action("trash", "Delete Profile", "for " + person.name, () => removePerson(person), "danger")));
   }
 
   function groupRow(group) {
@@ -234,8 +250,8 @@ export async function mount(ctx) {
       groups.splice(groups.indexOf(group), 1);
       draw();
     }, true);
-    return el("tr", {},
-      el("td", {}, link(el("code", {}, group.name), () => groupDialog(group, true))),
+    return el("tr", { "data-row": "group:" + group.id },
+      el("td", {}, link(el("code", {}, group.name), () => groupDialog(group, true), "group-name")),
       el("td", { class: "muted" }, group.members.map(id => memberName(id) + (id === group.owner ? " (owner)" : "")).join(", ")),
       el("td", { class: "num acts" }, group.members.length <= 16 && message("group:" + group.id, group.name),
         edit && action("pencil", "Edit", group.name, () => groupDialog(group)),
