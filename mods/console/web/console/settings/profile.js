@@ -96,7 +96,13 @@ export function profile(ctx, person) {
     message(status, 'Saving…')
     let saved = false
     try {
-      person = await ctx.invoke('people.update', { id: person.id, ...patch })
+      const updated = await ctx.invoke('people.update', { id: person.id, ...patch })
+      if (ctx.signal.aborted) return
+      // The returned person can include changes from another session. Refresh clean fields,
+      // but don't discard an unsaved edit in the other form.
+      if ('name' in patch || input.value.trim() === person.name) input.value = updated.name
+      if ('avatar_url' in patch || photo.value.trim() === (person.avatar_url || '')) photo.value = updated.avatar_url || ''
+      person = updated
       saved = true
     } catch (err) {
       if (!ctx.signal.aborted) {
@@ -123,10 +129,7 @@ export function profile(ctx, person) {
   listen(nameForm, 'submit', event => {
     event.preventDefault()
     if (saveName.disabled) return
-    void save(input, { name: input.value.trim() }, () => {
-      input.value = person.name
-      message(status, 'Display name saved.')
-    })
+    void save(input, { name: input.value.trim() }, () => message(status, 'Display name saved.'))
   })
   listen(photoForm, 'submit', event => {
     event.preventDefault()
