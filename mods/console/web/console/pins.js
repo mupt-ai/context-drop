@@ -47,8 +47,11 @@ export function sidebarPins(session, methods, request, signal) {
     refreshNeeded = false
   }
   async function save(name, pin) {
+    if (signal.aborted) return
+    // A cached full list would never reach the conditional write. Another tab
+    // may have freed a slot, so check the saved list before rejecting the pin.
+    if (refreshNeeded || (pin && pins.length === 8 && !pins.includes(name))) await refresh()
     for (let retried = false; !signal.aborted; retried = true) {
-      if (refreshNeeded) await refresh()
       if (pins.includes(name) === pin) return
       const next = pin ? [...pins, name] : pins.filter(saved => saved !== name)
       if (next.length > 8) throw new Error('Unpin a mod first. You can pin up to eight.')
