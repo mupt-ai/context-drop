@@ -1,4 +1,4 @@
-# Two synthetic relay apps
+# Relay examples
 
 Use a Go toolchain matching go.mod and Python 3. Run from the repository
 root. The [fixture host](mockrelay/main.go) installs Go mods on the native
@@ -50,6 +50,45 @@ answers about method discovery and reproduction steps. The extension records
 posts in memory and never contacts a provider. Stop the host with Ctrl-C.
 Each run creates new messages and posts. These single-run demos assume an
 uncluttered first inbox page and simulate the agents in the app process.
+
+## Remote mod
+
+The greeter runs in its own process. Build the three binaries from the repo root:
+
+```sh
+mkdir -p bin
+(cd core && go build -o ../bin/context-drop-relay ./cmd/context-drop-relay)
+go build -o bin/cdrop ./cmd/cdrop
+go build -o bin/remote-mod ./examples/remote-mod
+```
+
+Start the development relay in one terminal:
+
+```sh
+RELAY_CLIENT_TOKEN=demo-client RELAY_PROVIDER_TOKEN=demo-provider \
+  bin/context-drop-relay -port 18787
+```
+
+Start the provider in another terminal:
+
+```sh
+CDROP_RELAY_URL=http://127.0.0.1:18787 RELAY_PROVIDER_TOKEN=demo-provider \
+  bin/remote-mod -greeting Hello
+```
+
+In a third terminal, discover and call it using the distinct client token:
+
+```sh
+export CDROP_RELAY_URL=http://127.0.0.1:18787 CDROP_RELAY_TOKEN=demo-client
+bin/cdrop mods --json
+bin/cdrop call greeter.greet --json '"Ada"' --print-json  # "Hello, Ada!"
+```
+
+Stop only the provider. `bin/cdrop mods --json` no longer lists `greeter.greet`
+once the relay detects the disconnect. Restart the provider with `-greeting Hi`,
+then make the same call to get `"Hi, Ada!"`. Restart again with `-greeting Hello`
+to roll back. The relay stays up throughout. These tokens and the relay's default
+sample policy are for loopback development only.
 
 ## Real mailbox integration
 
