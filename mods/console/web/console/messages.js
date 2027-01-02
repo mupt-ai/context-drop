@@ -536,6 +536,12 @@ export async function mount(ctx) {
     if (open) sideSearch.focus();
   });
   on(roomy, "change", () => side(roomy.matches && docked && !!current && !picking));
+  on(phone, "change", () => {
+    if (phone.matches && !root.classList.contains("reading") && !get("side").hidden) {
+      side(false);
+      search.focus({ preventScroll: true });
+    }
+  });
   on(get("jump"), "click", latest);
   on(scroll, "scroll", () => { get("jump").hidden = nearEnd(); drawDay(); });
   on(toggle, "click", () => {
@@ -552,7 +558,12 @@ export async function mount(ctx) {
       event.preventDefault();
       if (target.matches(".chat-back")) return follow("");
       if (data.open !== undefined) return follow(data.open || "all", data.hit);
-      if (jump(data.hit)) setAddress(current, data.hit);
+      if (jump(data.hit)) {
+        setAddress(current, data.hit);
+        opened = true;
+        root.classList.add("reading");
+        await markRead();
+      }
     } else if (data.hit) {
       jump(data.hit);
     } else if (data.reply) {
