@@ -25,7 +25,8 @@ func Statements() map[string]string {
 	return map[string]string{
 		"consolePins": `SELECT console_pins FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
 		"saveConsolePins": `UPDATE accounts SET console_pins=$1::jsonb->'pins'
- WHERE person_id=($1::jsonb->>'person')::uuid RETURNING console_pins`,
+ WHERE person_id=($1::jsonb->>'person')::uuid AND console_pins=$1::jsonb->'previous'
+ RETURNING console_pins`,
 		"subject":    `SELECT to_jsonb(google) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid AND google IS NOT NULL`,
 		"visit":      `UPDATE accounts SET last_opened=statement_timestamp() WHERE person_id=($1::jsonb->>'person')::uuid AND google IS NOT NULL RETURNING to_jsonb(google)`,
 		"membership": `SELECT to_jsonb(coalesce((extract(epoch FROM last_opened)*1000000)::bigint,0)) FROM accounts WHERE google IS NOT NULL AND encode(sha256(convert_to(($1::jsonb->>'slug') || ':' || google,'UTF8')),'hex')=$1::jsonb->>'key'`,

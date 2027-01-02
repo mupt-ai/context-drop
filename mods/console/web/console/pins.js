@@ -4,7 +4,8 @@ import { el, icon } from '../shared/dom.js'
 export function sidebarPins(session, methods, request, signal) {
   const catalog = document.querySelector('.nav-item[data-view="mods"]')
   const available = new Set(methods.map(method => method.name.split('.')[0]))
-  let pins = session.console_pins.filter(name => available.has(name))
+  const visible = names => names.filter(name => available.has(name))
+  let confirmed = session.console_pins, pins = visible(confirmed)
   const pending = new Set()
   const notice = el('div', {class: 'notice error', role: 'alert', hidden: ''})
   let saves = Promise.resolve(), refreshNeeded = false, syncControl
@@ -31,7 +32,8 @@ export function sidebarPins(session, methods, request, signal) {
     select()
   }
   function confirm(names) {
-    pins = names.filter(name => available.has(name))
+    pins = visible(names)
+    confirmed = names
     draw()
     syncControl?.()
   }
@@ -45,39 +47,43 @@ export function sidebarPins(session, methods, request, signal) {
     refreshNeeded = false
   }
   async function save(name, pin) {
-    if (signal.aborted) return
-    if (refreshNeeded) await refresh()
-    if (pins.includes(name) === pin) return
-    const next = pin ? [...pins, name] : pins.filter(saved => saved !== name)
-    if (next.length > 8) throw new Error('Unpin a mod first. You can pin up to eight.')
-    try {
-      const result = await request('/auth/console-pins', {session: session.credential.id, pins: next}, signal)
-      if (!signal.aborted) confirm(result.pins)
-    } catch (err) {
-      if (signal.aborted) return
-      if (err.status === 409) throw sessionChanged()
-      if (!err.status || err.status === 200 || err.status >= 500) {
-        // A lost acknowledgement can follow a committed write. Read it back
-        // before issuing another full replacement from this sidebar.
-        refreshNeeded = true
-        await refresh()
-        if (pins.includes(name) === pin) return
+    for (let retried = false; !signal.aborted; retried = true) {
+      if (refreshNeeded) await refresh()
+      if (pins.includes(name) === pin) return
+      const next = pin ? [...pins, name] : pins.filter(saved => saved !== name)
+      if (next.length > 8) throw new Error('Unpin a mod first. You can pin up to eight.')
+      try {
+        const result = await request('/auth/console-pins', {
+          session: session.credential.id, previous: confirmed, pins: next,
+        }, signal)
+        if (!signal.aborted) confirm(result.pins)
+        return
+      } catch (err) {
+        if (signal.aborted) return
+        if (err.status === 409) throw sessionChanged()
+        const conflict = err.status === 412
+        if (conflict || !err.status || err.status === 200 || err.status >= 500) {
+          // Another tab may have saved, or this write may have committed without
+          // an acknowledgement. Read back confirmed state before replacing it.
+          refreshNeeded = true
+          await refresh()
+          if (pins.includes(name) === pin) return
+          if (conflict && !retried) continue
+          if (conflict) throw new Error('Sidebar pins changed in another tab. Try again.')
+        }
+        throw err
       }
-      throw err
     }
   }
   signal.addEventListener('abort', () => {
     clear()
     notice.remove()
   }, {once: true})
+  document.getElementById('error').after(notice)
   draw()
   return {
     select,
     control(ctx, button, name) {
-      if (notice.parentElement !== ctx.root) {
-        notice.hidden = true
-        ctx.root.prepend(notice)
-      }
       const toggle = button('btn outline sm', '', () => {
         const pin = !pins.includes(name)
         notice.hidden = true
@@ -85,7 +91,7 @@ export function sidebarPins(session, methods, request, signal) {
         syncControl()
         // Keep writes across detail navigation, but never across a shell reset.
         saves = saves.then(() => save(name, pin)).catch(err => {
-          if (signal.aborted || !notice.isConnected) return
+          if (signal.aborted) return
           notice.textContent = err.message
           notice.hidden = false
         }).finally(() => {

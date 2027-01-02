@@ -9,23 +9,26 @@ import (
 
 func TestConsolePinsInput(t *testing.T) {
 	for _, tc := range []struct {
-		body   string
-		status int
-		pins   []string
+		body           string
+		status         int
+		previous, pins []string
 	}{
-		{`{"session":"current","pins":["people","a-2"]}`, 200, []string{"people", "a-2"}},
-		{`{"session":"current","pins":[]}`, 200, []string{}},
-		{`{"session":"previous","pins":[]}`, 409, nil},
-		{`{"session":"current","person":"other","pins":[]}`, 400, nil},
-		{`{"session":"current","pins":null}`, 400, nil},
-		{`{"session":"current","pins":["../people"]}`, 400, nil},
-		{`{"session":"current","pins":["auth","auth"]}`, 400, nil},
-		{`{"session":"current","pins":["a","b","c","d","e","f","g","h","i"]}`, 400, nil},
+		{`{"session":"current","previous":[],"pins":["people","a-2"]}`, 200, []string{}, []string{"people", "a-2"}},
+		{`{"session":"current","previous":["people"],"pins":[]}`, 200, []string{"people"}, []string{}},
+		{`{"session":"previous","previous":[],"pins":[]}`, 409, nil, nil},
+		{`{"session":"current","previous":[],"person":"other","pins":[]}`, 400, nil, nil},
+		{`{"session":"current","previous":[],"pins":null}`, 400, nil, nil},
+		{`{"session":"current","previous":[],"pins":["../people"]}`, 400, nil, nil},
+		{`{"session":"current","previous":[],"pins":["auth","auth"]}`, 400, nil, nil},
+		{`{"session":"current","previous":[],"pins":["a","b","c","d","e","f","g","h","i"]}`, 400, nil, nil},
+		{`{"session":"current","pins":[]}`, 400, nil, nil},
+		{`{"session":"current","previous":["auth","auth"],"pins":[]}`, 400, nil, nil},
 	} {
 		r := httptest.NewRequest("POST", "/auth/console-pins", strings.NewReader(tc.body))
 		r.Header.Set("Content-Type", "application/json")
-		if pins, status := consolePinsInput(r, "current"); status != tc.status || !slices.Equal(pins, tc.pins) {
-			t.Errorf("%s: got %d %v", tc.body, status, pins)
+		got, status := consolePinsInput(r, "current")
+		if status != tc.status || !slices.Equal(got.Previous, tc.previous) || !slices.Equal(got.Pins, tc.pins) {
+			t.Errorf("%s: got %d %+v", tc.body, status, got)
 		}
 	}
 }
