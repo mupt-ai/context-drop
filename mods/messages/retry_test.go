@@ -65,6 +65,14 @@ func retryDatabase(t *testing.T, repeatableRead bool) string {
 
 func retryRelay(t *testing.T, db, namespace string, notices *atomic.Int32) (*core.Runtime, func()) {
 	t.Helper()
+	return messageRelay(t, db, namespace, messages.Config{Notify: func(context.Context, messages.Notification) error {
+		notices.Add(1)
+		return nil
+	}})
+}
+
+func messageRelay(t *testing.T, db, namespace string, cfg messages.Config) (*core.Runtime, func()) {
+	t.Helper()
 	r := core.New(core.Config{
 		Authenticate: func(_ context.Context, token string) (core.Identity, error) {
 			return core.Identity{Namespace: namespace, ID: token}, nil
@@ -81,10 +89,6 @@ func retryRelay(t *testing.T, db, namespace string, notices *atomic.Int32) (*cor
 		r.Close()
 	})
 	t.Cleanup(stop)
-	cfg := messages.Config{Notify: func(context.Context, messages.Notification) error {
-		notices.Add(1)
-		return nil
-	}}
 	if err := h.Install(storage.Postgres(db, namespace, storage.Schema{
 		Mod: api.Name, Migrations: messages.Migrations(), Statements: messages.Statements(),
 	}), messages.New(cfg)); err != nil {
