@@ -1,8 +1,34 @@
-/* The activity log: when, what, and from where. */
+/* Keep the history controls together without crowding the page title. */
+.activity-actions { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.activity-actions .select { width: 16rem; min-width: 0; }
+.activity-actions .btn { height: 36px; flex: none; }
+.activity-pages { gap: 8px; }
+#v-activity button[aria-disabled="true"] { opacity: 0.55; cursor: wait; }
+.activity-error { margin-bottom: 16px; overflow-wrap: anywhere; }
+
+/* The compact table keeps When and Event like the original log. A status
+   belongs to the event, unlike the address column the old log hid on phones. */
 .activity td { font-size: 13px; }
 .activity td:first-child { width: 1%; white-space: nowrap; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
-.activity td:last-child { width: 1%; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: hsl(var(--faint)); }
-.event { line-height: 20px; overflow-wrap: anywhere; }
-.event .id { font-size: 12px; }
-.event .chip { margin: 0 0 0 8px; }
-.chip.refused { background: hsl(var(--warning) / 0.12); color: hsl(var(--warning)); }
+.activity td.activity-status { width: 1%; white-space: nowrap; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.activity .event { line-height: 20px; overflow-wrap: anywhere; }
+.activity .event .id { font-size: 12px; }
+.activity .event .chip { margin: 0 0 0 8px; }
+.activity-compact-status { display: none; }
+.activity-tools { margin-top: 6px; }
+.activity-tools .btn.sm { margin: 0; }
+.activity-tool-details, .activity-tools .notice { margin-top: 6px; }
+.activity-tool-details { padding: 4px 8px; border-left: 2px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); }
+
+@media (max-width: 640px) {
+  .activity-head { flex-wrap: wrap; }
+  .activity-head > .page-title { flex-basis: 100%; }
+  .activity-actions .select { flex: 0 1 auto; }
+  .activity td, .activity th { padding-inline: 8px; }
+  .activity td:first-child { vertical-align: top; }
+  .activity-actions .btn, .activity-pages .btn, .activity-tools .btn.sm, .activity-actions select { height: 44px; }
+}
+
+@media (max-width: 560px) {
+  .activity-compact-status { display: block; font-size: 12px; color: hsl(var(--muted-foreground)); }
+}

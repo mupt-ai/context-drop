@@ -7,8 +7,9 @@ const status = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function eventRow(when, description, detail) {
   return el("tr", {}, when,
-    el("td", {}, el("div", { class: "event" }, description)),
-    el("td", { class: "wide" }, detail));
+    el("td", {}, el("div", { class: "event" }, description,
+      el("span", { class: "activity-compact-status" }, detail))),
+    el("td", { class: "wide activity-status" }, detail));
 }
 
 // Use list, never inbox or read: looking at activity shouldn't acknowledge messages.
@@ -29,7 +30,7 @@ function turnRow(hire, turn, canInspect) {
     tools.setAttribute("aria-expanded", "false");
   }
   return eventRow(el("td", {}, `#${turn.sequence}`), [
-    id(turn.sender), " → ", hire.name, tools && " ", tools,
+    id(turn.sender), " → ", hire.name, tools && el("div", { class: "activity-tools" }, tools),
   ], status(turn.status));
 }
 
@@ -44,19 +45,21 @@ export async function mount(ctx) {
   const previous = button("Previous");
   const next = button("Show Newer");
   next.id = "activity-more";
-  const more = el("div", { class: "more", id: "activity-more-wrap", hidden: true }, previous, next);
+  const more = el("div", { class: "more activity-pages", id: "activity-more-wrap", hidden: true }, previous, next);
   const headings = el("tr");
   const rows = el("tbody", { id: "activity-rows" });
   const panel = el("div", { class: "panel", id: "activity-panel", hidden: true },
     el("table", { class: "activity" }, el("thead", {}, headings), rows));
   const empty = el("div", { class: "empty", id: "activity-empty", role: "status" });
-  root.replaceChildren(el("div", { class: "page-head" },
+  const picker = el("div", { class: "select", hidden: true }, source, icon("down"));
+  const alert = el("div", { class: "notice error activity-error", role: "alert", hidden: true });
+  root.replaceChildren(el("div", { class: "page-head activity-head" },
     el("div", { class: "heading page-title" }, el("h1", {}, "Activity"), sub),
-    el("div", { class: "select" }, source, icon("down")), refresh), panel, empty, more);
+    el("div", { class: "activity-actions" }, picker, refresh)), alert, panel, empty, more);
 
   sub.textContent = "Only histories you can access appear here.";
   if (!messages && !hires) {
-    source.parentElement.hidden = refresh.hidden = true;
+    refresh.parentElement.hidden = true;
     empty.replaceChildren(el("h3", {}, "No History Available"),
       el("p", {}, "This session has no access to message or hire history."));
     return;
@@ -80,6 +83,7 @@ export async function mount(ctx) {
   }
 
   let selected = "";
+  let ready = false;
   let cursors = [undefined];
   let after;
   async function showPage(key, stack) {
@@ -95,10 +99,11 @@ export async function mount(ctx) {
       more.hidden = previous.hidden;
       return;
     }
+    ready = true;
     selected = key;
     cursors = stack;
     source.value = key;
-    source.parentElement.hidden = !profiles.size;
+    picker.hidden = !profiles.size;
     sub.textContent = hire ? "Turns you can see for this hire, oldest first."
       : messages ? "Messages you sent or received, oldest first. Message text is hidden."
       : "Only histories you can access appear here.";
@@ -119,7 +124,7 @@ export async function mount(ctx) {
     const sequence = Number(control.dataset.sequence);
     const result = await ctx.invoke("hires.activity", { id: selected, sequence });
     if (signal.aborted || !rows.contains(control)) return;
-    const details = el("div", {}, result.steps?.length
+    const details = el("div", { class: "activity-tool-details" }, result.steps?.length
       ? result.steps.map(step => el("div", {}, step.method, " → ", id(step.target), chip(status(step.status))))
       : "No tool calls for this turn.");
     control.after(details);
@@ -127,38 +132,57 @@ export async function mount(ctx) {
     control.setAttribute("aria-expanded", "true");
   }
 
+  let busy = false;
+  const pagingControls = [refresh, previous, next];
   async function working(action) {
-    source.disabled = refresh.disabled = previous.disabled = next.disabled = true;
+    if (busy) return;
+    const focused = document.activeElement;
+    busy = source.disabled = true;
+    alert.hidden = true;
+    for (const control of pagingControls) control.setAttribute("aria-disabled", "true");
     try {
       await action();
+    } catch (err) {
+      if (!signal.aborted) {
+        if (!ready) empty.hidden = true;
+        alert.hidden = false;
+        alert.textContent = err.message;
+      }
     } finally {
-      source.disabled = refresh.disabled = previous.disabled = next.disabled = false;
+      busy = source.disabled = false;
+      for (const control of pagingControls) control.removeAttribute("aria-disabled");
       source.value = selected;
+      if (!signal.aborted && document.activeElement === document.body) {
+        if (focused === source && !picker.hidden) source.focus();
+        if (focused === next && next.hidden) (previous.hidden ? refresh : previous).focus();
+        if (focused === previous && previous.hidden) (next.hidden ? refresh : next).focus();
+      }
     }
   }
 
   async function start() {
-    if (hires) await loadHires();
-    else source.replaceChildren(el("option", { value: "" }, "My messages"));
-    if (!signal.aborted) await showPage(source.value, [undefined]);
+    if (hires && !profiles.size) await loadHires();
+    else if (!hires) source.replaceChildren(el("option", { value: "" }, "My messages"));
+    // Pick the default from the loaded sources, not from the select's value:
+    // a failed first load rolls the select back before Refresh can retry it.
+    const first = messages ? "" : profiles.keys().next().value ?? "";
+    if (!signal.aborted) await showPage(first, [undefined]);
   }
 
-  empty.textContent = "Loading activity…";
-  await working(start);
-  if (signal.aborted) return;
-  const report = err => { if (!signal.aborted) ctx.error(err); };
   source.addEventListener("change", () => working(async () => {
     if (source.value === "more") await loadHires();
     else await showPage(source.value, [undefined]);
-  }).catch(report), { signal });
-  refresh.addEventListener("click", () => working(!profiles.size && hires ? start
-    : () => showPage(selected, cursors)).catch(report), { signal });
-  previous.addEventListener("click", () => working(() => showPage(selected, cursors.slice(0, -1))).catch(report), { signal });
-  next.addEventListener("click", () => working(() => showPage(selected, [...cursors, after])).catch(report), { signal });
+  }), { signal });
+  refresh.addEventListener("click", () => working(!ready || (!profiles.size && hires) ? start
+    : () => showPage(selected, cursors)), { signal });
+  previous.addEventListener("click", () => working(() => showPage(selected, cursors.slice(0, -1))), { signal });
+  next.addEventListener("click", () => working(() => showPage(selected, [...cursors, after])), { signal });
   rows.addEventListener("click", async event => {
     const control = event.target.closest("button[data-sequence]");
-    if (!control) return;
-    control.disabled = true;
+    if (!control || control.getAttribute("aria-disabled") === "true") return;
+    const box = control.parentElement;
+    box.querySelector("[role=alert]")?.remove();
+    control.setAttribute("aria-disabled", "true");
     try {
       if (!control.nextElementSibling) await inspectTurn(control);
       else {
@@ -167,9 +191,11 @@ export async function mount(ctx) {
         control.setAttribute("aria-expanded", String(!hidden));
       }
     } catch (err) {
-      report(err);
+      if (!signal.aborted && rows.contains(control)) box.append(el("div", { role: "alert", class: "notice error" }, err.message));
     } finally {
-      control.disabled = false;
+      control.removeAttribute("aria-disabled");
     }
   }, { signal });
+  empty.textContent = "Loading activity…";
+  await working(start);
 }
