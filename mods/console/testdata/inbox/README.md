@@ -1,4 +1,4 @@
-# Inbox direct-send browser regression
+# Inbox browser regressions
 
 Run from the repository root with Go, Node, PostgreSQL binaries and Playwright
 with Chromium installed (the same setup as the [People fixture](../people)):
@@ -6,9 +6,16 @@ with Chromium installed (the same setup as the [People fixture](../people)):
 ```sh
 PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright/index.mjs \
   bash mods/console/testdata/people/run.sh mods/console/testdata/inbox/browser.mjs
+PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright/index.mjs \
+  bash mods/console/testdata/people/run.sh mods/console/testdata/inbox/groups.mjs
 ```
 
-The shared loopback fixture runs the real console and messages mod on temporary
-PostgreSQL. Only the first reply to each selected send is dropped, after the
-server has committed. The test checks the recipient mailbox, draft recovery,
-attachment bytes, and which submissions reuse or replace the request ID.
+The shared loopback fixture runs the real console and native mods on temporary
+PostgreSQL. Both scripts exercise desktop and mobile viewports.
+
+- `browser.mjs` drops selected direct-send responses after the server commits.
+  It checks the recipient mailbox, draft recovery, attachment bytes, and which
+  submissions reuse or replace the request ID.
+- `groups.mjs` exercises a paginated, membership-scoped Inbox recipient picker,
+  group fanout without a sender inbox copy, and bounded ask replies. It checks
+  that a removed member cannot send even from an already-open composer.
