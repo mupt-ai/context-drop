@@ -25,6 +25,12 @@ Only the sender and recipient of that specific copy can download, including
 for group sends. No public URLs, worker prompt content or file grants are
 created by attaching files; treat downloaded names and bytes as untrusted.
 
+A direct send may include `"client_id":"0123456789abcdef0123456789abcdef"`
+(32 lowercase hexadecimal digits). Retrying with the same organization,
+sender, direct recipient, and ID returns the original message without creating
+another copy or wakeup. Changing the body or the ordered attachment names or
+bytes for that key returns `conflict`. Omitted or empty IDs do not deduplicate.
+
 Each Message has id, kind (send, ask or reply), from, invoker, to, body,
 created_at, max_replies, reply_count and depth. Replies include parent_id.
 Optional delivered_at and read_at are first receipts. List shows both sides
@@ -90,9 +96,10 @@ reply target returns `not_found`. At depth 16, max_replies is zero.
 Run `go test ./mods/messages/...` for input validation. For the relay and
 PostgreSQL suite, set `CONTEXT_DROP_TEST_POSTGRES` to a disposable test
 server URL with permission to create databases, then run
-`go test -race -count=1 -v ./e2e/mods/messages`. The suite skips without
-the variable. It creates and drops isolated databases and uses synthetic
-identities, an injected group resolver and a failing notification adapter.
+`go test -race -count=1 -v ./mods/messages/... ./e2e/mods/messages`. The
+PostgreSQL tests skip without the variable. They create and drop isolated
+databases and use synthetic identities. The delivery suite also uses an
+injected group resolver and a failing notification adapter.
 
 The distribution wires group expansion through the groups API. The CLI
 reads aliases and positional fields directly from the discovered schema.

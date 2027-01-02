@@ -4,6 +4,7 @@ package messages
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"unicode"
@@ -47,6 +48,7 @@ func New(c Config) modkit.Definition {
 }
 
 var identity = regexp.MustCompile(`^(person|machine|agent|key):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+var requestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var uuid = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func invalid(message string) error { return &modkit.Error{Code: "invalid_input", Message: message} }
@@ -92,7 +94,7 @@ func validBody(body string) bool {
 }
 
 func (c Config) send(ctx modkit.Context, in api.SendInput) ([]api.Message, error) {
-	return c.create(ctx, "send", in.To, in.Body, 1, in.Attachments)
+	return c.create(ctx, "send", in.To, in.Body, 1, in.Attachments, in.ClientID)
 }
 
 func (c Config) ask(ctx modkit.Context, in api.AskInput) ([]api.Message, error) {
@@ -100,10 +102,10 @@ func (c Config) ask(ctx modkit.Context, in api.AskInput) ([]api.Message, error) 
 	if in.MaxReplies != nil {
 		maxReplies = *in.MaxReplies
 	}
-	return c.create(ctx, "ask", in.To, in.Body, maxReplies, nil)
+	return c.create(ctx, "ask", in.To, in.Body, maxReplies, nil, "")
 }
 
-func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int, uploads []api.Upload) ([]api.Message, error) {
+func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int, uploads []api.Upload, clientID string) ([]api.Message, error) {
 	caller, err := mailbox(ctx)
 	if err != nil {
 		return nil, err
@@ -118,6 +120,16 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 	if err != nil {
 		return nil, err
 	}
+	if clientID != "" {
+		if !requestID.MatchString(clientID) {
+			return nil, invalid("expected client_id to be 32 lowercase hex digits")
+		}
+		if !identity.MatchString(to) {
+			return nil, invalid("client_id requires a direct recipient ID")
+		}
+		args["client_id"], args["to"] = clientID, to
+		return c.sendOnce(ctx, args)
+	}
 	ids, err := c.recipients(ctx, to)
 	if err != nil {
 		return nil, err
@@ -131,6 +143,30 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 		c.notify(ctx, m)
 	}
 	return rows, nil
+}
+
+func (c Config) sendOnce(ctx modkit.Context, args map[string]any) ([]api.Message, error) {
+	type result struct {
+		Message api.Message `json:"message"`
+		Created bool        `json:"created"`
+	}
+	rows, err := storage.Query[result](ctx, "send_once", args)
+	var e *modkit.Error
+	if errors.As(err, &e) && e.Code == "conflict" {
+		// A repeatable-read transaction can miss the winner in its snapshot.
+		// A unique violation rolls it back; check again in a fresh transaction.
+		rows, err = storage.Query[result](ctx, "send_once", args)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, &modkit.Error{Code: "conflict", Message: "client_id was already used for a different message"}
+	}
+	if rows[0].Created {
+		c.notify(ctx, rows[0].Message)
+	}
+	return []api.Message{rows[0].Message}, nil
 }
 
 func (c Config) notify(ctx modkit.Context, m api.Message) {
