@@ -126,7 +126,7 @@ func TestWorkspaceModelAndE2B(t *testing.T) {
 				if tc.success && len(req.Messages) == 6 {
 					content = `{"reply":"done","memory":"saved"}`
 				}
-				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": message{"assistant", content}}}})
+				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": message{Role: "assistant", Content: content}}}})
 			}))
 			defer srv.Close()
 			run, err := newModel(srv.URL, "fixture", "", box)

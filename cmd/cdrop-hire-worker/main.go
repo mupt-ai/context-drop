@@ -1,5 +1,6 @@
-// Command cdrop-hire-worker drains one hire's inbox using a configured
-// Chat Completions endpoint. Only the relay receives the worker credential.
+// Command cdrop-hire-worker drains one hire's inbox using relay-backed personal
+// plans or a configured Chat Completions endpoint. Only the relay receives the
+// worker credential.
 package main
 
 import (
