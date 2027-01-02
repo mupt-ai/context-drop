@@ -17,8 +17,11 @@ var directSendKeys string
 //go:embed migrations/005_ordinary_followups.sql
 var ordinaryFollowups string
 
+//go:embed migrations/006_reply_keys.sql
+var replyKeys string
+
 func Migrations() []string {
-	return []string{initial, cursorOrder, attachments, directSendKeys, ordinaryFollowups}
+	return []string{initial, cursorOrder, attachments, directSendKeys, ordinaryFollowups, replyKeys}
 }
 
 // Statements run in the namespace and schema chosen by storage.

@@ -74,6 +74,7 @@ type AskInput struct {
 	MaxReplies *int   `json:"max_replies,omitempty"`
 }
 type ReplyInput struct {
+	ClientID    string   `json:"client_id,omitempty"` // Shares the direct send key space.
 	Attachments []Upload `json:"attachments,omitempty"`
 	ID          string   `json:"id"`
 	Body        string   `json:"body"`
