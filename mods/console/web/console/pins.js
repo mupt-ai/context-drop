@@ -6,6 +6,7 @@ export function sidebarPins(session, methods, request, signal) {
   const available = new Set(methods.map(method => method.name.split('.')[0]))
   let pins = session.console_pins.filter(name => available.has(name))
   const pending = new Set()
+  const notice = el('div', {class: 'notice error', role: 'alert', hidden: ''})
   let saves = Promise.resolve(), refreshNeeded = false, syncControl
   let items = []
   function clear() {
@@ -65,23 +66,33 @@ export function sidebarPins(session, methods, request, signal) {
       throw err
     }
   }
-  signal.addEventListener('abort', clear, {once: true})
+  signal.addEventListener('abort', () => {
+    clear()
+    notice.remove()
+  }, {once: true})
   draw()
   return {
     select,
     control(ctx, button, name) {
-      const toggle = button('btn outline sm', '', async () => {
+      if (notice.parentElement !== ctx.root) {
+        notice.hidden = true
+        ctx.root.prepend(notice)
+      }
+      const toggle = button('btn outline sm', '', () => {
         const pin = !pins.includes(name)
+        notice.hidden = true
         pending.add(name)
         syncControl()
         // Keep writes across detail navigation, but never across a shell reset.
-        const saving = saves.then(() => save(name, pin))
-        saves = saving.catch(() => {})
-        try { await saving }
-        finally {
+        saves = saves.then(() => save(name, pin)).catch(err => {
+          if (signal.aborted || !notice.isConnected) return
+          notice.textContent = err.message
+          notice.hidden = false
+        }).finally(() => {
           pending.delete(name)
           syncControl()
-        }
+        })
+        return saves
       })
       syncControl = () => {
         if (ctx.signal.aborted || signal.aborted) return
