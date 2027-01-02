@@ -205,7 +205,10 @@ export async function mount(ctx) {
   }
 
   function removePerson(person) {
-    open(`Delete ${person.name}’s Profile?`, note("This deletes the directory profile, not the person’s organization membership or credentials."), "Delete Profile", async () => {
+    open(`Delete ${person.name}’s Profile?`, [
+      note("If this profile is linked to an account, deleting it blocks both existing sessions and future sign-ins."),
+      note("This does not remove the account or its group memberships."),
+    ], "Delete Profile", async () => {
       await ctx.invoke("people.delete", { id: person.id });
       people.splice(people.indexOf(person), 1);
       draw();

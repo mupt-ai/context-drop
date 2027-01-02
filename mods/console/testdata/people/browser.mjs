@@ -159,8 +159,24 @@ try {
     await seen(actions.getByRole('button',{name:'Message Alex Owner'}));
     assert.ok(await actions.evaluate(el=> [...el.querySelectorAll('button')].every(button=>button.getBoundingClientRect().right<=el.closest('table').getBoundingClientRect().right)));
   }
+  console.log('PASS mobile group create/reload/edit/read/delete; real mailbox receipt; 320/390 CSS');
+
+  // On this disposable org only: an account-linked profile is different from an unlinked directory card.
+  const deleteMember = row(owner,'Sam Member').getByRole('button',{name:'Delete Profile for Sam Member'});
+  await deleteMember.click();
+  await seen(dialog.getByText(/blocks both existing sessions and future sign-ins/));
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await hidden(dialog);
+  assert.equal((await session(member)).credential.identity_id,memberID);
+  await deleteMember.click();
+  await dialog.getByRole('button',{name:'Delete Profile',exact:true}).click();
+  await hidden(row(owner,'Sam Member'));
+  assert.equal((await member.request.get(org+'/auth/session')).status(),401);
+  const blocked = await context(390,'member');
+  assert.equal((await blocked.page.request.get(org+'/auth/session')).status(),401);
+  await blocked.cx.close();
   assert.deepEqual(errors, []);
-  console.log('PASS mobile group create/reload/edit/read/delete; real mailbox receipt; 320/390 CSS and no page errors');
+  console.log('PASS delete warning and cancellation; linked profile deletion blocks existing session and fresh sign-in');
 } finally {
   await browser.close();
 }
