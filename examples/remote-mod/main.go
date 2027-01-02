@@ -24,7 +24,7 @@ func main() {
 		log.Fatal(err)
 	}
 	text := json.RawMessage(`{"type":"string"}`)
-	if err := c.ServeProvider(ctx, sdk.Export{
+	if err := c.ServeProvider(ctx, sdk.ProviderOptions{}, sdk.Export{
 		Method: sdk.Method{Name: "greeter.greet", Description: "Greet someone by name", Input: text, Output: text},
 		Handle: func(_ *sdk.ProviderCall, input json.RawMessage) (json.RawMessage, error) {
 			var name string

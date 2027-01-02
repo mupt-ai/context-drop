@@ -88,7 +88,7 @@ counter demo permits only the mod to publish its own event. See the
 ## Run an independent provider
 
 Use a client with a **provider** bearer, not an ordinary CLI or session token.
-`c.ServeProvider(ctx, exports...)` registers each `sdk.Export` on one WebSocket
+`c.ServeProvider(ctx, sdk.ProviderOptions{}, exports...)` registers each `sdk.Export` on one WebSocket
 and then serves calls until canceled or disconnected. Each export describes a
 method and its wire schemas (`sdk.Method`) and supplies a handler; event
 exports have `Event: true` and no handler. The relay still validates schemas
@@ -101,6 +101,10 @@ The relay host must provision a distinct, namespace-scoped provider identity
 and grant its registrations and nested calls explicitly. Reserve native mod
 IDs for their native providers. The native product server does not currently
 issue remote-provider credentials; the walkthrough uses the standalone relay.
+
+If the relay has a custom frame size limit, set `ProviderOptions.MaxFrameBytes`
+to match it. Oversized child requests and handler responses fail that call
+with `frame_too_large` without dropping the provider socket.
 
 Registration is per export, not atomic. Closing the connection removes its
 registrations; an invocation interrupted by a disconnect may have had side

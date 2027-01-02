@@ -83,7 +83,7 @@ func launchProvider(t *testing.T, ctx context.Context, c *sdk.Client, exports ..
 	ctx, stop := context.WithCancel(ctx)
 	t.Cleanup(stop)
 	done := make(chan error, 1)
-	go func() { done <- c.ServeProvider(ctx, exports...) }()
+	go func() { done <- c.ServeProvider(ctx, sdk.ProviderOptions{}, exports...) }()
 	return stop, done
 }
 
@@ -145,6 +145,12 @@ func TestProviderRollout(t *testing.T) {
 					return call.Invoke("host.status", input)
 				case `"event"`:
 					return input, call.Publish("greeter.greeted", input)
+				case `"large-result"`, `"large-child"`:
+					large, err := json.Marshal(strings.Repeat("x", 1<<20))
+					if err != nil || string(input) == `"large-result"` {
+						return large, err
+					}
+					return call.Invoke("host.status", large)
 				default:
 					return json.Marshal(version)
 				}
@@ -187,10 +193,20 @@ func TestProviderRollout(t *testing.T) {
 				t.Fatalf("nested event: %+v, %v", event, err)
 			}
 
+			// An oversized result or child request is a call failure, not a
+			// disconnect that takes every export offline.
+			for _, input := range []string{"large-result", "large-child"} {
+				_, err := alice.Invoke(ctx, greetMethod, input)
+				expectCode(t, err, "frame_too_large")
+				if v, err := sdk.Call[string](ctx, alice, greetMethod, "hello"); err != nil || v != "v1" {
+					t.Fatalf("provider unavailable after %s: %q, %v", input, v, err)
+				}
+			}
+
 			// A competing provider cannot take the live name, and its earlier
 			// successful registration is removed when setup fails.
 			unused := func(_ *sdk.ProviderCall, b json.RawMessage) (json.RawMessage, error) { return b, nil }
-			err = provider.ServeProvider(ctx, sdk.Export{Method: textMethod("greeter.partial"), Handle: unused}, sdk.Export{Method: textMethod(greetMethod), Handle: unused})
+			err = provider.ServeProvider(ctx, sdk.ProviderOptions{}, sdk.Export{Method: textMethod("greeter.partial"), Handle: unused}, sdk.Export{Method: textMethod(greetMethod), Handle: unused})
 			expectCode(t, err, "conflict")
 			awaitMethod(t, ctx, alice, "greeter.partial", false)
 			if v, err := sdk.Call[string](ctx, alice, greetMethod, "hello"); err != nil || v != "v1" {

@@ -55,7 +55,19 @@ func (c *ProviderCall) request(op, name string, input json.RawMessage) (json.Raw
 	if !json.Valid(input) {
 		return nil, errors.New("sdk: expected JSON input")
 	}
-	return c.s.exchange(c.ctx, core.Request{Op: op, Parent: c.parent, Name: name, Input: input})
+	out, err := c.s.exchange(c.ctx, core.Request{Op: op, Parent: c.parent, Name: name, Input: input})
+	if errors.Is(err, errProviderFrameSize) {
+		return nil, providerFrameError()
+	}
+	return out, err
+}
+
+// ProviderOptions configures the provider connection. The zero value uses the
+// defaults of a standalone relay.
+type ProviderOptions struct {
+	// MaxFrameBytes is the relay's inbound frame limit. Zero uses 1 MiB.
+	// Set this to match any custom relay limit. Minimum: 512 bytes.
+	MaxFrameBytes int
 }
 
 // ServeProvider registers exports using the client's provider bearer identity
@@ -64,7 +76,14 @@ func (c *ProviderCall) request(op, name string, input json.RawMessage) (json.Raw
 // are retried. Call ServeProvider again to reconnect and re-register.
 // Handlers run concurrently and must honor cancellation; shutdown does not wait
 // for them. The SDK accepts at most 32 concurrent handlers per connection.
-func (c *Client) ServeProvider(ctx context.Context, exports ...Export) error {
+func (c *Client) ServeProvider(ctx context.Context, opts ProviderOptions, exports ...Export) error {
+	maxFrame := opts.MaxFrameBytes
+	if maxFrame == 0 {
+		maxFrame = 1 << 20
+	}
+	if maxFrame < 512 {
+		return errors.New("sdk: provider frame limit must be at least 512 bytes")
+	}
 	if len(exports) == 0 {
 		return errors.New("sdk: expected at least one provider export")
 	}
@@ -86,7 +105,7 @@ func (c *Client) ServeProvider(ctx context.Context, exports ...Export) error {
 	run, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	s := &providerSession{
-		ctx: run, stop: stop, conn: conn, handlers: handlers,
+		ctx: run, stop: stop, conn: conn, handlers: handlers, maxFrame: maxFrame,
 		pending: make(map[string]chan core.Response), calls: make(map[string]context.CancelFunc),
 	}
 	go func() { stop(s.read()) }()
@@ -105,6 +124,7 @@ type providerSession struct {
 	stop     context.CancelCauseFunc
 	conn     *websocket.Conn
 	handlers map[string]Export
+	maxFrame int
 	next     atomic.Uint64
 
 	mu      sync.Mutex
@@ -142,12 +162,25 @@ func (s *providerSession) exchange(ctx context.Context, q core.Request) (json.Ra
 	}
 }
 
+var errProviderFrameSize = errors.New("sdk: provider frame exceeds the configured byte limit")
+
+func providerFrameError() *core.Error {
+	return &core.Error{Code: "frame_too_large", Message: "provider frame exceeds the byte limit"}
+}
+
 func (s *providerSession) write(q core.Request) error {
+	b, err := json.Marshal(q)
+	if err != nil {
+		return err
+	}
+	if len(b) > s.maxFrame {
+		return errProviderFrameSize
+	}
 	// A caller cancellation must not interrupt a socket write and disconnect
 	// unrelated calls. The connection still has a bounded write timeout.
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer cancel()
-	if err := wsjson.Write(ctx, s.conn, q); err != nil {
+	if err := s.conn.Write(ctx, websocket.MessageText, b); err != nil {
 		s.stop(err)
 		return err
 	}
@@ -217,7 +250,9 @@ func (s *providerSession) start(f core.Response) error {
 		canceled := ctx.Err() != nil
 		cancel()
 		if !canceled {
-			_ = s.write(core.Request{Op: "result", ID: f.ID, Result: result, Error: failure})
+			if err := s.write(core.Request{Op: "result", ID: f.ID, Result: result, Error: failure}); errors.Is(err, errProviderFrameSize) {
+				_ = s.write(core.Request{Op: "result", ID: f.ID, Error: providerFrameError()})
+			}
 		}
 	}()
 	return nil
