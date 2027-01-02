@@ -90,14 +90,43 @@ function credentialList(ctx, rows, keys) {
   return box('api-col', status, list)
 }
 
-function keysPage(ctx, rows) {
+async function keysPage(ctx) {
+  const status = ctx.root.querySelector('[role=status]')
+  const error = ctx.root.querySelector('[role=alert]')
+  const retry = ctx.root.querySelector('button')
+  const loading = status.textContent
+  on(ctx, retry, 'click', load)
+  await load()
+
+  async function load() {
+    retry.disabled = true
+    error.textContent = ''
+    status.textContent = loading
+    let rows
+    try {
+      rows = await credentials(ctx)
+    } catch {
+      if (ctx.signal.aborted) return
+      status.textContent = ''
+      error.textContent = 'Could not load API keys.'
+      retry.disabled = false
+      retry.hidden = false
+      return
+    }
+    if (!ctx.signal.aborted) showKeys(ctx, rows)
+  }
+}
+
+function showKeys(ctx, rows) {
   // Issuance returns a bearer secret. Only metadata belongs in this console.
-  page(ctx, 'API Keys', 'Review your active keys and revoke access for apps you no longer use.',
+  const canRevoke = rows && ctx.has('auth.revoke')
+  const subtitle = canRevoke ? 'Review your active keys and revoke access for apps you no longer use.' : 'Review your active API keys.'
+  page(ctx, 'API Keys', subtitle,
     box('api-cols', box('api-col', title('Active Keys'), credentialList(ctx, rows, true)),
       el('section', { class: 'api-panel api-try' }, title('Key Access'),
         note('Each key has its own identity and permissions. It doesn’t inherit your account’s roles.'),
         note('Only key IDs are shown here. You can’t create or reveal a secret in the console.'),
-        note('If a key is exposed, revoke it. Revocation can’t be undone.'))))
+        canRevoke && note('If a key is exposed, revoke it. Revocation can’t be undone.'))))
 }
 
 function personalPage(ctx, person, rows) {
@@ -168,11 +197,7 @@ async function orgPage(ctx) {
 
 export async function mount(ctx) {
   if (ctx.page === 'org-settings') return orgPage(ctx)
-  if (ctx.page === 'api-keys') {
-    const rows = await credentials(ctx)
-    if (!ctx.signal.aborted) keysPage(ctx, rows)
-    return
-  }
+  if (ctx.page === 'api-keys') return keysPage(ctx)
   const [person, rows] = await Promise.all([
     ctx.has('people.get') ? ctx.invoke('people.get', { id: ctx.session.credential.person_id }) : ctx.session.person,
     credentials(ctx)

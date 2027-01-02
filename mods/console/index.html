@@ -492,27 +492,11 @@
       <div class="page-head">
         <div class="heading page-title">
           <h1>API Keys</h1>
-          <p class="page-sub">Personal keys for calling the org's API as you, with only the access you choose.</p>
         </div>
-        <div class="page-actions"><a class="btn outline sm" href="https://docs.cdrop.dev/api" target="_blank" rel="noopener noreferrer">Docs<svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a></div>
       </div>
-      <div id="api-key-made" class="api-made" hidden></div>
-      <div class="api-cols">
-        <div class="api-col">
-          <form id="api-key-form" class="api-panel">
-            <input id="api-key-name" class="input" type="text" maxlength="64" aria-label="Key Name" placeholder="Status Board" autocomplete="off">
-            <div id="api-key-can" class="api-toggles" role="group" aria-label="What It Can Do"></div>
-            <button type="submit" class="btn primary" id="api-key-make">New Key</button>
-          </form>
-          <div id="api-key-error" class="notice error" role="alert" hidden></div>
-          <ul id="api-key-list" class="api-cards" hidden></ul>
-        </div>
-        <section class="api-panel api-try" aria-labelledby="api-try-title">
-          <h2 id="api-try-title">Try It</h2>
-          <div id="api-tabs" class="api-tabs" role="tablist"></div>
-          <div id="api-code" class="api-code"></div>
-        </section>
-      </div>
+      <p role="status">Loading API keys…</p>
+      <p role="alert"></p>
+      <button type="button" class="btn outline sm" hidden>Retry</button>
     </section>
 
     <section id="v-settings" class="page personal-settings" hidden>
