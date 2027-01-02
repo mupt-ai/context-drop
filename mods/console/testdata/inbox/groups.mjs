@@ -5,6 +5,12 @@ const inbox = page => page.locator('#v-inbox');
 const recipient = (page, name) => inbox(page).getByRole('link', {name});
 const box = page => inbox(page).getByRole('textbox', {name: 'Message', exact: true});
 const send = page => inbox(page).getByRole('button', {name: 'Send (Enter)', exact: true});
+async function attach(page, name, contents) {
+  const chooser = page.waitForEvent('filechooser');
+  await inbox(page).getByRole('button', {name: /^Attach files/}).click();
+  await (await chooser).setFiles({name, mimeType: 'text/plain', buffer: Buffer.from(contents)});
+  await inbox(page).getByTitle('Remove ' + name, {exact: true}).waitFor();
+}
 async function pick(page, query) {
   const back = inbox(page).getByRole('link', {name: 'Back to Conversations'});
   if (await back.isVisible()) await back.click();
@@ -77,12 +83,16 @@ try {
       assert.equal(await box(sender).inputValue(), 'Draft during directory outage');
       console.log('Group lookup failure does not invalidate an open draft or offer stale picker entries');
     }
-    const body = `Ordinary group send at ${width}px`;
-    await box(sender).fill(body);
+    const body = `group-file-${width}.txt`, whitespace = ' \n ', contents = 'group attachment';
+    await box(sender).fill(whitespace);
+    assert.ok(await send(sender).isDisabled(), 'whitespace alone cannot send');
+    await attach(sender, body, contents);
+    assert.ok(await send(sender).isEnabled(), 'group attachment makes the blank draft sendable');
     const request = sender.waitForRequest(r => r.url() === org + '/invoke' && r.postDataJSON()?.name === 'messages.send');
     if (width === 390) await send(sender).tap();
     else await box(sender).press('Enter');
-    assert.deepEqual((await request).postDataJSON().input, {to: address, body});
+    assert.deepEqual((await request).postDataJSON().input, {to: address, body: whitespace,
+      attachments: [{name: body, data: Buffer.from(contents).toString('base64')}]});
     const receipt = inbox(sender).getByRole('status').filter({hasText: 'Sent to 2 members.'});
     await receipt.waitFor();
     assert.equal(await box(sender).inputValue(), '');
@@ -94,7 +104,7 @@ try {
     assert.deepEqual(received.map(m => m.id), out.filter(m => m.to === member).map(m => m.id), 'member sees only their own copy');
     assert.deepEqual(await mail(outsider, body), []);
     await sender.goto(org + '/console/#inbox/' + encodeURIComponent(member));
-    await inbox(sender).getByText(body, {exact: true}).waitFor();
+    await inbox(sender).getByRole('button', {name: body + ' Download'}).waitFor();
 
     const question = `Bounded group question at ${width}px`;
     const asked = await invoke(sender, 'messages.ask', {to: address, body: question, max_replies: 1});
@@ -103,14 +113,16 @@ try {
     await receiver.goto(org + '/console/#inbox/' + encodeURIComponent(owner) + '/' + parent.id);
     const bubble = inbox(receiver).locator('[data-message]').filter({hasText: question});
     await bubble.getByRole('button', {name: 'Reply', exact: true}).click();
-    const answer = `Answer at ${width}px`;
-    await box(receiver).fill(answer);
-    await send(receiver).click();
-    await inbox(receiver).getByText(answer, {exact: true}).waitFor();
+    const answer = `answer-${width}.txt`;
+    assert.ok(await send(receiver).isDisabled(), 'no empty reply to a bounded ask');
+    await attach(receiver, answer, 'file reply');
+    if (width === 390) await send(receiver).tap();
+    else await box(receiver).press('Enter');
+    await inbox(receiver).getByRole('button', {name: answer + ' Download'}).waitFor();
     assert.equal(await bubble.getByRole('button', {name: 'Reply', exact: true}).count(), 0, 'exhausted ask cannot be replied to again');
     assert.deepEqual((await mail(sender, answer)).map(m => m.parent_id), [parent.id]);
 
-    console.log(`${width}px: member-only picker, exact group target, no self copy, private outgoing history and bounded ask reply passed`);
+    console.log(`${width}px: member-only picker, attachment-only ordinary group send and bounded reply passed; no self copy, private outgoing history`);
     await pick(receiver, group.name);
     await groupRow(receiver).click();
     await invoke(sender, 'groups.remove', {id: group.id, member});

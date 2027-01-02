@@ -13,11 +13,12 @@ PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright/index.mjs \
 The shared loopback fixture runs the real console and native mods on temporary
 PostgreSQL. Both scripts exercise desktop and mobile viewports.
 
-- `browser.mjs` drops selected direct-send responses after the server commits.
-  It checks the recipient mailbox, draft recovery, attachment bytes, and which
+- `browser.mjs` drops selected direct-send responses after the server commits,
+  including an attachment-only send. It checks file selection and body limits,
+  the recipient mailbox, draft recovery, attachment bytes, and which
   submissions reuse or replace the request ID.
 - `groups.mjs` exercises a paginated, membership-scoped Inbox recipient picker,
-  group fanout without a sender inbox copy, and bounded ask replies. It checks
-  that unsupported group sizes cannot be composed to, a temporary directory
-  outage preserves an open draft, and a removed member cannot send even from
-  an already-open composer.
+  attachment-only group fanout without a sender inbox copy, and an attachment-only
+  reply to a bounded ask. It checks that unsupported group sizes cannot be
+  composed to, a temporary directory outage preserves an open draft, and a
+  removed member cannot send even from an already-open composer.
