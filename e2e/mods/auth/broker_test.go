@@ -18,7 +18,7 @@ type brokerTransport func(*http.Request) (*http.Response, error)
 func (f brokerTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestGoogleBroker(t *testing.T) {
-	const console = "https://console.contextdrop.dev"
+	const console = "https://app.cdrop.dev"
 	const origin = "https://orchard.cdrop.dev"
 	p := &provider{email: "owner@example.com", subject: "123", verified: true}
 	google := auth.GoogleLogin("console-client", "only-at-console")
@@ -61,7 +61,7 @@ func TestGoogleBroker(t *testing.T) {
 	}
 	start := request(tenant, "/auth/google/start?next=/console/", "", "", nil, "")
 	u := location(start)
-	if u.Host != "console.contextdrop.dev" || u.Path != "/auth/broker/start" {
+	if u.Host != "app.cdrop.dev" || u.Path != "/auth/broker/start" {
 		t.Fatal("wrong broker")
 	}
 	check(t, request(broker, u.RequestURI(), "", "", nil, ""), 403)

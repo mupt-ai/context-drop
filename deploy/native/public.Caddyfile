@@ -1,0 +1,63 @@
+{
+  admin off
+  auto_https off
+  persist_config off
+  log default {
+    level ERROR
+    output discard
+  }
+}
+:8080 {
+  header -Server
+  header Referrer-Policy no-referrer
+  header X-Content-Type-Options nosniff
+  header Cache-Control no-store
+  @public host app.cdrop.dev
+  handle @public {
+    rewrite / /console/
+    reverse_proxy https://native-02.native.contextdrop.dev {
+      header_up Host native-02.native.contextdrop.dev
+      header_up -Forwarded
+      header_up -X-Forwarded-Host
+      header_up X-Forwarded-Proto https
+      transport http {
+        versions 1.1
+        dial_timeout 6s
+        response_header_timeout 40s
+      }
+    }
+  }
+  @consoleAlias {
+    host console.contextdrop.dev
+    method GET HEAD
+  }
+  handle @consoleAlias {
+    redir https://app.cdrop.dev/ 302
+  }
+  @appLinks {
+    method GET HEAD
+    path /console /console/* /login /app /app/*
+  }
+  handle @appLinks {
+    redir https://app.cdrop.dev/ 302
+  }
+  @old {
+    host contextdrop.dev www.contextdrop.dev www.cdrop.dev
+    method GET HEAD
+  }
+  handle @old {
+    redir https://cdrop.dev{path} 301
+  }
+  @site {
+    method GET HEAD
+    path / /index.html /home/* /shared/*
+  }
+  handle @site {
+    root * /srv
+    file_server
+  }
+  handle {
+    header Content-Type application/json
+    respond `{"error":"legacy_endpoint_retired","server":"https://app.cdrop.dev"}` 410
+  }
+}

@@ -24,7 +24,7 @@ func GoogleBrokerLogin(origin, broker string) (*Login, error) {
 	return &Login{Name: "google", ClientID: origin, AuthURL: broker + "/auth/broker/start", TokenURL: broker + "/auth/broker/redeem", Scope: "openid email profile", brokered: true}, nil
 }
 
-const brokerOrigin = "https://console.contextdrop.dev"
+const brokerOrigin = "https://app.cdrop.dev"
 const directoryOrigin = "https://native-02.native.contextdrop.dev"
 const brokerCookie = "__Host-cdrop-broker"
 

@@ -160,6 +160,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if r.URL.Path == "/ws" {
+			// The TLS upstream may require a different Host. Restore only the
+			// configured public authority for the WebSocket origin check.
+			if origin := r.Header.Get("Origin"); origin != "" && origin == s.origin {
+				if _, host, ok := strings.Cut(s.origin, "://"); ok {
+					r = r.Clone(r.Context())
+					r.Host = host
+				}
+			}
 			req, done := s.sockets.track(r)
 			defer done()
 			r = req

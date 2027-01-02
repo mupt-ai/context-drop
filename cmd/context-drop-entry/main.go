@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const origin = "https://console.contextdrop.dev"
+const origin = "https://app.cdrop.dev"
 
 func entry(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
@@ -19,18 +19,24 @@ func entry(w http.ResponseWriter, r *http.Request) {
 	// Never forward requests, tokens, legacy links, payloads or callback parameters across origins.
 	path := r.URL.Path
 	host, _, _ := strings.Cut(strings.ToLower(r.Host), ":")
-	// The public console is served by the auth host, not this marketing service.
-	if host == "console.contextdrop.dev" {
-		http.Error(w, "Console host misrouted", http.StatusMisdirectedRequest)
+	// The app is served directly by the authenticated backend, never by this site.
+	if host == "app.cdrop.dev" {
+		http.Error(w, "App host misrouted", http.StatusMisdirectedRequest)
 		return
 	}
-	if (r.Method == "GET" || r.Method == "HEAD") && host != "app.cdrop.dev" && home.Serve(w, r) {
-		return
-	}
-	if (r.Method == "GET" || r.Method == "HEAD") && (path == "/" || path == "/console" || strings.HasPrefix(path, "/console/") || path == "/login" || path == "/app" || strings.HasPrefix(path, "/app/") || path == "/index.html") {
-		h.Set("Location", origin+"/console/")
-		w.WriteHeader(302)
-		return
+	if r.Method == "GET" || r.Method == "HEAD" {
+		switch {
+		case host == "console.contextdrop.dev" || path == "/console" || strings.HasPrefix(path, "/console/") || path == "/login" || path == "/app" || strings.HasPrefix(path, "/app/"):
+			h.Set("Location", origin+"/")
+			w.WriteHeader(http.StatusFound)
+			return
+		case host == "contextdrop.dev" || host == "www.contextdrop.dev" || host == "www.cdrop.dev":
+			h.Set("Location", "https://cdrop.dev"+r.URL.EscapedPath())
+			w.WriteHeader(http.StatusMovedPermanently)
+			return
+		case home.Serve(w, r):
+			return
+		}
 	}
 	h.Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusGone)
