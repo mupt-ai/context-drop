@@ -26,6 +26,9 @@ function reset() {
   for (const node of document.querySelectorAll('.count, #account-name, #account-sub, #avatar, #error')) node.textContent = ''
   show('app', false)
   show('directory', false)
+  $('new-org').replaceChildren()
+  $('cancel-org').removeAttribute('href')
+  show('cancel-org', false)
   show('solo', true)
   show('signin', true)
   show('solo-error', false)
@@ -107,14 +110,14 @@ async function start() {
     methods = catalog.result.filter(m => !['auth.createKey', 'hires.workerKey', 'hires.rotateWorkerKey'].includes(m.name))
     session = current
     shellController = new AbortController()
-    if (current.directory_only || current.credential.owner === true) {
-      organizations(actions(shellController.signal), current.directory_only)
+    if (current.directory_only || current.credential.owner === true || current.memberships) {
+      organizations(actions(shellController.signal), current)
     }
     if (current.directory_only) {
       show('directory', true)
       return
     }
-    const org = window.location.hostname
+    const org = current.memberships ? window.location.hostname.split('.')[0] : window.location.hostname
     $('org-name').textContent = $('topbar-org').textContent = org
     $('org-letter').textContent = org[0]?.toUpperCase() || 'C'
     const name = current.person?.name || current.credential.identity_id
@@ -127,7 +130,15 @@ async function start() {
     await route()
   } catch (err) {
     reset()
-    if (err.status !== 401) {
+    if (err.status === 401) {
+      // Switching to another host can require a fresh host-only session.
+      const params = new URLSearchParams(window.location.search)
+      const next = params.has('new') ? '/console/?new' : '/console/'
+      const google = $('login-google')
+      if (google && (params.has('new') || params.has('open'))) {
+        window.location.replace('/auth/google/start?next=' + encodeURIComponent(next))
+      }
+    } else {
       $('solo-error').textContent = err.message
       show('solo-error', true)
       show('retry', true)

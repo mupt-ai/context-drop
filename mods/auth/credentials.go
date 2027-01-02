@@ -219,6 +219,17 @@ func (cfg Config) revoke(ctx modkit.Context, in api.RevokeInput) (bool, error) {
 	return err == nil, err
 }
 
+// MemberVisit checks the current account row, not an invitation or profile.
+func MemberVisit(ctx context.Context, h *modkit.Host, slug, key string) (int64, bool) {
+	var opened int64
+	err := h.Service(ctx, api.Name, func(call modkit.Context) error {
+		var err error
+		opened, err = one[int64](call, "membership", args{"slug": slug, "key": key})
+		return err
+	})
+	return opened, err == nil
+}
+
 // VerifiedAccountEmail reads the OAuth account, not the editable directory profile.
 func VerifiedAccountEmail(ctx context.Context, h *modkit.Host, principal string) (string, error) {
 	person, ok := strings.CutPrefix(principal, "person:")
