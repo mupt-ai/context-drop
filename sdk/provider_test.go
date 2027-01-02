@@ -20,7 +20,7 @@ func textMethod(name string) sdk.Method {
 	return sdk.Method{Name: name, Input: json.RawMessage(`{"type":"string"}`), Output: json.RawMessage(`{"type":"string"}`)}
 }
 
-func providerFixture(t *testing.T) (context.Context, *sdk.Client, *sdk.Client, *sdk.Client, *sdk.Client, *sdk.Client) {
+func providerFixture(t *testing.T, maxFrame int) (context.Context, *sdk.Client, *sdk.Client, *sdk.Client, *sdk.Client, *sdk.Client) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	t.Cleanup(cancel)
@@ -32,6 +32,7 @@ func providerFixture(t *testing.T) (context.Context, *sdk.Client, *sdk.Client, *
 		"other-secret":   {Namespace: "b", ID: "greeter", Provider: true},
 	}
 	r := core.New(core.Config{
+		Limits: core.Limits{Bytes: maxFrame},
 		Authenticate: func(_ context.Context, token string) (core.Identity, error) {
 			if id, ok := login[token]; ok {
 				return id, nil
@@ -78,12 +79,12 @@ func providerFixture(t *testing.T) (context.Context, *sdk.Client, *sdk.Client, *
 	return ctx, client("alice"), client("guest"), client("bob"), client("greeter-secret"), client("other-secret")
 }
 
-func launchProvider(t *testing.T, ctx context.Context, c *sdk.Client, exports ...sdk.Export) (context.CancelFunc, <-chan error) {
+func launchProvider(t *testing.T, ctx context.Context, c *sdk.Client, opts sdk.ProviderOptions, exports ...sdk.Export) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	ctx, stop := context.WithCancel(ctx)
 	t.Cleanup(stop)
 	done := make(chan error, 1)
-	go func() { done <- c.ServeProvider(ctx, sdk.ProviderOptions{}, exports...) }()
+	go func() { done <- c.ServeProvider(ctx, opts, exports...) }()
 	return stop, done
 }
 
@@ -128,11 +129,11 @@ func expectCode(t *testing.T, err error, code string) {
 }
 
 func TestProviderRollout(t *testing.T) {
-	ctx, alice, guest, bob, provider, other := providerFixture(t)
+	ctx, alice, guest, bob, provider, other := providerFixture(t, 0)
 	started := make(chan struct{}, 1)
 	stopped := make(chan struct{}, 1)
 	for i, version := range []string{"v1", "v2", "v1"} {
-		stop, done := launchProvider(t, ctx, provider, sdk.Export{
+		stop, done := launchProvider(t, ctx, provider, sdk.ProviderOptions{}, sdk.Export{
 			Method: textMethod(greetMethod),
 			Handle: func(call *sdk.ProviderCall, input json.RawMessage) (json.RawMessage, error) {
 				switch string(input) {
@@ -164,7 +165,7 @@ func TestProviderRollout(t *testing.T) {
 			awaitMethod(t, ctx, bob, greetMethod, false)
 			_, err := bob.Invoke(ctx, greetMethod, "hello")
 			expectCode(t, err, "denied")
-			launchProvider(t, ctx, other, sdk.Export{
+			launchProvider(t, ctx, other, sdk.ProviderOptions{}, sdk.Export{
 				Method: textMethod(greetMethod),
 				Handle: func(call *sdk.ProviderCall, _ json.RawMessage) (json.RawMessage, error) {
 					return json.Marshal(call.Access().Caller.Namespace)
@@ -243,5 +244,27 @@ func TestProviderRollout(t *testing.T) {
 		if v, err := sdk.Call[string](ctx, alice, "host.status", ""); err != nil || v != "up" {
 			t.Fatalf("unrelated handler unavailable: %q, %v", v, err)
 		}
+	}
+}
+
+func TestProviderCustomFrameLimit(t *testing.T) {
+	const maxFrame = 8 << 20
+	ctx, alice, _, _, provider, _ := providerFixture(t, maxFrame)
+	stop, done := launchProvider(t, ctx, provider, sdk.ProviderOptions{MaxFrameBytes: maxFrame}, sdk.Export{
+		Method: textMethod(greetMethod),
+		Handle: func(_ *sdk.ProviderCall, b json.RawMessage) (json.RawMessage, error) {
+			if len(b) != (5<<20)+2 {
+				return nil, errors.New("unexpected input size")
+			}
+			return json.Marshal("received")
+		},
+	})
+	awaitMethod(t, ctx, alice, greetMethod, true)
+	if v, err := sdk.Call[string](ctx, alice, greetMethod, strings.Repeat("x", 5<<20)); err != nil || v != "received" {
+		t.Fatalf("custom frame: %q, %v", v, err)
+	}
+	stop()
+	if err := await(t, ctx, done); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 }

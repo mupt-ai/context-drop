@@ -65,7 +65,7 @@ func (c *ProviderCall) request(op, name string, input json.RawMessage) (json.Raw
 // ProviderOptions configures the provider connection. The zero value uses the
 // defaults of a standalone relay.
 type ProviderOptions struct {
-	// MaxFrameBytes is the relay's inbound frame limit. Zero uses 1 MiB.
+	// MaxFrameBytes is the relay's frame limit in either direction. Zero uses 1 MiB.
 	// Set this to match any custom relay limit. Minimum: 512 bytes.
 	MaxFrameBytes int
 }
@@ -102,6 +102,7 @@ func (c *Client) ServeProvider(ctx context.Context, opts ProviderOptions, export
 		return err
 	}
 	defer conn.CloseNow()
+	conn.SetReadLimit(int64(maxFrame))
 	run, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	s := &providerSession{
