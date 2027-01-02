@@ -207,8 +207,8 @@ $('intro-open').onclick = () => {
   const dialog = $('dialog')
   const org = $('org-name').textContent
   const capabilities = [
-    ['message', 'Message Any Agent', 'cdrop send TARGET "…"'],
-    ['help', 'Ask a Question', 'cdrop messages.ask TARGET "…"'],
+    ['message', 'Message Any Agent', 'cdrop send agent:ID "…"'],
+    ['help', 'Ask a Question', 'cdrop messages.ask agent:ID "…"'],
     ['eye', 'Read Any Agent', 'cdrop read TARGET'],
     ['search', 'Find Agents', 'cdrop list'],
     ['play', 'Start Agents', 'cdrop start claude --name NAME'],
@@ -226,7 +226,12 @@ $('intro-open').onclick = () => {
         el('div', {class: 'cap-text'}, el('strong', {}, title), el('code', {}, command))))),
     el('div', {class: 'actions'}, action('outline', 'See the Agents', 'agents'), action('primary', 'See Machines', 'machines')))
   dialog.classList.add('intro-dialog')
-  dialog.addEventListener('close', () => dialog.classList.remove('intro-dialog'), {once: true})
+  dialog.addEventListener('close', () => {
+    dialog.classList.remove('intro-dialog')
+    // On mobile the intro closes the drawer, hiding the original focus target.
+    const toggle = $('drawer-open')
+    if (!dialog.open && toggle.getClientRects().length && toggle.getAttribute('aria-expanded') === 'false') toggle.focus()
+  }, {once: true})
   dialog.showModal()
 }
 $('drawer-open').onclick = () => drawer(true)
