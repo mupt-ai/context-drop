@@ -113,6 +113,7 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
 .agent-groups .drop-before { box-shadow: 0 -3px hsl(var(--brand)); }
 .agent-groups .drop-after { box-shadow: 0 3px hsl(var(--brand)); }
 .agent-groups .drop-into { outline: 2px solid hsl(var(--brand)); outline-offset: -2px; }
+.machines-refresh-warning { margin-bottom: 16px; }
 /* Machines stays a ruled table, with room for its row actions on a phone. */
 .machine-browse { border: 0; padding: 0; color: inherit; font: inherit; background: none; cursor: pointer; text-align: left; }
 .machine-browse:hover { text-decoration: underline; text-underline-offset: 3px; }
