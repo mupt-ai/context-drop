@@ -2,7 +2,13 @@ PREFIX ?= $(HOME)/.local
 INSTALL_DIR ?= $(PREFIX)/bin
 COVERAGE_PROFILE ?= coverage.out
 
-.PHONY: build install run test race e2e e2e-native test-modkit validate coverage fmt tidy clean
+GO_DIRS := client cmd core e2e examples extensions modkit mods sdk server
+
+.DEFAULT_GOAL := build
+.PHONY: build standalone lint install run test race e2e e2e-native test-modkit validate coverage fmt tidy clean
+
+standalone:
+	cd core && go build -o ../bin/standalone/ ./cmd/...
 
 build:
 	cd core && go build -o ../bin/context-drop-relay ./cmd/context-drop-relay
@@ -29,7 +35,12 @@ e2e e2e-native:
 test-modkit:
 	go test -race -count=1 ./modkit/... ./mods/...
 
-validate: fmt test race
+lint:
+	@files=$$(gofmt -s -l $(GO_DIRS)) && { test -z "$$files" || { echo "Run make fmt: $$files"; exit 1; }; }
+	cd core && go vet ./...
+	go vet ./...
+
+validate: lint test race
 
 coverage:
 	cd core && go test -race -cover ./...
@@ -37,7 +48,7 @@ coverage:
 	go tool cover -func=$(COVERAGE_PROFILE) | tail -1
 
 fmt:
-	gofmt -s -w client cmd core e2e examples extensions modkit mods sdk server
+	gofmt -s -w $(GO_DIRS)
 
 tidy:
 	cd core && go mod tidy

@@ -483,7 +483,7 @@ export async function mount(ctx) {
     }
   });
   on(document, "keydown", e => {
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || root.hidden) return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || root.hidden || document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       if (!get("side").hidden) side(false);
       else if (picking) pick();

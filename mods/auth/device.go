@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"html/template"
 	"io"
@@ -55,41 +56,50 @@ func (cfg Config) deviceStart(ctx modkit.Context, w http.ResponseWriter, r *http
 	respond(w, args{"code": code, "poll": poll, "verification_uri": cfg.PublicURL + "/auth/device", "expires_in": 600})
 }
 
-var page = template.Must(template.New("device").Parse(`<!doctype html>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Connect a machine</title>
-<h1>Connect a machine</h1>
-{{if .SignedIn}}<p>Enter the code shown by cdrop on your own machine. Only approve a request you started.</p>
-<form method="post" action="/auth/device/approve">
-<label>Device code <input name="code" required maxlength="16" placeholder="ABCD-EFGH" autocomplete="off"></label>
-<button>Approve machine</button></form>
-{{else}}{{range .Logins}}<p><a href="/auth/{{.Name}}/start?next=/auth/device">Sign in with {{.Name}}</a></p>{{else}}Sign-in unavailable.{{end}}{{end}}`))
+//go:embed device.html
+var deviceHTML string
+
+var page = template.Must(template.New("device").Parse(deviceHTML))
+
+func (cfg Config) renderDevice(w http.ResponseWriter, status int, signedIn bool, machine, problem string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'")
+	w.WriteHeader(status)
+	_ = page.Execute(w, args{"SignedIn": signedIn, "Logins": cfg.Logins, "Machine": machine, "Problem": problem})
+}
 
 func (cfg Config) devicePage(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {
 	_, err := current(ctx, r)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
-	_ = page.Execute(w, args{"SignedIn": err == nil, "Logins": cfg.Logins})
+	cfg.renderDevice(w, http.StatusOK, err == nil, "", "")
 }
 
 func (cfg Config) deviceApprove(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	form := media == "application/x-www-form-urlencoded"
 	if r.Header.Get("Origin") != cfg.PublicURL {
+		if form {
+			cfg.renderDevice(w, 403, false, "", "We couldn’t verify this request. Reopen the link from your terminal.")
+			return
+		}
 		w.WriteHeader(403)
 		return
 	}
 	c, err := current(ctx, r)
 	if err != nil {
+		if form {
+			cfg.renderDevice(w, 401, false, "", "Your session expired. Sign in again to continue.")
+			return
+		}
 		w.WriteHeader(401)
 		return
 	}
 	var in struct {
 		Code string `json:"code"`
 	}
-	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	form := media == "application/x-www-form-urlencoded"
 	if form {
 		if r.ParseForm() != nil {
-			w.WriteHeader(400)
+			cfg.renderDevice(w, 400, true, "", "Enter the code again.")
 			return
 		}
 		in.Code = r.PostForm.Get("code")
@@ -99,12 +109,15 @@ func (cfg Config) deviceApprove(ctx modkit.Context, w http.ResponseWriter, r *ht
 	}
 	machine, err := one[string](ctx, "approve", args{"code": hash(plainCode(in.Code)), "person": c.PersonID})
 	if err != nil {
+		if form {
+			cfg.renderDevice(w, 400, true, "", "Invalid or expired code. Check your terminal or rerun your original command for a new code.")
+			return
+		}
 		http.Error(w, "Invalid or expired code.", 400)
 		return
 	}
 	if form {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		io.WriteString(w, "Approved "+machine+". Return to cdrop.")
+		cfg.renderDevice(w, 200, true, machine, "")
 		return
 	}
 	respond(w, args{"machine": machine})

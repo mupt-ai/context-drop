@@ -12,7 +12,7 @@ The [legacy quickstart](../../legacy/README.md) assumes `cdrop setup`, `setup --
 
 ## P0 — CLI and scripted callers
 
-[Legacy commands](../../legacy/docs/cli.mdx) are not the native contract. [Relay discovery](../../cmd/cdrop/relay.go) resolves advertised aliases; [messages](../../mods/messages/mod.go) exposes `send`, `ask`, `inbox` and `reply`. This does not preserve `send --wait`, `list`, `read` or `start --in tmux`. Interactive output stays local; [live delivery](../../mods/harnesses/README.md) depends on the adapter. Legacy `/v1` clients and TypeScript mod deployments also need explicit replacements, not just a new server URL.
+[Legacy commands](../../legacy/docs/cli.mdx) are not the native contract. [Relay discovery](../../core/cli/relay.go) resolves advertised aliases; [messages](../../mods/messages/mod.go) exposes `send`, `ask`, `inbox` and `reply`. This does not preserve `send --wait`, `list`, `read` or `start --in tmux`. Interactive output stays local; [live delivery](../../mods/harnesses/README.md) depends on the adapter. Legacy `/v1` clients and TypeScript mod deployments also need explicit replacements, not just a new server URL.
 
 - [ ] Map each retained script to a supported command or SDK call. Exercise help, positional arguments, structured output, exit status and permission denial. Reject unsupported flags before sending or starting anything.
 - [ ] With two identities verify discovery, private send, inbox and correlated reply. Distinguish queued, delivered and answered; demonstrate timeout and offline behavior. For retained session workflows verify authorized visibility, opt-in start, stop and reconnect without duplicate execution.

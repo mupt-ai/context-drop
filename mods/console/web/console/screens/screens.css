@@ -27,3 +27,5 @@
 .who-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; padding-top: 16px; font-size: 13px; color: hsl(var(--faint)); text-align: center; }
 .who-line strong { font-weight: 450; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 @media (max-width: 560px) { .solo { padding-top: 32px; } }
+
+.input.otp { min-width: 0; height: 56px; padding: 0 8px; text-align: center; text-transform: uppercase; }

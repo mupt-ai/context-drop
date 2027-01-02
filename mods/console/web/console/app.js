@@ -1,6 +1,6 @@
-import { $, show } from '../shared/dom.js'
-import { sidebarPins } from './pins.js'
+import { $, el, icon, show } from '../shared/dom.js'
 import { organizations } from './organizations.js'
+import { sidebarPins } from './pins.js'
 
 // One server is one organization. No organization or credential is selected
 // by a fragment, query parameter or client-side profile.
@@ -125,7 +125,7 @@ async function start() {
     const name = current.person?.name || current.credential.identity_id
     $('account-name').textContent = name
     $('account-sub').textContent = current.person?.email || ''
-    $('avatar').textContent = name.slice(0, 1).toUpperCase()
+    $('avatar').textContent = name.trim().split(/\s+/, 2).map(word => word.charAt(0).toUpperCase()).join('') || '?'
     for (const link of links) link.parentElement.hidden = !screens.has(link.dataset.view)
     if (Array.isArray(current.console_pins)) pins = sidebarPins(current, methods, request, shellController.signal)
     show('solo', false)
@@ -150,10 +150,12 @@ async function start() {
 }
 
 function drawer(open) {
+  const wasOpen = $('app').classList.contains('drawer')
   $('app').classList.toggle('drawer', open)
   $('drawer-open').setAttribute('aria-expanded', String(open))
   $('content').inert = document.querySelector('.topbar').inert = open
-  if (open) $('sidebar').querySelector('[aria-current]')?.focus()
+  if (open) ($('sidebar').querySelector('.nav-item[aria-current]') || links[0]).focus()
+  else if (wasOpen && !document.querySelector('dialog[open]')) $('drawer-open').focus()
 }
 function closeMenus() {
   for (const name of ['account', 'org']) {
@@ -161,19 +163,81 @@ function closeMenus() {
     $(name + '-btn').setAttribute('aria-expanded', 'false')
   }
 }
+function menuItems(menu) {
+  return [...menu.querySelectorAll('.menu-item:not([aria-disabled="true"])')].filter(item => !item.closest('[hidden]'))
+}
+function openMenu(button) {
+  const menu = $(button.getAttribute('aria-controls'))
+  menu.hidden = false
+  button.setAttribute('aria-expanded', 'true')
+  const items = menuItems(menu)
+  const selected = items.find(item => item.getAttribute('aria-checked') === 'true') || items[0]
+  selected?.focus()
+}
 document.addEventListener('click', event => {
   const button = event.target.closest('#account-btn, #org-btn')
   const open = button?.getAttribute('aria-expanded') === 'false'
   closeMenus()
-  if (open) {
-    show(button.getAttribute('aria-controls'), true)
-    button.setAttribute('aria-expanded', 'true')
-  }
+  if (open) openMenu(button)
   if (event.target.closest('.nav-item, .menu-item, #scrim')) drawer(false)
 })
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { closeMenus(); drawer(false) }
+  if (document.querySelector('dialog[open]')) return
+  const button = e.target.closest?.('#account-btn, #org-btn')
+  if (button && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault()
+    button.click()
+    return
+  }
+  const menu = document.querySelector('#account-menu:not([hidden]), #org-menu:not([hidden])')
+  if (e.key === 'Escape' && (menu || $('app').classList.contains('drawer'))) {
+    e.preventDefault()
+    closeMenus()
+    if (menu) document.querySelector(`[aria-controls="${menu.id}"]`).focus()
+    else drawer(false)
+  } else if (menu && e.key === 'Tab') {
+    closeMenus()
+  } else if (menu && menu.contains(e.target)) {
+    const items = menuItems(menu)
+    const at = items.indexOf(e.target)
+    const next = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1}[e.key]
+    if (Number.isInteger(next)) {
+      e.preventDefault()
+      items.at(next % items.length)?.focus()
+    }
+  }
 })
+$('intro-open').onclick = () => {
+  const dialog = $('dialog')
+  const org = $('org-name').textContent
+  const capabilities = [
+    ['message', 'Message Any Agent', 'cdrop send agent:ID "…"'],
+    ['help', 'Ask a Question', 'cdrop messages.ask agent:ID "…"'],
+    ['eye', 'Read Any Agent', 'cdrop read TARGET'],
+    ['search', 'Find Agents', 'cdrop list'],
+    ['play', 'Start Agents', 'cdrop start claude --name NAME'],
+    ['terminal', 'Explore Mods', 'cdrop mods'],
+  ]
+  const action = (style, label, page) => el('button', {
+    type: 'button', class: 'btn ' + style,
+    onclick() { dialog.close(); go(page) },
+  }, label)
+  $('dialog-title').textContent = 'Welcome to ' + org
+  $('dialog-body').replaceChildren(
+    el('p', {class: 'dialog-text'}, `You're in ${org}. Its agents can:`),
+    el('ul', {class: 'caps'}, capabilities.map(([mark, title, command]) =>
+      el('li', {class: 'cap'}, el('span', {class: 'cap-icon'}, icon(mark)),
+        el('div', {class: 'cap-text'}, el('strong', {}, title), el('code', {}, command))))),
+    el('div', {class: 'actions'}, action('outline', 'See the Agents', 'agents'), action('primary', 'See Machines', 'machines')))
+  dialog.classList.add('intro-dialog')
+  dialog.addEventListener('close', () => {
+    dialog.classList.remove('intro-dialog')
+    // On mobile the intro closes the drawer, hiding the original focus target.
+    const toggle = $('drawer-open')
+    if (!dialog.open && toggle.getClientRects().length && toggle.getAttribute('aria-expanded') === 'false') toggle.focus()
+  }, {once: true})
+  dialog.showModal()
+}
 $('drawer-open').onclick = () => drawer(true)
 matchMedia('(min-width: 861px)').addEventListener('change', e => { if (e.matches) drawer(false) })
 $('dialog-close').onclick = () => $('dialog').close()
