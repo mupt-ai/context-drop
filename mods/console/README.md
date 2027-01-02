@@ -6,6 +6,10 @@ The browser uses `/auth/session`, `/auth/logout`, `/auth/device/approve`, the co
 
 One origin serves one organization. When configured, the owner can request an organization and track its provisioning status (see `deploy/native/organizations.md`). On a dedicated signup directory, every verified account can create and open its own organizations instead of entering a workspace. The console does not run workers, issue bearer credentials or deploy mods. Provider controls require the corresponding native bundles. The presence of a page does not imply an integration is configured. See `deploy/native/parity.md` for remaining cutover requirements.
 
+## Personal shortcuts
+
+Open **Mods**, choose a mod, then **Pin to sidebar**. Pin up to eight; choose **Unpin from sidebar** to remove a shortcut. Pins follow your account across browsers in this organization. Only mods in your current discovery results appear. A shortcut opens the existing catalog detail, never a command or custom script. Saving replaces your list with the visible selection via same-origin POST `/auth/console-pins`. If another tab changed the list, the console reads it again before retrying your edit.
+
 ## Tests
 
 ```sh

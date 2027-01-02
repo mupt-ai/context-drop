@@ -390,6 +390,7 @@ function mods(ctx, button, action) {
   }
   function open(name, methods, title) {
     const back = button("back", icon("chevron-left"), () => {
+      if (!title) return ctx.go("mods");
       detail.hidden = true;
       list.hidden = false;
       title.focus();
@@ -398,6 +399,7 @@ function mods(ctx, button, action) {
     const provider = providers.find(p => p.name === name);
     detail.replaceChildren(el("div", { class: "page-head" },
       el("div", { class: "heading" }, back, el("h1", {}, name)),
+      ctx.pins?.control(ctx, button, name),
       provider && button("btn outline sm", "Extensions", () => ctx.go("connections"))));
     for (const event of [false, true]) {
       const entries = methods.filter(m => !!m.event === event);
@@ -411,4 +413,6 @@ function mods(ctx, button, action) {
     back.focus();
   }
   draw();
+  const name = window.location.hash.slice("#mods/".length);
+  if (window.location.hash.startsWith("#mods/") && groups.has(name)) open(name, groups.get(name));
 }
