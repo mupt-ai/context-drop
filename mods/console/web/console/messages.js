@@ -10,6 +10,9 @@ const button = (glyph, label, action) => el("button", {
 }, icon(glyph));
 const fileSize = size => size < 1024 ? size + " B" : Math.ceil(size / 1024) + " KiB";
 const typedRecipient = id => /^(person|machine|agent|key):[\w][\w.-]{0,127}$/.test(id);
+const groupAddress = id => id.startsWith("group:");
+const groupLookupError = "Could not load groups. Try New Message again.";
+const missingLink = "This link doesn’t match a conversation or message in your mailbox.";
 const mailboxPage = () => location.hash.slice(1).split(/[/?]/)[0];
 // The shell replaces the screen on Back/Forward. Carry drafts across that
 // same-mailbox remount only, keyed by the shell’s authenticated session.
@@ -44,13 +47,15 @@ export async function mount(ctx) {
   const get = id => root.querySelector("#" + prefix + id);
   const original = Array.from(root.childNodes, n => n.cloneNode(true));
   const contacts = new Map(), mail = new Map(), hires = new Map();
+  const canSend = has("messages.send"), canGroup = !agents && canSend && has("groups.list");
+  let groups = new Map(), groupLoad, groupLookupFailed = false;
   const saved = historyDrafts.get(session);
   const drafts = saved?.page === page ? saved.drafts : new Map();
   historyDrafts.set(session, { page, drafts });
   const peer = m => m.from === me ? m.to : m.from;
   const unread = m => m.to === me && !m.read_at;
   const isAgent = id => id.startsWith("agent:");
-  const name = id => id === me ? "You" : contacts.get(id)?.name || id;
+  const name = id => id === me ? "You" : groups.get(id) || contacts.get(id)?.name || id;
   const report = err => { if (!signal.aborted) ctx.error(err); };
   const on = (node, type, fn) => node.addEventListener(type, event => {
     try { Promise.resolve(fn(event)).catch(report); } catch (err) { report(err); }
@@ -58,7 +63,7 @@ export async function mount(ctx) {
   const phone = matchMedia("(max-width: 860px)"), roomy = matchMedia("(min-width: 1320px)");
   const href = (id, hit) => "#" + page + (id ? "/" + encodeURIComponent(id) : "") + (hit ? "/" + encodeURIComponent(hit) : "");
   let current = "", picking = false, timer, polling = false, reading = false, opened = false;
-  let docked = true, missing = false;
+  let docked = true, routeNotice = "";
   let visible = [], turns = [], generation = 0;
   signal.addEventListener("abort", () => {
     clearInterval(timer);
@@ -98,6 +103,30 @@ export async function mount(ctx) {
     }
   }
 
+  function loadGroups() {
+    if (!canGroup) return;
+    groupLoad ??= pages("groups.list", 16).then(rows => {
+      if (signal.aborted) return;
+      groupLookupFailed = false;
+      if (routeNotice === groupLookupError) routeNotice = "";
+      const previous = groups.get(current);
+      // Native send validates the full roster (max 16) before omitting the sender.
+      // Keep only eligible names; copies belong to individual chats, not groups.
+      groups = new Map(rows.filter(group => group.members.length > 1 && group.members.length <= 16)
+        .map(group => ["group:" + group.id, group.name]));
+      if (!picking && previous !== groups.get(current)) {
+        composer();
+        render();
+      }
+    }, () => {
+      groupLookupFailed = true;
+    }).finally(() => {
+      groupLoad = undefined;
+      if (!signal.aborted && picking) list();
+    });
+    return groupLoad;
+  }
+
   // Poll new mail and rotate through one older page per tick. Receipts and
   // reply counts can change anywhere, but reloading the whole mailbox every
   // six seconds would make polling cost proportional to mailbox size.
@@ -134,7 +163,6 @@ export async function mount(ctx) {
   const toggle = button("chevron", "Collapse chats", { "aria-expanded": "true", "aria-controls": prefix + "rows" });
   const all = el("a", { "data-open": "" }, "Chats");
   get("all-band").replaceChildren(el("h2", {}, all), toggle);
-  const canSend = has("messages.send");
   let start = get("new"), first = get("new-first"), reply = get("reply");
   if (agents) {
     start = button("pencil", "New Message", {});
@@ -151,9 +179,9 @@ export async function mount(ctx) {
     root.querySelector(".chat-main").append(div("chat-foot", reply));
   }
   reply.classList.add("chat-reply");
-  const interrupted = el("p", { class: "chat-note", role: "status", hidden: "" },
-    "Send outcome unknown. Check the conversation before sending again.");
-  reply.before(interrupted);
+  const interrupted = el("p", { class: "chat-note", role: "status", hidden: "" });
+  const groupReceipt = el("p", { class: "chat-note", role: "status", hidden: "" });
+  reply.before(interrupted, groupReceipt);
   first.hidden = start.hidden = !canSend;
   get("empty").replaceChildren(el("h3", {}, "No Messages Yet"), canSend && el("p", {}, "Start a conversation with a new message."));
   const box = el("textarea", { class: "input growing", rows: 1, "aria-label": "Message" });
@@ -170,7 +198,7 @@ export async function mount(ctx) {
   const detailsToggle = get("details-toggle");
 
   function avatar(id) {
-    const face = id.startsWith("person:") ? name(id).slice(0, 1).toUpperCase() : icon("monitor");
+    const face = id.startsWith("person:") ? name(id).slice(0, 1).toUpperCase() : icon(groupAddress(id) ? "users" : "monitor");
     const kind = contacts.get(id)?.kind;
     const mark = isAgent(id) && span("ava-kind", icon(["claude", "codex", "pi", "opencode"].includes(kind) ? kind : "bot"));
     return el("span", { class: "ava", title: id, "aria-hidden": "true" }, span("ava-face", face), mark);
@@ -181,7 +209,8 @@ export async function mount(ctx) {
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   function row(id, last, count) {
     const profile = contacts.get(id);
-    const sub = hires.has(id) ? "Hire · " + profile.state : [id, profile?.email, profile?.state].filter(Boolean).join(" · ");
+    const sub = groupAddress(id) ? "Group · " + id : hires.has(id) ? "Hire · " + profile.state
+      : [id, profile?.email, profile?.state].filter(Boolean).join(" · ");
     const link = el("a", { class: "chat-row " + (agents ? "chat-conversation" : "inbox-row") + (count ? " unread" : ""),
       href: href(id), "data-open": id, title: sub, "aria-current": current === id ? "true" : undefined });
     if (agents && last && !picking) {
@@ -208,7 +237,7 @@ export async function mount(ctx) {
       if (unread(m)) counts.set(id, (counts.get(id) || 0) + 1);
     }
     ctx.count(page, messages.filter(unread).length);
-    const empty = !chats.size && !hires.size && !current && !picking && !missing;
+    const empty = !chats.size && !hires.size && !current && !picking && !routeNotice;
     root.classList.toggle("none", empty);
     get("none").hidden = !empty;
     all.textContent = picking ? "New Message" : "Chats";
@@ -216,13 +245,14 @@ export async function mount(ctx) {
     else all.removeAttribute("href");
     if (all.hasAttribute("href") && location.hash === href("all")) all.setAttribute("aria-current", "true");
     else all.removeAttribute("aria-current");
-    search.placeholder = picking ? (agents ? "Agent name or ID" : "Name, email or identity") : "Search";
+    search.placeholder = picking ? (agents ? "Agent name or ID" : canGroup ? "Name, group, email or identity" : "Name, email or identity") : "Search";
     start.replaceChildren(icon(picking ? "x" : "pencil"));
     start.setAttribute("aria-label", start.title = picking ? "Cancel" : "New Message");
     const q = search.value.trim().toLowerCase(), nodes = [];
     const ids = new Set([...chats.keys()].reverse());
-    if (current) ids.add(current);
+    if (current && !groupAddress(current)) ids.add(current);
     for (const id of picking ? contacts.keys() : hires.keys()) if (id !== me) ids.add(id);
+    if (picking && !groupLoad && !groupLookupFailed) for (const id of groups.keys()) ids.add(id);
     const address = search.value.trim();
     if (picking && typedRecipient(address)) ids.add(address);
     for (const id of ids) {
@@ -237,12 +267,16 @@ export async function mount(ctx) {
         avatar(peer(m)), span("chat-row-text", span("chat-row-top", name(peer(m)), time(m.created_at, true)), snippet(unmarked(m.body), q))));
     }
     const rows = get("rows"), focused = rows.contains(document.activeElement) && document.activeElement.getAttribute("href");
-    rows.replaceChildren(...(missing ? [el("p", { class: "chat-note", role: "status" }, "This link doesn’t match a conversation or message in your mailbox.")] : []),
-      ...(nodes.length ? nodes : [note(q ? "No matches." : picking ? "Enter a recipient’s identity to start a chat." : "No conversations.")]));
+    const emptyText = picking && groupLoad ? "Loading groups…" : q ? "No matches."
+      : picking ? "Enter a recipient’s identity to start a chat." : "No conversations.";
+    const notice = picking ? (!groupLoad && groupLookupFailed && groupLookupError) : routeNotice;
+    rows.replaceChildren(...(notice ? [el("p", { class: "chat-note", role: "status" }, notice)] : []),
+      ...(nodes.length ? nodes : [note(emptyText)]));
     if (focused) nodes.find(node => node.getAttribute("href") === focused)?.focus({ preventScroll: true });
   }
 
   function side(open) {
+    open = open && !groupAddress(current);
     root.classList.toggle("with-side", open);
     get("side").hidden = !open;
     detailsToggle.setAttribute("aria-expanded", String(open));
@@ -337,10 +371,11 @@ export async function mount(ctx) {
     const follow = bottom || nearEnd(), top = scroll.scrollTop;
     list();
     const hire = hires.get(current);
-    visible = missing ? [] : hire ? turns : history().filter(m => !current || peer(m) === current);
+    visible = routeNotice ? [] : hire ? turns : history().filter(m => !current || peer(m) === current);
     get("day").hidden = false;
     peerLabel.textContent = current ? name(current) : "";
-    detailsToggle.hidden = !current || picking;
+    const group = groupAddress(current);
+    detailsToggle.hidden = !current || picking || group;
     const nodes = [];
     days = [];
     if (hire) nodes.push(note("Hire history · The owner can read these turns."));
@@ -358,10 +393,11 @@ export async function mount(ctx) {
       prev = m;
       date = next;
     }
-    if (!visible.length) nodes.push(note(current ? "No messages yet." : "Choose a conversation."));
+    if (group) nodes.push(note(groups.has(current) ? "Messages to this group appear in individual chats." : "This group is no longer available."));
+    else if (!visible.length) nodes.push(note(current ? "No messages yet." : "Choose a conversation."));
     thread.classList.toggle("multiple-days", days.length > 1);
     thread.replaceChildren(...nodes);
-    details();
+    if (!group) details();
     if (follow) latest(); else scroll.scrollTop = top;
     drawDay();
     get("jump").hidden = nearEnd();
@@ -379,11 +415,15 @@ export async function mount(ctx) {
     submit.disabled = !!busy || !box.value.trim() || bytes > 8192;
   }
   function composer() {
-    const hire = hires.get(current);
+    const hire = hires.get(current), group = groupAddress(current);
     if (!drafts.has(current)) drafts.set(current, { text: "" });
     const draft = drafts.get(current);
-    reply.hidden = picking || !current || !(hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent);
+    const allowed = group ? canGroup && groups.has(current) : hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent;
+    reply.hidden = picking || !current || !allowed;
     interrupted.hidden = picking || !current || !draft.interrupted;
+    interrupted.textContent = group ? "Send outcome unknown. Check individual chats before sending again."
+      : "Send outcome unknown. Check the conversation before sending again.";
+    groupReceipt.hidden = true;
     box.placeholder = (draft.parent ? "Reply to " : "Message ") + name(current);
     box.value = draft.text;
     attach.hidden = !!hire || !has("messages.download");
@@ -419,7 +459,7 @@ export async function mount(ctx) {
       const hit = hireHit;
       hireHit = undefined;
       if (!jump(hit)) {
-        missing = true;
+        routeNotice = missingLink;
         await open("", undefined, { explicit: false });
       }
     }
@@ -464,7 +504,7 @@ export async function mount(ctx) {
     if (parent) drafts.set(current, { ...drafts.get(current), text: drafts.get(current)?.text || "", parent });
     composer();
     render(true);
-    if (focus && !parent && (!phone.matches || id)) scroll.focus({ preventScroll: true });
+    if (focus && !parent && !groupAddress(current) && (!phone.matches || id)) scroll.focus({ preventScroll: true });
     if (focus && !id && phone.matches) {
       const row = [...get("rows").querySelectorAll("[data-open]")].find(node => node.dataset.open === previous);
       (row || search).focus();
@@ -478,10 +518,10 @@ export async function mount(ctx) {
       return;
     }
     if (hit && !jump(hit)) {
-      missing = true;
+      routeNotice = missingLink;
       return open("", undefined, { explicit: false });
     }
-    if (parent) box.focus();
+    if (parent || (focus && groupAddress(current))) box.focus();
     await markRead();
   }
   let restoreReader = false, pickerScroll;
@@ -489,6 +529,7 @@ export async function mount(ctx) {
     picking = !picking;
     search.value = "";
     if (picking) {
+      loadGroups();
       restoreReader = root.classList.contains("reading");
       pickerScroll = { top: scroll.scrollTop, bottom: nearEnd() };
       side(false);
@@ -506,7 +547,7 @@ export async function mount(ctx) {
     else (root.classList.contains("none") ? first : start).focus();
   }
   async function follow(id, hit, parent) {
-    missing = false;
+    routeNotice = "";
     setAddress(id, hit);
     await open(id, hit, { parent, focus: true });
   }
@@ -519,10 +560,12 @@ export async function mount(ctx) {
   }
   async function send(event) {
     event.preventDefault();
-    const id = current, draft = drafts.get(id), hire = hires.get(id);
+    const id = current, draft = drafts.get(id), hire = hires.get(id), group = groupAddress(id);
     if (!id || submit.disabled || draft.busy || reply.hidden) return;
     const body = draft.text;
     draft.busy = true;
+    groupReceipt.hidden = true;
+    let sentTo;
     fit();
     try {
       // Submitting a restored draft may be the first action in the preview.
@@ -548,6 +591,7 @@ export async function mount(ctx) {
         const sent = draft.parent ? [await invoke("messages.reply", { id: draft.parent.id, ...input })]
           : await invoke("messages.send", { to: id, ...input });
         for (const m of sent) mail.set(m.id, m);
+        if (group) sentTo = sent.length;
         if (draft.parent) {
           const parent = mail.get(draft.parent.id);
           parent.reply_count = Math.max(parent.reply_count, draft.parent.reply_count + 1);
@@ -557,6 +601,10 @@ export async function mount(ctx) {
       drafts.delete(id);
       if (current === id) {
         composer();
+        if (!picking && sentTo) {
+          groupReceipt.textContent = `Sent to ${sentTo} ${sentTo === 1 ? "member" : "members"}.`;
+          groupReceipt.hidden = false;
+        }
         box.focus();
         if (!hire) render(true);
         else {
@@ -566,6 +614,12 @@ export async function mount(ctx) {
           if (!signal.aborted && token === generation) await loadTurns(true);
         }
       } else list();
+    } catch (err) {
+      if (group && draft.submittedUnkeyed && !signal.aborted && (!err.code || err.status >= 500)) {
+        draft.interrupted = true;
+        if (current === id && !picking) interrupted.hidden = false;
+      }
+      throw err;
     } finally {
       draft.busy = draft.submittedUnkeyed = false;
       if (!signal.aborted && current === id) fit();
@@ -595,6 +649,7 @@ export async function mount(ctx) {
         !event.target.closest("button,a")) return activatePreview();
   });
   on(box, "input", () => {
+    groupReceipt.hidden = true;
     drafts.get(current).text = box.value;
     fit();
     return activatePreview();
@@ -690,20 +745,28 @@ export async function mount(ctx) {
     }
   });
 
-  function openAddress() {
+  async function openAddress() {
     // Legacy route shape, with native IDs. An unmatched opaque ID must not
     // silently open a different conversation.
     const messages = history(), parts = location.hash.slice(1).split("/");
     let id, hit;
-    missing = false;
+    routeNotice = "";
     try {
       [, id, hit] = parts.map(decodeURIComponent);
+      if (id && groupAddress(id) && parts.length === 2 && canGroup) {
+        await loadGroups();
+        if (signal.aborted || generation || picking) return;
+        if (groupLookupFailed) {
+          routeNotice = groupLookupError;
+          return open("", undefined, { explicit: false });
+        }
+      }
       const known = id === "all" || (id && (!agents || isAgent(id)) &&
-        (hires.has(id) || contacts.has(id) || messages.some(m => peer(m) === id) || (canSend && typedRecipient(id))));
-      missing = parts.length > 1 && (!known || parts.length > 3 || (parts.length === 3 &&
-        !messages.some(m => m.id === hit && peer(m) === id) && !(hit && hires.has(id))));
-    } catch { missing = true; }
-    if (missing) return open("", undefined, { explicit: false });
+        (groups.has(id) || hires.has(id) || contacts.has(id) || messages.some(m => peer(m) === id) || (canSend && typedRecipient(id))));
+      if (parts.length > 1 && (!known || parts.length > 3 || (parts.length === 3 &&
+        !messages.some(m => m.id === hit && peer(m) === id) && !(hit && hires.has(id))))) routeNotice = missingLink;
+    } catch { routeNotice = missingLink; }
+    if (routeNotice) return open("", undefined, { explicit: false });
     if (id) return open(id, hit);
     const newest = messages.length ? peer(messages.at(-1)) : "";
     return open(phone.matches ? "" : newest, undefined, { explicit: false });

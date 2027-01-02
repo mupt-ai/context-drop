@@ -1,46 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
-const { org, issuer } = JSON.parse(readFileSync(process.argv[2]));
-for (const origin of [org, issuer]) assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-const browser = await chromium.launch({executablePath: process.env.CHROME,
-  args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
-
-async function login(id, width) {
-  const cx = await browser.newContext({viewport: {width, height: 844}, isMobile: width < 500,
-    hasTouch: width < 500, serviceWorkers: 'block'});
-  await cx.route('**/*', route => [org, issuer].includes(new URL(route.request().url()).origin)
-    ? route.continue() : route.abort());
-  const page = await cx.newPage();
-  page.setDefaultTimeout(8500);
-  await page.goto(org + '/console/#inbox');
-  await page.getByRole('link', {name: /Google/}).click();
-  await page.getByRole('link', {name: id + '@example.invalid'}).click();
-  await page.goto(org + '/console/#inbox');
-  await page.locator('#v-inbox').getByRole('button', {name: 'Collapse chats', includeHidden: true}).waitFor({state: 'attached'});
-  return page;
-}
-
-async function invoke(page, name, input) {
-  const res = await page.request.post(org + '/invoke', {headers: {Origin: org}, data: {name, input}});
-  assert.equal(res.status(), 200, name);
-  const { result, error } = await res.json();
-  assert.equal(error, undefined, name);
-  return result;
-}
+import {browser, org, login, invoke, identity, inviteMembers} from './fixture.mjs';
 
 async function messages(page, body) {
-  const res = await page.request.get(org + '/auth/session');
-  assert.equal(res.status(), 200);
-  const { credential: { identity_id: id } } = await res.json();
+  const id = await identity(page);
   return (await invoke(page, 'messages.list', {limit: 16})).filter(m => m.to === id && m.body === body);
 }
 
 try {
   const setup = await login('owner', 1440);
-  for (const id of ['member', 'canceled']) await invoke(setup, 'auth.invite', {email: id + '@example.invalid'});
+  await inviteMembers(setup);
   await setup.context().close();
   const bob = await login('member', 1440);
   const other = await login('canceled', 390);
