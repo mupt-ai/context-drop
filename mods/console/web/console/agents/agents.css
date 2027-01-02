@@ -142,6 +142,13 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
   #machines-panel .machine-actions { max-width: 100%; }
   #machines-panel .machine-actions .btn { padding-inline: 3px; text-align: center; overflow-wrap: anywhere; }
 }
+/* Keep the machine mark on phones that have room for it, without squeezing the name. */
+@media (360px < width <= 420px) {
+  #machines-panel td.name-cell { padding-inline-end: 4px; }
+  #machines-panel .machine-browse { gap: 4px; min-height: 44px; }
+  #machines-panel .machine-avatar { width: 20px; height: 20px; }
+  #machines-panel .name-cell .chip { height: auto; min-height: 20px; }
+}
 .machine-roster, .layout-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 60vh; overflow-y: auto; }
 .machine-roster .btn { justify-content: flex-start; min-height: 36px; }
 .machine-roster .status { margin-left: auto; }
