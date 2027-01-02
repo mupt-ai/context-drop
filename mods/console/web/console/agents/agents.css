@@ -30,6 +30,13 @@
 .agent-filter { flex: 1 1 100px; min-width: 0; }
 .agent-filter.agent-search { flex: 2 1 148px; }
 .agent-filter .input, .agent-filter select, .agent-filter .select-button { height: 32px; font-size: 13px; }
+#agents-filters .select { flex-basis: 128px; }
+#agents-filters select:has(option:checked[value=""]) { color: hsl(var(--faint)); }
+#agents-filters option { color: hsl(var(--foreground)); }
+#agents-filters .select:has(.agent-filter-owner) select { padding-inline-start: 36px; }
+.agent-filter-owner { position: absolute; inset-inline-start: 8px; pointer-events: none; }
+.agent-filter-owner .avatar { display: flex; }
+.agent-filter-owner .avatar .icon { position: static; width: 12px; height: 12px; }
 .agent-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; min-height: 30px; color: hsl(var(--muted-foreground)); font-size: 12px; font-variant-numeric: tabular-nums; }
 .agent-summary .btn { margin-left: auto; }
 /* The messages row spans all six columns, so the widths of the columns shown must add up to 100%:
@@ -39,7 +46,7 @@
    share the rest. */
 .agents thead th:nth-child(1) { width: 32%; }
 .agents thead th:nth-child(2) { width: 100px; }
-.agents thead th:nth-child(3) { width: 64px; }
+.agents thead th:nth-child(3) { width: 80px; }
 .agents thead th:nth-child(4) { width: 64px; }
 .agents thead th:nth-child(5) { width: 20%; }
 /* Who the agent is for, a picture of one width, centred under its heading; and what it is called, at
@@ -47,7 +54,8 @@
 .agents thead th:nth-child(4), .agent-owner { text-align: center; }
 .agent-owner .avatar { vertical-align: middle; }
 tr.agent td:last-child { padding-right: 36px; }
-.agent-name { font-size: 13px; }
+.agent-name, .agent-kind { font-size: 13px; }
+.agent-compact-name { display: none; }
 .agents td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The Agents page scrolls without a scrollbar: one that came and went as machines fold would shift the page. */
 html:has(#v-agents:not([hidden])) { scrollbar-width: none; }
@@ -60,7 +68,8 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
 .agent-group-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .agent-group-avatar { display: inline-flex; flex: none; justify-content: center; width: 22px; margin-inline-end: 10px; }
 .agent-group-avatar .agent-group-photo { width: 22px; height: 22px; border-radius: 4px; }
-.agent-group-avatar .icon.agent-group-photo { width: 18px; height: 18px; color: hsl(var(--muted-foreground)); }
+.agent-group-avatar:has(.icon) { align-items: center; height: 22px; border: 1px solid hsl(var(--input)); border-radius: 4px; }
+.agent-group-avatar .icon.agent-group-photo { width: 14px; height: 14px; color: hsl(var(--muted-foreground)); }
 .agent-group-name { flex: none; margin-inline-end: 8px; color: hsl(var(--foreground)); font-size: 13px; font-weight: 600; }
 .agent-group-detail { font-weight: 450; font-variant-numeric: tabular-nums; }
 /* Folding a machine or a group leaves its heading, which still counts what is under it. */
@@ -193,19 +202,30 @@ tr.agent.flash td { animation: row-flash 1.2s ease-out; }
   .agent-brief-text { display: grid; gap: 2px; min-width: 0; }
   .agent-brief .id, .agent-brief .path { overflow-wrap: anywhere; }
   td .agent-brief .btn.sm { flex: none; height: 32px; margin: 0; }
-  .agent-filter .input, .agent-filter .select-button { font-size: 16px; }
+  .agent-filter .input, .agent-filter .select-button, #agents-filters select { font-size: 16px; }
+  #agents-filters .select { flex-basis: 140px; }
+  #agents-filters .select:has(.agent-filter-owner) { flex-basis: 150px; }
 }
 @media (max-width: 560px) {
   .tile { padding: 10px 12px; }
+  #v-agents .tile { grid-template-rows: subgrid; grid-row: span 3; row-gap: 0; }
+  #v-agents .tiles { row-gap: 0; }
   .spark { display: none; }
   .tile dd { font-size: 20px; line-height: 28px; }
   .agents th:nth-child(4), .agents td:nth-child(4), .agents th:nth-child(5), .agents td:nth-child(5) { display: none; }
   .agents thead th:nth-child(1) { width: auto; }
-  .agents thead th:nth-child(2) { color: transparent; }
+  .agents thead th:nth-child(2) { padding-inline-end: 36px; }
+  .agents thead:has(.pin-btn) th:nth-child(2) { color: transparent; }
+  .agent-compact-name { display: block; margin-inline-start: 22px; color: hsl(var(--muted-foreground)); }
   .machine-group-name { max-width: 50%; }
   .agents thead th:is(:nth-child(n+3)), .agents tr.agent td:is(:nth-child(n+3)) { display: table-cell; width: 0; padding: 0; border: 0; visibility: hidden; }
   /* A row under its machine's heading needs only what tells it from the others there. */
   .id-machine { display: none; }
+  #agents-filters:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #agents-filters .agent-search { grid-column: 1 / -1; }
+  #agents-filters .select select { padding-inline-end: 24px; }
+  #agents-filters .select:has(.agent-filter-owner) select { padding-inline-start: 12px; }
+  .agent-filter-owner { display: none; }
 }
 /* On a phone or a tablet held upright, where nothing hovers, pressing an agent's ID opens it like the
    rest of its row; the ID is copied from the open agent's own button. */
