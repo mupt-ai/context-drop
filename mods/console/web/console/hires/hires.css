@@ -182,8 +182,11 @@
   #hire-detail .page-head .heading { flex-wrap: wrap; }
   .hire-facts { margin-left: 0; }
   /* Move actions to the next line before squeezing the name and facts. */
-  #hire-detail .page-head:has(> .heading > .hire-facts) { flex-wrap: wrap; row-gap: 6px; }
+  #hire-detail .page-head:has(> .heading > .hire-facts) { flex-wrap: wrap; row-gap: 6px; margin-bottom: 12px; }
+  #hire-detail .page-head > .heading:has(> .hire-facts) { row-gap: 6px; }
   #hire-detail .page-head > .heading:has(> .hire-facts) > h1 { white-space: normal; overflow-wrap: anywhere; }
+  /* Keep the state and role beside the model as the model wraps. */
+  #hire-detail .page-head .hire-facts { display: grid; grid-template-columns: auto minmax(0, max-content) auto; align-items: start; }
   #hire-detail .page-head .hire-facts > .chip { max-width: 100%; height: auto; min-height: 20px; overflow-wrap: anywhere; }
   #hire-detail .page-head:has(> .heading > .hire-facts) > .page-actions { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
   .hire-row:has(> .hire-value > .hire-tools) { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
