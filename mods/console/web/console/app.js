@@ -62,6 +62,11 @@ function go(page) {
 
 async function route() {
   if (!session || session.directory_only) return
+  const fragment = window.location.hash
+  if (fragment === '#agent-history' || fragment.startsWith('#agent-history/')) {
+    // Keep the page alias; legacy conversation IDs do not name native threads.
+    window.history.replaceState(window.history.state, '', '#messages')
+  }
   pageController?.abort()
   pageController = new AbortController()
   const {signal} = pageController
