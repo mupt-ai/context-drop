@@ -18,6 +18,24 @@ const select = (label, choices) => el("select", { class: "input", "aria-label": 
   choices.map(([value, text]) => el("option", { value }, text)));
 const submit = text => el("button", { class: "btn primary sm", type: "submit" }, text);
 const titleCase = word => word[0].toUpperCase() + word.slice(1);
+const rosterHref = "#hires";
+const detailHref = (hire, tab) => `${rosterHref}/id/${hire.id}/${tab.toLowerCase()}`;
+const missingHire = "That hire link is unavailable.";
+
+function hireRoute(fragment) {
+  // Decode after splitting so a legacy name may contain an encoded slash.
+  const parts = fragment.slice(rosterHref.length + 1).split("/");
+  try {
+    if (parts.length === 3 && parts[0] === "id") {
+      const id = parts[1];
+      if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return { id, tab: decodeURIComponent(parts[2]) };
+    } else if (parts.length <= 2 && parts[0]) {
+      return { name: decodeURIComponent(parts[0]), tab: decodeURIComponent(parts[1] || "") };
+    }
+  } catch (err) {
+    if (!(err instanceof URIError)) throw err;
+  }
+}
 
 // Delegate clicks and submissions so paged-out turns can be collected.
 function controls(ctx) {
@@ -52,6 +70,10 @@ function controls(ctx) {
       type: "button", class: `btn sm ${style}`, "data-action": "",
     }, text), run),
     link: (cls, text, run, attrs) => bind(el("a", { class: cls, href: "#", "data-action": "", ...attrs }, text), run),
+    routeLink: (attrs, ...children) => el("a", { ...attrs, onclick: event => {
+      // A same-window navigation would abort the current page's pending action.
+      if (busy && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) event.preventDefault();
+    } }, children),
     form: (run, ...children) => bind(el("form", { class: "hire-card" }, children), run),
     bind,
   };
@@ -74,7 +96,15 @@ export async function mount(ctx) {
   if (ctx.page === "credentials") return credentials(ctx, ui);
   const { root, signal, has, invoke } = ctx;
   const me = ctx.session.credential.identity_id;
-  const { button, link, form, bind } = ui;
+  let fragment = window.location.hash;
+  const current = () => !signal.aborted && window.location.hash === fragment;
+  function address(href, push = false) {
+    if (href === fragment) return;
+    if (push) window.history.pushState(null, "", href);
+    else window.history.replaceState(window.history.state, "", href);
+    fragment = href;
+  }
+  const { button, link, routeLink, form, bind } = ui;
   const list = root.querySelector("#hire-list");
   const panel = list.querySelector("#hire-panel");
   const empty = list.querySelector("#hire-empty");
@@ -87,7 +117,7 @@ export async function mount(ctx) {
   empty.hidden = false;
   empty.replaceChildren(el("p", { role: "status" }, "Loading hires…"));
   list.querySelector(".page-sub").textContent = "Agents that process messages and events with a dedicated worker.";
-  const refresh = button("Refresh", roster);
+  const refresh = button("Refresh", openRoute);
   refresh.hidden = true;
   create.before(refresh);
   signal.addEventListener("abort", () => {
@@ -96,7 +126,12 @@ export async function mount(ctx) {
     detail.replaceChildren();
     empty.replaceChildren();
   }, { once: true });
-  const back = () => link("back", icon("chevron-left"), roster, { "aria-label": "Back to Hires" });
+  const back = () => {
+    const attrs = { "aria-label": "Back to Hires" };
+    // The unsaved New Hire editor still lives on the roster entry.
+    return fragment === rosterHref ? link("back", icon("chevron-left"), roster, { ...attrs, href: rosterHref }) :
+      routeLink({ ...attrs, class: "back", href: rosterHref }, icon("chevron-left"));
+  };
   const showDetail = (...children) => {
     list.hidden = true;
     detail.hidden = false;
@@ -104,10 +139,25 @@ export async function mount(ctx) {
   };
   const canList = has("hires.list");
   const hires = () => canList ? all(ctx, "hires.list", 50) : [];
-  async function roster() {
-    const items = await hires();
-    if (signal.aborted) return;
+  async function get(id) {
+    try {
+      return await invoke("hires.get", { id });
+    } catch (err) {
+      // The API intentionally gives the same response for missing and inaccessible IDs.
+      if (err.code !== "unavailable") throw err;
+    }
+  }
+  const notice = el("p", { class: "hire-none", role: "status", hidden: "" });
+  panel.before(notice);
+  async function roster(message) {
+    renderRoster(await hires(), message);
+  }
+  function renderRoster(items, message) {
+    if (!current()) return;
+    address(rosterHref);
     ctx.count("hires", items.length);
+    notice.hidden = !message;
+    notice.textContent = message || "";
     create.hidden = !has("hires.create");
     refresh.hidden = !canList;
     list.hidden = false;
@@ -119,13 +169,15 @@ export async function mount(ctx) {
       el("p", {}, canList ? "Create an agent and connect its worker to start processing messages." : "You don’t have access to the hire list."));
     panel.replaceChildren(...items.map(h => {
       const status = { active: "online", paused: "blocked", fired: "offline" }[h.state];
-      const open = () => show(h);
+      const href = detailHref(h, has("hires.history") ? "Activity" : "Overview");
       const field = (name, value) => [el("dt", {}, name), el("dd", {}, value)];
-      return bind(el("li", { class: "hire-tile", "data-action": "" },
-        div("hire-identity", link("hire-name", [avatar(), el("span", { class: "clip", title: h.name }, h.name)], open)),
+      const name = routeLink({ class: "hire-name", href }, avatar(), el("span", { class: "clip", title: h.name }, h.name));
+      return el("li", { class: "hire-tile", onclick: event => {
+        if (!event.target.closest("a") && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) name.click();
+      } }, div("hire-identity", name),
         el("span", { class: `status st-${status}` }, el("span", { class: "dot" }), titleCase(h.state)),
         el("dl", {}, field("Model", h.model), field("Created By", h.owner === me ? "You" : h.owner),
-          field("Finished", `${h.finished} of ${h.submitted}`), field("Hire ID", h.id))), open);
+          field("Finished", `${h.finished} of ${h.submitted}`), field("Hire ID", h.id)));
     }));
   }
 
@@ -158,16 +210,16 @@ export async function mount(ctx) {
     editor.querySelector("input").focus();
   }
 
-  async function show(h, tab = "Activity", after = 0) {
+  async function show(h, requested = "", after = 0, replace = false) {
     const { id } = h;
     const owner = h.owner === me;
     const active = h.state === "active";
     const editable = owner && h.state !== "fired";
     const call = (method, data) => invoke(`hires.${method}`, { id, ...data });
     const reload = async (cursor = after) => {
-      const latest = has("hires.get") ? await call("get") : (await hires()).find(item => item.id === id);
-      if (signal.aborted) return;
-      return latest ? show(latest, tab, cursor) : roster();
+      const latest = has("hires.get") ? await get(id) : (await hires()).find(item => item.id === id);
+      if (!current()) return;
+      return latest ? show(latest, tab, cursor, true) : roster(missingHire);
     };
     const lifecycle = (method, warning) => editable && has(`hires.${method}`) && button(titleCase(method), async () => {
       if (warning && !confirm(`${titleCase(method)} ${h.name}? ${warning}`)) return;
@@ -183,16 +235,32 @@ export async function mount(ctx) {
       Events: editable && has("hires.subscription") && (() => events(ctx, ui, h, reload)),
       Memory: owner && has("hires.readMemory") && memory,
     };
-    if (!tabs[tab]) tab = "Overview";
-    const body = await tabs[tab]();
-    if (signal.aborted) return;
+    const available = Object.keys(tabs).filter(key => tabs[key]);
+    // The old Prompt bookmark can open native Instructions, not a legacy editor.
+    const section = requested.toLowerCase();
+    const match = available.find(key => key.toLowerCase() === (section === "prompt" ? "settings" : section));
+    const tab = match || (tabs.Activity ? "Activity" : "Overview");
+    let body;
+    try {
+      body = await tabs[tab]();
+    } catch (err) {
+      if (err.code !== "unavailable") throw err;
+      if (current()) await roster(missingHire);
+      return;
+    }
+    if (!current()) return;
+    // Resolving an incoming URL or refreshing replaces; finishing an action adds a distinct tab entry.
+    if (canList) address(detailHref(h, tab), !replace);
     showDetail(div("page-head", div("heading", back(), avatar(), el("h1", {}, h.name),
       el("span", { class: "hire-facts" }, chip(titleCase(h.state)), chip(h.model), chip(owner ? "Owner" : "Delegate"))),
       div("page-actions", button("Refresh", reload), active ? lifecycle("pause", "This interrupts current work and blocks new messages.") : lifecycle("resume"),
         lifecycle("fire", "This permanently cancels pending work and removes worker and delegate access. History and owner memory remain."))),
-    el("nav", { class: "hire-tabs", "aria-label": "Hire sections" }, Object.keys(tabs).filter(key => tabs[key]).map(key =>
-      link("", key, () => show(h, key), { "data-title": key, "aria-current": key === tab ? "page" : undefined }))),
-    div("hire-stack", body));
+    el("nav", { class: "hire-tabs", "aria-label": "Hire sections" }, available.map(key => {
+      const attrs = { "data-title": key, "aria-current": key === tab ? "page" : undefined };
+      return canList ? routeLink({ ...attrs, href: detailHref(h, key) }, key) : link("", key, () => show(h, key), attrs);
+    })),
+    div("hire-stack", requested && !match && el("p", { class: "hire-none", role: "status" }, `That hire section is unavailable. Showing ${tab} instead.`), body));
+    detail.querySelector('[aria-current="page"]').scrollIntoView({ block: "nearest", inline: "nearest" });
 
     function overview() {
       return card("Hire", row("Hire ID", id), row("Worker identity", h.agent), row("Model", h.model), row("Owner", h.owner),
@@ -265,7 +333,42 @@ export async function mount(ctx) {
         }, row("Correction", correction), note("Steering restarts the turn. A request already in flight may still incur charges."), div("hire-foot", submit("Steer"))));
     }
   }
-  await roster();
+  async function openRoute() {
+    const hasDetail = fragment.startsWith(`${rosterHref}/`) && fragment !== `${rosterHref}/`;
+    const requested = hasDetail ? hireRoute(fragment) : undefined;
+    let items, hire;
+    try {
+      if (canList && requested?.id && has("hires.get")) {
+        // The single-hire read applies the same owner/delegate filter as the list.
+        hire = await get(requested.id);
+      } else {
+        items = await hires();
+        if (requested?.id) hire = items.find(h => h.id === requested.id);
+        else if (requested) {
+          const matches = items.filter(h => h.name === requested.name);
+          if (matches.length === 1) hire = matches[0];
+        }
+      }
+      if (!current()) return;
+      if (hire) {
+        if (items) ctx.count("hires", items.length);
+        try {
+          await show(hire, requested.tab, 0, true);
+        } catch {
+          if (current()) renderRoster(items ?? await hires(), "Couldn’t load that hire section. Try opening it again.");
+        }
+      } else {
+        renderRoster(items ?? await hires(), hasDetail ? missingHire : undefined);
+      }
+    } catch {
+      if (!current()) return;
+      notice.textContent = "Couldn’t load hires. Try refreshing.";
+      notice.hidden = false;
+      empty.hidden = true;
+      refresh.hidden = false;
+    }
+  }
+  await openRoute();
 }
 
 const grants = [
