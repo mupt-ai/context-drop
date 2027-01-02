@@ -90,8 +90,14 @@ func (c Config) recipients(ctx modkit.Context, to string) ([]string, error) {
 	return out, nil
 }
 
-func validBody(body string) bool {
-	return len(body) <= api.MaxBodyBytes && !strings.ContainsRune(body, 0) && strings.TrimSpace(body) != ""
+func validateBody(body string, hasAttachments bool) error {
+	if len(body) > api.MaxBodyBytes || strings.ContainsRune(body, 0) {
+		return invalid("expected body of up to 8192 bytes without NUL")
+	}
+	if !hasAttachments && strings.TrimSpace(body) == "" {
+		return invalid("expected nonblank body")
+	}
+	return nil
 }
 
 func (c Config) send(ctx modkit.Context, in api.SendInput) ([]api.Message, error) {
@@ -111,8 +117,8 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 	if err != nil {
 		return nil, err
 	}
-	if !validBody(body) {
-		return nil, invalid("expected nonblank body of up to 8192 bytes without NUL")
+	if err := validateBody(body, len(uploads) > 0); err != nil {
+		return nil, err
 	}
 	if maxReplies < 1 || maxReplies > api.MaxReplies {
 		return nil, invalid("max_replies must be between 1 and 16")
@@ -205,8 +211,8 @@ func (c Config) notify(ctx modkit.Context, m api.Message) {
 }
 
 func (c Config) reply(ctx modkit.Context, in api.ReplyInput) (api.Message, error) {
-	if !validBody(in.Body) {
-		return api.Message{}, invalid("expected nonblank body of up to 8192 bytes without NUL")
+	if err := validateBody(in.Body, len(in.Attachments) > 0); err != nil {
+		return api.Message{}, err
 	}
 	args, err := byID(ctx, in.ID, in.Body, in.Attachments)
 	if err != nil {

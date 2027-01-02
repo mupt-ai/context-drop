@@ -65,7 +65,7 @@ type Message struct {
 type SendInput struct {
 	Attachments []Upload `json:"attachments,omitempty"`
 	To          string   `json:"to"`
-	Body        string   `json:"body"`
+	Body        string   `json:"body,omitempty"`      // Blank uses the first attachment name, if present.
 	ClientID    string   `json:"client_id,omitempty"` // Optional 32 lowercase hex digits for a direct send.
 }
 type AskInput struct {
@@ -77,7 +77,7 @@ type ReplyInput struct {
 	ClientID    string   `json:"client_id,omitempty"` // Shares the direct send key space.
 	Attachments []Upload `json:"attachments,omitempty"`
 	ID          string   `json:"id"`
-	Body        string   `json:"body"`
+	Body        string   `json:"body,omitempty"` // Blank uses the first attachment name, if present.
 }
 type ByID struct {
 	ID string `json:"id"`

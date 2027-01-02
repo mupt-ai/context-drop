@@ -35,6 +35,10 @@ func messageArgs(ctx modkit.Context, caller, body string, uploads []api.Upload) 
 		metadata = append(metadata, api.Attachment{Name: name, Size: len(decoded)})
 		payload = append(payload, file.Data)
 	}
+	// Match the legacy body before storing or comparing a keyed request.
+	if len(metadata) > 0 && strings.TrimSpace(body) == "" {
+		body = metadata[0].Name
+	}
 	args := map[string]any{"caller": caller, "invoker": ctx.Invoker().ID, "body": body}
 	if len(payload) > 0 {
 		args["attachments"], args["payload"] = metadata, payload
