@@ -31,7 +31,7 @@ export async function mount(ctx) {
     }
   }, { signal: ctx.signal });
   const button = (cls, label, run) => action(el("button", { type: "button", class: cls }, label), run);
-  if (ctx.page === "mods") return mods(ctx, button, action);
+  if (ctx.page === "mods") return mods(ctx, button);
   await connections(ctx, button);
 }
 
@@ -423,7 +423,7 @@ function commandDetail(method) {
   return entry;
 }
 
-function mods(ctx, button, action) {
+function mods(ctx, button) {
   const find = selector => ctx.root.querySelector(selector);
   const list = find("#mods-list");
   const detail = find("#mod-detail");
@@ -444,7 +444,17 @@ function mods(ctx, button, action) {
   panel.hidden = !groups.size;
   empty.hidden = !!groups.size;
   empty.replaceChildren(el("h3", {}, "No Mods Available"), el("p", {}, "Ask an owner for access to this org’s mods."));
-  let sort = "name", descending = false;
+  const entry = window.history.state?.modsCatalog;
+  let sort = entry?.sort === "count" ? "count" : "name", descending = entry?.descending === true;
+  function remember(focus) {
+    window.history.replaceState({ ...window.history.state, modsCatalog: { sort, descending, focus } }, "");
+  }
+  function navigate(hash, focus) {
+    // Let the shell handle hashchange (including sidebar selection). Attach the
+    // list's presentation state to this history entry, not to other visits.
+    window.location.hash = hash;
+    if (window.location.hash === hash) remember(focus);
+  }
   function heading(key, text) {
     const head = button("th-sort", text, () => {
       descending = sort === key ? !descending : key === "count";
@@ -456,7 +466,8 @@ function mods(ctx, button, action) {
   }
   const byName = heading("name", "Mod"), byCount = heading("count", "Available");
   panel.querySelector("thead tr").replaceChildren(byName, el("th", {}, "Can"), byCount);
-  function draw() {
+  function draw(focus) {
+    let target;
     byName.removeAttribute("aria-sort");
     byCount.removeAttribute("aria-sort");
     (sort === "name" ? byName : byCount).setAttribute("aria-sort", descending ? "descending" : "ascending");
@@ -465,22 +476,26 @@ function mods(ctx, button, action) {
       return (descending ? -diff : diff) || a.localeCompare(b);
     });
     rows.replaceChildren(...sorted.map(([name, methods]) => {
-      const title = el("button", { type: "button", class: "mod-title" }, name);
+      const hash = "#mods/" + name;
+      const title = el("a", { class: "mod-title", href: hash }, name);
+      if (name === focus) target = title;
       const commands = methods.filter(m => !m.event).length;
       const chips = [commands && (commands === 1 ? "Command" : "Commands"), methods.length > commands && "Events"].filter(Boolean);
-      return action(el("tr", { class: "mod-row" },
+      return el("tr", { class: "mod-row", onclick: event => {
+        // Retain native link behavior for modified clicks and new tabs.
+        if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        remember(name);
+        navigate(hash);
+      } },
         el("td", { class: "mod-main" }, title, el("p", { class: "muted" }, methods.slice(0, 3).map(m => m.name.slice(name.length + 1)).join(", ") + (methods.length > 3 ? "…" : ""))),
         el("td", {}, el("div", { class: "mod-can" }, chips.map(label => el("span", { class: "chip" }, label)))),
-        el("td", { class: "mod-used num" }, methods.length)), () => open(name, methods, title));
+        el("td", { class: "mod-used num" }, methods.length));
     }));
+    target?.focus();
   }
-  function open(name, methods, title) {
-    const back = button("back", icon("chevron-left"), () => {
-      if (!title) return ctx.go("mods");
-      detail.hidden = true;
-      list.hidden = false;
-      title.focus();
-    });
+  function open(name, methods) {
+    const back = button("back", icon("chevron-left"), () => navigate("#mods", name));
     back.setAttribute("aria-label", "Back to Mods");
     const isProvider = providers.some(p => p.name === name) && hasProvider(methods, name);
     detail.replaceChildren(el("div", { class: "page-head" },
@@ -500,7 +515,7 @@ function mods(ctx, button, action) {
     detail.hidden = false;
     back.focus();
   }
-  draw();
   const name = window.location.hash.slice("#mods/".length);
   if (window.location.hash.startsWith("#mods/") && groups.has(name)) open(name, groups.get(name));
+  else draw(entry?.focus);
 }
