@@ -7,6 +7,10 @@ const providers = [
   { name: "linear", title: "Linear", target: "Issue ID" },
 ];
 
+const providerHash = name => "#connections/" + name;
+const isConnections = hash => /^#connections(?:[/?]|$)/.test(hash);
+const hasProvider = (methods, name) => methods.some(m => !m.event && m.name.startsWith(name + "."));
+
 export async function mount(ctx) {
   if (ctx.signal.aborted) return;
   const actions = new WeakMap();
@@ -34,7 +38,7 @@ export async function mount(ctx) {
 async function connections(ctx, button) {
   const panel = ctx.root.querySelector("#integrations");
   const empty = ctx.root.querySelector("#conn-empty");
-  const visible = providers.filter(p => ctx.methods.some(m => !m.event && m.name.startsWith(p.name + ".")));
+  const visible = providers.filter(p => hasProvider(ctx.methods, p.name));
   ctx.count(ctx.page, visible.length);
   panel.hidden = !visible.length;
   empty.hidden = !!visible.length;
@@ -57,7 +61,16 @@ async function connections(ctx, button) {
   const views = visible.map((provider, index) => {
     const mark = () => provider.name === "github" ? icon("github", "conn-logo") : icon("plug");
     const state = el("span", { class: "sr-only" });
-    const pick = button("conn-pick", [mark(), el("span", { class: "clip" }, provider.title), el("span", { class: "dot" }), state], () => select(index));
+    const hash = providerHash(provider.name);
+    const pick = button("conn-pick", [mark(), el("span", { class: "clip" }, provider.title), el("span", { class: "dot" }), state], () => {
+      if (window.navigation) window.location.hash = hash;
+      else {
+        // Without interception, changing the fragment normally would remount
+        // the shell. Keep the panel and make its address reloadable instead.
+        window.history.replaceState(window.history.state, "", hash);
+        selectRoute();
+      }
+    });
     const body = el("div", { class: "conn-open" });
     nav.append(pick);
     panel.append(body);
@@ -73,16 +86,25 @@ async function connections(ctx, button) {
       controls(ctx, button, provider, body, status, render);
     }
     render(statuses[index]);
-    return { pick, body };
+    return { hash, pick, body };
   });
-  function select(index) {
+  function selectRoute() {
+    // Unknown, hidden and malformed suffixes use the normal first visible panel.
+    const index = Math.max(0, views.findIndex(view => view.hash === window.location.hash));
     views.forEach(({ pick, body }, i) => {
       body.hidden = i !== index;
       if (i === index) pick.setAttribute("aria-current", "true");
       else pick.removeAttribute("aria-current");
     });
   }
-  select(0);
+  selectRoute();
+  // Handle same-page fragment navigation before it can dispatch hashchange
+  // and make the shell discard drafts or abort requests. Leave page exits alone.
+  window.navigation?.addEventListener("navigate", event => {
+    if (!event.canIntercept || !event.hashChange || !event.destination.sameDocument ||
+        !isConnections(new URL(event.destination.url).hash)) return;
+    event.intercept({ focusReset: "manual", scroll: "manual", handler: selectRoute });
+  }, { signal: ctx.signal });
 }
 
 function controls(ctx, button, provider, body, status, render) {
@@ -460,11 +482,11 @@ function mods(ctx, button, action) {
       title.focus();
     });
     back.setAttribute("aria-label", "Back to Mods");
-    const provider = providers.find(p => p.name === name);
+    const isProvider = providers.some(p => p.name === name) && hasProvider(methods, name);
     detail.replaceChildren(el("div", { class: "page-head" },
       el("div", { class: "heading" }, back, el("h1", {}, name)),
       ctx.pins?.control(ctx, button, name),
-      provider && button("btn outline sm", "Extensions", () => ctx.go("connections"))));
+      isProvider && button("btn outline sm", "Extensions", () => { window.location.hash = providerHash(name); })));
     for (const event of [false, true]) {
       const entries = methods.filter(m => !!m.event === event);
       if (!entries.length) continue;
