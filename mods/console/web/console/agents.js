@@ -157,12 +157,24 @@ export async function mount(ctx) {
     return el("div", { class: "copy" }, box);
   }
 
+  function setupSteps(code) {
+    const step = (n, text, ...body) => el("li", { class: "step" }, el("div", { class: "step-head" }, el("span", { class: "step-n", "aria-hidden": "true" }, n), text), body);
+    const guide = el("a", { class: "link", href: "https://github.com/mupt-ai/context-drop/blob/main/client/release/transition.md#choose-and-verify-the-package",
+      target: "_blank", rel: "noopener noreferrer" }, "Install the native cdrop CLI");
+    const login = `login ${location.origin}`;
+    const sideBySide = el("details", { class: "machine-side-by-side" },
+      el("summary", {}, "Installed using the guide in step 1?"),
+      note("Run this instead in a fresh terminal on the new machine. It keeps the native login separate from your legacy profile."),
+      copy(`CDROP_HOME="$HOME/.cdrop-native/state" "$HOME/.cdrop-native/bin/cdrop" ${login}`, true));
+    return el("ol", { class: "steps-list copies" },
+      step(1, guide),
+      step(2, "On the new machine, if cdrop is already your native CLI", copy(`cdrop ${login}`, true), sideBySide),
+      code && step(3, "Enter the code from your terminal", field("Device code", code)));
+  }
+
   function setup() {
     const code = input({ placeholder: "ABCD-EFGH", maxlength: 16, autocomplete: "off", required: "" });
-    const step = (n, text, body) => el("li", { class: "step" }, el("div", { class: "step-head" }, el("span", { class: "step-n" }, n), text), body);
-    open("Add a Machine", form("Approve Device", [el("ol", { class: "steps-list" },
-      step(1, "Run this on the new machine with cdrop installed", copy(`cdrop login ${location.origin}`, true)),
-      step(2, "Enter the code from your terminal", field("Device code", code))),
+    open("Add a Machine", form("Approve Device", [setupSteps(code),
       note("Only approve a login you started on your own machine. The code expires in 10 minutes.")], async () => {
       const response = await fetch("/auth/device/approve", { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code.value.trim() }) });
       if (!response.ok) throw new Error(response.status === 400 ? "Invalid or expired code. Check the code in your terminal." : "Couldn’t approve the device. Check your session and try again.");
@@ -195,6 +207,11 @@ export async function mount(ctx) {
       : note(ctx.has("agents.list") ? "No agents on this machine." : "Agent listing unavailable."));
   }
 
+  const firstMachine = agentsPage ? [] : [el("h3", {}, "No Machines Yet"),
+    el("p", {}, "On the new machine, follow these steps. Then use Add a Machine to approve its device code."), setupSteps()];
+  const noMatch = agentsPage ? [] : [el("h3", {}, "No Matching Machines"),
+    button("Clear Search", () => { search.value = ""; drawMachines(); search.focus(); })];
+
   function drawMachines() {
     const query = search.value.trim().toLowerCase();
     const shown = machines.filter(m => !query || [m.name, machineID(m), m.revoked_at ? "revoked" : m.online ? "online" : "offline"].join(" ").toLowerCase().includes(query));
@@ -202,30 +219,39 @@ export async function mount(ctx) {
     panel.hidden = !shown.length;
     empty.hidden = !panel.hidden;
     if (panel.hidden) {
-      if (query) empty.replaceChildren(el("h3", {}, "No Matching Machines"), button("Clear Search", () => { search.value = ""; drawMachines(); search.focus(); }));
-      else empty.replaceChildren(el("h3", {}, "No Machines Yet"), el("p", {}, "Sign in with cdrop on your computer, then approve its device code here."), button("Add a Machine", setup, "primary sm"));
+      sync(empty, query ? noMatch : firstMachine);
       return;
     }
+    const canRename = ctx.has("machines.rename"), canRevoke = ctx.has("machines.revoke");
+    const actions = canRevoke || (canRename && shown.some(m => !m.revoked_at));
+    $("#th-machine-actions").hidden = !actions;
     const counts = new Map();
     for (const a of agents.filter(live)) counts.set(a.machine_id, (counts.get(a.machine_id) || 0) + 1);
     const rows = shown.map(m => {
       const id = machineID(m);
       const state = m.revoked_at ? "revoked" : m.online ? "online" : "offline";
-      const key = JSON.stringify([m, counts.get(id), duplicateNames.has(m.name)]);
+      const key = JSON.stringify([m.name, state, m.revoked_at, m.created_at, counts.get(id), duplicateNames.has(m.name), actions]);
+      const seen = m.last_seen_at ? when(m.last_seen_at) : "Never";
       const old = cards.get(id);
-      if (old?.key === key) return old.node;
+      if (old?.key === key) {
+        // A heartbeat updates Last Seen without taking a focused control out of the row.
+        if (old.seen.textContent !== seen) old.seen.textContent = seen;
+        return old.node;
+      }
+      const seenCell = el("td", { class: "muted machine-seen" }, seen);
       const node = el("tr", {},
         el("td", { class: "name-cell" }, el("button", { type: "button", class: "machine-cell machine-browse", title: id,
-          "aria-label": "Browse agents on " + machineName(id), onclick: handle(() => browseMachine(id)) }, icon("monitor"), m.name),
+          "aria-label": "Browse agents on " + machineName(id), onclick: handle(() => browseMachine(id)) },
+          el("span", { class: "avatar machine-avatar", "aria-hidden": "true" }, icon("monitor")), el("span", {}, m.name)),
           duplicateNames.has(m.name) && el("span", { class: "chip" }, short(id))),
         el("td", { title: m.revoked_at && when(m.revoked_at) }, status(state)),
         el("td", { class: "num wide" }, ctx.has("agents.list") ? counts.get(id) || 0 : "–"),
-        el("td", { class: "muted" }, m.last_seen_at ? when(m.last_seen_at) : "Never"),
-        el("td", { class: "muted wide" }, new Date(m.created_at).toLocaleDateString()),
-        el("td", { class: "num" }, el("div", { class: "hire-acts" },
-          !m.revoked_at && ctx.has("machines.rename") && button("Rename", () => rename(m)),
-          ctx.has("machines.revoke") && button(m.revoked_at ? "Retry Revocation" : "Remove", () => revoke(m)))));
-      cards.set(id, { key, node });
+        seenCell,
+        el("td", { class: "muted wide" }, new Date(m.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })),
+        actions && el("td", { class: "num" }, el("div", { class: "machine-actions" },
+          !m.revoked_at && canRename && button("Rename", () => rename(m)),
+          canRevoke && button(m.revoked_at ? "Retry Revocation" : "Remove", () => revoke(m)))));
+      cards.set(id, { key, node, seen: seenCell });
       return node;
     });
     sync($("#machines-rows"), rows);
@@ -713,11 +739,8 @@ export async function mount(ctx) {
       search.focus();
     }), { signal });
   } else {
-    $(".page-sub").textContent = "Your computers running cdrop. Select a machine to browse its agents.";
     panel.before(el("div", { class: "agent-filters" }, el("div", { class: "agent-filter agent-search" }, search)));
     search.addEventListener("input", handle(drawMachines), { signal });
-    $("#machines-panel thead tr").cells[3].textContent = "Last Seen";
-    $("#th-machine-actions").hidden = false;
   }
   await refresh();
   async function poll() {

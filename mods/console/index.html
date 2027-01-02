@@ -354,19 +354,17 @@
       <div class="page-head">
         <div class="heading page-title">
           <h1>Machines</h1>
-          <p class="page-sub">Computers running cdrop, and who may message the agents on each.</p>
+          <p class="page-sub">Your computers running cdrop. Select a machine to browse its agents.</p>
         </div>
         <div class="page-actions"><button type="button" class="btn primary sm add-machine"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-machine-label">Add a Machine</span></button></div>
       </div>
-      <div id="machine-hires" class="hire-card" hidden></div>
-      <div class="panel scroll" id="machines-panel">
+      <div class="panel scroll" id="machines-panel" hidden>
         <table>
-          <thead><tr><th>Machine</th><th>Status</th><th class="num wide">Agents</th><th>Accepts Messages From</th><th class="wide">Joined</th><th id="th-added-by" class="wide" hidden>Added By</th><th id="th-machine-actions" hidden><span class="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th>Machine</th><th>Status</th><th class="num wide">Agents</th><th class="machine-seen">Last Seen</th><th class="wide">Joined</th><th id="th-machine-actions" hidden><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="machines-rows"></tbody>
         </table>
       </div>
       <div id="machines-empty" class="empty" hidden></div>
-      <section class="section" id="machine-invites" hidden></section>
     </section>
 
     <section id="v-people" class="page" hidden>
