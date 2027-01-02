@@ -55,8 +55,11 @@ func (cfg Config) deviceStart(ctx modkit.Context, w http.ResponseWriter, r *http
 	respond(w, args{"code": code, "poll": poll, "verification_uri": cfg.PublicURL + "/auth/device", "expires_in": 600})
 }
 
+// The edge defaults to no-referrer, which can turn a form POST's Origin into
+// "null". Keep same-origin submissions verifiable without leaking referrers off-site.
 var page = template.Must(template.New("device").Parse(`<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="same-origin">
 <title>Connect a machine</title>
 <h1>Connect a machine</h1>
 {{if .SignedIn}}<p>Enter the code shown by cdrop on your own machine. Only approve a request you started.</p>
