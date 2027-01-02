@@ -15,7 +15,8 @@ func Migrations() []string {
  id uuid NOT NULL DEFAULT gen_random_uuid(),
  expires_at timestamptz NOT NULL
 )`, `ALTER TABLE accounts ADD COLUMN last_opened timestamptz`,
-		`ALTER TABLE accounts ADD COLUMN console_pins jsonb NOT NULL DEFAULT '[]'`}
+		`ALTER TABLE accounts ADD COLUMN console_pins jsonb NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE accounts ADD COLUMN agents_layout jsonb, ADD COLUMN agents_layout_revision bigint NOT NULL DEFAULT 0`}
 }
 
 const inspectSQL = `SELECT to_jsonb(m) FROM metadata m JOIN credentials c USING(id)
@@ -27,6 +28,11 @@ func Statements() map[string]string {
 		"saveConsolePins": `UPDATE accounts SET console_pins=$1::jsonb->'pins'
  WHERE person_id=($1::jsonb->>'person')::uuid AND console_pins=$1::jsonb->'previous'
  RETURNING console_pins`,
+		"agentsLayout": `SELECT jsonb_build_object('layout', agents_layout, 'revision', agents_layout_revision::text)
+ FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
+		"saveAgentsLayout": `UPDATE accounts SET agents_layout=$1::jsonb->'layout', agents_layout_revision=agents_layout_revision+1
+ WHERE person_id=($1::jsonb->>'person')::uuid AND agents_layout_revision=($1::jsonb->>'revision')::bigint
+ RETURNING jsonb_build_object('revision', agents_layout_revision::text)`,
 		"subject":    `SELECT to_jsonb(google) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid AND google IS NOT NULL`,
 		"visit":      `UPDATE accounts SET last_opened=statement_timestamp() WHERE person_id=($1::jsonb->>'person')::uuid AND google IS NOT NULL RETURNING to_jsonb(google)`,
 		"membership": `SELECT to_jsonb(coalesce((extract(epoch FROM last_opened)*1000000)::bigint,0)) FROM accounts WHERE google IS NOT NULL AND encode(sha256(convert_to(($1::jsonb->>'slug') || ':' || google,'UTF8')),'hex')=$1::jsonb->>'key'`,

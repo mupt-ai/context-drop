@@ -1,4 +1,5 @@
 import { el, icon, sync } from "../shared/dom.js";
+import { loadAgentsLayout } from "./agents-layout.js";
 
 const kinds = { claude: "Claude Code", codex: "Codex", pi: "Pi", opencode: "OpenCode", antigravity: "Antigravity" };
 const kindName = kind => kinds[kind] || kind;
@@ -66,27 +67,24 @@ export async function mount(ctx) {
   const machineKey = id => typeof id === "string" && id.startsWith("machine:");
   const strings = value => Array.isArray(value) ? value.filter(id => typeof id === "string") : [];
   const normalize = () => order.sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a)));
-  const layoutKey = "console:agent-layout:" + me;
-  if (agentsPage) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(layoutKey));
-      for (const group of Array.isArray(saved?.groups) ? saved.groups : []) {
-        if (typeof group?.id !== "string" || !group.id.startsWith("group:") || groups.has(group.id)) continue;
-        if (typeof group.name !== "string" || !group.name.trim()) continue;
-        const members = [...new Set(strings(group.members))].filter(id => machineKey(id) && !parent.has(id));
-        if (!members.length) continue;
-        groups.set(group.id, { id: group.id, name: group.name.slice(0, 48), members });
-        for (const id of members) parent.set(id, group.id);
-      }
-      const valid = id => machineKey(id) || groups.has(id);
-      for (const id of strings(saved?.folded)) if (valid(id)) folded.add(id);
-      for (const id of strings(saved?.pinned)) if (valid(id) && !parent.has(id)) pinned.add(id);
-      for (const id of new Set([...strings(saved?.order), ...groups.keys()])) {
-        if (valid(id) && !parent.has(id)) order.push(id);
-      }
-      normalize();
-    } catch { /* Layout still works when browser storage is disabled. */ }
+  function restoreLayout(saved) {
+    for (const group of Array.isArray(saved?.groups) ? saved.groups : []) {
+      if (typeof group?.id !== "string" || !group.id.startsWith("group:") || groups.has(group.id)) continue;
+      if (typeof group.name !== "string" || !group.name.trim()) continue;
+      const members = [...new Set(strings(group.members))].filter(id => machineKey(id) && !parent.has(id));
+      if (!members.length) continue;
+      groups.set(group.id, { id: group.id, name: group.name.slice(0, 48), members });
+      for (const id of members) parent.set(id, group.id);
+    }
+    const valid = id => machineKey(id) || groups.has(id);
+    for (const id of strings(saved?.folded)) if (valid(id)) folded.add(id);
+    for (const id of strings(saved?.pinned)) if (valid(id) && !parent.has(id)) pinned.add(id);
+    for (const id of new Set([...strings(saved?.order), ...groups.keys()])) {
+      if (valid(id) && !parent.has(id)) order.push(id);
+    }
+    normalize();
   }
+  let layout;
   let machines = [], agents = [], byMachine = new Map(), dialog, watch, timer, revision = 0;
   const activeMachines = () => machines.filter(m => !m.revoked_at);
   const duplicateNames = new Set();
@@ -429,9 +427,7 @@ export async function mount(ctx) {
       folded.delete(key);
     }
     normalize();
-    try {
-      localStorage.setItem(layoutKey, JSON.stringify({ order, groups: [...groups.values()], pinned: [...pinned], folded: [...folded] }));
-    } catch { /* Keep the in-memory layout when storage is unavailable. */ }
+    layout.save({ order, groups: [...groups.values()], pinned: [...pinned], folded: [...folded] });
     drawAgents();
     const target = cards.get(id)?.node;
     const visible = target?.getClientRects().length ? target : cards.get(parent.get(id))?.node;
@@ -753,11 +749,14 @@ export async function mount(ctx) {
     else drawMachines();
   }
 
-  const [directory, harnesses] = await Promise.all([
+  const [directory, harnesses, savedLayout] = await Promise.all([
     agentsPage ? list(ctx, "people.list") : [],
     agentsPage && ctx.has("harnesses.list") ? ctx.invoke("harnesses.list") : [],
+    agentsPage && loadAgentsLayout(ctx, "console:agent-layout:" + me),
   ]);
   if (signal.aborted) return;
+  layout = savedLayout;
+  if (agentsPage) restoreLayout(layout.layout);
   add.addEventListener("click", handle(setup), { signal });
   if (agentsPage) {
     for (const p of directory) people.set("person:" + p.id, p.name);

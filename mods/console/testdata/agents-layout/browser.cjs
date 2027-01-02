@@ -1,0 +1,246 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const [red, blue] = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n');
+const ada = '11111111-1111-4111-8111-111111111111';
+const bob = '22222222-2222-4222-8222-222222222222';
+const endpoint = '/auth/agents-layout';
+const localKey = 'console:agent-layout:person:' + ada;
+const desk = 'machine:33333333-3333-4333-8333-000000000001';
+const blank = { order: [], groups: [], pinned: [], folded: [] };
+const button = (p, name) => p.getByRole('button', { name, exact: true });
+
+async function login(context, origin, user) {
+  const request = context.request;
+  const start = await request.get(`${origin}/auth/google/start?next=/console/`, { maxRedirects: 0 });
+  assert.equal(start.status(), 302);
+  const target = new URL(start.headers().location);
+  assert.equal(target.origin, origin);
+  const query = new URLSearchParams({ code: user, state: target.searchParams.get('state') });
+  const callback = await request.get(`${origin}/auth/google/callback?${query}`, { maxRedirects: 0 });
+  assert.equal(callback.status(), 302);
+  const res = await request.get(`${origin}/auth/session`);
+  assert.equal(res.status(), 200);
+  const session = await res.json();
+  assert.equal(session.person.id, user === 'ada' ? ada : bob);
+  assert.equal(session.credential.owner, user === 'ada');
+  return session.credential.id;
+}
+
+async function fixture(browser, mobile, run) {
+  const context = await browser.newContext({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block', reducedMotion: 'reduce',
+  });
+  const unexpected = [];
+  await context.route('**/*', route => {
+    const req = route.request(), u = new URL(req.url());
+    if ([red, blue].includes(u.origin) && (req.method() === 'GET' || (
+      req.method() === 'POST' && ([endpoint, '/auth/logout'].includes(u.pathname) || (u.pathname === '/invoke' &&
+        ['agents.list', 'machines.list', 'people.list', 'harnesses.list'].includes(req.postDataJSON().name)))))) return route.continue();
+    unexpected.push(req.method() + ' ' + u.pathname);
+    return route.abort();
+  });
+  const p = await context.newPage();
+  const label = mobile ? 'mobile' : 'desktop';
+  p.setDefaultTimeout(4500);
+  p.on('pageerror', e => unexpected.push(String(e)));
+  try {
+    await run(p, context, label);
+    assert.deepEqual(unexpected, []);
+  } finally { await context.close(); }
+}
+
+async function open(p, origin = red) {
+  const url = origin + '/console/#agents';
+  if (p.url() === url) await p.reload();
+  else await p.goto(url);
+}
+async function click(p, name) {
+  const control = button(p, name);
+  if (p.viewportSize().width < 500) await control.tap();
+  else await control.click();
+}
+async function group(p, machine, name) {
+  await click(p, 'Arrange ' + machine);
+  await click(p, 'New Group…');
+  await p.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  await click(p, 'Create Group');
+  await button(p, 'Arrange ' + name).waitFor();
+}
+function saved(p) {
+  return p.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.request().method() === 'POST');
+}
+async function fold(p, name) {
+  await button(p, name).focus();
+  await p.keyboard.press('Enter');
+}
+async function defaultLayout(p, member = false) {
+  await button(p, member ? 'Arrange Machine 33333333' : 'Arrange Desk').waitFor();
+  await button(p, member ? 'Arrange Machine 44444444' : 'Arrange Laptop').waitFor();
+  assert.equal(await p.locator('.machine-group').count(), 0);
+}
+
+async function check(browser, mobile, receiver) {
+  await fixture(browser, mobile, async (p, context, label) => {
+    const id = await login(context, red, 'ada');
+    await open(p);
+    await defaultLayout(p);
+    if (process.env.SHOTS) {
+      await p.evaluate(() => document.fonts.ready);
+      await p.screenshot({ path: path.join(process.env.SHOTS, label + '-default.png'), animations: 'disabled' });
+    }
+    if (process.env.BASELINE && process.env.DEFAULT_ONLY) return;
+    await group(p, 'Desk', 'Ada field kit');
+    // Test the regression before testing the new API: native base sees the default in a fresh browser.
+    await fixture(receiver, mobile, async (q, peer) => {
+      await login(peer, red, 'ada');
+      await open(q);
+      if (process.env.BASELINE) {
+        await button(q, 'Arrange Ada field kit').waitFor();
+        return;
+      }
+      // Opening a separate browser may race the first commit. Wait on the real session-scoped read.
+      const headers = { 'X-Console-Session': id };
+      const read = () => context.request.get(red + endpoint, { headers });
+      const until = Date.now() + 4000;
+      while ((await (await read()).json()).layout?.groups[0]?.name !== 'Ada field kit') {
+        assert(Date.now() < until, 'layout never committed');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await q.reload();
+      await button(q, 'Arrange Ada field kit').waitFor();
+      assert.equal(await q.evaluate(k => localStorage.getItem(k), localKey), null);
+
+      await click(p, 'Arrange Ada field kit');
+      let write = saved(p);
+      await click(p, 'Pin to Top');
+      assert.equal((await write).status(), 200);
+      write = saved(p);
+      await fold(p, 'Collapse Ada field kit');
+      assert.equal((await write).status(), 200);
+      await q.reload();
+      await button(q, 'Unpin Ada field kit').waitFor();
+      await button(q, 'Expand Ada field kit').waitFor();
+      assert.equal(await q.locator('[aria-label="Agents on Desk"]').count(), 0);
+
+      write = saved(p);
+      await fold(p, 'Expand Ada field kit');
+      assert.equal((await write).status(), 200);
+      write = saved(q);
+      await click(q, 'Unpin Ada field kit');
+      assert.equal((await write).status(), 412);
+      await q.getByText(/layout changed in another browser/).waitFor();
+      await q.reload();
+      await button(q, 'Collapse Ada field kit').waitFor();
+      await button(q, 'Unpin Ada field kit').waitFor();
+
+      // Hold the first of two writes at the transport, and return from Machines while they drain.
+      let release;
+      const blocked = new Promise(resolve => { release = resolve; });
+      await p.route('**' + endpoint, async route => {
+        if (route.request().method() === 'POST') await blocked;
+        await route.fallback();
+      });
+      try {
+        await click(p, 'Unpin Ada field kit');
+        await click(p, 'Arrange Ada field kit');
+        // It remained first after unpin, so move it below Laptop.
+        await click(p, 'Move Down');
+        await p.evaluate(() => { location.hash = '#machines'; });
+        await p.locator('#v-machines').waitFor();
+        await p.evaluate(() => { location.hash = '#agents'; });
+      } finally { release(); }
+      await button(p, 'Arrange Ada field kit').waitFor();
+      assert.deepEqual(await p.locator('#agents-panel > [data-item]').evaluateAll(nodes => nodes.map(n => n.querySelector('.machine-group-name, .agent-group-name').textContent)), ['Laptop', 'Ada field kit']);
+      await q.reload();
+      await button(q, 'Arrange Ada field kit').waitFor();
+      assert.deepEqual(await q.locator('#agents-panel > [data-item]').evaluateAll(nodes => nodes.map(n => n.querySelector('.machine-group-name, .agent-group-name').textContent)), ['Laptop', 'Ada field kit']);
+      assert.equal(await button(q, 'Unpin Ada field kit').count(), 0);
+
+      const before = await (await read()).json();
+      const post = (body, custom = {}) => context.request.post(red + endpoint, { headers: { Origin: red, ...headers, ...custom }, data: body });
+      const valid = { revision: before.revision, layout: blank };
+      assert.equal((await post(valid, { Origin: blue })).status(), 403);
+      assert.equal((await post({ ...valid, person: bob })).status(), 400);
+      assert.equal((await post({ ...valid, layout: { ...blank, folded: ['not-a-principal'] } })).status(), 400);
+      assert.equal((await post({ ...valid, layout: { ...blank, groups: [{ id: 'group:1-2-3-4', name: 'x'.repeat(140000), members: [desk] }] } })).status(), 400);
+      assert.deepEqual(await (await read()).json(), before);
+
+      // Same tab, fresh cookie, stale JS. A click must not use Bob's account.
+      const b = await login(context, red, 'bob');
+      assert.equal((await read()).status(), 409);
+      write = saved(p);
+      await fold(p, 'Collapse Ada field kit');
+      assert.equal((await write).status(), 409);
+      await p.getByText(/Your sign-in changed/).waitFor();
+      await p.reload();
+      await defaultLayout(p, true);
+      assert.deepEqual(await (await context.request.get(red + endpoint, { headers: { 'X-Console-Session': b } })).json(), { revision: '0', layout: null });
+      write = saved(p);
+      await group(p, 'Machine 33333333', 'Bob red kit');
+      assert.equal((await write).status(), 200);
+
+      // Clear fixture cookies when crossing ports; browser cookies aren't port scoped.
+      await context.clearCookies();
+      assert.equal((await read()).status(), 401);
+      await login(context, blue, 'ada');
+      await open(p, blue);
+      await defaultLayout(p); // Exercise the owner's first authenticated requests in Blue.
+      await login(context, blue, 'bob');
+      await open(p, blue);
+      await defaultLayout(p, true);
+      await login(context, blue, 'ada');
+      await open(p, blue);
+      await defaultLayout(p);
+      write = saved(p);
+      await group(p, 'Laptop', 'Ada blue kit');
+      assert.equal((await write).status(), 200);
+      await context.clearCookies();
+      await login(context, red, 'ada');
+      await open(p);
+      await button(p, 'Arrange Ada field kit').waitFor();
+      assert.equal(await button(p, 'Arrange Ada blue kit').count(), 0);
+      assert.equal(await button(p, 'Arrange Bob red kit').count(), 0);
+    });
+    console.log(label, 'PASS: distinct browsers, preference persistence and order, rapid navigation, conflict, validation, stale session, two people × two orgs');
+  });
+}
+
+async function migration(browser) {
+  await fixture(browser, false, async (p, context) => {
+    const id = await login(context, blue, 'bob');
+    const key = 'console:agent-layout:person:' + bob;
+    const groups = [{ id: 'group:1-2-3-4', name: 'Existing local group', members: [desk] }];
+    const headers = { 'X-Console-Session': id };
+    const load = async () => (await context.request.get(blue + endpoint, { headers })).json();
+    await p.addInitScript(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), { key, value: { ...blank, groups } });
+    await open(p, blue);
+    await button(p, 'Arrange Existing local group').waitFor();
+    assert.deepEqual(await load(), { revision: '0', layout: null });
+    const write = saved(p);
+    await fold(p, 'Collapse Existing local group');
+    assert.equal((await write).status(), 200);
+    assert.deepEqual((await load()).layout.folded, [groups[0].id]);
+    console.log('PASS: legacy native browser layout displayed but imported only after an explicit edit');
+  });
+}
+
+async function main() {
+  const options = { executablePath: process.env.FIXTURE_CHROMIUM, args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-background-networking'] };
+  const browser = await chromium.launch(options);
+  let receiver;
+  try {
+    receiver = await chromium.launch(options);
+    console.log('Chromium', browser.version());
+    const mobile = process.env.VIEWPORT === 'mobile';
+    await check(browser, mobile, receiver);
+    if (!process.env.BASELINE && !mobile) await migration(browser);
+  } finally {
+    try { await receiver?.close(); } finally { await browser.close(); }
+    console.log('Owned browser processes and contexts closed.');
+  }
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });
