@@ -5,10 +5,13 @@ import (
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/hires/api"
 	"contextdrop.dev/context-drop/mods/hires/plans"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // The directory and key belong to exactly one server. The adapter is trusted
@@ -36,16 +39,24 @@ type renamePlan struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 }
+type planJob struct {
+	id, lease, text string
+	err             error
+	done            chan struct{}
+	cancel          context.CancelFunc
+}
 type planChange struct {
 	OK bool `json:"ok"`
 }
 type planRequest struct {
+	Ticket   string          `json:"ticket,omitempty"`
 	ID       string          `json:"id"`
 	Lease    string          `json:"lease"`
-	Messages []plans.Message `json:"messages"`
+	Messages []plans.Message `json:"messages,omitempty"`
 }
 type planAnswer struct {
-	Text string `json:"text"`
+	Ticket string `json:"ticket,omitempty"`
+	Text   string `json:"text"`
 }
 
 func planPerson(c modkit.Context) bool {
@@ -104,9 +115,58 @@ func WithPlans(d modkit.Definition, v *plans.Vault) modkit.Definition {
 		err := v.Remove(c, owner, in.ID)
 		return planChange{err == nil}, err
 	})
+	var jobs sync.Map
+	slots := make(chan struct{}, 32)
+	root, stop := context.WithCancel(context.Background())
+	previous := d.Stop
+	d.Stop = func() error {
+		stop()
+		if previous != nil {
+			return previous()
+		}
+		return nil
+	}
 	d.Methods["planComplete"] = modkit.Handle("Run a model step on the current hire lease", func(c modkit.Context, in planRequest) (planAnswer, error) {
 		var zero planAnswer
-		if c.Caller() != c.Invoker() || !uuid.MatchString(in.Lease) || len(in.Messages) < 2 || len(in.Messages) > 10 {
+		if c.Caller() != c.Invoker() || !uuid.MatchString(in.Lease) {
+			return zero, invalid("invalid model step")
+		}
+		unavailable := &modkit.Error{Code: "unavailable", Message: "model completion unavailable"}
+		if in.Ticket != "" {
+			if len(in.Messages) != 0 || len(in.Ticket) > 64 {
+				return zero, invalid("invalid poll")
+			}
+			if _, err := one[bool](c, "planPoll", args{"id": in.ID, "lease": in.Lease}); err != nil {
+				return zero, err
+			}
+			raw, ok := jobs.Load(in.Ticket)
+			if !ok {
+				return zero, unavailable
+			}
+			job := raw.(*planJob)
+			if job.id != in.ID || job.lease != in.Lease {
+				return zero, unavailable
+			}
+			select {
+			case <-c.Done():
+				return zero, unavailable
+			case <-time.After(8 * time.Second):
+				return planAnswer{Ticket: in.Ticket}, nil
+			case <-job.done:
+				if !jobs.CompareAndDelete(in.Ticket, job) {
+					return zero, unavailable
+				}
+				job.cancel()
+				if job.err != nil {
+					return zero, unavailable
+				}
+				if _, err := one[bool](c, "planPoll", args{"id": in.ID, "lease": in.Lease}); err != nil {
+					return zero, err
+				}
+				return planAnswer{Text: job.text}, nil
+			}
+		}
+		if len(in.Messages) < 2 || len(in.Messages) > 10 {
 			return zero, invalid("invalid model step")
 		}
 		total := 0
@@ -121,11 +181,24 @@ func WithPlans(d modkit.Definition, v *plans.Vault) modkit.Definition {
 		if err != nil {
 			return zero, err
 		}
-		answer, err := v.Complete(c, use.Owner, use.Model, in.Messages)
-		if err != nil {
-			return zero, &modkit.Error{Code: "unavailable", Message: "model completion unavailable"}
+		// Never hold a relay request open through a provider inference. A
+		// short poll lets the worker renew the lease on its serial invoker.
+		select {
+		case slots <- struct{}{}:
+		default:
+			return zero, unavailable
 		}
-		return planAnswer{answer}, nil
+		ctx, cancel := context.WithTimeout(root, 150*time.Second)
+		job := &planJob{id: in.ID, lease: in.Lease, done: make(chan struct{}), cancel: cancel}
+		ticket := rand.Text()
+		jobs.Store(ticket, job)
+		go func() {
+			defer func() { jobs.Delete(ticket); <-slots; cancel() }()
+			job.text, job.err = v.Complete(ctx, use.Owner, use.Model, in.Messages)
+			close(job.done)
+			<-ctx.Done()
+		}()
+		return planAnswer{Ticket: ticket}, nil
 	})
 	return d
 }

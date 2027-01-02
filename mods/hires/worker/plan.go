@@ -23,13 +23,15 @@ type Plan struct {
 }
 
 type planRequest struct {
+	ticket   string
 	messages []Message
 	reply    chan planResponse
 }
 
 type planResponse struct {
-	text string
-	err  error
+	ticket string
+	text   string
+	err    error
 }
 
 // Complete asks the relay to complete this turn's conversation. It never uses
@@ -42,37 +44,46 @@ func (p *Plan) Complete(ctx context.Context, messages []Message) (string, error)
 		return "", err
 	}
 	r := planRequest{messages: append([]Message(nil), messages...), reply: make(chan planResponse, 1)}
-	select {
-	case <-p.done:
-		return "", context.Canceled
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case p.requests <- r:
-	}
-	select {
-	case <-p.done:
-		return "", context.Canceled
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case out := <-r.reply:
-		return out.text, out.err
+	for {
+		select {
+		case <-p.done:
+			return "", context.Canceled
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case p.requests <- r:
+		}
+		select {
+		case <-p.done:
+			return "", context.Canceled
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case out := <-r.reply:
+			if out.ticket == "" || out.err != nil {
+				return out.text, out.err
+			}
+			r.ticket, r.messages = out.ticket, nil
+		}
 	}
 }
 
-func completePlan(client modkit.Invoker, id, lease string, messages []Message) (string, error) {
+func completePlan(client modkit.Invoker, id, lease string, r planRequest) planResponse {
 	out, err := modkit.Invoke[struct {
-		Text string `json:"text"`
+		Text   string `json:"text"`
+		Ticket string `json:"ticket"`
 	}](client, "hires.planComplete", struct {
 		ID       string    `json:"id"`
 		Lease    string    `json:"lease"`
-		Messages []Message `json:"messages"`
-	}{id, lease, messages})
+		Messages []Message `json:"messages,omitempty"`
+		Ticket   string    `json:"ticket,omitempty"`
+	}{id, lease, r.messages, r.ticket})
 	if err != nil {
-		// Provider diagnostics must not escape into worker errors or logs.
-		return "", errors.New("plan completion failed")
+		return planResponse{err: errors.New("plan completion failed")}
+	}
+	if out.Ticket != "" {
+		return planResponse{ticket: out.Ticket}
 	}
 	if len(out.Text) > 98304 || strings.TrimSpace(out.Text) == "" {
-		return "", errors.New("invalid plan response")
+		return planResponse{err: errors.New("invalid plan response")}
 	}
-	return out.Text, nil
+	return planResponse{text: out.Text}
 }

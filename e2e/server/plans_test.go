@@ -80,7 +80,11 @@ func testSubscriptionWorker(t *testing.T, origin string, call ownerRPC) {
 		return w
 	}
 	step := func(w hires.Work) error {
-		out, err := modkit.Invoke[struct{ Text string }](agent, "hires.planComplete", map[string]any{"id": h.ID, "lease": w.Lease, "messages": []plans.Message{{Role: "system", Content: "test"}, {Role: "user", Content: "hello"}}})
+		type reply struct{ Text, Ticket string }
+		out, err := modkit.Invoke[reply](agent, "hires.planComplete", map[string]any{"id": h.ID, "lease": w.Lease, "messages": []plans.Message{{Role: "system", Content: "test"}, {Role: "user", Content: "hello"}}})
+		for err == nil && out.Ticket != "" {
+			out, err = modkit.Invoke[reply](agent, "hires.planComplete", map[string]any{"id": h.ID, "lease": w.Lease, "ticket": out.Ticket})
+		}
 		if err == nil && out.Text != "model reply" {
 			t.Fatal("wrong completion")
 		}

@@ -53,6 +53,7 @@ func StatementsWithWorkerGuards(bindGuard, leaseGuard string) map[string]string 
  SELECT h.id,h.expires_at,h.finished FROM locked h WHERE (` + leaseGuard + `)
  )`
 	statements := map[string]string{
+		"planPoll": queueLease + ` SELECT to_jsonb(true) FROM authorized WHERE expires_at>clock_timestamp()`,
 		"planComplete": queueLease + `
  UPDATE hires h SET plan_calls=h.plan_calls+1 FROM authorized a
  WHERE h.id=a.id AND a.expires_at>clock_timestamp() AND h.plan_calls<5 AND h.model LIKE 'plan:%'

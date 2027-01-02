@@ -93,8 +93,7 @@ wait:
 			if attempt.Err() != nil {
 				break wait
 			}
-			text, err := completePlan(client, id, work.Lease, r.messages)
-			r.reply <- planResponse{text, err}
+			r.reply <- completePlan(client, id, work.Lease, r)
 			continue
 		case r := <-requests:
 			if attempt.Err() != nil {
