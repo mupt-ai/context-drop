@@ -121,7 +121,7 @@ async function orgPage(ctx) {
   const { credential } = ctx.session
   const host = window.location.host || window.location.origin
   const top = box('org-card-top', el('span', { class: 'org-letter', 'aria-hidden': 'true' }, host.charAt(0).toUpperCase()),
-    box('org-card-name', el('p', { class: 'clip', title: host }, host), note('Organization server')))
+    box('org-card-name', el('p', { class: 'org-card-host', title: host }, host), note('Organization server')))
   if (ctx.has('people.list')) top.append(button(ctx, 'People', () => ctx.go('people')))
   const roles = facts(fact('Your Role', credential.owner ? 'Owner' : 'Member'))
   const org = el('section', { class: 'settings-card org-card' }, top, roles)
