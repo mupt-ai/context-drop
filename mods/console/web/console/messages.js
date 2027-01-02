@@ -264,7 +264,8 @@ export async function mount(ctx) {
         const person = contacts.get(id);
         return el("details", { class: "side-agent" }, el("summary", { class: "side-agent-summary" }, avatar(id),
           span("side-agent-text", span("side-agent-name", name(id)), person?.state && span("side-agent-doing", person.state)), icon("chevron")),
-        div("side-part", facts([["Identity", id], ["Email", person?.email], ["Machine", person?.machine_id], ["Owner", person?.owner]])));
+        div("side-part", facts([["Identity", id], ["Email", person?.email], ["Machine", person?.machine_id],
+          ["State", person?.state], ["Owner", person?.owner]])));
       }));
     }
     summary.replaceChildren(facts([["Messages", String(visible.length)], ["Started", time(visible[0]?.created_at, true)],
@@ -367,7 +368,7 @@ export async function mount(ctx) {
     const hire = hires.get(current);
     if (!drafts.has(current)) drafts.set(current, { text: "" });
     const draft = drafts.get(current);
-    reply.hidden = !current || !(hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent);
+    reply.hidden = picking || !current || !(hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent);
     box.placeholder = (draft.parent ? "Reply to " : "Message ") + name(current);
     box.value = draft.text;
     attach.hidden = !!hire || !has("messages.download");
@@ -470,6 +471,7 @@ export async function mount(ctx) {
       root.classList.toggle("reading", restoreReader);
       side(roomy.matches && docked && !!current);
     }
+    composer();
     render();
     if (picking) search.focus();
     else if (phone.matches && root.classList.contains("reading")) scroll.focus();
