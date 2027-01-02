@@ -1,0 +1,15 @@
+{
+  "name": "@context-drop/hires-gateway",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@mupt-ai/dari-gateway": "1.0.462"
+  }
+}
