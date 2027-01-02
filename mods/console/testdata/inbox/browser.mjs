@@ -18,7 +18,8 @@ try {
     const box = inbox.getByRole('textbox', {name: 'Message', exact: true});
     const send = inbox.getByRole('button', {name: 'Send (Enter)', exact: true});
     const alert = owner.getByRole('alert').filter({hasText: /fetch|network/i}).first();
-    const removeFile = inbox.getByTitle('Remove fixture.txt', {exact: true});
+    const filename = `fixture-${width}.txt`;
+    const removeFile = inbox.getByTitle('Remove ' + filename, {exact: true});
     const open = async name => {
       const back = inbox.locator('.chat-back');
       if (width < 500 && await back.isVisible()) await back.click();
@@ -26,11 +27,13 @@ try {
       await inbox.getByRole('searchbox').filter({visible: true}).fill(name);
       await inbox.getByRole('link', {name: new RegExp(name)}).click();
     };
-    const attach = async bytes => {
+    const file = (bytes, name = filename) => ({name, mimeType: 'text/plain', buffer: Buffer.from(bytes)});
+    const choose = async files => {
       const chooser = owner.waitForEvent('filechooser');
       await inbox.getByRole('button', {name: /^Attach files/i}).click();
-      await (await chooser).setFiles({name: 'fixture.txt', mimeType: 'text/plain', buffer: Buffer.from(bytes)});
+      await (await chooser).setFiles(files);
     };
+    const attach = bytes => choose(file(bytes));
     const attempts = [];
     let drop = false, oldBox;
     const submit = async ({lose = false} = {}) => {
@@ -38,12 +41,14 @@ try {
       const request = owner.waitForRequest(r => r.url() === org + '/invoke' && r.postDataJSON()?.name === 'messages.send');
       // Use the real form twice: keyboard submit and explicit Send after error.
       if (lose) await box.press('Enter');
+      else if (width === 390) await send.tap();
       else await send.click();
       await request;
       if (lose) await alert.waitFor();
+      else await removeFile.waitFor({state: 'hidden'});
       await owner.waitForFunction(lost => {
         const draft = document.querySelector('#v-inbox textarea');
-        return draft && (lost ? !draft.readOnly : draft.value === '');
+        return draft && !draft.readOnly && (lost || draft.value === '');
       }, lose);
       return attempts.at(-1);
     };
@@ -63,14 +68,34 @@ try {
     });
 
     await open('Sam Member');
-    const body = `Lost response at ${width}px`;
-    await box.fill(body);
+    assert.ok(await send.isDisabled(), 'empty draft cannot send');
     await attach('unchanged attachment');
+    await removeFile.waitFor();
+    assert.ok(await send.isEnabled(), 'attachment-only draft must be sendable');
+    await removeFile.click();
+    assert.ok(await send.isDisabled(), 'removing the last file disables a blank draft');
+    await attach('unchanged attachment');
+    await removeFile.waitFor();
+    const validation = owner.getByRole('alert').filter({hasText: 'Choose up to 4 nonempty files totaling at most 512 KiB.'});
+    for (const invalid of [
+      file('', 'empty.txt'),
+      file(Buffer.alloc(512 * 1024), 'exceeds-total.bin'),
+      Array.from({length: 4}, (_, i) => file('extra', `extra-${i}.txt`)),
+    ]) {
+      await choose(invalid);
+      await validation.waitFor();
+      assert.equal(await inbox.locator('.draft-files button').count(), 1, 'rejected selection preserves the existing file only');
+    }
+    await box.fill(' '.repeat(8193));
+    assert.ok(await send.isDisabled(), 'an attachment does not bypass the body byte limit');
+    await box.fill('');
+    const body = filename; // PostgreSQL stores the first filename for a blank body.
     const first = await submit({lose: true});
     assert.ok(first.id, 'response was lost after a real successful commit');
     assert.deepEqual((await messages(bob, body)).map(m => m.id), [first.id]);
-    assert.equal(await box.inputValue(), body);
+    assert.equal(await box.inputValue(), '');
     await removeFile.waitFor();
+    assert.ok(await send.isEnabled(), 'failed attachment-only draft can retry');
     const retry = await submit();
     const rows = await messages(bob, body);
     console.log(`${width}px: ${attempts.length} actual requests, ${rows.length} recipient deliveries, same nonempty key: ${!!first.key && first.key === retry.key}`);
@@ -82,7 +107,7 @@ try {
     assert.equal(Buffer.from(data, 'base64').toString(), 'unchanged attachment');
 
     // Repeating the exact send after success is a new intentional delivery.
-    await box.fill(body);
+    assert.ok(await send.isDisabled(), 'success clears the attachment-only draft');
     await attach('unchanged attachment');
     const sentAgain = await submit();
     assert.notEqual(sentAgain.key, first.key);

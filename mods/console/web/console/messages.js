@@ -412,7 +412,9 @@ export async function mount(ctx) {
     box.style.height = "auto";
     box.style.height = Math.min(box.scrollHeight, 180) + "px";
     status.textContent = busy ? "Sending…" : bytes > 8192 ? `${bytes} / 8192 bytes` : "";
-    submit.disabled = !!busy || !box.value.trim() || bytes > 8192;
+    // Inbox mail with a file can send without text; native mail supplies the filename fallback.
+    const hasFiles = !agents && !attach.hidden && draft.files?.length;
+    submit.disabled = !!busy || bytes > 8192 || (!box.value.trim() && !hasFiles);
   }
   function composer() {
     const hire = hires.get(current), group = groupAddress(current);
