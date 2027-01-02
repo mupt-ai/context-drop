@@ -587,6 +587,7 @@ export async function mount(ctx) {
       // Submitting a restored draft may be the first action in the preview.
       // A failed receipt must not block delivery.
       activatePreview().catch(report);
+      const activeAddress = location.hash;
       if (hire) {
         draft.submittedUnkeyed = true;
         await invoke("hires.send", { id: hire.id, text: body });
@@ -599,6 +600,13 @@ export async function mount(ctx) {
           // Each recipient has its own draft; success discards it and its key.
           const payload = JSON.stringify(input);
           if (draft.directAttempt?.payload !== payload) {
+            // Directory absence is not proof of an invalid address. Ask only
+            // before a new send; retries must not depend on directory state.
+            if (!agents && id.startsWith("person:") && id !== me && !contacts.has(id)) {
+              if (generation !== route || picking || location.hash !== activeAddress || !window.confirm(
+                `This person ID isn’t in your loaded directory:\n${id}\n\nThe message may not be delivered. Send anyway?`
+              )) return;
+            }
             const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
             draft.directAttempt = { payload, key };
           }
