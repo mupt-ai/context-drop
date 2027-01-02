@@ -118,6 +118,7 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
   #th-machine-actions { width: 88px; }
   #machines-panel .machine-avatar { display: none; }
   #machines-panel .machine-browse { display: block; max-width: 100%; overflow-wrap: anywhere; }
+  #machines-panel .name-cell .chip { height: auto; min-height: 20px; margin-left: 0; padding-inline: 3px; }
   #machines-panel .machine-actions { max-width: 100%; }
   #machines-panel .machine-actions .btn { padding-inline: 3px; text-align: center; overflow-wrap: anywhere; }
 }
