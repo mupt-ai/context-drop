@@ -64,9 +64,9 @@ export async function mount(ctx) {
     clearInterval(timer);
     if (mailboxPage() !== page) historyDrafts.delete(session);
     else for (const [id, draft] of drafts) {
-      // The request may already have committed. Never re-offer submitted
-      // text or attachments as an unsent draft after an aborted request.
-      if (draft.busy) drafts.set(id, draft.submitted ? { text: "", interrupted: true } : { ...draft, busy: false });
+      // A keyed direct send can be retried safely. An unkeyed request may
+      // already have committed, so don't restore it as an unsent draft.
+      if (draft.busy) drafts.set(id, draft.submittedUnkeyed ? { text: "", interrupted: true } : { ...draft, busy: false });
     }
     root.classList.remove("reading", "none", "list-closed", "with-side");
     root.replaceChildren(...original);
@@ -529,13 +529,22 @@ export async function mount(ctx) {
       // A failed receipt must not block delivery.
       activatePreview().catch(report);
       if (hire) {
-        draft.submitted = true;
+        draft.submittedUnkeyed = true;
         await invoke("hires.send", { id: hire.id, text: body });
       } else {
         const input = { body };
         if (draft.files?.length) input.attachments = await Promise.all(draft.files.map(upload));
         if (signal.aborted) return;
-        draft.submitted = true;
+        if (!draft.parent && typedRecipient(id)) {
+          // Compare the actual payload, including attachment names, order and bytes.
+          // Each recipient has its own draft; success discards it and its key.
+          const payload = JSON.stringify(input);
+          if (draft.directAttempt?.payload !== payload) {
+            const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+            draft.directAttempt = { payload, key };
+          }
+          input.client_id = draft.directAttempt.key;
+        } else draft.submittedUnkeyed = true;
         const sent = draft.parent ? [await invoke("messages.reply", { id: draft.parent.id, ...input })]
           : await invoke("messages.send", { to: id, ...input });
         for (const m of sent) mail.set(m.id, m);
@@ -558,7 +567,7 @@ export async function mount(ctx) {
         }
       } else list();
     } finally {
-      draft.busy = draft.submitted = false;
+      draft.busy = draft.submittedUnkeyed = false;
       if (!signal.aborted && current === id) fit();
     }
   }
