@@ -1,5 +1,9 @@
 /* The Agents page: the counts, the search and filters, and a card for each machine. */
 
+.agent-setup-steps { margin-top: 16px; }
+.agent-setup-steps p { margin-inline-start: 30px; font-size: 13px; line-height: 20px; color: hsl(var(--muted-foreground)); }
+.agent-setup-link { min-height: 44px; }
+
 /* Stat tiles: one outer rule, hairlines between cells. */
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin-bottom: 24px; border: 1px solid hsl(var(--border)); background: hsl(var(--border)); }
 .tile { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; min-width: 0; padding: 12px 16px 14px; background: hsl(var(--card)); }
