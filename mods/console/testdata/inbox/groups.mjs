@@ -34,7 +34,8 @@ try {
   const bob = await login('member', 1440);
   const other = await login('canceled', 390);
   const member = await identity(bob), owner = await identity(setup), offline = 'person:offline-fixture';
-  const duplicate = 'person:' + (await invoke(setup, 'people.create', {name: 'Sam Member'})).id;
+  // HTML collapses the extra space, so the visible names would otherwise match.
+  const duplicate = 'person:' + (await invoke(setup, 'people.create', {name: 'Sam  Member'})).id;
   // Test the last page without relying on UUID generation order. Create these
   // after login so a stale initial snapshot wouldn't work for this picker.
   const groups = [];
@@ -105,7 +106,7 @@ try {
     await receipt.waitFor();
     assert.equal(await box(sender).inputValue(), '');
     assert.ok(await receipt.getByRole('button', {name: 'Close'}).evaluate(node => node === document.activeElement));
-    assert.ok(await receipt.getByRole('link', {name: 'Sam Member', exact: true}).isVisible());
+    assert.ok(await receipt.getByRole('link', {name: `Sam Member ${member}`, exact: true}).isVisible());
     assert.ok(await receipt.getByRole('link', {name: offline, exact: true}).isVisible());
     await sender.keyboard.press('Escape');
     await receipt.waitFor({state: 'hidden'});
