@@ -5,6 +5,8 @@ export function sidebarPins(session, methods, request, signal) {
   const catalog = document.querySelector('.nav-item[data-view="mods"]')
   const available = new Set(methods.map(method => method.name.split('.')[0]))
   let pins = session.console_pins.filter(name => available.has(name))
+  const pending = new Set()
+  let saves = Promise.resolve(), refreshNeeded = false, syncControl
   let items = []
   function clear() {
     for (const item of items) item.remove()
@@ -27,30 +29,66 @@ export function sidebarPins(session, methods, request, signal) {
     catalog.parentElement.after(...items)
     select()
   }
+  function confirm(names) {
+    pins = names.filter(name => available.has(name))
+    draw()
+    syncControl?.()
+  }
+  const sessionChanged = () => new Error('Your session changed. Reload before changing pins.')
+  async function refresh() {
+    const current = await request('/auth/session', undefined, signal)
+    signal.throwIfAborted()
+    if (current.credential?.id !== session.credential.id) throw sessionChanged()
+    if (!Array.isArray(current.console_pins)) throw new Error('Could not confirm sidebar pins. Try again.')
+    confirm(current.console_pins)
+    refreshNeeded = false
+  }
+  async function save(name, pin) {
+    if (signal.aborted) return
+    if (refreshNeeded) await refresh()
+    if (pins.includes(name) === pin) return
+    const next = pin ? [...pins, name] : pins.filter(saved => saved !== name)
+    if (next.length > 8) throw new Error('Unpin a mod first. You can pin up to eight.')
+    try {
+      const result = await request('/auth/console-pins', {session: session.credential.id, pins: next}, signal)
+      if (!signal.aborted) confirm(result.pins)
+    } catch (err) {
+      if (signal.aborted) return
+      if (err.status === 409) throw sessionChanged()
+      if (!err.status || err.status === 200 || err.status >= 500) {
+        // A lost acknowledgement can follow a committed write. Read it back
+        // before issuing another full replacement from this sidebar.
+        refreshNeeded = true
+        await refresh()
+        if (pins.includes(name) === pin) return
+      }
+      throw err
+    }
+  }
   signal.addEventListener('abort', clear, {once: true})
   draw()
   return {
     select,
     control(ctx, button, name) {
       const toggle = button('btn outline sm', '', async () => {
-        const next = pins.includes(name) ? pins.filter(pin => pin !== name) : [...pins, name]
-        if (next.length > 8) throw new Error('Unpin a mod first. You can pin up to eight.')
-        toggle.disabled = true
-        try {
-          const result = await request('/auth/console-pins', {session: session.credential.id, pins: next}, ctx.signal)
-          if (ctx.signal.aborted) return
-          pins = result.pins
-          draw()
-          label()
-        } catch (err) {
-          if (err.status === 409) throw new Error('Your session changed. Reload before changing pins.')
-          throw err
-        } finally { toggle.disabled = false }
+        const pin = !pins.includes(name)
+        pending.add(name)
+        syncControl()
+        // Keep writes across detail navigation, but never across a shell reset.
+        const saving = saves.then(() => save(name, pin))
+        saves = saving.catch(() => {})
+        try { await saving }
+        finally {
+          pending.delete(name)
+          syncControl()
+        }
       })
-      function label() {
+      syncControl = () => {
+        if (ctx.signal.aborted || signal.aborted) return
         toggle.textContent = pins.includes(name) ? 'Unpin from sidebar' : 'Pin to sidebar'
+        toggle.disabled = pending.has(name)
       }
-      label()
+      syncControl()
       return toggle
     },
   }
