@@ -192,6 +192,28 @@ test('no memberships opens creation directly without listing private reservation
   assert.equal(calls.some(c => c.path === '/invoke'), false)
 })
 
+test('duplicate names offer an explicit open link, including memberships added after sign-in', async t => {
+  const {$, visible, calls} = await openConsole(t, '?new', (path, body) => {
+    if (path === '/auth/session') return Response.json({directory_only: true, memberships: ['pear'], credential: {identity_id: 'person:ada'}})
+    if (path === '/discover') return Response.json({result: orgMethods})
+    if (body?.name === 'organizations.create') return Response.json({result: {slug: 'plum', status: 'ready', url: 'https://plum.cdrop.dev/?private=1'}})
+    throw Error(path)
+  })
+  await visible('#new-org input')
+  const input = $('#new-org input')
+  for (const slug of ['pear', 'plum']) {
+    input.value = slug
+    input.dispatchEvent(new window.Event('input'))
+    assert.equal($('#new-org a'), null)
+    $('#new-org form').requestSubmit()
+    await visible('#new-org [role=alert] a')
+    assert.match($('#new-org [role=alert]').textContent, /already have/)
+    assert.equal($('#new-org a').href, 'https://' + slug + '.cdrop.dev/console/?open')
+    assert.equal(input.disabled, false)
+  }
+  assert.deepEqual(calls.filter(c => c.path === '/invoke').map(c => c.body), [{name: 'organizations.create', input: {slug: 'plum'}}])
+})
+
 test('invited members switch only among authenticated memberships and can create', async t => {
   const {$, visible} = await openConsole(t, '?org=stranger#org-settings', path => {
     if (path === '/auth/session') return Response.json({memberships: ['pear', 'plum'], credential: {identity_id: 'person:ada', owner: false}})
