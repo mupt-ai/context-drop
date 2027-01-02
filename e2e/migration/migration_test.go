@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"contextdrop.dev/context-drop/cmd/cdrop-migrate/migration"
 	"contextdrop.dev/context-drop/core"
 	"contextdrop.dev/context-drop/e2e/internal/harness"
 	"contextdrop.dev/context-drop/modkit"
 	"contextdrop.dev/context-drop/mods/hires"
 	"contextdrop.dev/context-drop/mods/storage"
+	"contextdrop.dev/context-drop/server/migration"
 	"github.com/jackc/pgx/v5"
 )
 
