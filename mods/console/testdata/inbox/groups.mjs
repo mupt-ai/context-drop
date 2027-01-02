@@ -27,8 +27,9 @@ try {
   for (let i = 0; i < 17; i++) groups.push(await invoke(setup, 'groups.create', {name: `Review team ${i}`, members: [member, offline]}));
   groups.sort((a, b) => a.id.localeCompare(b.id));
   const group = groups.at(-1), address = 'group:' + group.id;
+  const groupRow = page => recipient(page, new RegExp('^' + group.name + ' Group'));
   await pick(setup, group.name);
-  await recipient(setup, new RegExp(group.name + '.*Group')).waitFor();
+  await groupRow(setup).waitFor();
   await setup.context().close();
   await bob.context().close();
   await other.context().close();
@@ -37,7 +38,6 @@ try {
     const sender = await login('owner', width);
     const receiver = await login('member', width);
     const outsider = await login('canceled', width);
-    const groupRow = page => recipient(page, new RegExp('^' + group.name + ' Group'));
     await pick(outsider, address);
     await inbox(outsider).getByText('No matches.', {exact: true}).waitFor();
     assert.equal(await groupRow(outsider).count(), 0);
