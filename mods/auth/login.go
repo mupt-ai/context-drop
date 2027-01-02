@@ -22,6 +22,19 @@ type handler = func(modkit.Context, http.ResponseWriter, *http.Request)
 
 func (cfg Config) redirect(l *Login) string { return cfg.PublicURL + "/auth/" + l.Name + "/callback" }
 
+func (cfg Config) authorize(w http.ResponseWriter, r *http.Request, l *Login, state, verifier string) {
+	q := url.Values{"response_type": {"code"}, "client_id": {l.ClientID}, "scope": {l.Scope}, "state": {state},
+		"redirect_uri": {cfg.redirect(l)}, "code_challenge": {hash(verifier)}, "code_challenge_method": {"S256"}}
+	http.Redirect(w, r, l.AuthURL+"?"+q.Encode(), 302)
+}
+
+func (l *Login) verifierCookie() string {
+	if l.brokered {
+		return "__Host-cdrop-oauth"
+	}
+	return "cd_oauth"
+}
+
 func (cfg Config) start(l *Login) handler {
 	return func(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {
 		state, verifier := secret(), secret()
@@ -30,18 +43,21 @@ func (cfg Config) start(l *Login) handler {
 			w.WriteHeader(503)
 			return
 		}
-		q := url.Values{"response_type": {"code"}, "client_id": {l.ClientID}, "scope": {l.Scope}, "state": {state},
-			"redirect_uri": {cfg.redirect(l)}, "code_challenge": {hash(verifier)}, "code_challenge_method": {"S256"}}
-		http.SetCookie(w, cfg.cookie("cd_oauth", verifier, 600))
-		http.Redirect(w, r, l.AuthURL+"?"+q.Encode(), 302)
+		privateResponse(w)
+		http.SetCookie(w, cfg.cookie(l.verifierCookie(), verifier, 600))
+		cfg.authorize(w, r, l, state, verifier)
 	}
 }
 
 func (cfg Config) callback(l *Login) handler {
 	return func(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		privateResponse(w)
 		q := r.URL.Query()
-		cookie, err := r.Cookie("cd_oauth")
+		if cfg.GoogleBroker && l.Name == "google" && strings.HasPrefix(q.Get("state"), "broker.") {
+			cfg.brokerCallback(ctx, w, r, l)
+			return
+		}
+		cookie, err := r.Cookie(l.verifierCookie())
 		if err != nil || len(q.Get("state")) != 43 || len(cookie.Value) != 43 {
 			w.WriteHeader(400)
 			return
@@ -51,17 +67,12 @@ func (cfg Config) callback(l *Login) handler {
 			w.WriteHeader(400)
 			return
 		}
-		http.SetCookie(w, cfg.cookie("cd_oauth", "", -1))
+		http.SetCookie(w, cfg.cookie(l.verifierCookie(), "", -1))
 		if q.Get("code") == "" || q.Has("error") {
 			w.WriteHeader(403)
 			return
 		}
-		token, err := l.token(ctx, q.Get("code"), cookie.Value, cfg.redirect(l))
-		if err != nil {
-			w.WriteHeader(403)
-			return
-		}
-		who, err := l.who(ctx, token)
+		who, err := l.exchange(ctx, q.Get("code"), cookie.Value, cfg.redirect(l))
 		if err != nil {
 			w.WriteHeader(403)
 			return

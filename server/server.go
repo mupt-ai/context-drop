@@ -105,7 +105,8 @@ func New(c Config) (*Server, error) {
 	agentConfig := s.agentConfig()
 	agentConfig.Ask = c.Ask
 	identity := auth.Mod(auth.Config{
-		PublicURL: c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, DirectoryOnly: c.DirectoryOnly, Logins: c.Logins,
+		GoogleBroker: c.GoogleBroker,
+		PublicURL:    c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, DirectoryOnly: c.DirectoryOnly, Logins: c.Logins,
 		OnCredentialRevoke: s.revoke,
 		OnMachineRevoke: func(ctx context.Context, machine string) error {
 			return agentConfig.RevokeMachine(ctx, s.host, machine)
