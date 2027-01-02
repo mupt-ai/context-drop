@@ -112,8 +112,14 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
   #machines-panel .machine-actions .btn { min-height: 32px; height: auto; max-width: 90px; margin: 0; white-space: normal; }
 }
 @media (max-width: 360px) {
+  #machines-panel table { table-layout: fixed; }
   #machines-panel :is(th, td) { padding-inline: 6px; }
+  #machines-panel th:nth-child(2), #machines-panel th.machine-seen { width: 64px; }
+  #th-machine-actions { width: 88px; }
   #machines-panel .machine-avatar { display: none; }
+  #machines-panel .machine-browse { display: block; max-width: 100%; overflow-wrap: anywhere; }
+  #machines-panel .machine-actions { max-width: 100%; }
+  #machines-panel .machine-actions .btn { padding-inline: 3px; text-align: center; overflow-wrap: anywhere; }
 }
 .machine-roster, .layout-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 60vh; overflow-y: auto; }
 .machine-roster .btn { justify-content: flex-start; min-height: 36px; }
