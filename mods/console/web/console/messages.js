@@ -11,6 +11,8 @@ const button = (glyph, label, action) => el("button", {
 const fileSize = size => size < 1024 ? size + " B" : Math.ceil(size / 1024) + " KiB";
 const typedRecipient = id => /^(person|machine|agent|key):[\w][\w.-]{0,127}$/.test(id);
 const groupAddress = id => id.startsWith("group:");
+const groupLookupError = "Could not load groups. Try New Message again.";
+const missingLink = "This link doesn’t match a conversation or message in your mailbox.";
 const mailboxPage = () => location.hash.slice(1).split(/[/?]/)[0];
 // The shell replaces the screen on Back/Forward. Carry drafts across that
 // same-mailbox remount only, keyed by the shell’s authenticated session.
@@ -61,7 +63,7 @@ export async function mount(ctx) {
   const phone = matchMedia("(max-width: 860px)"), roomy = matchMedia("(min-width: 1320px)");
   const href = (id, hit) => "#" + page + (id ? "/" + encodeURIComponent(id) : "") + (hit ? "/" + encodeURIComponent(hit) : "");
   let current = "", picking = false, timer, polling = false, reading = false, opened = false;
-  let docked = true, missing = false;
+  let docked = true, routeNotice = "";
   let visible = [], turns = [], generation = 0;
   signal.addEventListener("abort", () => {
     clearInterval(timer);
@@ -106,6 +108,7 @@ export async function mount(ctx) {
     groupLoad ??= pages("groups.list", 16).then(rows => {
       if (signal.aborted) return;
       groupLookupFailed = false;
+      if (routeNotice === groupLookupError) routeNotice = "";
       const previous = groups.get(current);
       // Native send validates the full roster (max 16) before omitting the sender.
       // Keep only eligible names; copies belong to individual chats, not groups.
@@ -117,7 +120,6 @@ export async function mount(ctx) {
       }
     }, () => {
       groupLookupFailed = true;
-      report(new Error("Could not load groups. Try New Message again."));
     }).finally(() => {
       groupLoad = undefined;
       if (!signal.aborted && picking) list();
@@ -235,7 +237,7 @@ export async function mount(ctx) {
       if (unread(m)) counts.set(id, (counts.get(id) || 0) + 1);
     }
     ctx.count(page, messages.filter(unread).length);
-    const empty = !chats.size && !hires.size && !current && !picking && !missing;
+    const empty = !chats.size && !hires.size && !current && !picking && !routeNotice;
     root.classList.toggle("none", empty);
     get("none").hidden = !empty;
     all.textContent = picking ? "New Message" : "Chats";
@@ -267,7 +269,8 @@ export async function mount(ctx) {
     const rows = get("rows"), focused = rows.contains(document.activeElement) && document.activeElement.getAttribute("href");
     const emptyText = picking && groupLoad ? "Loading groups…" : q ? "No matches."
       : picking ? "Enter a recipient’s identity to start a chat." : "No conversations.";
-    rows.replaceChildren(...(missing ? [el("p", { class: "chat-note", role: "status" }, "This link doesn’t match a conversation or message in your mailbox.")] : []),
+    const notice = picking ? (!groupLoad && groupLookupFailed && groupLookupError) : routeNotice;
+    rows.replaceChildren(...(notice ? [el("p", { class: "chat-note", role: "status" }, notice)] : []),
       ...(nodes.length ? nodes : [note(emptyText)]));
     if (focused) nodes.find(node => node.getAttribute("href") === focused)?.focus({ preventScroll: true });
   }
@@ -368,7 +371,7 @@ export async function mount(ctx) {
     const follow = bottom || nearEnd(), top = scroll.scrollTop;
     list();
     const hire = hires.get(current);
-    visible = missing ? [] : hire ? turns : history().filter(m => !current || peer(m) === current);
+    visible = routeNotice ? [] : hire ? turns : history().filter(m => !current || peer(m) === current);
     get("day").hidden = false;
     peerLabel.textContent = current ? name(current) : "";
     const group = groupAddress(current);
@@ -420,8 +423,7 @@ export async function mount(ctx) {
     interrupted.hidden = picking || !current || !draft.interrupted;
     interrupted.textContent = group ? "Send outcome unknown. Check individual chats before sending again."
       : "Send outcome unknown. Check the conversation before sending again.";
-    groupReceipt.hidden = reply.hidden || !group || !draft.sentTo;
-    groupReceipt.textContent = groupReceipt.hidden ? "" : `Sent to ${draft.sentTo} ${draft.sentTo === 1 ? "member" : "members"}.`;
+    groupReceipt.hidden = true;
     box.placeholder = (draft.parent ? "Reply to " : "Message ") + name(current);
     box.value = draft.text;
     attach.hidden = !!hire || !has("messages.download");
@@ -457,7 +459,7 @@ export async function mount(ctx) {
       const hit = hireHit;
       hireHit = undefined;
       if (!jump(hit)) {
-        missing = true;
+        routeNotice = missingLink;
         await open("", undefined, { explicit: false });
       }
     }
@@ -516,7 +518,7 @@ export async function mount(ctx) {
       return;
     }
     if (hit && !jump(hit)) {
-      missing = true;
+      routeNotice = missingLink;
       return open("", undefined, { explicit: false });
     }
     if (parent || (focus && groupAddress(current))) box.focus();
@@ -545,7 +547,7 @@ export async function mount(ctx) {
     else (root.classList.contains("none") ? first : start).focus();
   }
   async function follow(id, hit, parent) {
-    missing = false;
+    routeNotice = "";
     setAddress(id, hit);
     await open(id, hit, { parent, focus: true });
   }
@@ -562,10 +564,7 @@ export async function mount(ctx) {
     if (!id || submit.disabled || draft.busy || reply.hidden) return;
     const body = draft.text;
     draft.busy = true;
-    if (group) {
-      delete draft.sentTo;
-      groupReceipt.hidden = true;
-    }
+    groupReceipt.hidden = true;
     let sentTo;
     fit();
     try {
@@ -599,10 +598,13 @@ export async function mount(ctx) {
         }
       }
       if (signal.aborted) return;
-      if (group) drafts.set(id, { text: "", sentTo });
-      else drafts.delete(id);
+      drafts.delete(id);
       if (current === id) {
         composer();
+        if (!picking && sentTo) {
+          groupReceipt.textContent = `Sent to ${sentTo} ${sentTo === 1 ? "member" : "members"}.`;
+          groupReceipt.hidden = false;
+        }
         box.focus();
         if (!hire) render(true);
         else {
@@ -647,6 +649,7 @@ export async function mount(ctx) {
         !event.target.closest("button,a")) return activatePreview();
   });
   on(box, "input", () => {
+    groupReceipt.hidden = true;
     drafts.get(current).text = box.value;
     fit();
     return activatePreview();
@@ -747,20 +750,23 @@ export async function mount(ctx) {
     // silently open a different conversation.
     const messages = history(), parts = location.hash.slice(1).split("/");
     let id, hit;
-    missing = false;
+    routeNotice = "";
     try {
       [, id, hit] = parts.map(decodeURIComponent);
       if (id && groupAddress(id) && parts.length === 2 && canGroup) {
         await loadGroups();
         if (signal.aborted || generation || picking) return;
-        if (groupLookupFailed) return open("", undefined, { explicit: false });
+        if (groupLookupFailed) {
+          routeNotice = groupLookupError;
+          return open("", undefined, { explicit: false });
+        }
       }
       const known = id === "all" || (id && (!agents || isAgent(id)) &&
         (groups.has(id) || hires.has(id) || contacts.has(id) || messages.some(m => peer(m) === id) || (canSend && typedRecipient(id))));
-      missing = parts.length > 1 && (!known || parts.length > 3 || (parts.length === 3 &&
-        !messages.some(m => m.id === hit && peer(m) === id) && !(hit && hires.has(id))));
-    } catch { missing = true; }
-    if (missing) return open("", undefined, { explicit: false });
+      if (parts.length > 1 && (!known || parts.length > 3 || (parts.length === 3 &&
+        !messages.some(m => m.id === hit && peer(m) === id) && !(hit && hires.has(id))))) routeNotice = missingLink;
+    } catch { routeNotice = missingLink; }
+    if (routeNotice) return open("", undefined, { explicit: false });
     if (id) return open(id, hit);
     const newest = messages.length ? peer(messages.at(-1)) : "";
     return open(phone.matches ? "" : newest, undefined, { explicit: false });

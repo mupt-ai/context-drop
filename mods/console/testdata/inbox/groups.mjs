@@ -65,11 +65,16 @@ try {
       await box(sender).fill('Draft during directory outage');
       await sender.route(org + '/invoke', failLookup);
       await pick(sender, address);
-      await sender.getByRole('alert').filter({hasText: 'Could not load groups'}).waitFor();
+      const lookupError = inbox(sender).getByRole('status').filter({hasText: 'Could not load groups'});
+      await lookupError.waitFor();
       assert.equal(await groupRow(sender).count(), 0, 'do not offer a stale picker result');
       await inbox(sender).getByRole('button', {name: 'Cancel', exact: true}).click();
       assert.equal(await box(sender).inputValue(), 'Draft during directory outage');
       await sender.unroute(org + '/invoke', failLookup);
+      await pick(sender, address);
+      await groupRow(sender).click();
+      assert.equal(await lookupError.count(), 0);
+      assert.equal(await box(sender).inputValue(), 'Draft during directory outage');
       console.log('Group lookup failure does not invalidate an open draft or offer stale picker entries');
     }
     const body = `Ordinary group send at ${width}px`;
@@ -78,8 +83,11 @@ try {
     if (width === 390) await send(sender).tap();
     else await box(sender).press('Enter');
     assert.deepEqual((await request).postDataJSON().input, {to: address, body});
-    await inbox(sender).getByRole('status').filter({hasText: 'Sent to 2 members.'}).waitFor();
+    const receipt = inbox(sender).getByRole('status').filter({hasText: 'Sent to 2 members.'});
+    await receipt.waitFor();
     assert.equal(await box(sender).inputValue(), '');
+    await box(sender).fill('Next draft');
+    await receipt.waitFor({state: 'hidden'});
     const out = await mail(sender, body), received = await mail(receiver, body);
     assert.deepEqual(out.map(m => m.to).sort(), [member, offline].sort(), 'sender has outgoing history but no self copy');
     assert.ok(out.every(m => m.from === owner && m.reply_bounded === false));
