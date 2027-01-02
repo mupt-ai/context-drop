@@ -158,12 +158,17 @@ export async function mount(ctx) {
   }
 
   function setupSteps(code) {
-    const step = (n, text, body) => el("li", { class: "step" }, el("div", { class: "step-head" }, el("span", { class: "step-n", "aria-hidden": "true" }, n), text), body);
-    const guide = el("a", { class: "link", href: "https://github.com/mupt-ai/context-drop/blob/main/client/release/transition.md",
+    const step = (n, text, ...body) => el("li", { class: "step" }, el("div", { class: "step-head" }, el("span", { class: "step-n", "aria-hidden": "true" }, n), text), body);
+    const guide = el("a", { class: "link", href: "https://github.com/mupt-ai/context-drop/blob/main/client/release/transition.md#choose-and-verify-the-package",
       target: "_blank", rel: "noopener noreferrer" }, "Install the native cdrop CLI");
+    const login = `login ${location.origin}`;
+    const sideBySide = el("details", { class: "machine-side-by-side" },
+      el("summary", {}, "Installed using the guide in step 1?"),
+      note("Run this instead in a fresh terminal on the new machine. It keeps the native login separate from your legacy profile."),
+      copy(`CDROP_HOME="$HOME/.cdrop-native/state" "$HOME/.cdrop-native/bin/cdrop" ${login}`, true));
     return el("ol", { class: "steps-list copies" },
       step(1, guide),
-      step(2, "Run this on the new machine", copy(`cdrop login ${location.origin}`, true)),
+      step(2, "On the new machine, if cdrop is already your native CLI", copy(`cdrop ${login}`, true), sideBySide),
       code && step(3, "Enter the code from your terminal", field("Device code", code)));
   }
 
