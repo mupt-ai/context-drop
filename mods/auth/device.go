@@ -110,7 +110,7 @@ func (cfg Config) deviceApprove(ctx modkit.Context, w http.ResponseWriter, r *ht
 	machine, err := one[string](ctx, "approve", args{"code": hash(plainCode(in.Code)), "person": c.PersonID})
 	if err != nil {
 		if form {
-			cfg.renderDevice(w, 400, true, "", "Invalid or expired code. Check your terminal or run cdrop login again.")
+			cfg.renderDevice(w, 400, true, "", "Invalid or expired code. Check your terminal or rerun your original command for a new code.")
 			return
 		}
 		http.Error(w, "Invalid or expired code.", 400)
