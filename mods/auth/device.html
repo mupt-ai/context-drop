@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Override the edge's no-referrer default so same-origin form posts retain Origin. -->
+<meta name="referrer" content="same-origin">
+<title>{{if .Machine}}Machine Approved{{else}}Connect a Machine{{end}} · context-drop</title>
+<link rel="icon" href="/console/shared/mark.svg">
+<link rel="stylesheet" href="/console/shared/base.css">
+<link rel="stylesheet" href="/console/styles">
+<link rel="stylesheet" href="/console/console/screens/screens.css">
+</head>
+<body>
+<main class="solo">
+  <div class="solo-in">
+    <div class="wordmark">
+      <img class="mark" src="/console/shared/mark.svg" alt="">
+      <span class="wordmark-name"><strong>context-drop</strong><span>by dari.dev</span></span>
+    </div>
+    <section class="screen">
+      {{if .Machine}}
+      <div class="screen-head">
+        <h1>Machine Approved</h1>
+        <p>Return to your terminal on <strong>{{.Machine}}</strong> to finish connecting. You can close this tab.</p>
+      </div>
+      <a class="btn outline lg block" href="/console/#machines">View Machines</a>
+      {{else if .SignedIn}}
+      <div class="screen-head">
+        <h1>Connect a Machine</h1>
+        <p>Enter the code from your terminal. Only approve a login you started on your own machine.</p>
+      </div>
+      <form class="form" method="post" action="/auth/device/approve">
+        <label class="field left"><span>Device code</span>
+          <input class="input otp" name="code" required maxlength="16" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus>
+        </label>
+        {{if .Problem}}<div class="notice error" role="alert">{{.Problem}}</div>{{end}}
+        <button class="btn primary lg block" type="submit">Approve Machine</button>
+      </form>
+      {{else}}
+      <div class="screen-head">
+        <h1>Connect a Machine</h1>
+        <p>Sign in to enter your device code.</p>
+      </div>
+      <div class="stack">
+        {{if .Problem}}<div class="notice error" role="alert">{{.Problem}}</div>{{end}}
+        {{range .Logins}}
+        <a class="btn outline lg block" href="/auth/{{.Name}}/start?next=/auth/device">Continue With {{if eq .Name "github"}}GitHub{{else if eq .Name "google"}}Google{{else}}{{.Name}}{{end}}</a>
+        {{else}}<p class="notice quiet">Sign-in unavailable.</p>{{end}}
+      </div>
+      {{end}}
+    </section>
+  </div>
+</main>
+</body>
+</html>
