@@ -60,6 +60,32 @@ function go(page) {
   if (screens.has(page)) window.location.hash = page
 }
 
+function legacyMachineLinkNotice(fragment, search) {
+  const hire = 'This legacy hire permissions link is not supported here.'
+  try {
+    decodeURIComponent(search) // URLSearchParams accepts malformed escapes.
+    const params = new URLSearchParams(search)
+    const keys = [...params.keys()]
+    if (new Set(keys).size !== keys.length || [...params.values()].some(value => !value.trim())) return ''
+    if (fragment) {
+      // The old bookmark writer encoded the org, machine and optional hire separately.
+      // A query other than the old shell's org selector might name another landing.
+      if (search && (keys.length !== 1 || !params.has('org'))) return ''
+      const [page, section, ...selectors] = fragment.split('/')
+      if (page === '#machines' && section === 'permissions' && (selectors.length === 2 || selectors.length === 3)
+        && selectors.every(part => !/[?#]/.test(part) && decodeURIComponent(part).trim())) return hire
+      return ''
+    }
+    // On the bare console only, match the complete historical query shapes.
+    if (!params.has('org')) return ''
+    if (params.has('hire_access') && keys.length === (params.has('hire') ? 3 : 2)) return hire
+    if (params.has('machine_access_request') && keys.length === 2) return 'This legacy machine access request link is not supported here.'
+  } catch {
+    // Malformed selectors are not historical links we can identify.
+  }
+  return ''
+}
+
 async function route() {
   if (!session || session.directory_only) return
   const fragment = window.location.hash
@@ -73,6 +99,10 @@ async function route() {
   const hash = window.location.hash.slice(1).split(/[/?]/)[0]
   const page = screens.has(hash) ? hash : 'agents'
   $('content').classList.toggle('fill', page === 'inbox' || page === 'messages')
+  const notice = legacyMachineLinkNotice(fragment, window.location.search)
+  const status = $('legacy-machine-link')
+  status.classList.toggle('notice', !!notice)
+  status.textContent = notice
   const root = templates.get(page).cloneNode(true)
   $('v-' + page).replaceWith(root)
   for (const name of screens.keys()) show('v-' + name, name === page)
