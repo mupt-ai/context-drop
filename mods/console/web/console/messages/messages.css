@@ -358,6 +358,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .rows.info .text-btn { margin: -2px -4px; color: hsl(var(--foreground)); text-decoration: underline; text-decoration-color: hsl(var(--foreground) / 0.35); text-underline-offset: 4px; }
 .keys { display: inline-flex; gap: 4px; }
 .batch { display: grid; gap: 2px; margin: -8px; }
+.group-copies { padding: 0; list-style: none; overflow-wrap: anywhere; }
 .batch-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; border-radius: 6px; color: inherit; text-decoration: none; transition: background-color .15s; }
 .batch-row:hover { background: hsl(var(--foreground) / 0.06); }
 .batch-row .who-text { flex: 1; }
