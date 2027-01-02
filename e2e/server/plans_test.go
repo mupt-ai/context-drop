@@ -95,7 +95,7 @@ func testSubscriptionWorker(t *testing.T, origin string, call ownerRPC) {
 	if step(w) == nil {
 		t.Fatal("model budget exceeded")
 	}
-	if _, err := hires.Finish(agent, hires.FinishInput{ID: h.ID, Lease: w.Lease, Reply: "done"}); err != nil {
+	if _, err := hires.Finish(agent, hires.FinishInput{ID: h.ID, Lease: w.Lease, Reply: "done", Memory: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	next := claim()
