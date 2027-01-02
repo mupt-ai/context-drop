@@ -115,6 +115,8 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
   #machines-panel table { table-layout: fixed; }
   #machines-panel :is(th, td) { padding-inline: 6px; }
   #machines-panel th:nth-child(2), #machines-panel th.machine-seen { width: 64px; }
+  #machines-panel td:nth-child(2) { padding-inline-end: 0; }
+  #machines-panel .status { gap: 3px; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
   #th-machine-actions { width: 88px; }
   #machines-panel .machine-avatar { display: none; }
   #machines-panel .machine-browse { display: block; max-width: 100%; overflow-wrap: anywhere; }
