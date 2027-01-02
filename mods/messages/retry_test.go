@@ -24,7 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func retryDatabase(t *testing.T) string {
+func retryDatabase(t *testing.T, repeatableRead bool) string {
 	t.Helper()
 	base := os.Getenv("CONTEXT_DROP_TEST_POSTGRES")
 	if base == "" {
@@ -55,6 +55,11 @@ func retryDatabase(t *testing.T) string {
 			t.Error(err)
 		}
 	})
+	if repeatableRead {
+		if _, err := conn.Exec(t.Context(), "ALTER DATABASE "+name+" SET default_transaction_isolation TO 'repeatable read'"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return u.String()
 }
 
@@ -115,7 +120,12 @@ func (c retryClient) Invoke(method string, in json.RawMessage) (json.RawMessage,
 }
 
 func TestDirectSendRetry(t *testing.T) {
-	db := retryDatabase(t)
+	t.Run("default", func(t *testing.T) { testDirectSendRetry(t, false) })
+	t.Run("repeatable_read", func(t *testing.T) { testDirectSendRetry(t, true) })
+}
+
+func testDirectSendRetry(t *testing.T, repeatableRead bool) {
+	db := retryDatabase(t, repeatableRead)
 	var notices atomic.Int32
 	left, stopLeft := retryRelay(t, db, "primary", &notices)
 	right, stopRight := retryRelay(t, db, "primary", &notices)

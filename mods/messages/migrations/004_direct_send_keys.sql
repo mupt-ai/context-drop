@@ -11,8 +11,9 @@ DECLARE
     payload uuid;
     created boolean;
 BEGIN
-    -- Take the cursor writer lock before reading. The SELECT after this wait
-    -- gets a fresh snapshot, so it sees a concurrent winner's committed key.
+    -- Take the cursor writer lock before reading. Under READ COMMITTED the
+    -- SELECT after the wait sees the winner. With an older snapshot, the
+    -- unique index blocks duplicate creation and the caller retries the query.
     PERFORM pg_advisory_xact_lock('messages'::regclass::bigint);
     SELECT * INTO mail FROM messages
     WHERE "from" = request->>'caller' AND "to" = request->>'to'

@@ -4,6 +4,7 @@ package messages
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"unicode"
@@ -150,6 +151,12 @@ func (c Config) sendOnce(ctx modkit.Context, args map[string]any) ([]api.Message
 		Created bool        `json:"created"`
 	}
 	rows, err := storage.Query[result](ctx, "send_once", args)
+	var e *modkit.Error
+	if errors.As(err, &e) && e.Code == "conflict" {
+		// A repeatable-read transaction can miss the winner in its snapshot.
+		// A unique violation rolls it back; check again in a fresh transaction.
+		rows, err = storage.Query[result](ctx, "send_once", args)
+	}
 	if err != nil {
 		return nil, err
 	}
