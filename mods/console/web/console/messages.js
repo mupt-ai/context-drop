@@ -9,6 +9,11 @@ const button = (glyph, label, action) => el("button", {
   type: "button", class: "icon-btn", title: label, "aria-label": label, ...action,
 }, icon(glyph));
 const fileSize = size => size < 1024 ? size + " B" : Math.ceil(size / 1024) + " KiB";
+const typedRecipient = id => /^(person|machine|agent|key):[\w][\w.-]{0,127}$/.test(id);
+const mailboxPage = () => location.hash.slice(1).split(/[/?]/)[0];
+// The shell replaces the screen on Back/Forward. Carry drafts across that
+// same-mailbox remount only, keyed by the shell’s authenticated session.
+const historyDrafts = new WeakMap();
 async function upload(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
@@ -16,6 +21,12 @@ async function upload(file) {
   return { name: file.name, data: btoa(binary) };
 }
 const day = date => date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+function dayName(iso) {
+  const date = day(new Date(iso)), yesterday = new Date();
+  if (date === day(yesterday)) return "Today";
+  yesterday.setDate(yesterday.getDate() - 1);
+  return date === day(yesterday) ? "Yesterday" : date;
+}
 const time = (iso, brief = false) => {
   if (!iso) return null;
   const date = new Date(iso);
@@ -32,7 +43,10 @@ export async function mount(ctx) {
   const prefix = agents ? "agent-chat-" : "chat-";
   const get = id => root.querySelector("#" + prefix + id);
   const original = Array.from(root.childNodes, n => n.cloneNode(true));
-  const contacts = new Map(), mail = new Map(), hires = new Map(), drafts = new Map();
+  const contacts = new Map(), mail = new Map(), hires = new Map();
+  const saved = historyDrafts.get(session);
+  const drafts = saved?.page === page ? saved.drafts : new Map();
+  historyDrafts.set(session, { page, drafts });
   const peer = m => m.from === me ? m.to : m.from;
   const unread = m => m.to === me && !m.read_at;
   const isAgent = id => id.startsWith("agent:");
@@ -41,10 +55,19 @@ export async function mount(ctx) {
   const on = (node, type, fn) => node.addEventListener(type, event => {
     try { Promise.resolve(fn(event)).catch(report); } catch (err) { report(err); }
   }, { signal });
-  let current = "", picking = false, timer, polling = false, reading = false;
+  const phone = matchMedia("(max-width: 860px)"), roomy = matchMedia("(min-width: 1320px)");
+  const href = (id, hit) => "#" + page + (id ? "/" + encodeURIComponent(id) : "") + (hit ? "/" + encodeURIComponent(hit) : "");
+  let current = "", picking = false, timer, polling = false, reading = false, opened = false;
+  let docked = true, missing = false;
   let visible = [], turns = [], generation = 0;
   signal.addEventListener("abort", () => {
     clearInterval(timer);
+    if (mailboxPage() !== page) historyDrafts.delete(session);
+    else for (const [id, draft] of drafts) {
+      // The request may already have committed. Never re-offer submitted
+      // text or attachments as an unsent draft after an aborted request.
+      if (draft.busy) drafts.set(id, draft.submitted ? { text: "", interrupted: true } : { ...draft, busy: false });
+    }
     root.classList.remove("reading", "none", "list-closed", "with-side");
     root.replaceChildren(...original);
   }, { once: true });
@@ -108,8 +131,8 @@ export async function mount(ctx) {
   if (signal.aborted) return;
 
   const scroll = get("scroll"), thread = get("thread"), search = get("search"), sideSearch = get("side-search");
-  const toggle = button("down", "Collapse chats", { "aria-expanded": "true" });
-  const all = el("a", { href: "#" + page, "data-open": "" }, "Chats");
+  const toggle = button("chevron", "Collapse chats", { "aria-expanded": "true", "aria-controls": prefix + "rows" });
+  const all = el("a", { "data-open": "" }, "Chats");
   get("all-band").replaceChildren(el("h2", {}, all), toggle);
   const canSend = has("messages.send");
   let start = get("new"), first = get("new-first"), reply = get("reply");
@@ -125,11 +148,14 @@ export async function mount(ctx) {
     label.style.flex = "1";
     find.append(label, start);
     reply = el("div", { hidden: "" });
-    reply.style.padding = "0 16px 16px";
     root.querySelector(".chat-main").append(div("chat-foot", reply));
   }
+  reply.classList.add("chat-reply");
+  const interrupted = el("p", { class: "chat-note", role: "status", hidden: "" },
+    "Send outcome unknown. Check the conversation before sending again.");
+  reply.before(interrupted);
   first.hidden = start.hidden = !canSend;
-  get("empty").replaceChildren(el("h2", {}, "No messages yet"), canSend && el("p", {}, "Start a conversation with a new message."));
+  get("empty").replaceChildren(el("h3", {}, "No Messages Yet"), canSend && el("p", {}, "Start a conversation with a new message."));
   const box = el("textarea", { class: "input growing", rows: 1, "aria-label": "Message" });
   const submit = button("send-up", "Send (Enter)", { type: "submit", class: "btn primary" });
   const tray = div("draft-files"), status = el("span", { class: "send-status", role: "status" });
@@ -138,23 +164,29 @@ export async function mount(ctx) {
   const form = el("form", { class: "chat-composer" }, tray, picker, attach, box, status, submit);
   reply.append(form);
   get("jump-text").textContent = "Latest";
+  const dayLabel = span("chat-day-name"), peerLabel = span("chat-peer-name");
+  get("day").replaceChildren(peerLabel, dayLabel);
   get("day").removeAttribute("aria-hidden");
+  const detailsToggle = get("details-toggle");
 
   function avatar(id) {
-    const face = id.startsWith("person:") ? name(id).slice(0, 1).toUpperCase() : icon(id.startsWith("machine:") ? "monitor" : "terminal");
-    return el("span", { class: "ava", title: id }, span("ava-face", face));
+    const face = id.startsWith("person:") ? name(id).slice(0, 1).toUpperCase() : icon("monitor");
+    const kind = contacts.get(id)?.kind;
+    const mark = isAgent(id) && span("ava-kind", icon(["claude", "codex", "pi", "opencode"].includes(kind) ? kind : "bot"));
+    return el("span", { class: "ava", title: id, "aria-hidden": "true" }, span("ava-face", face), mark);
   }
   const matches = (text, q) => text.toLowerCase().includes(q);
   // Local sends may be visible before earlier incoming mail arrives on poll.
   const history = () => [...mail.values()].filter(m => !agents || isAgent(peer(m)))
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  function row(id, last, count, q) {
+  function row(id, last, count) {
     const profile = contacts.get(id);
     const sub = hires.has(id) ? "Hire · " + profile.state : [id, profile?.email, profile?.state].filter(Boolean).join(" · ");
     const link = el("a", { class: "chat-row " + (agents ? "chat-conversation" : "inbox-row") + (count ? " unread" : ""),
-      href: "#" + page, "data-open": id, title: sub, "aria-current": current === id ? "true" : undefined });
-    if (agents && last && !picking && !q) {
-      const participant = who => span("chat-participant", avatar(who), span("chat-participant-name", name(who)));
+      href: href(id), "data-open": id, title: sub, "aria-current": current === id ? "true" : undefined });
+    if (agents && last && !picking) {
+      const participant = who => span("chat-participant", avatar(who),
+        span("chat-participant-name", who === me ? (session.person?.name || name(who)) : name(who)));
       link.append(span("chat-participants", participant(me), participant(id)),
         span("chat-conversation-meta", time(last.created_at, true), !!count && span("unread-dot")));
     } else {
@@ -176,10 +208,14 @@ export async function mount(ctx) {
       if (unread(m)) counts.set(id, (counts.get(id) || 0) + 1);
     }
     ctx.count(page, messages.filter(unread).length);
-    const empty = !chats.size && !hires.size && !current && !picking;
+    const empty = !chats.size && !hires.size && !current && !picking && !missing;
     root.classList.toggle("none", empty);
     get("none").hidden = !empty;
     all.textContent = picking ? "New Message" : "Chats";
+    if (!picking && chats.size > 1) all.href = href("all");
+    else all.removeAttribute("href");
+    if (all.hasAttribute("href") && location.hash === href("all")) all.setAttribute("aria-current", "true");
+    else all.removeAttribute("aria-current");
     search.placeholder = picking ? (agents ? "Agent name or ID" : "Name, email or identity") : "Search";
     start.replaceChildren(icon(picking ? "x" : "pencil"));
     start.setAttribute("aria-label", start.title = picking ? "Cancel" : "New Message");
@@ -188,47 +224,63 @@ export async function mount(ctx) {
     if (current) ids.add(current);
     for (const id of picking ? contacts.keys() : hires.keys()) if (id !== me) ids.add(id);
     const address = search.value.trim();
-    if (picking && /^(person|machine|agent|key):[\w][\w.-]{0,127}$/.test(address)) ids.add(address);
+    if (picking && typedRecipient(address)) ids.add(address);
     for (const id of ids) {
       if (agents && !isAgent(id)) continue;
       if (!matches([name(id), id, contacts.get(id)?.email].join(" "), q)) continue;
-      nodes.push(row(id, chats.get(id), counts.get(id), q));
+      nodes.push(row(id, chats.get(id), counts.get(id)));
     }
     if (q && !picking) {
       const hits = messages.filter(m => matches(unmarked(m.body), q)).reverse();
       if (hits.length) nodes.push(div("chat-label", "Messages"));
-      for (const m of hits) nodes.push(el("a", { class: "chat-row hit", href: "#" + page, "data-open": peer(m), "data-hit": m.id },
+      for (const m of hits) nodes.push(el("a", { class: "chat-row hit", href: href(peer(m), m.id), "data-open": peer(m), "data-hit": m.id },
         avatar(peer(m)), span("chat-row-text", span("chat-row-top", name(peer(m)), time(m.created_at, true)), snippet(unmarked(m.body), q))));
     }
-    get("rows").replaceChildren(...(nodes.length ? nodes : [note(q ? "No matches." : "Enter a recipient’s identity to start a chat.")]));
+    const rows = get("rows"), focused = rows.contains(document.activeElement) && document.activeElement.getAttribute("href");
+    rows.replaceChildren(...(missing ? [el("p", { class: "chat-note", role: "status" }, "This link doesn’t match a conversation or message in your mailbox.")] : []),
+      ...(nodes.length ? nodes : [note(q ? "No matches." : picking ? "Enter a recipient’s identity to start a chat." : "No conversations.")]));
+    if (focused) nodes.find(node => node.getAttribute("href") === focused)?.focus({ preventScroll: true });
   }
 
   function side(open) {
     root.classList.toggle("with-side", open);
     get("side").hidden = !open;
-    get("details-toggle").setAttribute("aria-expanded", String(open));
-    get("details-toggle").setAttribute("aria-label", open ? "Hide Details" : "Show Details");
-    if (open) sideSearch.focus();
+    detailsToggle.setAttribute("aria-expanded", String(open));
+    detailsToggle.setAttribute("aria-label", open ? "Hide Details" : "Show Details");
   }
-  function details() {
-    const person = contacts.get(current);
-    const facts = [["Identity", current], ["Email", person?.email], ["Machine", person?.machine_id],
-      ["State", person?.state], ["Owner", person?.owner], ["Messages", String(visible.length)]];
-    get("side-agents").replaceChildren(div("side-agent side-agent-summary", avatar(current),
-      span("side-agent-text", span("side-agent-name", name(current)))), div("side-part", el("dl", { class: "facts" },
-      facts.filter(([, value]) => value).map(([label, value]) => div("fact", el("dt", {}, label), el("dd", {}, value))))));
+  function searchThread() {
     const results = get("side-results"), q = sideSearch.value.trim().toLowerCase();
     results.hidden = !q;
     const hits = q ? visible.filter(m => matches(unmarked(m.body), q)).reverse() : [];
-    results.replaceChildren(...(hits.length ? hits.map(m => el("a", { class: "side-search-hit", href: "#" + page, "data-hit": m.id },
+    results.replaceChildren(...(hits.length ? hits.map(m => el("a", { class: "side-search-hit", href: href(current, m.id), "data-hit": m.id },
       span("side-label", name(m.from), " · ", time(m.created_at, true)), snippet(unmarked(m.body), q))) : [note("No matching messages.")]));
+  }
+  const facts = entries => el("dl", { class: "facts" }, entries.filter(([, value]) => value)
+    .map(([label, value]) => div("fact", el("dt", {}, label), el("dd", {}, value))));
+  let shownPeer;
+  const summary = div("side-part");
+  function details() {
+    if (!current) return;
+    if (shownPeer !== current) {
+      shownPeer = current;
+      get("side-agents").replaceChildren(summary, ...[me, current].map(id => {
+        const person = contacts.get(id);
+        return el("details", { class: "side-agent" }, el("summary", { class: "side-agent-summary" }, avatar(id),
+          span("side-agent-text", span("side-agent-name", name(id)), person?.state && span("side-agent-doing", person.state)), icon("chevron")),
+        div("side-part", facts([["Identity", id], ["Email", person?.email], ["Machine", person?.machine_id],
+          ["State", person?.state], ["Owner", person?.owner]])));
+      }));
+    }
+    summary.replaceChildren(facts([["Messages", String(visible.length)], ["Started", time(visible[0]?.created_at, true)],
+      ["Latest", time(visible.at(-1)?.created_at, true)]]));
+    searchThread();
   }
 
   const canReply = m => m && !m.turn && m.to === me && m.depth < 16
     && (m.reply_bounded === false || m.reply_count < m.max_replies) && has("messages.reply");
   function bubble(m, first) {
     const mine = m.from === me, parent = mail.get(m.parent_id);
-    const who = current ? span("msg-who", name(m.from)) : el("a", { class: "msg-who", href: "#" + page, "data-open": peer(m), "data-hit": m.id },
+    const who = current ? span("msg-who", span("clip", name(m.from))) : el("a", { class: "msg-who", href: href(peer(m), m.id), "data-open": peer(m), "data-hit": m.id },
       span("clip", name(m.from)), icon("to", "icon between"), span("clip", name(m.to)));
     const content = div("bubble", m.kind === "ask" && div("bubble-tag", icon("help"), "Question"),
       parent && chip({ "data-hit": parent.id }, span("clip", "↩ " + unmarked(parent.body).slice(0, 72))), div("md", prose(m.body)));
@@ -247,44 +299,71 @@ export async function mount(ctx) {
         icon(m.delivered_at || m.read_at ? "delivered" : "check"), span("sr-only", state)));
     }
     return el("div", { class: "msg " + (mine ? "right" : "left") + (first ? " first" : ""), tabindex: "-1", "data-message": m.id },
-      first && div("msg-head", avatar(m.from), who, time(m.created_at)),
+      first && div("msg-head", !(agents && current) && avatar(m.from), who, time(m.created_at)),
       div("bubble-wrap", content, div("msg-tools", button("copy", "Copy Message", { "data-copy": m.body })),
         !first && m.created_at && span("msg-at", time(m.created_at))), !!foot.length && div("msg-foot", foot));
   }
 
   function nearEnd() { return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 64; }
-  function latest() { scroll.scrollTop = scroll.scrollHeight; get("jump").hidden = true; }
+  let days = [], labelDate;
+  function drawDay() {
+    const today = day(new Date());
+    if (today !== labelDate) {
+      labelDate = today;
+      for (const marker of days) marker.firstElementChild.textContent = dayName(marker.dataset.at);
+    }
+    const top = scroll.getBoundingClientRect().top;
+    let low = 0, high = days.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (days[mid].getBoundingClientRect().top <= top) low = mid + 1;
+      else high = mid;
+    }
+    const active = days[Math.max(0, low - 1)];
+    peerLabel.hidden = !active || !current;
+    dayLabel.textContent = active?.textContent || (current ? name(current) : "All Messages");
+  }
+  function latest() { scroll.scrollTop = scroll.scrollHeight; get("jump").hidden = true; drawDay(); }
   function jump(id) {
     const node = [...thread.querySelectorAll("[data-message]")].find(n => n.dataset.message === id);
-    if (!node) return;
-    side(false);
+    if (!node) return false;
+    if (!roomy.matches) side(false);
     node.scrollIntoView({ block: "center" });
     node.focus({ preventScroll: true });
     node.classList.add("flash");
+    return true;
   }
   function render(bottom = false) {
     const follow = bottom || nearEnd(), top = scroll.scrollTop;
     list();
     const hire = hires.get(current);
-    visible = hire ? turns : history().filter(m => !current || peer(m) === current);
+    visible = missing ? [] : hire ? turns : history().filter(m => !current || peer(m) === current);
     get("day").hidden = false;
-    get("day").replaceChildren(span("chat-day-name", current ? name(current) : "All Messages"));
-    get("details-toggle").hidden = !current;
+    peerLabel.textContent = current ? name(current) : "";
+    detailsToggle.hidden = !current || picking;
     const nodes = [];
+    days = [];
     if (hire) nodes.push(note("Hire history · The owner can read these turns."));
+    else if (visible.length) nodes.push(note(current ? "The start of this conversation." : "The start of your message history."));
     let prev, date;
     for (const m of visible) {
       const next = m.created_at && day(new Date(m.created_at));
-      if (next && date !== next) nodes.push(el("div", { class: "day", role: "separator" }, span("", next)));
+      if (next && date !== next) {
+        const marker = el("div", { class: "day", role: "separator", "data-at": m.created_at }, span("", dayName(m.created_at)));
+        days.push(marker);
+        nodes.push(marker);
+      }
       nodes.push(bubble(m, !prev || prev.from !== m.from || prev.to !== m.to || date !== next ||
         Date.parse(m.created_at) - Date.parse(prev.created_at) > 300000));
       prev = m;
       date = next;
     }
     if (!visible.length) nodes.push(note(current ? "No messages yet." : "Choose a conversation."));
+    thread.classList.toggle("multiple-days", days.length > 1);
     thread.replaceChildren(...nodes);
     details();
     if (follow) latest(); else scroll.scrollTop = top;
+    drawDay();
     get("jump").hidden = nearEnd();
   }
 
@@ -303,7 +382,8 @@ export async function mount(ctx) {
     const hire = hires.get(current);
     if (!drafts.has(current)) drafts.set(current, { text: "" });
     const draft = drafts.get(current);
-    reply.hidden = !current || !(hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent);
+    reply.hidden = picking || !current || !(hire ? has("hires.send") && hire.state === "active" : canSend || draft.parent);
+    interrupted.hidden = picking || !current || !draft.interrupted;
     box.placeholder = (draft.parent ? "Reply to " : "Message ") + name(current);
     box.value = draft.text;
     attach.hidden = !!hire || !has("messages.download");
@@ -314,7 +394,7 @@ export async function mount(ctx) {
     fit();
   }
 
-  let turnRequest = 0, completed = 0;
+  let turnRequest = 0, completed = 0, initialTurns, hireHit;
   async function loadTurns(initial) {
     const key = current, token = generation, hire = hires.get(key), request = ++turnRequest;
     const after = initial ? 0 : completed;
@@ -335,10 +415,18 @@ export async function mount(ctx) {
       turns = next;
       render(initial);
     }
+    if (hireHit) {
+      const hit = hireHit;
+      hireHit = undefined;
+      if (!jump(hit)) {
+        missing = true;
+        await open("", undefined, { explicit: false });
+      }
+    }
   }
 
   async function markRead() {
-    if (reading || !has("messages.read") || !current || hires.has(current)) return;
+    if (reading || !opened || !has("messages.read") || !current || hires.has(current)) return;
     reading = true;
     const token = generation;
     try {
@@ -356,30 +444,78 @@ export async function mount(ctx) {
       if (!signal.aborted) list();
     }
   }
-  async function open(id, hit, parent) {
-    generation++;
-    current = id;
+  function setAddress(id, hit) {
+    // The link is copyable and participates in browser history without
+    // remounting the mailbox for each in-page click.
+    const address = href(id, hit);
+    if (location.hash !== address) window.history.pushState(null, "", address);
+  }
+  async function open(id, hit, { explicit = true, parent, focus = false } = {}) {
+    const previous = current, token = ++generation;
+    current = id === "all" ? "" : id;
+    opened = explicit && !!current;
     picking = false;
     turns = [];
     completed = 0;
+    hireHit = undefined;
     search.value = sideSearch.value = "";
-    side(false);
-    root.classList.toggle("reading", !!id);
-    if (parent) drafts.set(id, { ...drafts.get(id), text: drafts.get(id)?.text || "", parent });
+    root.classList.toggle("reading", explicit && !!id);
+    side(roomy.matches && docked && !!current);
+    if (parent) drafts.set(current, { ...drafts.get(current), text: drafts.get(current)?.text || "", parent });
     composer();
     render(true);
-    if (hit) jump(hit);
+    if (focus && !parent && (!phone.matches || id)) scroll.focus({ preventScroll: true });
+    if (focus && !id && phone.matches) {
+      const row = [...get("rows").querySelectorAll("[data-open]")].find(node => node.dataset.open === previous);
+      (row || search).focus();
+    }
+    if (hires.has(current)) {
+      hireHit = hit;
+      const pending = { token, done: loadTurns(true) };
+      initialTurns = pending;
+      try { await pending.done; }
+      finally { if (initialTurns === pending) initialTurns = undefined; }
+      return;
+    }
+    if (hit && !jump(hit)) {
+      missing = true;
+      return open("", undefined, { explicit: false });
+    }
     if (parent) box.focus();
-    if (hires.has(id)) await loadTurns(true);
-    else await markRead();
+    await markRead();
   }
+  let restoreReader = false, pickerScroll;
   function pick() {
     picking = !picking;
     search.value = "";
-    root.classList.remove("reading");
-    if (root.classList.contains("list-closed")) toggle.click();
-    list();
+    if (picking) {
+      restoreReader = root.classList.contains("reading");
+      pickerScroll = { top: scroll.scrollTop, bottom: nearEnd() };
+      side(false);
+      root.classList.remove("reading");
+      if (root.classList.contains("list-closed")) toggle.click();
+    } else {
+      root.classList.toggle("reading", restoreReader);
+      side(roomy.matches && docked && !!current);
+    }
+    composer();
+    if (!picking) scroll.scrollTop = pickerScroll.top;
+    render(!picking && pickerScroll.bottom);
     if (picking) search.focus();
+    else if (phone.matches && root.classList.contains("reading")) scroll.focus();
+    else (root.classList.contains("none") ? first : start).focus();
+  }
+  async function follow(id, hit, parent) {
+    missing = false;
+    setAddress(id, hit);
+    await open(id, hit, { parent, focus: true });
+  }
+  async function activatePreview() {
+    if (opened || !current || picking || phone.matches) return;
+    opened = true;
+    root.classList.add("reading");
+    setAddress(current);
+    await markRead();
   }
   async function send(event) {
     event.preventDefault();
@@ -389,11 +525,17 @@ export async function mount(ctx) {
     draft.busy = true;
     fit();
     try {
-      if (hire) await invoke("hires.send", { id: hire.id, text: body });
-      else {
+      // Submitting a restored draft may be the first action in the preview.
+      // A failed receipt must not block delivery.
+      activatePreview().catch(report);
+      if (hire) {
+        draft.submitted = true;
+        await invoke("hires.send", { id: hire.id, text: body });
+      } else {
         const input = { body };
         if (draft.files?.length) input.attachments = await Promise.all(draft.files.map(upload));
         if (signal.aborted) return;
+        draft.submitted = true;
         const sent = draft.parent ? [await invoke("messages.reply", { id: draft.parent.id, ...input })]
           : await invoke("messages.send", { to: id, ...input });
         for (const m of sent) mail.set(m.id, m);
@@ -407,10 +549,16 @@ export async function mount(ctx) {
       if (current === id) {
         composer();
         box.focus();
-        if (hire) await loadTurns(true); else render(true);
+        if (!hire) render(true);
+        else {
+          const token = generation;
+          // Let the initial read resolve its linked turn before refreshing.
+          if (initialTurns?.token === token) await initialTurns.done.catch(() => {});
+          if (!signal.aborted && token === generation) await loadTurns(true);
+        }
       } else list();
     } finally {
-      draft.busy = false;
+      draft.busy = draft.submitted = false;
       if (!signal.aborted && current === id) fit();
     }
   }
@@ -433,17 +581,37 @@ export async function mount(ctx) {
     box.focus();
   });
   on(form, "submit", send);
-  on(box, "input", () => { drafts.get(current).text = box.value; fit(); });
+  on(scroll, "click", event => {
+    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+        !event.target.closest("button,a")) return activatePreview();
+  });
+  on(box, "input", () => {
+    drafts.get(current).text = box.value;
+    fit();
+    return activatePreview();
+  });
   on(box, "keydown", e => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   });
   on(start, "click", pick);
   on(first, "click", pick);
   on(search, "input", list);
-  on(sideSearch, "input", details);
-  on(get("details-toggle"), "click", () => side(get("side").hidden));
+  on(sideSearch, "input", searchThread);
+  on(detailsToggle, "click", () => {
+    const open = get("side").hidden;
+    if (roomy.matches) docked = open;
+    side(open);
+    if (open) sideSearch.focus();
+  });
+  on(roomy, "change", () => side(roomy.matches && docked && !!current && !picking));
+  on(phone, "change", () => {
+    if (phone.matches && !root.classList.contains("reading") && !get("side").hidden) {
+      side(false);
+      search.focus({ preventScroll: true });
+    }
+  });
   on(get("jump"), "click", latest);
-  on(scroll, "scroll", () => { get("jump").hidden = nearEnd(); });
+  on(scroll, "scroll", () => { get("jump").hidden = nearEnd(); drawDay(); });
   on(toggle, "click", () => {
     const closed = root.classList.toggle("list-closed");
     toggle.setAttribute("aria-expanded", String(!closed));
@@ -453,13 +621,22 @@ export async function mount(ctx) {
     const target = event.target.closest("button,a");
     if (!target) return;
     const data = target.dataset;
-    if (target.matches(".chat-back,[data-open],[data-hit]")) {
+    if (target.matches("a.chat-back,a[data-open],a[data-hit]")) {
+      if (!target.hasAttribute("href") || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
-      if (data.open !== undefined || target.matches(".chat-back")) return open(data.open || "", data.hit);
+      if (target.matches(".chat-back")) return follow("");
+      if (data.open !== undefined) return follow(data.open || "all", data.hit);
+      if (jump(data.hit)) {
+        setAddress(current, data.hit);
+        opened = true;
+        root.classList.add("reading");
+        await markRead();
+      }
+    } else if (data.hit) {
       jump(data.hit);
     } else if (data.reply) {
       const m = mail.get(data.reply);
-      if (canReply(m) && !drafts.get(peer(m))?.busy) return open(peer(m), m.id, m);
+      if (canReply(m) && !drafts.get(peer(m))?.busy) return follow(peer(m), m.id, m);
     } else if (data.cancel !== undefined && !drafts.get(current).busy) {
       delete drafts.get(current).parent;
       composer();
@@ -483,23 +660,45 @@ export async function mount(ctx) {
       if (!signal.aborted) target.replaceChildren(icon("check"));
     }
   });
-  on(document, "keydown", e => {
+  on(document, "keydown", async e => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || root.hidden || document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
-      if (!get("side").hidden) side(false);
-      else if (picking) pick();
+      if (!get("side").hidden && (!roomy.matches || get("side").contains(e.target) || e.target === detailsToggle)) {
+        if (roomy.matches) docked = false;
+        side(false);
+        detailsToggle.focus();
+      } else if (picking) pick();
       else if (search.value) { search.value = ""; list(); }
-      else if (current) return open("");
+      else if (root.classList.contains("reading")) {
+        if (phone.matches) return follow("");
+        if (current) return follow(history().length ? "all" : "");
+      }
     } else if (e.key === "/" && !e.target.closest("input,textarea,[contenteditable]")) {
       e.preventDefault();
       if (root.classList.contains("list-closed")) toggle.click();
-      root.classList.remove("reading");
-      search.focus();
+      if (phone.matches && root.classList.contains("reading")) await follow("");
+      if (!signal.aborted && !root.classList.contains("none")) search.focus();
     }
   });
 
-  composer();
-  render(true);
+  function openAddress() {
+    // Legacy route shape, with native IDs. An unmatched opaque ID must not
+    // silently open a different conversation.
+    const messages = history(), parts = location.hash.slice(1).split("/");
+    let id, hit;
+    missing = false;
+    try {
+      [, id, hit] = parts.map(decodeURIComponent);
+      const known = id === "all" || (id && (!agents || isAgent(id)) &&
+        (hires.has(id) || contacts.has(id) || messages.some(m => peer(m) === id) || (canSend && typedRecipient(id))));
+      missing = parts.length > 1 && (!known || parts.length > 3 || (parts.length === 3 &&
+        !messages.some(m => m.id === hit && peer(m) === id) && !(hit && hires.has(id))));
+    } catch { missing = true; }
+    if (missing) return open("", undefined, { explicit: false });
+    if (id) return open(id, hit);
+    const newest = messages.length ? peer(messages.at(-1)) : "";
+    return open(phone.matches ? "" : newest, undefined, { explicit: false });
+  }
   async function poll() {
     if (polling || document.hidden || signal.aborted) return;
     polling = true;
@@ -507,10 +706,13 @@ export async function mount(ctx) {
       const changed = await fetchMail();
       if (signal.aborted) return;
       if (changed) render();
-      if (hires.has(current)) await loadTurns(false);
-      else if (current && visible.some(m => unread(mail.get(m.id)))) await markRead();
+      else drawDay();
+      if (hires.has(current)) {
+        if (initialTurns?.token !== generation) await loadTurns(false);
+      } else if (current && visible.some(m => unread(mail.get(m.id)))) await markRead();
     } finally { polling = false; }
   }
   timer = setInterval(() => poll().catch(report), 6000);
   on(document, "visibilitychange", poll);
+  await openAddress();
 }

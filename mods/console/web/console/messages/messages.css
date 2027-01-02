@@ -129,11 +129,15 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 
 .day { height: 1px; flex-shrink: 0; }
 .day > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.multiple-days .day { height: auto; padding-top: 12px; text-align: center; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.multiple-days .day > span { position: static; width: auto; height: auto; clip-path: none; }
 /* The day being read is named in the middle of the band over the conversation. A new name is laid
    over the old one while they change, so nothing moves. */
 .chat-day { display: grid; justify-items: center; min-width: 0; }
 .chat-day-name { grid-area: 1 / 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; line-height: 20px; font-weight: 550; color: hsl(var(--foreground)); white-space: nowrap; }
 .chat-day-name.was { opacity: 0; }
+.chat-peer-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; }
+.chat-peer-name:not([hidden]) + .chat-day-name { grid-area: auto; font-size: 12px; line-height: 16px; font-weight: 450; color: hsl(var(--muted-foreground)); }
 .new-line { display: flex; align-items: center; gap: 10px; margin: 16px 0 0; font-size: 12px; font-weight: 550; color: hsl(var(--brand)); scroll-margin-top: 72px; }
 .new-line::before { content: ""; flex: 1; height: 1px; background: hsl(var(--brand) / 0.45); }
 
@@ -240,7 +244,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .chat-jump.fresh { border-color: hsl(var(--brand) / 0.55); }
 .chat-jump.fresh .icon { color: hsl(var(--brand)); }
 
-#chat-reply { max-width: 900px; margin: 0 auto; padding: 0 24px 20px; }
+.chat-reply { max-width: 900px; margin: 0 auto; padding: 0 24px 20px; }
 .chat-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; padding: 8px; border: 1px solid hsl(var(--input)); border-radius: 24px; background: hsl(var(--card)); }
 .chat-composer:focus-within { border-color: hsl(var(--brand)); }
 .chat-composer > .input { flex: 1; width: auto; min-width: 0; border: none; background: none; box-shadow: none; padding: 8px 2px; line-height: 20px; }
@@ -388,7 +392,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .chat { grid-template-columns: minmax(0, 1fr); }
   .chat-list { border-right: 0; }
   .chat-all-band button { display: none; }
-  .chat-main, .chat.reading .chat-list { display: none; }
+  .chat-main, .chat:not(.reading) > .chat-details-toggle, .chat.reading .chat-list { display: none; }
   .chat.reading .chat-main { display: flex; }
   .chat-head { flex-basis: 48px; }
   .chat-back { display: inline-flex; position: absolute; left: 12px; }
@@ -397,7 +401,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .chat-search .input { font-size: 16px; }
   .chat-search kbd { display: none; }
   .chat-thread { padding: 16px 12px 24px; }
-  #chat-reply { padding: 0 12px 12px; }
+  .chat-reply { padding: 0 12px 12px; }
   .chat-none { padding: 20px 16px 48px; }
   .msg { padding-right: 44px; }
   .msg.right { padding-left: 44px; }
@@ -409,7 +413,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
 .msg-state.checks .icon { width: 18px; height: 18px; margin: 0; }
 .msg-state.checks.read { color: #1685ed; }
 
-/* The original read-only Messages layout shares the thread styles above. */
+/* Agent Messages keeps the compact pair layout and square-cornered bubbles. */
 #v-messages .chat-search { flex: initial; margin: 12px 12px 8px; }
 .unread-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--brand)); }
 #v-messages .msg-head { align-items: baseline; }
