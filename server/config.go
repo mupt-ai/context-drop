@@ -16,6 +16,7 @@ type Config struct {
 	GoogleBroker                       bool
 	Ask                                *agents.AskProvider
 	OrganizationDomain                 string
+	MembershipRoot                     string
 	Provision                          func(context.Context, organizations.Job) error
 	Bundles                            []Bundle
 	PublicURL, DatabaseURL, OwnerEmail string
@@ -24,7 +25,7 @@ type Config struct {
 }
 
 func Environment(get func(string) string) (Config, error) {
-	c := Config{PublicURL: strings.TrimSuffix(get("SERVER_URL"), "/"), DatabaseURL: get("DATABASE_URL"), OwnerEmail: strings.TrimSpace(get("OWNER_EMAIL"))}
+	c := Config{MembershipRoot: get("ORG_MEMBERSHIP_ROOT"), PublicURL: strings.TrimSuffix(get("SERVER_URL"), "/"), DatabaseURL: get("DATABASE_URL"), OwnerEmail: strings.TrimSpace(get("OWNER_EMAIL"))}
 	var err error
 	c.Ask, err = agents.AskEnvironment(get)
 	if err != nil {

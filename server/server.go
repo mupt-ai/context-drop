@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ type Server struct {
 	stopProvision   context.CancelFunc
 	workers         sync.WaitGroup
 	origin          string
+	members         net.Listener
 	directoryDomain string
 	relay           *core.Runtime
 	host            *modkit.Host
@@ -108,7 +110,11 @@ func New(c Config) (*Server, error) {
 	db := storage.Postgres(c.DatabaseURL, namespace, schemas...)
 	agentConfig := s.agentConfig()
 	agentConfig.Ask = c.Ask
-	identity := auth.Mod(auth.Config{
+	var members func(context.Context, string) ([]string, error)
+	if c.MembershipRoot != "" {
+		members = membershipLookup(c.MembershipRoot)
+	}
+	identity := auth.Mod(auth.Config{Memberships: members,
 		GoogleBroker: c.GoogleBroker,
 		PublicURL:    c.PublicURL, OwnerEmail: c.OwnerEmail, AllowSignup: c.AllowSignup, DirectoryOnly: c.DirectoryOnly, Logins: c.Logins,
 		OnCredentialRevoke: s.revoke,
@@ -172,9 +178,18 @@ func New(c Config) (*Server, error) {
 			}
 		})
 	}
+	if c.MembershipRoot != "" && !c.DirectoryOnly {
+		if err := s.listenMemberships(c.MembershipRoot, c.PublicURL); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	return s, nil
 }
 func (s *Server) Close() error {
+	if s.members != nil {
+		s.members.Close()
+	}
 	if s.stopProvision != nil {
 		s.stopProvision()
 		s.workers.Wait()
