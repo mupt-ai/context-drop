@@ -49,7 +49,12 @@ export function organizations({has, invoke, signal}, session) {
       if ($('org-menu').hidden) refresh()
     }, {signal})
   }
+  const accountNew = $('account-new')
+  accountNew.hidden = create.hidden
+  accountNew.onclick = create.onclick
   signal.addEventListener('abort', () => {
+    accountNew.hidden = true
+    accountNew.onclick = null
     create.onclick = null
     create.hidden = list.hidden = true
     list.replaceChildren()
@@ -71,6 +76,9 @@ export function organizations({has, invoke, signal}, session) {
 
   async function refresh() {
     const request = ++revision
+    const trigger = $('org-btn')
+    // Keep focus out of the rows being replaced while the request is pending.
+    if (list.contains(document.activeElement)) trigger.focus()
     const label = el('div', {class: 'menu-label', role: 'status'}, 'Loading organizations…')
     list.replaceChildren(label)
     try {
@@ -86,6 +94,9 @@ export function organizations({has, invoke, signal}, session) {
         event.stopPropagation() // Keep the switcher open during retry.
         refresh()
       }}, 'Retry'))
+    }
+    if (!$('org-menu').hidden && document.activeElement === trigger) {
+      (list.querySelector('a[href], button') || (create.hidden ? trigger : create)).focus()
     }
   }
 
