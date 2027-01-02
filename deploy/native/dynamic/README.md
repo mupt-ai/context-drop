@@ -10,6 +10,12 @@ This mode requires a tenant binary supporting GOOGLE_BROKER_URL, and a separatel
 
 Instead of the wildcard nginx TLS setup below, terminate HTTPS at the trusted edge. Pass the exact tenant Host to nginx on 127.0.0.1:799, reject mismatched authorities, and use a default server returning 404 on that listener. Include generated routes and the WebSocket connection map. Permit outbound HTTPS to the public host for readiness. The probe checks the login redirect without following it. A successful job makes only its exact origin public at GET /.well-known/cdrop/tenants/SLUG on the directory host. Do not forward cookies or credentials to that lookup. Verify actual broker sign-in separately before opening intake.
 
+## Member switcher (same-host cdrop.dev tenants)
+
+Only for a single trusted installation of native servers. Create a dedicated cdrop-members system group and /var/lib/cdrop-orgs owned by root:cdrop-members with mode 0750. Set ORG_MEMBERSHIP_ROOT=/var/lib/cdrop-orgs on the signup service and add it to this supplementary group. Set "memberships":true in the broker configuration before creating tenants. For existing tenants, create each SLUG subdirectory owned by its server user and grouped to cdrop-members with mode 2750, add the group and environment variable to its unit, and allow writes only to the tenant's own subdirectory via ReadWritePaths. Restart the services. Never share the directory or its sockets with user code, agents, or other installations.
+
+The socket check reads live account membership by Google subject; the timestamp determines the default org, never access. Offline orgs are skipped. This does not grant cross-origin access: each tenant still checks its own session. Never reuse slugs.
+
 ## Operator prerequisites
 
 * Debian-style Linux, Python 3.11+, systemd 252+ with unified cgroups and enforced BPF socket bind filters, nginx 1.22+, PostgreSQL 15+ on the default local socket/port. Install the audited native binary at `/opt/cdrop/current/bin/cdrop-server`. Use root-controlled paths throughout, no writable parents, service drop-ins, global provider settings or inherited application secrets. Keep the controller's service identity separate from every tenant. No untrusted local users.

@@ -180,35 +180,30 @@ function orgSession(owner, methods, invoke) {
   }
 }
 
-test('signup opens a private directory instead of a workspace', async t => {
-  const org = {slug: 'acme', url: 'https://acme.example', status: 'pending'}
-  let created = false
-  const {$, visible} = await openConsole(t, '#people', (path, body) => {
-    if (path === '/auth/session') return Response.json({directory_only: true, credential: {identity_id: 'person:ada'}})
+test('no memberships opens creation directly without listing private reservations', async t => {
+  const {$, visible, calls} = await openConsole(t, '#people', path => {
+    if (path === '/auth/session') return Response.json({directory_only: true, memberships: [], credential: {identity_id: 'person:ada'}})
     if (path === '/discover') return Response.json({result: orgMethods})
-    if (path === '/auth/logout') return new Response(null, {status: 204})
-    if (body.name === 'organizations.create') {
-      created = true
-      return Response.json({result: org})
-    }
-    assert.equal(body.name, 'organizations.list')
-    return Response.json({result: created ? [org] : []})
+    throw Error(path)
   })
-  await visible('#directory-create')
+  await visible('#new-org input')
   assert.equal($('#app').hidden, true)
-  $('#directory-create').click()
-  $('#dialog input').value = 'acme'
-  $('#dialog form').requestSubmit()
-  await visible('#dialog [role=status]')
-  $('#dialog-close').click()
-  await t.waitFor(() => assert.match($('#directory-list').textContent, /Pending/))
-  org.status = 'ready'
-  $('#directory-refresh').click()
-  await visible('#directory-list a')
-  assert.equal($('#directory-list a').href, 'https://acme.example/console/')
-  $('#directory-signout').click()
-  await visible('#signin')
-  assert.equal($('#directory-list').textContent, '')
+  assert.equal($('#cancel-org').hidden, true)
+  assert.equal(calls.some(c => c.path === '/invoke'), false)
+})
+
+test('invited members switch only among authenticated memberships and can create', async t => {
+  const {$, visible} = await openConsole(t, '?org=stranger#org-settings', path => {
+    if (path === '/auth/session') return Response.json({memberships: ['pear', 'plum'], credential: {identity_id: 'person:ada', owner: false}})
+    if (path === '/discover') return Response.json({result: []})
+    throw Error(path)
+  })
+  await visible('#org-btn')
+  $('#org-btn').click()
+  await visible('#create-org')
+  assert.deepEqual(Array.from(document.querySelectorAll('#org-switcher a'), a => a.href), [
+    'https://pear.cdrop.dev/console/?open', 'https://plum.cdrop.dev/console/?open',
+  ])
 })
 
 for (const owner of [false, true]) {

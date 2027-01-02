@@ -14,20 +14,41 @@ const pending = status => ['pending', 'queued', 'provisioning'].includes(status)
 const linkAttrs = {rel: 'noopener noreferrer', referrerpolicy: 'no-referrer'}
 const menuItem = {class: 'menu-item', role: 'menuitem'}
 
-export function organizations({has, invoke, signal}, directory = false) {
-  const list = $(directory ? 'directory-list' : 'org-switcher')
-  const create = $(directory ? 'directory-create' : 'create-org')
+export function organizations({has, invoke, signal}, session) {
+  const directory = session.directory_only
+  const list = $('org-switcher'), create = $('create-org')
+  const members = (session.memberships || []).filter(slug => /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(slug))
+  const consoleURL = slug => 'https://' + slug + '.cdrop.dev/console/?open'
   let revision = 0
   const canCreate = has('organizations.create'), canList = has('organizations.list')
-  create.hidden = !canCreate
-  list.hidden = !canList
-  if (canCreate) create.onclick = openForm
-  if (directory && canList) {
-    $('directory-refresh').addEventListener('click', refresh, {signal})
-    refresh()
-  } else if (canList) $('org-btn').addEventListener('click', () => {
-    if ($('org-menu').hidden) refresh()
-  }, {signal})
+  if (directory) {
+    const params = new URLSearchParams(window.location.search)
+    const requested = params.get('org')
+    const current = members.includes(requested) ? requested : members[0]
+    if (current && !params.has('new')) {
+      window.location.replace(consoleURL(current))
+      return
+    }
+    if (current) {
+      $('cancel-org').href = consoleURL(current)
+      $('cancel-org').hidden = false
+    }
+    if (!canCreate) throw new Error('Org creation unavailable.')
+    openForm()
+    return
+  }
+  if (session.memberships) {
+    list.hidden = create.hidden = false
+    create.onclick = () => window.location.assign('https://native-02.native.contextdrop.dev/console/?new')
+    list.replaceChildren(...members.map(slug => row({slug, status: 'ready', url: consoleURL(slug)})), el('div', {class: 'menu-sep'}))
+  } else {
+    create.hidden = !canCreate
+    list.hidden = !canList
+    if (canCreate) create.onclick = openForm
+    if (canList) $('org-btn').addEventListener('click', () => {
+      if ($('org-menu').hidden) refresh()
+    }, {signal})
+  }
   signal.addEventListener('abort', () => {
     create.onclick = null
     create.hidden = list.hidden = true
@@ -36,16 +57,15 @@ export function organizations({has, invoke, signal}, directory = false) {
 
   function row(org) {
     const href = destination(org)
-    if (directory && href) return el('a', {...linkAttrs, href, class: 'btn outline lg block'}, org.slug)
     const mark = el('span', {class: 'org-letter', 'aria-hidden': 'true'}, org.slug[0].toUpperCase())
     const name = el('span', {title: org.slug}, org.slug)
     if (href) {
       const current = href === window.location.origin + '/console/'
-      return el('a', {...menuItem, ...linkAttrs, href, role: 'menuitemradio', 'aria-checked': String(current)},
+      const link = session.memberships ? consoleURL(org.slug) : href
+      return el('a', {...menuItem, ...linkAttrs, href: link, role: 'menuitemradio', 'aria-checked': String(current)},
         mark, name, current && icon('check', 'icon check'))
     }
     const status = pending(org.status) ? 'Pending' : org.status === 'failed' ? 'Failed' : 'Unavailable'
-    if (directory) return el('p', {}, org.slug + ' — ' + status)
     return el('div', {...menuItem, 'aria-disabled': 'true'}, mark, name, status)
   }
 
@@ -76,13 +96,18 @@ export function organizations({has, invoke, signal}, directory = false) {
     const message = el('div', {class: 'notice error', role: 'alert', hidden: ''})
     const submit = el('button', {class: 'btn primary lg block', type: 'submit'}, 'Create Org')
     const form = el('form', {class: 'form'},
-      el('label', {class: 'field'}, el('span', {}, 'Organization slug'), input),
-      el('p', {class: 'dialog-text'}, 'Start with a letter. Use 3–32 lowercase letters, digits or single hyphens between words. Sign in separately at the new console.'),
+      el('label', {class: 'field'}, el('span', {}, 'Org name'), input),
+      el('p', {class: 'dialog-text'}, 'Start with a letter. Use 3–32 lowercase letters, digits or single hyphens between words.'),
       message, submit)
-    $('dialog-title').textContent = 'Create an Org'
-    $('dialog-body').replaceChildren(form)
-    dialog.showModal()
-    input.focus()
+    if (directory) {
+      $('new-org').replaceChildren(form)
+      queueMicrotask(() => input.focus())
+    } else {
+      $('dialog-title').textContent = 'Create an Org'
+      $('dialog-body').replaceChildren(form)
+      dialog.showModal()
+      input.focus()
+    }
 
     function fail(text) {
       message.hidden = false
@@ -103,7 +128,23 @@ export function organizations({has, invoke, signal}, directory = false) {
       try {
         const org = await invoke('organizations.create', {slug})
         if (signal.aborted) return
-        if (canList && (directory || !$('org-menu').hidden)) refresh()
+        if (directory) {
+          let result = org
+          for (let i = 0; canList && pending(result?.status) && i < 90; i++) {
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            if (signal.aborted) return
+            const rows = await invoke('organizations.list')
+            result = rows.find(row => row.slug === slug)
+          }
+          if (signal.aborted) return
+          if (result?.slug === slug && destination(result)) {
+            window.location.replace(destination(result) + '?open')
+            return
+          }
+          submit.textContent = 'Try again'
+          return fail(result?.status === 'failed' ? 'Could not create this org. Contact support.' : 'Still creating your org. Try again in a moment.')
+        }
+        if (canList && !$('org-menu').hidden) refresh()
         if (org?.status === 'failed') {
           form.replaceChildren(el('p', {role: 'alert'}, 'Setup failed. Contact your operator to reconcile this reservation.'))
           return
@@ -112,7 +153,7 @@ export function organizations({has, invoke, signal}, directory = false) {
         const status = href ? 'Organization ready.' : pending(org?.status) ? 'Organization setup pending.' : 'Console unavailable.'
         form.replaceChildren(el('p', {role: 'status'}, status))
         if (href) form.append(el('a', {...linkAttrs, class: 'btn primary', href}, 'Open console'))
-        else if (canList) form.append(el('p', {class: 'dialog-text'}, directory ? 'Close this dialog and refresh status to check progress.' : 'Reopen the organization menu to check progress.'))
+        else if (canList) form.append(el('p', {class: 'dialog-text'}, 'Reopen the organization menu to check progress.'))
       } catch (err) {
         if (signal.aborted) return
         submit.textContent = 'Retry'

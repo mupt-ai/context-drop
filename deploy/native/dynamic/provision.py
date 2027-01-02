@@ -54,7 +54,8 @@ def authorize(job, config):
         broker = config['google_broker']
         require('clients' not in config and re.fullmatch(rf'https://{LABEL}(?:\.{LABEL})+', broker))
         require(broker != job['url'] and slug not in config['reserved'])
-        return host, dict(provider='google', client_id=job['url'], broker=broker)
+        return host, dict(provider='google', client_id=job['url'], broker=broker,
+                          memberships=config.get('memberships') is True)
     clients = config['clients']
     client = clients[host]
     require(client['provider'] in PROVIDERS)
@@ -189,6 +190,10 @@ def service(record, client):
     provider = client['provider'].upper()
     if 'broker' in client:
         login = f"GOOGLE_BROKER_URL={client['broker']}"
+        if client.get('memberships'):
+            login += '\nORG_MEMBERSHIP_ROOT=/var/lib/cdrop-orgs'
+            run('/usr/bin/install', '-d', '-o', name, '-g', 'cdrop-members', '-m', '2750',
+                '/var/lib/cdrop-orgs/' + job['slug'])
     else:
         login = (f"{provider}_CLIENT_ID={client['client_id']}\n"
                  f"{provider}_CLIENT_SECRET={client['client_secret']}")
@@ -201,13 +206,15 @@ ALLOW_SIGNUP=false
 {login}
 '''.encode())
     unit = name + '.service'
+    access = ('SupplementaryGroups=cdrop-members\nReadWritePaths=/var/lib/cdrop-orgs/' + job['slug'] + '\n'
+              if client.get('memberships') else '')
     publish(UNITS / unit, f'''[Unit]
 After=postgresql.service network.target
 
 [Service]
 User={name}
 Group={name}
-EnvironmentFile={env}
+{access}EnvironmentFile={env}
 UnsetEnvironment=ORG_DOMAIN ORG_PROVISIONER
 ExecStart=/opt/cdrop/current/bin/cdrop-server
 Restart=on-failure

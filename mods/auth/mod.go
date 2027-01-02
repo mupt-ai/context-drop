@@ -17,6 +17,7 @@ import (
 
 type Config struct {
 	GoogleBroker               bool
+	Memberships                func(context.Context, string) ([]string, error)
 	PublicURL                  string
 	Logins                     []*Login
 	OwnerEmail                 string
@@ -122,7 +123,27 @@ func (cfg Config) session(ctx modkit.Context, w http.ResponseWriter, r *http.Req
 		w.WriteHeader(503)
 		return
 	}
-	respond(w, args{"credential": c, "person": p, "directory_only": cfg.DirectoryOnly})
+	result := args{"credential": c, "person": p, "directory_only": cfg.DirectoryOnly}
+	if cfg.Memberships != nil {
+		statement := "visit"
+		if cfg.DirectoryOnly {
+			statement = "subject"
+		}
+		subjects, err := storage.Query[string](ctx, statement, args{"person": c.PersonID})
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		if len(subjects) == 1 {
+			orgs, err := cfg.Memberships(ctx, subjects[0])
+			if err != nil {
+				w.WriteHeader(503)
+				return
+			}
+			result["memberships"] = orgs
+		}
+	}
+	respond(w, result)
 }
 
 func (cfg Config) logout(ctx modkit.Context, w http.ResponseWriter, r *http.Request) {
