@@ -774,9 +774,20 @@ export async function mount(ctx) {
     for (const cell of panel.querySelectorAll("[data-updated]")) cell.textContent = age(cell.dataset.updated);
   }
 
-  async function refresh() {
+  // Keep the live region mounted so the failure is announced without moving focus.
+  const refreshAlert = !agentsPage && el("div", { role: "alert" });
+  async function refresh({ polling = false } = {}) {
     const version = ++revision;
-    const [devices, roster] = await Promise.all([list(ctx, "machines.list"), list(ctx, "agents.list")]);
+    let devices, roster;
+    try {
+      [devices, roster] = await Promise.all([list(ctx, "machines.list"), list(ctx, "agents.list")]);
+    } catch (err) {
+      if (!polling || !refreshAlert) throw err;
+      if (!signal.aborted && version === revision && !refreshAlert.hasChildNodes()) {
+        refreshAlert.append(el("p", { class: "notice warning machines-refresh-warning" }, "Couldn’t refresh Machines. Retrying automatically."));
+      }
+      return false;
+    }
     if (signal.aborted || version !== revision) return;
     machines = devices;
     duplicateNames.clear();
@@ -791,7 +802,10 @@ export async function mount(ctx) {
     if (ctx.has("agents.list")) ctx.count("agents", agents.length);
     rosterReady = true;
     if (agentsPage) drawAgents();
-    else drawMachines();
+    else {
+      drawMachines();
+      refreshAlert.replaceChildren();
+    }
   }
 
   const layoutNotice = agentsPage && el("p", { class: "note", role: "alert", hidden: "" });
@@ -852,16 +866,13 @@ export async function mount(ctx) {
       search.focus();
     }), { signal });
   } else {
-    panel.before(el("div", { class: "agent-filters" }, el("div", { class: "agent-filter agent-search" }, search)));
+    panel.before(refreshAlert, el("div", { class: "agent-filters" }, el("div", { class: "agent-filter agent-search" }, search)));
     search.addEventListener("input", handle(drawMachines), { signal });
   }
   await refresh();
   async function poll() {
     try {
-      if (!document.hidden) {
-        await refresh();
-        await watch?.();
-      }
+      if (!document.hidden && await refresh({ polling: true }) !== false) await watch?.();
     } catch (err) { report(err); }
     schedule();
   }
