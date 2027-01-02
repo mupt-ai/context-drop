@@ -53,11 +53,13 @@ type Message struct {
 	Body        string       `json:"body"`
 	ParentID    string       `json:"parent_id,omitempty"`
 	Depth       int          `json:"depth"`
-	MaxReplies  int          `json:"max_replies"`
+	MaxReplies  int          `json:"max_replies"` // Enforced only when ReplyBounded is true.
 	ReplyCount  int          `json:"reply_count"`
 	CreatedAt   time.Time    `json:"created_at"`
 	DeliveredAt *time.Time   `json:"delivered_at,omitempty"`
 	ReadAt      *time.Time   `json:"read_at,omitempty"`
+
+	ReplyBounded bool `json:"reply_bounded"`
 }
 
 type SendInput struct {
