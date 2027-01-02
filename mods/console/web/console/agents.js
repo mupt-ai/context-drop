@@ -84,7 +84,7 @@ export async function mount(ctx) {
     }
     normalize();
   }
-  let layout;
+  let layout, layoutLocked = false;
   let machines = [], agents = [], byMachine = new Map(), dialog, watch, timer, revision = 0;
   const activeMachines = () => machines.filter(m => !m.revoked_at);
   const duplicateNames = new Set();
@@ -455,6 +455,7 @@ export async function mount(ctx) {
       const value = name.value.trim();
       if (!value) throw new Error("Enter a group name.");
       return () => {
+        if (layoutLocked) return;
         if (existing) {
           existing.name = value;
           saveLayout(id);
@@ -476,7 +477,7 @@ export async function mount(ctx) {
   function itemActions(id) {
     const group = groups.get(id), home = parent.get(id);
     const items = [];
-    const action = (label, run) => items.push(button(label, () => { close(); run(); }));
+    const action = (label, run) => items.push(button(label, () => { close(); if (!layoutLocked) run(); }));
     if (!home) action(pinned.has(id) ? "Unpin" : "Pin to Top", () => { toggle(pinned, id); saveLayout(id); });
     const adjacent = siblings(id).filter(key => pinned.has(key) === pinned.has(id) && cards.get(key)?.node.isConnected);
     const index = adjacent.indexOf(id);
@@ -556,23 +557,23 @@ export async function mount(ctx) {
   function heading(node, head, tools, id, filtered) {
     const name = itemName(id), shut = !filtered && folded.has(id);
     node.dataset.item = id;
-    head.draggable = !layout.readonly;
+    head.draggable = !layoutLocked;
     head.ondragstart = event => {
-      if (drag || event.target.closest("button")) return event.preventDefault();
+      if (layoutLocked || drag || event.target.closest("button")) return event.preventDefault();
       event.dataTransfer.effectAllowed = "move";
       drag = { node, id };
       node.classList.add("drag-source");
     };
     head.ondragend = endDrag;
     head.onclick = handle(event => {
-      if (layout.readonly || filtered || drag || event.target.closest(".item-tools button:not(.fold)")) return;
+      if (layoutLocked || filtered || drag || event.target.closest(".item-tools button:not(.fold)")) return;
       toggle(folded, id);
       saveLayout(id, ".fold");
     });
     const tool = (cls, title, symbol, run) => el("button", { type: "button", class: "icon-btn sm " + cls,
-      title, "aria-label": title, disabled: layout.readonly ? "" : undefined, onclick: handle(run) }, icon(symbol));
+      title, "aria-label": title, disabled: layoutLocked ? "" : undefined, onclick: handle(() => { if (!layoutLocked) run(); }) }, icon(symbol));
     tools.append(el("span", { class: "item-tools" },
-      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, disabled: layout.readonly ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
+      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, disabled: layoutLocked ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
       pinned.has(id) && tool("pin-btn", "Unpin " + name, "pin", () => { pinned.delete(id); saveLayout(id); }),
       tool("item-more", "Arrange " + name, "more", () => itemActions(id))));
   }
@@ -598,7 +599,7 @@ export async function mount(ctx) {
       visible.add(id);
       const shut = !filtered && folded.has(id);
       const count = members.reduce((sum, key) => sum + rows.get(key).length, 0);
-      const key = JSON.stringify([group.name, members.length, count, shut, filtered, pinned.has(id)]);
+      const key = JSON.stringify([group.name, members.length, count, shut, filtered, pinned.has(id), layoutLocked]);
       if (cards.get(id)?.key !== key) {
         const head = el("div", { class: "machine-group-head" }, el("span", { class: "machine-group-icon" }, icon("folder")),
           el("span", { class: "machine-group-name", title: group.name }, group.name),
@@ -619,7 +620,7 @@ export async function mount(ctx) {
   function card(id, rows, filtered) {
     const name = machineName(id), machine = byMachine.get(id);
     const shut = !filtered && folded.has(id);
-    const key = JSON.stringify([name, machine?.online, machine?.revoked_at, shut, filtered, pinned.has(id), parent.get(id), rows]);
+    const key = JSON.stringify([name, machine?.online, machine?.revoked_at, shut, filtered, pinned.has(id), parent.get(id), layoutLocked, rows]);
     if (cards.get(id)?.key === key) return cards.get(id).node;
     const table = $("#agents-table-template").content.firstElementChild.cloneNode(true);
     const node = el("div", { class: "agent-card" + (shut ? " folded" : ""), "data-machine": id }, table);
@@ -750,9 +751,14 @@ export async function mount(ctx) {
   }
 
   const layoutNotice = agentsPage && el("p", { class: "note", role: "alert", hidden: "" });
-  const notifyLayout = message => {
+  const notifyLayout = (message, locked) => {
     layoutNotice.hidden = !message;
     layoutNotice.textContent = message;
+    if (locked && !layoutLocked) {
+      layoutLocked = true;
+      if (drag) endDrag();
+      else if (layout) drawAgents();
+    }
   };
   if (agentsPage) panel.before(layoutNotice);
   const [directory, harnesses, savedLayout] = await Promise.all([

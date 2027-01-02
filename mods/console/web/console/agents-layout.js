@@ -32,26 +32,40 @@ export async function loadAgentsLayout(ctx, key, notify) {
   const path = "/auth/agents-layout";
   const options = { mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error" };
   const headers = { "X-Console-Session": id };
+  async function request(init, parent) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const timer = setTimeout(abort, 8000);
+    parent?.addEventListener("abort", abort, { once: true });
+    if (parent?.aborted) abort();
+    try {
+      const response = await fetch(path, { ...options, ...init, signal: controller.signal });
+      const data = response.ok ? await response.json().catch(() => null) : null;
+      return { status: response.status, data };
+    } catch { return {}; }
+    finally {
+      clearTimeout(timer);
+      parent?.removeEventListener("abort", abort);
+    }
+  }
   const signedOut = "Your sign-in changed. Reload the console before arranging Agents.";
   let unavailable = "Couldn’t load the saved Agents layout. Reopen Agents to enable arrangement controls.";
   let initial;
   const previous = saves.get(session);
   await previous?.writing;
   signal.throwIfAborted();
-  try {
-    const response = await fetch(path, { ...options, headers, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
-    if (response.status === 404) return localOnly();
-    if (response.ok) initial = await response.json();
-    if (response.status === 409 || response.status === 401) unavailable = signedOut;
-  } catch { /* An unreadable preference must not be overwritten. */ }
+  const loaded = await request({ headers }, signal);
   signal.throwIfAborted();
+  if (loaded.status === 404) return localOnly();
+  initial = loaded.data;
+  if (loaded.status === 409 || loaded.status === 401) unavailable = signedOut;
   if (previous?.failedAfterLeaving) {
     notify("An Agents layout change from your previous visit may not have been saved.");
     previous.failedAfterLeaving = false;
   }
   if (typeof initial?.revision !== "string") {
-    notify(unavailable);
-    return { layout: null, readonly: true };
+    notify(unavailable, true);
+    return { layout: null };
   }
 
   // Pending edits survive reload in this tab, without sharing an outbox with
@@ -76,7 +90,7 @@ export async function loadAgentsLayout(ctx, key, notify) {
   }
   function show(message) {
     if (signal.aborted) state.failedAfterLeaving = !!message;
-    else notify(message);
+    else notify(message, state.blocked);
   }
   async function drain() {
     while (state.sent || state.next) {
@@ -85,11 +99,11 @@ export async function loadAgentsLayout(ctx, key, notify) {
         state.next = null;
         remember();
       }
-      const response = await fetch(path, {
-        ...options, headers: { ...headers, "Content-Type": "application/json" }, method: "POST",
-        body: JSON.stringify({ revision: state.revision, ...state.sent }), signal: AbortSignal.timeout(8000),
-      }).catch(() => null);
-      const result = response?.ok ? await response.json().catch(() => null) : null;
+      const response = await request({
+        headers: { ...headers, "Content-Type": "application/json" }, method: "POST",
+        body: JSON.stringify({ revision: state.revision, ...state.sent }),
+      });
+      const result = response.data;
       if (typeof result?.revision === "string" || response?.status === 400) {
         state.sent = null;
         if (result?.revision) state.revision = result.revision;

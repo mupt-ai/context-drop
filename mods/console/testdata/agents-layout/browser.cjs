@@ -97,6 +97,10 @@ async function check(browser, mobile, receiver) {
     await group(p, 'Desk', 'Ada field kit');
     // Test the regression before testing the new API: native base sees the default in a fresh browser.
     await fixture(receiver, mobile, async (q, peer) => {
+      if (!process.env.NATIVE_ABORT_APIS) await q.addInitScript(() => {
+        // Simulate browsers with AbortController but without the newer convenience methods.
+        Object.defineProperties(AbortSignal, { any: { value: undefined }, timeout: { value: undefined } });
+      });
       await login(peer, red, 'ada');
       await open(q);
       if (process.env.PRE_SYNC) {
@@ -134,6 +138,8 @@ async function check(browser, mobile, receiver) {
       await click(q, 'Unpin Ada field kit');
       assert.equal((await write).status(), 412);
       await q.getByText(/layout changed in another browser/).waitFor();
+      assert(await button(q, 'Arrange Ada field kit').isDisabled());
+      assert.equal(await q.locator('.machine-group-head').getAttribute('draggable'), 'false');
       await q.reload();
       await button(q, 'Collapse Ada field kit').waitFor();
       await button(q, 'Unpin Ada field kit').waitFor();
