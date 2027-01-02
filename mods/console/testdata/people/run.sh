@@ -22,4 +22,4 @@ go build -o "$base/fixture" "$proof/server.go"
 "$base/fixture" "$FIXTURE_DB" > "$base/endpoints.json" &
 server=$!
 for i in {1..100}; do [ -s "$base/endpoints.json" ] && break; kill -0 "$server"; sleep .1; done
-node "$proof/browser.mjs" "$base/endpoints.json"
+node "${1:-$proof/browser.mjs}" "$base/endpoints.json"
