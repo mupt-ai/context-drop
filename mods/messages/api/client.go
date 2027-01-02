@@ -64,6 +64,7 @@ type SendInput struct {
 	Attachments []Upload `json:"attachments,omitempty"`
 	To          string   `json:"to"`
 	Body        string   `json:"body"`
+	ClientID    string   `json:"client_id,omitempty"` // Optional 32 lowercase hex digits for a direct send.
 }
 type AskInput struct {
 	To         string `json:"to"`
