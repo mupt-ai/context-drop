@@ -507,6 +507,9 @@ export async function mount(ctx) {
     draft.busy = true;
     fit();
     try {
+      // Submitting a restored draft may be the first action in the preview.
+      // A failed receipt must not block delivery.
+      activatePreview().catch(report);
       if (hire) {
         draft.submitted = true;
         await invoke("hires.send", { id: hire.id, text: body });
