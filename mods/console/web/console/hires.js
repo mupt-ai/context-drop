@@ -72,6 +72,10 @@ function controls(ctx) {
       type: "button", class: `btn sm ${style}`, "data-action": "",
     }, text), run),
     link: (cls, text, run, attrs) => bind(el("a", { class: cls, href: "#", "data-action": "", ...attrs }, text), run),
+    routeLink: (attrs, ...children) => el("a", { ...attrs, onclick: event => {
+      // A same-window navigation would abort the current page's pending action.
+      if (busy && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) event.preventDefault();
+    } }, children),
     form: (run, ...children) => bind(el("form", { class: "hire-card" }, children), run),
     bind,
   };
@@ -102,7 +106,7 @@ export async function mount(ctx) {
     else window.history.replaceState(window.history.state, "", href);
     fragment = href;
   }
-  const { button, link, form, bind } = ui;
+  const { button, link, routeLink, form, bind } = ui;
   const list = root.querySelector("#hire-list");
   const panel = list.querySelector("#hire-panel");
   const empty = list.querySelector("#hire-empty");
@@ -115,7 +119,7 @@ export async function mount(ctx) {
   empty.hidden = false;
   empty.replaceChildren(el("p", { role: "status" }, "Loading hires…"));
   list.querySelector(".page-sub").textContent = "Agents that process messages and events with a dedicated worker.";
-  const refresh = button("Refresh", roster);
+  const refresh = button("Refresh", openRoute);
   refresh.hidden = true;
   create.before(refresh);
   signal.addEventListener("abort", () => {
@@ -128,7 +132,7 @@ export async function mount(ctx) {
     const attrs = { "aria-label": "Back to Hires" };
     // The unsaved New Hire editor still lives on the roster entry.
     return fragment === rosterHref ? link("back", icon("chevron-left"), roster, { ...attrs, href: rosterHref }) :
-      el("a", { ...attrs, class: "back", href: rosterHref }, icon("chevron-left"));
+      routeLink({ ...attrs, class: "back", href: rosterHref }, icon("chevron-left"));
   };
   const showDetail = (...children) => {
     list.hidden = true;
@@ -161,9 +165,10 @@ export async function mount(ctx) {
       const status = { active: "online", paused: "blocked", fired: "offline" }[h.state];
       const href = detailHref(h, has("hires.history") ? "Activity" : "Overview");
       const field = (name, value) => [el("dt", {}, name), el("dd", {}, value)];
+      const name = routeLink({ class: "hire-name", href }, avatar(), el("span", { class: "clip", title: h.name }, h.name));
       return el("li", { class: "hire-tile", onclick: event => {
-        if (!event.target.closest("a") && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) window.location.hash = href;
-      } }, div("hire-identity", el("a", { class: "hire-name", href }, avatar(), el("span", { class: "clip", title: h.name }, h.name))),
+        if (!event.target.closest("a") && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) name.click();
+      } }, div("hire-identity", name),
         el("span", { class: `status st-${status}` }, el("span", { class: "dot" }), titleCase(h.state)),
         el("dl", {}, field("Model", h.model), field("Created By", h.owner === me ? "You" : h.owner),
           field("Finished", `${h.finished} of ${h.submitted}`), field("Hire ID", h.id)));
@@ -251,7 +256,7 @@ export async function mount(ctx) {
         lifecycle("fire", "This permanently cancels pending work and removes worker and delegate access. History and owner memory remain."))),
     el("nav", { class: "hire-tabs", "aria-label": "Hire sections" }, available.map(key => {
       const attrs = { "data-title": key, "aria-current": key === tab ? "page" : undefined };
-      return canList ? el("a", { ...attrs, href: detailHref(h, key) }, key) : link("", key, () => show(h, key), attrs);
+      return canList ? routeLink({ ...attrs, href: detailHref(h, key) }, key) : link("", key, () => show(h, key), attrs);
     })),
     div("hire-stack", requested && !match && el("p", { class: "hire-none", role: "status" }, `That hire section is unavailable. Showing ${tab} instead.`), body));
     detail.querySelector('[aria-current="page"]').scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -327,15 +332,32 @@ export async function mount(ctx) {
         }, row("Correction", correction), note("Steering restarts the turn. A request already in flight may still incur charges."), div("hire-foot", submit("Steer"))));
     }
   }
-  const items = await hires();
-  if (!current()) return;
-  const [hire, tab] = fragment.startsWith(`${rosterHref}/`) ? hireRoute(fragment, items) : [];
-  if (hire) {
-    ctx.count("hires", items.length);
-    await show(hire, tab);
-  } else {
-    renderRoster(items, fragment.startsWith(`${rosterHref}/`) && fragment !== `${rosterHref}/` ? missingHire : undefined);
+  async function openRoute() {
+    let items;
+    try {
+      items = await hires();
+      if (!current()) return;
+      const hasDetail = fragment.startsWith(`${rosterHref}/`) && fragment !== `${rosterHref}/`;
+      const [hire, tab] = hasDetail ? hireRoute(fragment, items) : [];
+      if (hire) {
+        ctx.count("hires", items.length);
+        await show(hire, tab);
+      } else {
+        renderRoster(items, hasDetail ? missingHire : undefined);
+      }
+    } catch {
+      if (!current()) return;
+      if (items) {
+        renderRoster(items, "Couldn’t load that hire section. Try opening it again.");
+      } else {
+        notice.textContent = "Couldn’t load hires. Try refreshing.";
+        notice.hidden = false;
+        empty.hidden = true;
+        refresh.hidden = false;
+      }
+    }
   }
+  await openRoute();
 }
 
 const grants = [
