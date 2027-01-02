@@ -88,6 +88,8 @@ func newID() (string, error) {
 }
 
 func (v *Vault) load(owner, id string) (record, error) {
+	v.files.RLock()
+	defer v.files.RUnlock()
 	var out record
 	name := fileName(owner, id)
 	info, err := v.root.Lstat(name)
@@ -153,6 +155,8 @@ func (v *Vault) save(account record) error {
 	if err != nil || closeErr != nil {
 		return ErrUnavailable
 	}
+	v.files.Lock()
+	defer v.files.Unlock()
 	if err := v.root.Rename(tmp, fileName(account.Owner, account.ID)); err != nil {
 		return ErrUnavailable
 	}

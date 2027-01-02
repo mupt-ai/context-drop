@@ -34,6 +34,8 @@ type accountLock struct {
 // results contain metadata, user-facing device challenges, or completion text,
 // never credentials or opaque provider state. Do not serialize the Vault.
 type Vault struct {
+	// Protect file snapshots only, never provider I/O.
+	files      sync.RWMutex
 	root       *os.Root
 	executable string
 	aead       cipher.AEAD
@@ -93,12 +95,10 @@ func (v *Vault) List(ctx context.Context, owner string) (Catalog, error) {
 	}
 	out := Catalog{Providers: providers, Accounts: []Account{}}
 	for _, id := range ids {
-		release, err := v.lock(ctx, fileName(owner, id))
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return Catalog{}, err
 		}
 		account, err := v.load(owner, id)
-		release()
 		if err == ErrNotFound { // Removed after the directory snapshot.
 			continue
 		}
@@ -283,6 +283,8 @@ func (v *Vault) Remove(ctx context.Context, owner, id string) error {
 	if _, err := v.load(owner, id); err != nil {
 		return err
 	}
+	v.files.Lock()
+	defer v.files.Unlock()
 	if err := v.root.Remove(fileName(owner, id)); err != nil {
 		return ErrUnavailable
 	}
