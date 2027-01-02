@@ -4,9 +4,9 @@ One host namespace is one organization. Serve the host as the HTTP handler.
 
 ## Tenant Google login (optional)
 
-Use the native auth mod on both sides. On the console server set SERVER_URL=https://console.contextdrop.dev and GOOGLE_BROKER_ENABLED=true with a dedicated Google web client registered for exactly https://console.contextdrop.dev/auth/google/callback. Route that host directly to the console server, including GET /auth/broker/start and POST /auth/broker/redeem; do not redirect to an infrastructure hostname. Keep the directory's Google login separate.
+Use the native auth mod on both sides. On the console server set SERVER_URL=https://app.cdrop.dev and GOOGLE_BROKER_ENABLED=true with a dedicated Google web client registered for exactly https://app.cdrop.dev/auth/google/callback. Route that host directly to the console server, including GET /auth/broker/start and POST /auth/broker/redeem; do not redirect to an infrastructure hostname. Keep the directory's Google login separate.
 
-On each tenant set SERVER_URL=https://SLUG.cdrop.dev, GOOGLE_BROKER_URL=https://console.contextdrop.dev, OWNER_EMAIL to its verified creator and ALLOW_SIGNUP=false. Omit GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. The directory must return exactly the ready origin at https://native-02.native.contextdrop.dev/.well-known/cdrop/tenants/SLUG. Do not reuse slugs. Require exact HTTPS host routing and exclude cookies, query strings and bodies from logs.
+On each tenant set SERVER_URL=https://SLUG.cdrop.dev, GOOGLE_BROKER_URL=https://app.cdrop.dev, OWNER_EMAIL to its verified creator and ALLOW_SIGNUP=false. Omit GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. The directory must return exactly the ready origin at https://native-02.native.contextdrop.dev/.well-known/cdrop/tenants/SLUG. Do not reuse slugs. Require exact HTTPS host routing and exclude cookies, query strings and bodies from logs.
 
 The two OAuth legs have separate state and PKCE. Only a one-use code and state travel back through the browser. Verified profile data is stored in the broker OAuth table until redeemed (60-second validity; expired rows cleaned on subsequent starts). Google tokens stay on the broker. Each tenant applies its own invitation, membership and owner checks before issuing a local session.
 
