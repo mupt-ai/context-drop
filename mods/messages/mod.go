@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -134,6 +135,12 @@ func (c Config) create(ctx modkit.Context, kind, to, body string, maxReplies int
 	ids, err := c.recipients(ctx, to)
 	if err != nil {
 		return nil, err
+	}
+	if kind == "send" && strings.HasPrefix(to, "group:") {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return id == caller })
+		if len(ids) == 0 {
+			return nil, invalid("group has no recipients other than the sender")
+		}
 	}
 	args["kind"], args["recipients"], args["max_replies"] = kind, ids, maxReplies
 	rows, err := storage.Query[api.Message](ctx, "create", args)

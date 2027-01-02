@@ -43,7 +43,7 @@ func checkComposition(t *testing.T, app *server.Server, owner func(string, any, 
 		}
 		if status == 200 {
 			var sent []mail.Message
-			if json.Unmarshal(frame.Result, &sent) != nil || len(sent) != 2 || sent[0].From != key.Credential.IdentityID || sent[0].Invoker != "mailing" {
+			if json.Unmarshal(frame.Result, &sent) != nil || len(sent) != 1 || sent[0].To != group.Owner || sent[0].From != key.Credential.IdentityID || sent[0].Invoker != "mailing" {
 				t.Fatal("unexpected sender or fanout", sent)
 			}
 		}

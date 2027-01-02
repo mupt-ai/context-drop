@@ -46,8 +46,12 @@ Only a recipient can mark read, which also records delivery.
 The relay caller owns the mailbox. person:, machine:, agent: and key: IDs
 are separate even with the same suffix. Direct addresses require no lookup.
 Resolve expands other names into up to 16 typed IDs in the caller's org.
-Each unique recipient gets a private copy atomically. Only that recipient
-can reply, always to the original sender. Ordinary sends and their replies
+Each unique recipient gets a private copy atomically. Ordinary sends to a
+`group:` address omit the sender from delivery, but the sender can see all
+sent copies in list. A group containing only the sender returns
+`invalid_input`. Asks still include the sender if in the group, and direct
+sends to one's own ID are unchanged. Only the addressed recipient can reply,
+always to the original sender. Ordinary sends and their replies
 can receive multiple follow-ups. An ask accepts one reply per copy by
 default (or 1–16 explicitly); each reply in an ask thread accepts at most
 one follow-up. All chains still stop at depth 16. Bodies are 1–8192 bytes
@@ -83,9 +87,9 @@ d.Permissions = append(d.Permissions, groups.ExpandMethod)
 ```
 
 Allow that nested call in host policy. Expansion uses the caller's membership
-at send time, including the caller if returned. Empty, invalid or oversized
-expansions fail as a unit. Direct IDs bypass Resolve and may be offline or
-unknown. Use stable IDs that are never reassigned.
+at send time and returns the full roster. Empty, invalid or oversized
+expansions fail as a unit before any delivery filtering. Direct IDs bypass
+Resolve and may be offline or unknown. Use stable IDs that are never reassigned.
 
 `Config.Notify func(context.Context, messages.Notification) error` receives
 only Namespace, To and ID for each committed copy. Implement it as a quick
