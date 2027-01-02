@@ -121,6 +121,7 @@ func testSession(t *testing.T, directory bool) {
 	cfgSlack := extensions.Config{Transport: readTimeoutFixture{}, AuthorizeURL: provider.URL + "/install", TokenURL: provider.URL + "/slack-token", APIURL: provider.URL + "/api", RedirectURL: origin + "/slack/oauth", ClientID: "app", ClientSecret: "local", WebhookSecret: "hook", Key: bytes.Repeat([]byte("k"), 32)}
 	bundle := server.Bundle{Definition: slack.Mod(cfgSlack), Migrations: slack.Migrations(), Statements: slack.Statements()}
 	provisioned := make(chan organizations.Job, 1)
+	ready := make(chan struct{})
 	bundles := []server.Bundle{bundle, mailingBundle("mailing", true), mailingBundle("limited", false)}
 	if directory {
 		bundles = nil
@@ -128,6 +129,13 @@ func testSession(t *testing.T, directory bool) {
 	app, err := server.New(server.Config{DirectoryOnly: directory, AllowSignup: directory, OrganizationDomain: "teams.example.org", Provision: func(ctx context.Context, job organizations.Job) error {
 		select {
 		case provisioned <- job:
+			if directory {
+				select {
+				case <-ready:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -242,6 +250,30 @@ func testSession(t *testing.T, directory bool) {
 			t.Fatal("member should be able to create organizations but not list other users")
 		}
 		org := createOrg(t, "member@example.com")
+		path := "/.well-known/cdrop/tenants/" + org.Slug
+		request("GET", path, "", "", 404)
+		close(ready)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var listed []organizations.Organization
+			sessionCall("organizations.list", struct{}{}, &listed)
+			if len(listed) == 1 && listed[0].Status == "ready" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("organization not ready")
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		res, err := http.Get(origin + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var public map[string]any
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&public) != nil || len(public) != 1 || public["origin"] != org.URL {
+			t.Fatalf("unexpected public lookup: %d %v", res.StatusCode, public)
+		}
 		var rows []organizations.Organization
 		sessionCall("organizations.list", struct{}{}, &rows)
 		if len(rows) != 1 || rows[0].Slug != org.Slug {

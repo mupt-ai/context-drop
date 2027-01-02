@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"contextdrop.dev/context-drop/mods/organizations"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -128,6 +131,18 @@ func (s *Server) authenticate(ctx context.Context, token string) (core.Identity,
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if name, ok := strings.CutPrefix(r.URL.Path, "/.well-known/cdrop/tenants/"); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		if s.directoryDomain != "" && r.Method == http.MethodGet && r.URL.RawPath == "" {
+			if origin := organizations.ReadyOrigin(r.Context(), s.host, s.directoryDomain, name); origin != "" {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"origin": origin})
+				return
+			}
+		}
+		http.NotFound(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/":
 		http.Redirect(w, r, "/console/", http.StatusFound)

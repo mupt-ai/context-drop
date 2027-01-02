@@ -36,18 +36,19 @@ type activity struct {
 }
 
 type Server struct {
-	stopProvision context.CancelFunc
-	workers       sync.WaitGroup
-	origin        string
-	relay         *core.Runtime
-	host          *modkit.Host
-	policy        *permissions.Policy
-	sockets       sockets
-	activityMu    sync.RWMutex
-	active        map[string]map[string]activity // principal -> credential -> activity
-	credentials   sync.RWMutex
-	bootstrap     sync.Mutex
-	initialized   bool
+	stopProvision   context.CancelFunc
+	workers         sync.WaitGroup
+	origin          string
+	directoryDomain string
+	relay           *core.Runtime
+	host            *modkit.Host
+	policy          *permissions.Policy
+	sockets         sockets
+	activityMu      sync.RWMutex
+	active          map[string]map[string]activity // principal -> credential -> activity
+	credentials     sync.RWMutex
+	bootstrap       sync.Mutex
+	initialized     bool
 }
 
 func New(c Config) (*Server, error) {
@@ -55,6 +56,9 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{origin: c.PublicURL}
+	if c.DirectoryOnly {
+		s.directoryDomain = c.OrganizationDomain
+	}
 	s.policy = permissions.New(permissions.Config{DirectoryOnly: c.DirectoryOnly, Namespace: namespace, Active: s.isActive, Registered: s.registered, Allow: func(id core.Identity, a core.Access) bool {
 		if id.Provider {
 			for _, b := range c.Bundles {

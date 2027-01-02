@@ -50,6 +50,11 @@ def authorize(job, config):
     email = job['owner_email']
     require(len(email.encode()) <= 254 and email.isprintable() and
             re.fullmatch(rf'[^@\s]{{1,64}}@{LABEL}(?:\.{LABEL})+', email, re.I | re.ASCII))
+    if 'google_broker' in config:
+        broker = config['google_broker']
+        require('clients' not in config and re.fullmatch(rf'https://{LABEL}(?:\.{LABEL})+', broker))
+        require(broker != job['url'] and slug not in config['reserved'])
+        return host, dict(provider='google', client_id=job['url'], broker=broker)
     clients = config['clients']
     client = clients[host]
     require(client['provider'] in PROVIDERS)
@@ -134,6 +139,7 @@ def reserve(job, client):
             require(record['client_id'] != client['client_id'])
     if match:
         require(match['client_id'] == client['client_id'])
+        require(match.get('broker') == client.get('broker'))
         return match
     name = 'cd' + secrets.token_hex(12)
     require(not any(resources(name)))
@@ -142,6 +148,8 @@ def reserve(job, client):
     with socket.socket() as check:
         check.bind(('127.0.0.1', port))
     record = dict(job=job, name=name, port=port, client_id=client['client_id'])
+    if 'broker' in client:
+        record['broker'] = client['broker']
     publish(STATE / (job['slug'] + '.json'), json.dumps(record).encode())
     return record
 
@@ -179,14 +187,18 @@ def service(record, client):
     name, port, job = record['name'], record['port'], record['job']
     env = STATE / (name + '.env')
     provider = client['provider'].upper()
+    if 'broker' in client:
+        login = f"GOOGLE_BROKER_URL={client['broker']}"
+    else:
+        login = (f"{provider}_CLIENT_ID={client['client_id']}\n"
+                 f"{provider}_CLIENT_SECRET={client['client_secret']}")
     owner = job['owner_email'].replace('\\', '\\\\').replace('"', '\\"')
     publish(env, f'''SERVER_URL={job['url']}
 LISTEN_ADDR=127.0.0.1:{port}
 DATABASE_URL=postgres://{name}@/{name}?host=/var/run/postgresql&pool_max_conns=4
 OWNER_EMAIL="{owner}"
 ALLOW_SIGNUP=false
-{provider}_CLIENT_ID={client['client_id']}
-{provider}_CLIENT_SECRET={client['client_secret']}
+{login}
 '''.encode())
     unit = name + '.service'
     publish(UNITS / unit, f'''[Unit]
@@ -225,10 +237,11 @@ WantedBy=multi-user.target
 
 def route(record, host):
     path = ROUTES / (record['job']['slug'] + '.conf')
+    listener = ('listen 127.0.0.1:799;' if 'broker' in record else
+                f'listen 443 ssl;\n    if ($ssl_server_name != {host}) {{ return 421; }}')
     publish(path, f'''server {{
-    listen 443 ssl;
+    {listener}
     server_name {host};
-    if ($ssl_server_name != {host}) {{ return 421; }}
     if ($http_host !~* ^{host.replace('.', '[.]')}(:443)?$) {{ return 421; }}
     access_log off;
     error_log /dev/null;
@@ -250,15 +263,16 @@ def route(record, host):
 
 
 def probe(host, client):
-    # SNI and CA verification against the actual vhost, without resolving DNS
-    # or following redirects. OAuth start also exercises a database write.
+    # Broker tenants must also be reachable over the external TLS edge.
+    broker = client.get('broker')
+    endpoint = broker + '/auth/broker/start' if broker else PROVIDERS[client['provider']]
     context = ssl.create_default_context()
     provider = client['provider']
     for path, status in [('/health', 204), ('/auth/session', 401),
                          (f'/auth/{provider}/start', 302)]:
         conn = http.client.HTTPSConnection(host, timeout=2, context=context)
         try:
-            with socket.create_connection(('127.0.0.1', 443), 2) as local:
+            with socket.create_connection((host if broker else '127.0.0.1', 443), 2) as local:
                 conn.sock = context.wrap_socket(local, server_hostname=host)
                 conn.request('GET', path)
                 response = conn.getresponse()
@@ -267,7 +281,7 @@ def probe(host, client):
                 if status == 302:
                     redirect = response.getheader('Location', '')
                     query = parse_qs(urlsplit(redirect).query)
-                    return (redirect.partition('?')[0] == PROVIDERS[provider] and
+                    return (redirect.partition('?')[0] == endpoint and
                             query.get('client_id') == [client['client_id']] and
                             query.get('redirect_uri') == [f'https://{host}/auth/{provider}/callback'])
         finally:
