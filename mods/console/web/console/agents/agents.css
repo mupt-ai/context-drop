@@ -98,8 +98,16 @@ html:has(#v-agents:not([hidden]))::-webkit-scrollbar { display: none; }
 .agent-groups .drop-before { box-shadow: 0 -3px hsl(var(--brand)); }
 .agent-groups .drop-after { box-shadow: 0 3px hsl(var(--brand)); }
 .agent-groups .drop-into { outline: 2px solid hsl(var(--brand)); outline-offset: -2px; }
-.machine-browse { border: 0; padding: 0; color: inherit; font: inherit; background: none; cursor: pointer; }
+/* Machines stays a ruled table, with room for its row actions on a phone. */
+.machine-browse { border: 0; padding: 0; color: inherit; font: inherit; background: none; cursor: pointer; text-align: left; }
 .machine-browse:hover { text-decoration: underline; text-underline-offset: 3px; }
+.machine-actions { display: inline-flex; gap: 8px; }
+@media (max-width: 560px) {
+  #machines-panel :is(th, td) { padding-inline: 8px; }
+  #machines-panel td:is(.name-cell, .machine-seen) { white-space: normal; overflow-wrap: anywhere; }
+  .machine-actions { flex-direction: column; gap: 4px; }
+  #machines-panel .machine-actions .btn { min-height: 32px; height: auto; max-width: 90px; margin: 0; white-space: normal; }
+}
 .machine-roster, .layout-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 60vh; overflow-y: auto; }
 .machine-roster .btn { justify-content: flex-start; min-height: 36px; }
 .machine-roster .status { margin-left: auto; }
