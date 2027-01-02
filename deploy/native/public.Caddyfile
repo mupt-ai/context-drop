@@ -15,8 +15,8 @@
   @public host app.cdrop.dev
   handle @public {
     rewrite / /console/
-    reverse_proxy https://native-01.native.contextdrop.dev {
-      header_up Host native-01.native.contextdrop.dev
+    reverse_proxy https://native-02.native.contextdrop.dev {
+      header_up Host native-02.native.contextdrop.dev
       header_up -Forwarded
       header_up -X-Forwarded-Host
       header_up X-Forwarded-Proto https

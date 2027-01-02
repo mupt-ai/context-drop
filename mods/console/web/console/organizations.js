@@ -39,7 +39,7 @@ export function organizations({has, invoke, signal}, session) {
   }
   if (session.memberships) {
     list.hidden = create.hidden = false
-    create.onclick = () => window.location.assign('https://native-02.native.contextdrop.dev/console/?new')
+    create.onclick = () => window.location.assign('https://app.cdrop.dev/console/?new')
     list.replaceChildren(...members.map(slug => row({slug, status: 'ready', url: consoleURL(slug)})), el('div', {class: 'menu-sep'}))
   } else {
     create.hidden = !canCreate
