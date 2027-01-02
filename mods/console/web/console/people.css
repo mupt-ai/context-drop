@@ -29,6 +29,10 @@
   .people .person-id, .people th:nth-child(2) { display: none; }
   .people td.acts { padding: 0; }
   .person-agents { font-size: 13px; }
+  @media (pointer: coarse) {
+    /* Give adjacent row actions full touch targets without overlapping hit areas. */
+    .people td.acts .icon-btn { width: 44px; height: 44px; margin: 0; }
+  }
 }
 
 @container (max-width: 300px) {
