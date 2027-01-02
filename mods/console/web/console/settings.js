@@ -117,28 +117,57 @@ function personalPage(ctx, person, rows) {
     box('settings-stack', profile(ctx, person), account, sessions, devices))
 }
 
-function orgPage(ctx, directory) {
+async function orgPage(ctx) {
   const { credential } = ctx.session
   const host = window.location.host || window.location.origin
-  const grants = directory?.grants?.filter(g => g.principal === credential.identity_id) || []
   const top = box('org-card-top', el('span', { class: 'org-letter', 'aria-hidden': 'true' }, host.charAt(0).toUpperCase()),
     box('org-card-name', el('p', { class: 'clip', title: host }, host), note('Organization server')))
   if (ctx.has('people.list')) top.append(button(ctx, 'People', () => ctx.go('people')))
-  const org = el('section', { class: 'settings-card org-card' }, top,
-    facts(fact('Your Role', credential.owner ? 'Owner' : 'Member'),
-      grants.map(g => fact(g.parent ? 'Delegated access' : 'Assigned role', g.role || 'Custom permissions'))))
+  const roles = facts(fact('Your Role', credential.owner ? 'Owner' : 'Member'))
+  const org = el('section', { class: 'settings-card org-card' }, top, roles)
   const files = card(title('File Access'),
     note('Files are private. A file ID alone doesn’t grant access.'),
     note('For group files, recipients must have been members when the file was uploaded and still belong to the group.'))
-  page(ctx, 'Settings', 'Your organization and file access.', box('settings-stack', org, files))
+  const stack = box('settings-stack', org, files)
+  page(ctx, 'Settings', 'Your organization and file access.', stack)
+  if (!ctx.has('permissions.list')) return
+
+  const status = el('p', { role: 'status' })
+  const error = el('p', { role: 'alert' })
+  const retry = button(ctx, 'Retry', load)
+  retry.setAttribute('aria-label', 'Retry loading role assignments')
+  retry.hidden = true
+  const state = card(box('', status, error), retry)
+  stack.insertBefore(state, files)
+  await load()
+
+  async function load() {
+    if (retry.getAttribute('aria-disabled') === 'true') return
+    retry.setAttribute('aria-disabled', 'true')
+    error.textContent = ''
+    status.textContent = 'Loading role assignments…'
+    try {
+      const directory = await ctx.invoke('permissions.list')
+      if (ctx.signal.aborted) return
+      const grants = directory?.grants?.filter(g => g.principal === credential.identity_id) || []
+      roles.append(...grants.map(g => fact(g.parent ? 'Delegated access' : 'Assigned role', g.role || 'Custom permissions')))
+      if (document.activeElement === retry) {
+        roles.tabIndex = -1
+        roles.focus()
+      }
+      state.remove()
+    } catch (err) {
+      if (ctx.signal.aborted) return
+      status.textContent = ''
+      error.textContent = `Could not load role assignments. ${err?.message || err}`
+      retry.hidden = false
+      retry.removeAttribute('aria-disabled')
+    }
+  }
 }
 
 export async function mount(ctx) {
-  if (ctx.page === 'org-settings') {
-    const directory = ctx.has('permissions.list') ? await ctx.invoke('permissions.list') : null
-    if (!ctx.signal.aborted) orgPage(ctx, directory)
-    return
-  }
+  if (ctx.page === 'org-settings') return orgPage(ctx)
   if (ctx.page === 'api-keys') {
     const rows = await credentials(ctx)
     if (!ctx.signal.aborted) keysPage(ctx, rows)
