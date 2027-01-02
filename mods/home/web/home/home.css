@@ -25,6 +25,8 @@
 .way { display: grid; gap: 8px; min-width: 0; }
 .way h2 { font-size: 13px; font-weight: 500; color: hsl(var(--foreground)); }
 .way p { font-size: 13px; color: hsl(var(--faint)); }
+/* Workspace steps are instructions, not captions; keep them legible over the chevrons. */
+.way.workspace p { color: hsl(var(--muted-foreground)); }
 .install .command { background: hsl(var(--background)); }
 .install .prompt-cmd { border-color: hsl(var(--brand) / 0.45); }
 /* A narrow phone breaks the URL rather than pushing the box past the screen. */
