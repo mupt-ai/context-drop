@@ -33,6 +33,7 @@ func TestInputBounds(t *testing.T) {
 		{"send", `{"to":"person:p","body":"a\u0000b"}`},
 		{"send", `{"to":"group:team","body":"hello"}`},
 		{"send", `{"to":"person:","body":"hello"}`},
+		{"ask", `{"to":"agent:b","body":" \t"}`},
 		{"ask", `{"to":"agent:b","body":"hi","max_replies":0}`},
 		{"ask", `{"to":"agent:b","body":"hi","max_replies":17}`},
 		{"reply", `{"id":"x","body":"hi"}`},
@@ -55,7 +56,7 @@ func TestInputBounds(t *testing.T) {
 		}
 	}
 	full := strings.Repeat("é", api.MaxBodyBytes/2)
-	if !validBody(full) || validBody(full+"x") {
+	if validateBody(full, false) != nil || validateBody(full+"x", false) == nil {
 		t.Error("expected a byte limit")
 	}
 }

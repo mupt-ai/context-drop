@@ -16,9 +16,11 @@ namespace. Allow nested storage.query from messages. Other mods import
 | messages.read | {"id":"UUID"} | Message |
 | messages.download | {"id":"message UUID","index":0} | {"name":"hello.txt","data":"aGk="} |
 
-Send and reply accept optional inline `"attachments":[{"name":"hello.txt","data":"aGk="}]`
-alongside the required body. Use 1–4 nonempty files, standard padded base64,
-512 KiB total decoded, plain filenames up to 255 bytes (no paths or controls).
+Send and reply accept optional inline `"attachments":[{"name":"hello.txt","data":"aGk="}]`.
+Use 1–4 nonempty files, standard padded base64, 512 KiB total decoded, and
+plain filenames up to 255 bytes (no paths or controls). With files, an omitted
+or whitespace-only body is stored as the first filename; otherwise nonblank
+text is required.
 Message results include only ordered `attachments` metadata (name and size in
 bytes). Download one file by zero-based index, without changing receipts.
 Only the sender and recipient of that specific copy can download, including
@@ -30,8 +32,10 @@ A direct send or reply may include `"client_id":"0123456789abcdef0123456789abcde
 sender, direct recipient, and ID returns the original message without creating
 another copy or wakeup. A reply's recipient is the parent sender. An exact
 retry works even after the ask budget runs out and uses no additional slot.
-Changing the body, ordered attachment names or bytes, or parent within that
-scope returns `conflict`, as does switching between a direct send and a reply.
+Changing the stored body, ordered attachment names or bytes, or parent within
+that scope returns `conflict`, as does switching between a direct send and a
+reply. A blank body with files and explicit text equal to the first filename
+are equivalent for retry.
 Omitted or empty IDs do not deduplicate.
 
 Each Message has id, kind (send, ask or reply), from, invoker, to, body,
@@ -54,8 +58,8 @@ sends to one's own ID are unchanged. Only the addressed recipient can reply,
 always to the original sender. Ordinary sends and their replies
 can receive multiple follow-ups. An ask accepts one reply per copy by
 default (or 1–16 explicitly); each reply in an ask thread accepts at most
-one follow-up. All chains still stop at depth 16. Bodies are 1–8192 bytes
-with non-whitespace content.
+one follow-up. All chains still stop at depth 16. Submitted bodies are limited
+to 8192 bytes without NUL. Asks always require nonblank text.
 
 Notify is a best-effort post-commit wakeup for a trusted host adapter.
 Route it only to the specified recipient. Inbox remains available offline.
