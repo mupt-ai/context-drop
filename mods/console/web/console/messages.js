@@ -561,10 +561,15 @@ export async function mount(ctx) {
   function showCopies(copies) {
     const title = el("h2", { id: "chat-copies" }, `Saved ${copies.length} ${copies.length === 1 ? "copy" : "copies"}`);
     // Each returned copy already has a concrete mailbox peer and message ID.
-    const rows = copies.map(({ to, id }) => el("li", {}, el("a", { class: "batch-row", href: href(to, id) },
-      avatar(to), span("who-text", name(to)), span("msg-state", icon("chevron")))));
-    const close = button("x", "Close", { onclick: () => dialog.close() });
-    const dialog = el("dialog", { "aria-labelledby": title.id, autofocus: "" },
+    const labels = copies.map(copy => name(copy.to));
+    const rows = copies.map(({ to, id }, index) => {
+      const label = labels[index];
+      const ambiguous = label !== to && labels.some((other, i) => i !== index && other === label);
+      return el("li", {}, el("a", { class: "batch-row", href: href(to, id) }, avatar(to),
+        span("who-text", label, ambiguous && span("msg-state", to)), span("msg-state", icon("chevron"))));
+    });
+    const close = button("x", "Close", { autofocus: "", onclick: () => dialog.close() });
+    const dialog = el("dialog", { "aria-labelledby": title.id },
       div("dialog-in", div("dialog-head", title, close), el("ul", { class: "batch group-copies", role: "list" }, rows)));
     dialog.onclose = () => dialog.remove();
     root.append(dialog);

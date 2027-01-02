@@ -18,7 +18,14 @@ async function pick(page, query) {
   await inbox(page).getByRole('searchbox').filter({visible: true}).fill(query);
 }
 async function mail(page, body) {
-  return (await invoke(page, 'messages.list', {limit: 16}) || []).filter(m => m.body === body);
+  const matches = [];
+  let after;
+  for (;;) {
+    const rows = await invoke(page, 'messages.list', {after, limit: 16}) || [];
+    matches.push(...rows.filter(m => m.body === body));
+    if (rows.length < 16) return matches;
+    after = rows.at(-1).id;
+  }
 }
 
 try {
@@ -27,6 +34,7 @@ try {
   const bob = await login('member', 1440);
   const other = await login('canceled', 390);
   const member = await identity(bob), owner = await identity(setup), offline = 'person:offline-fixture';
+  const duplicate = 'person:' + (await invoke(setup, 'people.create', {name: 'Sam Member'})).id;
   // Test the last page without relying on UUID generation order. Create these
   // after login so a stale initial snapshot wouldn't work for this picker.
   const groups = [];
@@ -96,9 +104,9 @@ try {
     const receipt = sender.getByRole('dialog', {name: 'Saved 2 copies'});
     await receipt.waitFor();
     assert.equal(await box(sender).inputValue(), '');
-    assert.ok(await receipt.evaluate(node => node === document.activeElement));
-    await sender.keyboard.press('Tab');
     assert.ok(await receipt.getByRole('button', {name: 'Close'}).evaluate(node => node === document.activeElement));
+    assert.ok(await receipt.getByRole('link', {name: 'Sam Member', exact: true}).isVisible());
+    assert.ok(await receipt.getByRole('link', {name: offline, exact: true}).isVisible());
     await sender.keyboard.press('Escape');
     await receipt.waitFor({state: 'hidden'});
     assert.ok(await box(sender).evaluate(node => node === document.activeElement));
@@ -107,28 +115,31 @@ try {
     assert.ok(out.every(m => m.from === owner && m.reply_bounded === false));
     assert.deepEqual(received.map(m => m.id), out.filter(m => m.to === member).map(m => m.id), 'member sees only their own copy');
     assert.deepEqual(await mail(outsider, body), []);
+    await invoke(sender, 'groups.add', {id: group.id, member: duplicate});
     // The router also accepts a literal colon from a pasted group bookmark.
     await sender.goto(org + '/console/#inbox/' + address);
     const next = `Next draft ${width}`;
     await box(sender).fill(next);
     await send(sender).click();
-    await receipt.waitFor();
+    const linkedReceipt = sender.getByRole('dialog', {name: 'Saved 3 copies'});
+    await linkedReceipt.waitFor();
     const copies = await mail(sender, next);
-    assert.equal(await receipt.getByRole('listitem').count(), 2);
-    assert.equal(await receipt.getByRole('link').count(), 2);
-    for (const [id, label] of [[member, 'Sam Member'], [offline, offline]]) {
-      const link = receipt.getByRole('link', {name: label, exact: true});
+    assert.equal(await linkedReceipt.getByRole('listitem').count(), 3);
+    assert.equal(await linkedReceipt.getByRole('link').count(), 3);
+    for (const id of [member, duplicate, offline]) {
+      const link = linkedReceipt.getByRole('link', {name: id === offline ? id : `Sam Member ${id}`, exact: true});
       assert.equal(await link.getAttribute('href'), `#inbox/${encodeURIComponent(id)}/${copies.find(m => m.to === id).id}`);
     }
     assert.equal(await receiver.getByRole('dialog').count(), 0);
-    await receipt.getByRole('link', {name: 'Sam Member'}).click();
-    await receipt.waitFor({state: 'hidden'});
+    await linkedReceipt.getByRole('link', {name: `Sam Member ${member}`, exact: true}).click();
+    await linkedReceipt.waitFor({state: 'hidden'});
     await inbox(sender).locator('[data-message]:focus').filter({hasText: next}).waitFor();
     await inbox(sender).getByRole('button', {name: body + ' Download'}).waitFor();
     await sender.goBack();
     await box(sender).waitFor();
     assert.equal(await box(sender).inputValue(), '');
-    assert.equal(await receipt.count(), 0, 'Back returns to compose without reconstructing a receipt');
+    assert.equal(await sender.getByRole('dialog').count(), 0, 'Back returns to compose without reconstructing a receipt');
+    await invoke(sender, 'groups.remove', {id: group.id, member: duplicate});
 
     const question = `Bounded group question at ${width}px`;
     const asked = await invoke(sender, 'messages.ask', {to: address, body: question, max_replies: 1});
