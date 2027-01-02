@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"contextdrop.dev/context-drop/mods/auth"
@@ -81,20 +82,31 @@ func membershipLookup(root string) func(context.Context, string) ([]string, erro
 			slug   string
 			opened int64
 		}
-		var found []match
-		for _, entry := range entries {
+		results := make([]match, len(entries))
+		var wg sync.WaitGroup
+		limit := make(chan struct{}, 16)
+		for i, entry := range entries {
 			slug := entry.Name()
 			if !entry.IsDir() || !tenantName.MatchString(slug) {
 				continue
 			}
+			limit <- struct{}{}
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				<-limit
+				break
 			}
-			// A stopped server is omitted. Never guess from an email or reservation.
-			if opened, ok := visit(ctx, filepath.Join(root, slug, "member.sock"), slug, subject); ok {
-				found = append(found, match{slug, opened})
-			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-limit }()
+				// One stalled server must not deny sign-in at its neighbors.
+				if opened, ok := visit(ctx, filepath.Join(root, slug, "member.sock"), slug, subject); ok {
+					results[i] = match{slug, opened}
+				}
+			}()
 		}
+		wg.Wait()
+		found := slices.DeleteFunc(results, func(m match) bool { return m.slug == "" })
 		slices.SortStableFunc(found, func(a, b match) int { return cmp.Compare(b.opened, a.opened) })
 		out := make([]string, 0, len(found))
 		for _, m := range found {
@@ -111,7 +123,11 @@ func visit(ctx context.Context, path, slug, subject string) (int64, bool) {
 		return 0, false
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(time.Second))
+	deadline, _ := ctx.Deadline()
+	if short := time.Now().Add(time.Second); short.Before(deadline) {
+		deadline = short
+	}
+	conn.SetDeadline(deadline)
 	key := sha256.Sum256([]byte(slug + ":" + subject))
 	if _, err := conn.Write(key[:]); err != nil {
 		return 0, false

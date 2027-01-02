@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,6 +97,17 @@ func TestMemberSwitching(t *testing.T) {
 	}
 	check(bob, "beta") // an unaccepted invitation is not a membership
 	invited := alpha("bob")
+	// Unresponsive neighbors must not make a healthy org unusable.
+	for _, slug := range []string{"aaa", "aab", "aac", "aad"} {
+		if err := os.Mkdir(filepath.Join(root, slug), 0750); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", filepath.Join(root, slug, "member.sock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+	}
 	check(invited, "alpha", "beta")
 	check(bob, "beta", "alpha")
 	check(alice, "alpha")
