@@ -49,7 +49,12 @@ export function organizations({has, invoke, signal}, session) {
       if ($('org-menu').hidden) refresh()
     }, {signal})
   }
+  const accountNew = $('account-new')
+  accountNew.hidden = create.hidden
+  accountNew.onclick = create.onclick
   signal.addEventListener('abort', () => {
+    accountNew.hidden = true
+    accountNew.onclick = null
     create.onclick = null
     create.hidden = list.hidden = true
     list.replaceChildren()

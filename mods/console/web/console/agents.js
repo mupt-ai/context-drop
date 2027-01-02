@@ -693,7 +693,7 @@ export async function mount(ctx) {
   add.addEventListener("click", handle(setup), { signal });
   if (agentsPage) {
     for (const p of directory) people.set("person:" + p.id, p.name);
-    $(".page-sub").textContent = "Open an agent for details. Drag machine headings to reorder, or drop one onto the center of another to group them.";
+    if (ctx.has("people.list")) ctx.count("people", directory.length);
     $("#t-working").previousElementSibling.textContent = "Running Now";
     $(".page-actions").append(start);
     const filter = (key, label, display) => {
