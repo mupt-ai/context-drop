@@ -48,7 +48,7 @@ func TestModelReadFeedback(t *testing.T) {
 			}
 			content = `{"reply":"History unavailable","memory":"No history"}`
 		}
-		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": message{"assistant", content}}}})
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": message{Role: "assistant", Content: content}}}})
 	}))
 	defer srv.Close()
 	run, err := newModel(srv.URL, "fixture", "", nil)

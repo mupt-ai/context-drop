@@ -34,6 +34,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Native hire subscription adapter
+        working-directory: mods/hires/gateway
+        run: npm ci --ignore-scripts && npm test
       - name: Native console workflows
         working-directory: e2e/mods/console
         run: npm ci --ignore-scripts && npm test

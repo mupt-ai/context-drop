@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """One systemd socket activation per organizations.Job. No cloud control plane."""
+import base64
 import fcntl
 import http.client
 import json
@@ -55,7 +56,8 @@ def authorize(job, config):
         require('clients' not in config and re.fullmatch(rf'https://{LABEL}(?:\.{LABEL})+', broker))
         require(broker != job['url'] and slug not in config['reserved'])
         return host, dict(provider='google', client_id=job['url'], broker=broker,
-                          memberships=config.get('memberships') is True)
+                          memberships=config.get('memberships') is True,
+                          plans=config.get('hire_plans') is True)
     clients = config['clients']
     client = clients[host]
     require(client['provider'] in PROVIDERS)
@@ -208,6 +210,20 @@ ALLOW_SIGNUP=false
     unit = name + '.service'
     access = ('SupplementaryGroups=cdrop-members\nReadWritePaths=/var/lib/cdrop-orgs/' + job['slug'] + '\n'
               if client.get('memberships') else '')
+    if client.get('plans'):
+        # One root-readable key per tenant, stable across reconciliation.
+        # A missing key for an existing vault is not a fresh installation.
+        keyfile = STATE / (name + '.plans')
+        directory = '/var/lib/cdrop-plans-' + name
+        if not keyfile.exists():
+            require(not Path(directory).exists())
+            key = base64.b64encode(secrets.token_bytes(32)).decode('ascii')
+            publish(keyfile, f'HIRE_PLANS_KEY={key}\n'.encode())
+        require(keyfile.is_file() and not keyfile.is_symlink() and
+                keyfile.stat().st_uid == 0 and not keyfile.stat().st_mode & 0o077)
+        access += (f'StateDirectory=cdrop-plans-{name}\nStateDirectoryMode=0700\n'
+                   f'EnvironmentFile={keyfile}\nEnvironment=HIRE_PLANS_DIR={directory}\n'
+                   'Environment=HIRE_PLANS_ADAPTER=/opt/cdrop/gateway/index.mjs\n')
     publish(UNITS / unit, f'''[Unit]
 After=postgresql.service network.target
 

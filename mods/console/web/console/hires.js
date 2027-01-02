@@ -1,4 +1,5 @@
 import { el, icon } from "../shared/dom.js";
+import { modelFields, subscriptions } from "./hires/plans.js";
 
 const div = (cls, ...children) => el("div", { class: cls }, children);
 const note = (...text) => el("p", { class: "hire-none" }, text);
@@ -129,31 +130,31 @@ export async function mount(ctx) {
     }));
   }
 
-  function settingsForm(current, save, cancel) {
+  async function settingsForm(current, save, cancel) {
     const name = input("Name", "Name your hire");
-    const model = input("Model", "Exact model label on the worker");
+    const model = await modelFields(ctx, current?.model, ui);
     const instructions = area("What should this hire do? (optional)", 16384);
     instructions.required = false;
     if (current) {
       name.value = current.name;
-      model.value = current.model;
       instructions.value = current.instructions;
     }
     // Textareas normalize line endings. Preserve untouched instructions verbatim.
     const initial = instructions.value;
-    return form(() => save({ name: name.value.trim(), model: model.value.trim(),
+    return form(() => save({ name: name.value.trim(), model: model.value(),
       instructions: current && instructions.value === initial ? current.instructions : instructions.value }),
     note("Instructions apply to every sender. Keep private information out."),
-    current && note("Changes apply to the next claim, including queued messages. Wait for running work to finish before saving. Pause before switching models and configure the worker to match before resuming."),
-    row("Name", name), row("Model", model), row("Instructions", instructions),
+    current && note("Changes apply to the next claim, including queued messages. Wait for running work to finish before saving. Pause before switching models; a worker model needs a matching worker configuration."),
+    row("Name", name), model.nodes, row("Instructions", instructions),
     div("hire-foot", button("Cancel", cancel), submit(current ? "Save Changes" : "Create Hire")));
   }
 
-  function newHire() {
-    const editor = settingsForm(null, async values => {
+  async function newHire() {
+    const editor = await settingsForm(null, async values => {
       const h = await invoke("hires.create", values);
       if (!signal.aborted) await show(h, "Overview");
     }, roster);
+    if (signal.aborted) return;
     showDetail(div("page-head", div("heading", back(), el("h1", {}, "New Hire"))), editor);
     editor.querySelector("input").focus();
   }
@@ -198,7 +199,7 @@ export async function mount(ctx) {
       return card("Hire", row("Hire ID", id), row("Worker identity", h.agent), row("Model", h.model), row("Owner", h.owner),
         row("Delegate", h.delegate || "None"), row("Finished", `${h.finished} of ${h.submitted}`),
         editable && note("Active hires need a separately configured worker using this hire ID and exact model. Active status does not mean a worker is connected."),
-        editable && has("auth.listCredentials") && div("hire-foot", button("Manage Credentials", () => ctx.go("credentials"))));
+        editable && (has("auth.listCredentials") || has("hires.plans")) && div("hire-foot", button("Manage Credentials", () => ctx.go("credentials"))));
     }
     async function settings() {
       const current = await call("readSettings");
@@ -349,8 +350,10 @@ async function events(ctx, { button, form }, h, reload) {
   row("Provider", provider), row("Target", target), row("Event", kind), div("hire-foot", submit(sub.provider ? "Replace Subscription" : "Subscribe")))];
 }
 
-async function credentials(ctx, { button }) {
+async function credentials(ctx, ui) {
+  const { button } = ui;
   const { has, signal, session } = ctx;
+  const plans = subscriptions(ctx, ui);
   const saved = ctx.root.querySelector("#hire-saved");
   signal.addEventListener("abort", () => saved.replaceChildren(), { once: true });
   const date = value => new Date(value).toLocaleString();
@@ -365,12 +368,14 @@ async function credentials(ctx, { button }) {
       groups.get(item.kind).push(item);
     }
     saved.replaceChildren(el("header", { class: "page-head" }, div("heading page-title", el("h1", {}, "Credentials"),
-      el("p", { class: "page-sub" }, "Your active sessions and credentials. Match a hire’s worker identity to its agent credential before revoking access.")),
+      el("p", { class: "page-sub" }, "Personal subscriptions, active sessions and credentials. Match a hire’s worker identity to its agent credential before revoking access.")),
     div("page-actions", button("Refresh", draw))),
+    ...(plans ? [plans.node] : []),
     ...[...groups].map(([kind, entries]) => el("section", { class: "hire-credentials" },
       el("header", { class: "hire-card-head" }, div("heading", el("h2", {}, titleCase(kind)), el("span", { class: "hire-count" }, entries.length))),
       el("ul", { class: "hire-card hire-credential-keys" }, entries.map(line)))));
     if (!items.length) saved.append(el("p", { class: "hire-card hire-credential-empty" }, available ? "No active credentials." : "Credential management unavailable."));
+    await plans?.refresh();
   }
   function line(item) {
     const current = item.id === session.credential.id;

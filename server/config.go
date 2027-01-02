@@ -5,6 +5,8 @@ import (
 	"context"
 	"contextdrop.dev/context-drop/mods/agents"
 	"contextdrop.dev/context-drop/mods/auth"
+	"contextdrop.dev/context-drop/mods/hires"
+	"contextdrop.dev/context-drop/mods/hires/plans"
 	"contextdrop.dev/context-drop/mods/organizations"
 	"errors"
 	"net"
@@ -13,6 +15,7 @@ import (
 )
 
 type Config struct {
+	HirePlans                          *plans.Vault
 	GoogleBroker                       bool
 	Ask                                *agents.AskProvider
 	OrganizationDomain                 string
@@ -27,6 +30,10 @@ type Config struct {
 func Environment(get func(string) string) (Config, error) {
 	c := Config{MembershipRoot: get("ORG_MEMBERSHIP_ROOT"), PublicURL: strings.TrimSuffix(get("SERVER_URL"), "/"), DatabaseURL: get("DATABASE_URL"), OwnerEmail: strings.TrimSpace(get("OWNER_EMAIL"))}
 	var err error
+	c.HirePlans, err = hires.PlanEnvironment(get)
+	if err != nil {
+		return Config{}, err
+	}
 	c.Ask, err = agents.AskEnvironment(get)
 	if err != nil {
 		return Config{}, err

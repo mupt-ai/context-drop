@@ -106,8 +106,11 @@ func workerBinding(ctx context.Context, h *modkit.Host, statement, id, person, c
 // WithBoundLeaseUpdates attaches the authenticated request credential to
 // renewal and completion. WithFeeds supplies it separately for claims.
 func WithBoundLeaseUpdates(d modkit.Definition, credential func(context.Context) string) modkit.Definition {
-	for _, name := range []string{"renew", "finish"} {
-		method := d.Methods[name]
+	for _, name := range []string{"renew", "finish", "planComplete"} {
+		method, ok := d.Methods[name]
+		if !ok {
+			continue
+		}
 		run := method.Run
 		method.Run = func(c modkit.Context, in json.RawMessage) (json.RawMessage, error) {
 			id := credential(c)

@@ -87,7 +87,7 @@ func TestRunOne(t *testing.T) {
 			calls := 0
 			turn, err := RunOne(t.Context(), relay, "hire", func(ctx context.Context, j Job) (Result, error) {
 				calls++
-				if d, ok := ctx.Deadline(); !ok || d.After(time.Now().Add(turnLimit)) || j != (Job{work.Turn, work.Model, work.Instructions, work.Memory, nil}) {
+				if d, ok := ctx.Deadline(); !ok || d.After(time.Now().Add(turnLimit)) || j != (Job{Turn: work.Turn, Model: work.Model, Instructions: work.Instructions, Memory: work.Memory}) {
 					t.Error("wrong deadline or job", d, j)
 				}
 				return Result{"answer", "replacement"}, tc.runErr
@@ -114,6 +114,37 @@ func TestRunOne(t *testing.T) {
 				t.Fatal(calls, relay.calls, relay.got)
 			}
 		})
+	}
+}
+
+func TestPlanCannotCompleteOutsideLiveCall(t *testing.T) {
+	relay := &mockRelay{t: t, work: api.Work{
+		Turn: api.Turn{ID: "hire"}, Model: "plan:00000000-0000-0000-0000-000000000001:fixture",
+		Lease: "attempt", ExpiresAt: time.Now().Add(time.Minute),
+	}}
+	var plan *Plan
+	_, err := RunOne(t.Context(), relay, "hire", func(ctx context.Context, j Job) (Result, error) {
+		plan = j.Plan
+		if plan == nil {
+			t.Error("plan model has no completion capability")
+		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if text, err := plan.Complete(canceled, []Message{{"user", "question"}}); text != "" || !errors.Is(err, context.Canceled) {
+			t.Error("canceled completion was not rejected", text, err)
+		}
+		return Result{"answer", "memory"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if text, err := plan.Complete(ctx, []Message{{"user", "after finish"}}); text != "" || !errors.Is(err, context.Canceled) {
+		t.Fatal("completion outlived its lease", text, err)
+	}
+	if relay.calls != 2 {
+		t.Fatal("unexpected relay call outside active completion", relay.calls)
 	}
 }
 

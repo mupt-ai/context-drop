@@ -4,6 +4,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"contextdrop.dev/context-drop/modkit"
@@ -18,6 +19,7 @@ type Job struct {
 	Instructions string
 	Memory       api.Memory
 	Tools        *Tools
+	Plan         *Plan // Available only for plan: models, scoped to this lease.
 }
 
 type Result struct {
@@ -63,16 +65,23 @@ func RunOne(ctx context.Context, client modkit.Invoker, id string, run Runner) (
 		requests = make(chan request)
 		tools = &Tools{Grants: work.Tools, requests: requests, done: attempt.Done()}
 	}
+	var completions chan planRequest
+	var plan *Plan
+	if strings.HasPrefix(work.Model, "plan:") {
+		completions = make(chan planRequest)
+		plan = &Plan{requests: completions, done: attempt.Done()}
+	}
 	step := 0
 	go func() {
 		result, err := run(attempt, Job{
-			Turn: work.Turn, Model: work.Model, Instructions: work.Instructions, Memory: work.Memory, Tools: tools,
+			Turn: work.Turn, Model: work.Model, Instructions: work.Instructions, Memory: work.Memory, Tools: tools, Plan: plan,
 		})
 		done <- outcome{result, err}
 	}()
 
-	// Serialize renew and finish on the caller's invoker. Leave half the
-	// lease for relay latency and stop immediately if ownership is uncertain.
+	// Serialize completion, tools, renew and finish on the caller's invoker.
+	// Leave half the lease for relay latency and stop immediately if ownership
+	// is uncertain.
 	expires := work.ExpiresAt
 	timer := time.NewTimer(time.Until(expires) / 2)
 	defer timer.Stop()
@@ -80,6 +89,12 @@ func RunOne(ctx context.Context, client modkit.Invoker, id string, run Runner) (
 wait:
 	for {
 		select {
+		case r := <-completions:
+			if attempt.Err() != nil {
+				break wait
+			}
+			r.reply <- completePlan(client, id, work.Lease, r)
+			continue
 		case r := <-requests:
 			if attempt.Err() != nil {
 				break wait
