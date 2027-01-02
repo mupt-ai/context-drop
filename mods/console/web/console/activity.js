@@ -163,7 +163,10 @@ export async function mount(ctx) {
   async function start() {
     if (hires && !profiles.size) await loadHires();
     else if (!hires) source.replaceChildren(el("option", { value: "" }, "My messages"));
-    if (!signal.aborted) await showPage(source.value, [undefined]);
+    // Pick the default from the loaded sources, not from the select's value:
+    // a failed first load rolls the select back before Refresh can retry it.
+    const first = messages ? "" : profiles.keys().next().value ?? "";
+    if (!signal.aborted) await showPage(first, [undefined]);
   }
 
   source.addEventListener("change", () => working(async () => {
