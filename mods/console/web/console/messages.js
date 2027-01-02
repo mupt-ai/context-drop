@@ -452,7 +452,7 @@ export async function mount(ctx) {
     if (focus && !parent && (!phone.matches || id)) scroll.focus({ preventScroll: true });
     if (focus && !id && phone.matches) {
       const row = [...get("rows").querySelectorAll("[data-open]")].find(node => node.dataset.open === previous);
-      (row || search).focus({ preventScroll: true });
+      (row || search).focus();
     }
     if (hires.has(current)) {
       const pending = { token, done: loadTurns(true) };
@@ -468,12 +468,13 @@ export async function mount(ctx) {
     if (parent) box.focus();
     await markRead();
   }
-  let restoreReader = false;
+  let restoreReader = false, pickerScroll;
   function pick() {
     picking = !picking;
     search.value = "";
     if (picking) {
       restoreReader = root.classList.contains("reading");
+      pickerScroll = { top: scroll.scrollTop, bottom: nearEnd() };
       side(false);
       root.classList.remove("reading");
       if (root.classList.contains("list-closed")) toggle.click();
@@ -482,7 +483,8 @@ export async function mount(ctx) {
       side(roomy.matches && docked && !!current);
     }
     composer();
-    render();
+    if (!picking) scroll.scrollTop = pickerScroll.top;
+    render(!picking && pickerScroll.bottom);
     if (picking) search.focus();
     else if (phone.matches && root.classList.contains("reading")) scroll.focus();
     else (root.classList.contains("none") ? first : start).focus();
