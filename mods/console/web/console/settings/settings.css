@@ -15,7 +15,11 @@
 .org-photo-btn:hover .org-letter { opacity: .85; }
 .org-photo-btn:focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 2px; }
 .org-card-name { flex: 1; min-width: 0; }
-.org-card-name > .clip { font-size: 18px; font-weight: 500; line-height: 24px; }
+.org-card-host { font-size: 18px; font-weight: 550; line-height: 24px; overflow-wrap: anywhere; }
+#v-org-settings .org-card-top > .org-letter { width: 40px; height: 40px; border-radius: 8px; font-size: 16px; }
+@media (any-pointer: coarse) {
+  #v-org-settings .org-card-top > .btn { min-height: 44px; }
+}
 .org-card-sub { margin-top: 2px; font-size: 12px; color: hsl(var(--muted-foreground)); }
 .org-card-edit { display: grid; gap: 12px; padding: 20px; background: hsl(var(--muted) / 0.4); }
 .org-card-edit .org-card-sub { margin: 0; }
