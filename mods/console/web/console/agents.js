@@ -86,7 +86,7 @@ export async function mount(ctx) {
   }
   let layout, layoutPending = agentsPage, layoutLocked = false;
   const layoutDisabled = () => layoutPending || layoutLocked;
-  let machines = [], agents = [], byMachine = new Map(), dialog, watch, timer, revision = 0;
+  let machines = [], agents = [], byMachine = new Map(), dialog, watch, timer, revision = 0, rosterReady = false;
   const activeMachines = () => machines.filter(m => !m.revoked_at);
   const duplicateNames = new Set();
   const machineName = id => {
@@ -747,6 +747,7 @@ export async function mount(ctx) {
     agents = roster.sort((a, b) => Number(running(b)) - Number(running(a)) || Date.parse(b.updated_at) - Date.parse(a.updated_at));
     if (ctx.has("machines.list")) ctx.count("machines", activeMachines().length);
     if (ctx.has("agents.list")) ctx.count("agents", agents.length);
+    rosterReady = true;
     if (agentsPage) drawAgents();
     else drawMachines();
   }
@@ -758,7 +759,7 @@ export async function mount(ctx) {
     if (locked && !layoutLocked) {
       layoutLocked = true;
       if (drag) endDrag();
-      else if (layout) drawAgents();
+      else if (rosterReady) drawAgents();
     }
   };
   if (agentsPage) {
@@ -770,7 +771,7 @@ export async function mount(ctx) {
       layoutPending = false;
       order.length = 0;
       restoreLayout(saved.layout);
-      if (revision) drawAgents();
+      if (rosterReady) drawAgents();
     }).catch(report);
   }
   const [directory, harnesses] = await Promise.all([

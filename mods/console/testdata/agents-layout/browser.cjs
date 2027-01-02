@@ -78,9 +78,10 @@ async function fold(p, name) {
   await button(p, name).and(p.locator('button:enabled')).focus();
   await p.keyboard.press('Enter');
 }
-async function defaultLayout(p, member = false) {
-  await button(p, member ? 'Arrange Machine 33333333' : 'Arrange Desk').waitFor();
-  await button(p, member ? 'Arrange Machine 44444444' : 'Arrange Laptop').waitFor();
+async function defaultLayout(p, member = false, enabled = true) {
+  const status = p.locator(enabled ? 'button:enabled' : 'button:disabled');
+  await button(p, member ? 'Arrange Machine 33333333' : 'Arrange Desk').and(status).waitFor();
+  await button(p, member ? 'Arrange Machine 44444444' : 'Arrange Laptop').and(status).waitFor();
   assert.equal(await p.locator('.machine-group').count(), 0);
 }
 
@@ -89,7 +90,6 @@ async function check(browser, mobile, receiver) {
     const id = await login(context, red, 'ada');
     await open(p);
     await defaultLayout(p);
-    await button(p, 'Arrange Desk').and(p.locator('button:enabled')).waitFor();
     if (process.env.SHOTS) {
       await p.evaluate(() => document.fonts.ready);
       await p.screenshot({ path: path.join(process.env.SHOTS, label + '-default.png'), animations: 'disabled' });
@@ -202,6 +202,32 @@ async function check(browser, mobile, receiver) {
       assert.equal((await post({ ...valid, layout: { ...blank, groups: [{ id: 'group:1-2-3-4', name: 'x'.repeat(140000), members: [desk] }] } })).status(), 400);
       assert.deepEqual(await (await read()).json(), before);
 
+      // A completed layout request must not draw an empty roster while data is pending.
+      let releaseRoster, sawRoster;
+      const holdRoster = new Promise(resolve => { releaseRoster = resolve; });
+      const rosterRequested = new Promise(resolve => { sawRoster = resolve; });
+      const delayRoster = async route => {
+        if (route.request().postDataJSON().name === 'machines.list') {
+          sawRoster();
+          await holdRoster;
+        }
+        await route.fallback();
+      };
+      await q.route('**/invoke', delayRoster);
+      try {
+        const loaded = q.waitForResponse(r => new URL(r.url()).pathname === endpoint);
+        await q.reload();
+        await rosterRequested;
+        assert.equal((await loaded).status(), 200);
+        await q.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await q.locator('#t-agents').textContent(), '');
+        assert.equal(await q.locator('#agents-empty').isVisible(), false);
+      } finally {
+        releaseRoster();
+        await q.unroute('**/invoke', delayRoster);
+      }
+      await button(q, 'Arrange Ada field kit').waitFor();
+
       // The roster stays available while the preference read is held back.
       let releaseRead;
       const holdRead = new Promise(resolve => { releaseRead = resolve; });
@@ -221,8 +247,7 @@ async function check(browser, mobile, receiver) {
         ? route.fulfill({ status: 503 }) : route.fallback(), { times: 1 });
       await q.reload();
       await q.getByRole('alert').filter({ hasText: /Couldn’t load the saved Agents layout/ }).waitFor();
-      await defaultLayout(q);
-      assert(await button(q, 'Arrange Desk').isDisabled());
+      await defaultLayout(q, false, false);
       await q.reload();
       await button(q, 'Arrange Ada field kit').waitFor();
       assert(await button(q, 'Arrange Ada field kit').isEnabled());
