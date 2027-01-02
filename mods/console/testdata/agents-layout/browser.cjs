@@ -92,13 +92,13 @@ async function check(browser, mobile, receiver) {
       await p.evaluate(() => document.fonts.ready);
       await p.screenshot({ path: path.join(process.env.SHOTS, label + '-default.png'), animations: 'disabled' });
     }
-    if (process.env.BASELINE && process.env.DEFAULT_ONLY) return;
+    if (process.env.DEFAULT_ONLY) return;
     await group(p, 'Desk', 'Ada field kit');
     // Test the regression before testing the new API: native base sees the default in a fresh browser.
     await fixture(receiver, mobile, async (q, peer) => {
       await login(peer, red, 'ada');
       await open(q);
-      if (process.env.BASELINE) {
+      if (process.env.PRE_SYNC) {
         await button(q, 'Arrange Ada field kit').waitFor();
         return;
       }
@@ -136,6 +136,31 @@ async function check(browser, mobile, receiver) {
       await q.reload();
       await button(q, 'Collapse Ada field kit').waitFor();
       await button(q, 'Unpin Ada field kit').waitFor();
+
+      // A stale browser leaving Agents before a conflict arrives still sees the failure on return.
+      write = saved(p);
+      await fold(p, 'Collapse Ada field kit');
+      assert.equal((await write).status(), 200);
+      let finishConflict;
+      const holdConflict = new Promise(resolve => { finishConflict = resolve; });
+      await q.route('**' + endpoint, async route => {
+        if (route.request().method() === 'POST') await holdConflict;
+        await route.fallback();
+      });
+      try {
+        write = saved(q);
+        await click(q, 'Unpin Ada field kit');
+        await q.evaluate(() => { location.hash = '#machines'; });
+        await q.locator('#v-machines').waitFor();
+        await q.evaluate(() => { location.hash = '#agents'; });
+      } finally { finishConflict(); }
+      assert.equal((await write).status(), 412);
+      await q.getByRole('alert').filter({ hasText: /previous visit may not have been saved/ }).waitFor();
+      await button(q, 'Expand Ada field kit').waitFor();
+      await button(q, 'Unpin Ada field kit').waitFor();
+      write = saved(p);
+      await fold(p, 'Expand Ada field kit');
+      assert.equal((await write).status(), 200);
 
       // Hold the first of two writes at the transport, and return from Machines while they drain.
       let release;
@@ -213,18 +238,29 @@ async function migration(browser) {
   await fixture(browser, false, async (p, context) => {
     const id = await login(context, blue, 'bob');
     const key = 'console:agent-layout:person:' + bob;
-    const groups = [{ id: 'group:1-2-3-4', name: 'Existing local group', members: [desk] }];
+    const groups = [
+      { id: 'group:1-2-3-4', name: 'Existing local group', members: [desk] },
+      { id: 'group:old', name: 'Unsupported local group', members: ['machine:44444444-3333-4333-8333-000000000002'] },
+    ];
     const headers = { 'X-Console-Session': id };
     const load = async () => (await context.request.get(blue + endpoint, { headers })).json();
     await p.addInitScript(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), { key, value: { ...blank, groups } });
     await open(p, blue);
     await button(p, 'Arrange Existing local group').waitFor();
     assert.deepEqual(await load(), { revision: '0', layout: null });
-    const write = saved(p);
+    let write = saved(p);
     await fold(p, 'Collapse Existing local group');
+    assert.equal((await write).status(), 400);
+    const notice = p.getByRole('alert').filter({ hasText: /invalid entries/ });
+    await notice.waitFor();
+    assert.deepEqual(await load(), { revision: '0', layout: null });
+    await click(p, 'Arrange Unsupported local group');
+    write = saved(p);
+    await click(p, 'Ungroup');
     assert.equal((await write).status(), 200);
+    await notice.waitFor({ state: 'hidden' });
     assert.deepEqual((await load()).layout.folded, [groups[0].id]);
-    console.log('PASS: legacy native browser layout displayed but imported only after an explicit edit');
+    console.log('PASS: local layout import requires an edit and recovers after correcting rejected data');
   });
 }
 
@@ -236,8 +272,17 @@ async function main() {
     receiver = await chromium.launch(options);
     console.log('Chromium', browser.version());
     const mobile = process.env.VIEWPORT === 'mobile';
-    await check(browser, mobile, receiver);
-    if (!process.env.BASELINE && !mobile) await migration(browser);
+    if (!process.env.MIGRATION_ONLY) await check(browser, mobile, receiver);
+    if (!process.env.PRE_SYNC && !process.env.DEFAULT_ONLY && !mobile) {
+      if (process.env.MIGRATION_ONLY) {
+        await fixture(browser, false, async (p, context) => {
+          await login(context, blue, 'ada');
+          await open(p, blue);
+          await defaultLayout(p);
+        });
+      }
+      await migration(browser);
+    }
   } finally {
     try { await receiver?.close(); } finally { await browser.close(); }
     console.log('Owned browser processes and contexts closed.');

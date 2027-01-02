@@ -749,10 +749,16 @@ export async function mount(ctx) {
     else drawMachines();
   }
 
+  const layoutNotice = agentsPage && el("p", { class: "note", role: "alert", hidden: "" });
+  const notifyLayout = message => {
+    layoutNotice.hidden = !message;
+    layoutNotice.textContent = message;
+  };
+  if (agentsPage) panel.before(layoutNotice);
   const [directory, harnesses, savedLayout] = await Promise.all([
     agentsPage ? list(ctx, "people.list") : [],
     agentsPage && ctx.has("harnesses.list") ? ctx.invoke("harnesses.list") : [],
-    agentsPage && loadAgentsLayout(ctx, "console:agent-layout:" + me),
+    agentsPage && loadAgentsLayout(ctx, "console:agent-layout:" + me, notifyLayout),
   ]);
   if (signal.aborted) return;
   layout = savedLayout;
