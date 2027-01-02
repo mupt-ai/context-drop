@@ -195,6 +195,17 @@ async function check(browser, mobile, receiver) {
       assert.equal((await post({ ...valid, layout: { ...blank, groups: [{ id: 'group:1-2-3-4', name: 'x'.repeat(140000), members: [desk] }] } })).status(), 400);
       assert.deepEqual(await (await read()).json(), before);
 
+      // A preference read can fail independently of the Agents roster.
+      await q.route('**' + endpoint, route => route.request().method() === 'GET'
+        ? route.fulfill({ status: 503 }) : route.fallback(), { times: 1 });
+      await q.reload();
+      await q.getByRole('alert').filter({ hasText: /Couldn’t load the saved Agents layout/ }).waitFor();
+      await defaultLayout(q);
+      assert(await button(q, 'Arrange Desk').isDisabled());
+      await q.reload();
+      await button(q, 'Arrange Ada field kit').waitFor();
+      assert(await button(q, 'Arrange Ada field kit').isEnabled());
+
       // Stop the real credential query temporarily inside this disposable DB.
       const socket = process.argv[3];
       assert.match(socket, /^\/tmp\/agents-layout\.[a-zA-Z0-9]+$/);

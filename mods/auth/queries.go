@@ -47,10 +47,12 @@ func Statements() map[string]string {
 		"finish": `DELETE FROM oauth WHERE proof=$1::jsonb->>'proof' AND expires_at > now() RETURNING to_jsonb(next)`,
 		// Prefer the immutable provider subject. Only link a second provider
 		// when that slot is empty and the verified address matches.
-		"lookup": `SELECT to_jsonb(a) FROM accounts a
- WHERE to_jsonb(a)->>($1::jsonb->>'provider')=$1::jsonb->>'subject'
- OR (email=$1::jsonb->>'email' AND to_jsonb(a)->>($1::jsonb->>'provider') IS NULL)
- ORDER BY (to_jsonb(a)->>($1::jsonb->>'provider')) IS NULL LIMIT 1`,
+		"lookup": `SELECT jsonb_build_object('person_id', person_id) FROM (
+   SELECT person_id, email, CASE $1::jsonb->>'provider' WHEN 'github' THEN github WHEN 'google' THEN google END AS subject
+   FROM accounts
+ ) a
+ WHERE subject=$1::jsonb->>'subject' OR (email=$1::jsonb->>'email' AND subject IS NULL)
+ ORDER BY subject IS NULL LIMIT 1`,
 		"member":           `SELECT to_jsonb(person_id) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid`,
 		"verified_account": `SELECT to_jsonb(email) FROM accounts WHERE person_id=($1::jsonb->>'person')::uuid AND (github IS NOT NULL OR google IS NOT NULL)`,
 		"initialized":      `SELECT to_jsonb(owner) FROM accounts WHERE owner AND $1::jsonb IS NOT NULL`,

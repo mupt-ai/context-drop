@@ -556,7 +556,7 @@ export async function mount(ctx) {
   function heading(node, head, tools, id, filtered) {
     const name = itemName(id), shut = !filtered && folded.has(id);
     node.dataset.item = id;
-    head.draggable = true;
+    head.draggable = !layout.readonly;
     head.ondragstart = event => {
       if (drag || event.target.closest("button")) return event.preventDefault();
       event.dataTransfer.effectAllowed = "move";
@@ -565,14 +565,14 @@ export async function mount(ctx) {
     };
     head.ondragend = endDrag;
     head.onclick = handle(event => {
-      if (filtered || drag || event.target.closest(".item-tools button:not(.fold)")) return;
+      if (layout.readonly || filtered || drag || event.target.closest(".item-tools button:not(.fold)")) return;
       toggle(folded, id);
       saveLayout(id, ".fold");
     });
     const tool = (cls, title, symbol, run) => el("button", { type: "button", class: "icon-btn sm " + cls,
-      title, "aria-label": title, onclick: handle(run) }, icon(symbol));
+      title, "aria-label": title, disabled: layout.readonly ? "" : undefined, onclick: handle(run) }, icon(symbol));
     tools.append(el("span", { class: "item-tools" },
-      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
+      el("button", { class: "sr-only fold", type: "button", hidden: filtered ? "" : undefined, disabled: layout.readonly ? "" : undefined, "aria-expanded": !shut }, (shut ? "Expand " : "Collapse ") + name),
       pinned.has(id) && tool("pin-btn", "Unpin " + name, "pin", () => { pinned.delete(id); saveLayout(id); }),
       tool("item-more", "Arrange " + name, "more", () => itemActions(id))));
   }

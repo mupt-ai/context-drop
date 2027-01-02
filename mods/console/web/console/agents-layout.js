@@ -33,7 +33,7 @@ export async function loadAgentsLayout(ctx, key, notify) {
   const options = { mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error" };
   const headers = { "X-Console-Session": id };
   const signedOut = "Your sign-in changed. Reload the console before arranging Agents.";
-  let unavailable = "Couldn’t load the saved Agents layout. Reopen Agents before syncing changes.";
+  let unavailable = "Couldn’t load the saved Agents layout. Reopen Agents to enable arrangement controls.";
   let initial;
   const previous = saves.get(session);
   await previous?.writing;
@@ -49,7 +49,10 @@ export async function loadAgentsLayout(ctx, key, notify) {
     notify("An Agents layout change from your previous visit may not have been saved.");
     previous.failedAfterLeaving = false;
   }
-  if (typeof initial?.revision !== "string") return { layout: null, save() { notify(unavailable); } };
+  if (typeof initial?.revision !== "string") {
+    notify(unavailable);
+    return { layout: null, readonly: true };
+  }
 
   // Pending edits survive reload in this tab, without sharing an outbox with
   // stale tabs. Replay the exact in-flight write before submitting newer edits.
