@@ -63,7 +63,11 @@ export async function mount(ctx) {
   signal.addEventListener("abort", () => {
     clearInterval(timer);
     if (mailboxPage() !== page) historyDrafts.delete(session);
-    else for (const [id, draft] of drafts) if (draft.busy) drafts.set(id, { ...draft, busy: false });
+    else for (const [id, draft] of drafts) {
+      // The request may already have committed. Never re-offer submitted
+      // text or attachments as an unsent draft after an aborted request.
+      if (draft.busy) drafts.set(id, { text: "", interrupted: true });
+    }
     root.classList.remove("reading", "none", "list-closed", "with-side");
     root.replaceChildren(...original);
   }, { once: true });
@@ -355,7 +359,8 @@ export async function mount(ctx) {
     box.readOnly = !!busy;
     box.style.height = "auto";
     box.style.height = Math.min(box.scrollHeight, 180) + "px";
-    status.textContent = busy ? "Sending…" : bytes > 8192 ? `${bytes} / 8192 bytes` : "";
+    status.textContent = busy ? "Sending…" : bytes > 8192 ? `${bytes} / 8192 bytes` : draft.interrupted
+      ? "Send outcome unknown. Check the conversation before sending again." : "";
     submit.disabled = !!busy || !box.value.trim() || bytes > 8192;
   }
   function composer() {

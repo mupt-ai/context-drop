@@ -134,7 +134,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .chat-day { display: grid; justify-items: center; min-width: 0; }
 .chat-day-name { grid-area: 1 / 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; line-height: 20px; font-weight: 550; color: hsl(var(--foreground)); white-space: nowrap; }
 .chat-day-name.was { opacity: 0; }
-.chat-peer-name { display: none; }
+.chat-peer-name { display: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; }
 .new-line { display: flex; align-items: center; gap: 10px; margin: 16px 0 0; font-size: 12px; font-weight: 550; color: hsl(var(--brand)); scroll-margin-top: 72px; }
 .new-line::before { content: ""; flex: 1; height: 1px; background: hsl(var(--brand) / 0.45); }
 
@@ -381,6 +381,8 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .list-closed .chat-all-band { justify-content: center; padding: 0; }
   .list-closed .chat-all-band h2, .list-closed .chat-list-head > :is(.chat-search, .chat-find),
   .list-closed .chat-rows { display: none; }
+  .list-closed:not(.with-side) .chat-peer-name:not([hidden]) { display: block; }
+  .list-closed:not(.with-side) .chat-peer-name:not([hidden]) + .chat-day-name { grid-area: auto; }
 }
 /* A phone shows the list, then the conversation it opens. */
 @media (max-width: 860px) {
@@ -393,7 +395,7 @@ a.msg-who:hover { color: hsl(var(--brand)); }
   .chat.reading .chat-main { display: flex; }
   .chat-head { flex-basis: 48px; }
   .chat-day-name { grid-area: auto; }
-  .chat-peer-name:not([hidden]) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; }
+  .chat-peer-name:not([hidden]) { display: block; }
   .chat-peer-name:not([hidden]) + .chat-day-name { font-size: 12px; line-height: 16px; font-weight: 450; color: hsl(var(--muted-foreground)); }
   .chat-back { display: inline-flex; position: absolute; left: 12px; }
   .chat-details-toggle { top: 7.5px; }
