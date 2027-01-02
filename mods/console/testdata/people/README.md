@@ -10,6 +10,11 @@ PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright/index.mjs \
   bash mods/console/testdata/people/run.sh
 ```
 
+To run the focused New Group / Edit Group keyboard regression with the same
+fixture, pass `mods/console/testdata/people/group-keyboard.mjs` to `run.sh`.
+It checks desktop and touch-emulated Chromium, draft-only selection with Enter,
+IME and ambiguous/ineligible queries, Cancel/reopen, and explicit persistence.
+
 The fixture starts a loopback-only native organization server, a deterministic
 OAuth issuer with `example.invalid` identities, and a temporary PostgreSQL cluster.
 It exercises the shipped browser console without stubbing the org API. Two

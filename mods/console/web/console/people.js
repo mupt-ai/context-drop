@@ -265,22 +265,26 @@ export async function mount(ctx) {
     const owner = group?.owner ?? me;
     const chosen = new Set(group?.members ?? [me]);
     const original = new Set(chosen);
+    const canAdd = !readOnly && (!group || ctx.has("groups.add"));
+    const full = () => chosen.size >= 256;
     const name = input({ required: "", placeholder: "frontend", maxlength: 128 });
     const members = el("ul", { class: "group-members" });
     const pick = el("select", { "aria-label": "Add a Member" });
-    const search = input({ type: "search", placeholder: "Search by name or paste a member ID", "aria-label": "Search members",
-      onkeydown: event => { if (event.key === "Enter") event.preventDefault(); },
-    });
-    function options() {
-      const identity = search.value.trim(), query = identity.toLowerCase();
+    const search = input({ type: "search", placeholder: "Search by name or paste a member ID", "aria-label": "Search members" });
+    function matchingMembers(identity) {
+      const query = identity.toLowerCase();
       const matches = [...directory].filter(([id, entry]) => !chosen.has(id) && `${entry.name} ${entry.detail || ""} ${id}`.toLowerCase().includes(query));
       // Machines and keys need not appear in the person or agent directory.
       if (!directory.has(identity) && !chosen.has(identity) && /^(person|machine|agent|key):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(identity)) {
         matches.push([identity, { name: "Add by ID" }]);
       }
+      return matches;
+    }
+    function options() {
+      const matches = matchingMembers(search.value.trim());
       pick.replaceChildren(el("option", { value: "" }, matches.length ? "Add a Member" : "No matching members"),
         ...matches.map(([id, entry]) => el("option", { value: id }, `${entry.name} · ${entry.detail || id}`)));
-      pick.disabled = !matches.length || chosen.size >= 256;
+      pick.disabled = !matches.length || full();
     }
     function render() {
       members.replaceChildren(...[...chosen].map(id => {
@@ -292,15 +296,24 @@ export async function mount(ctx) {
       }));
       options();
     }
-    pick.onchange = () => {
-      if (!pick.value) return;
-      chosen.add(pick.value);
+    function stage(id) {
+      if (!canAdd || !id || full() || chosen.has(id)) return;
+      chosen.add(id);
       search.value = "";
       render();
-    };
+    }
+    pick.onchange = () => stage(pick.value);
     search.oninput = options;
+    search.onkeydown = event => {
+      if (event.key !== "Enter") return;
+      event.preventDefault(); // Only Create/Save commits the draft.
+      if (event.isComposing || event.keyCode === 229) return;
+      const identity = search.value.trim();
+      if (!identity || chosen.has(identity)) return;
+      const matches = matchingMembers(identity);
+      if (matches.length === 1) stage(matches[0][0]);
+    };
     render();
-    const canAdd = !readOnly && (!group || ctx.has("groups.add"));
     open(readOnly ? group.name : group ? "Edit " + group.name : "New Group", [
       !group && field("Name", name), readOnly && field("Group ID", input({ readonly: "", value: "group:" + group.id })),
       el("div", { class: "field left" }, el("span", {}, "Members"), members, canAdd && search,
