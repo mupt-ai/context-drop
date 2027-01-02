@@ -302,8 +302,13 @@ export async function mount(ctx) {
   }
 
   function nearEnd() { return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 64; }
-  let days = [];
+  let days = [], labelDate;
   function drawDay() {
+    const today = day(new Date());
+    if (today !== labelDate) {
+      labelDate = today;
+      for (const marker of days) marker.firstElementChild.textContent = dayName(marker.dataset.at);
+    }
     const top = scroll.getBoundingClientRect().top;
     const active = days.findLast(marker => marker.getBoundingClientRect().top <= top) || days[0];
     peerLabel.hidden = !active || !current;
@@ -335,7 +340,7 @@ export async function mount(ctx) {
     for (const m of visible) {
       const next = m.created_at && day(new Date(m.created_at));
       if (next && date !== next) {
-        const marker = el("div", { class: "day", role: "separator" }, span("", dayName(m.created_at)));
+        const marker = el("div", { class: "day", role: "separator", "data-at": m.created_at }, span("", dayName(m.created_at)));
         days.push(marker);
         nodes.push(marker);
       }
@@ -551,9 +556,14 @@ export async function mount(ctx) {
     box.focus();
   });
   on(form, "submit", send);
-  on(form, "focusin", activatePreview);
-  on(scroll, "pointerdown", activatePreview);
-  on(box, "input", () => { drafts.get(current).text = box.value; fit(); });
+  on(scroll, "click", event => {
+    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return activatePreview();
+  });
+  on(box, "input", () => {
+    drafts.get(current).text = box.value;
+    fit();
+    return activatePreview();
+  });
   on(box, "keydown", e => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   });
@@ -670,6 +680,7 @@ export async function mount(ctx) {
       const changed = await fetchMail();
       if (signal.aborted) return;
       if (changed) render();
+      else drawDay();
       if (hires.has(current)) {
         if (initialTurns?.token !== generation) await loadTurns(false);
       } else if (current && visible.some(m => unread(mail.get(m.id)))) await markRead();
