@@ -187,12 +187,44 @@ async function check(browser, mobile, receiver) {
 
       const before = await (await read()).json();
       const post = (body, custom = {}) => context.request.post(red + endpoint, { headers: { Origin: red, ...headers, ...custom }, data: body });
-      const valid = { revision: before.revision, layout: blank };
+      const valid = { revision: before.revision, layout: blank, change: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' };
       assert.equal((await post(valid, { Origin: blue })).status(), 403);
       assert.equal((await post({ ...valid, person: bob })).status(), 400);
       assert.equal((await post({ ...valid, layout: { ...blank, folded: ['not-a-principal'] } })).status(), 400);
       assert.equal((await post({ ...valid, layout: { ...blank, groups: [{ id: 'group:1-2-3-4', name: 'x'.repeat(140000), members: [desk] }] } })).status(), 400);
       assert.deepEqual(await (await read()).json(), before);
+
+      // The first request commits but its response never reaches the old document.
+      // The second edit must still arrive after reload, not merely look right in this tab.
+      let releaseResponse, committed;
+      const heldResponse = new Promise(resolve => { releaseResponse = resolve; });
+      const didCommit = new Promise(resolve => { committed = resolve; });
+      await p.route('**' + endpoint, async route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        const response = await route.fetch({ maxRedirects: 0 });
+        committed(response.status());
+        await heldResponse;
+        await route.fulfill({ response }).catch(() => {});
+      }, { times: 1 });
+      try {
+        await fold(p, 'Collapse Ada field kit');
+        assert.equal(await didCommit, 200);
+        await click(p, 'Arrange Ada field kit');
+        await click(p, 'Pin to Top');
+        await p.reload();
+      } finally { releaseResponse(); }
+      await button(p, 'Unpin Ada field kit').waitFor();
+      const deadline = Date.now() + 4000;
+      while (!(await (await read()).json()).layout?.pinned.length) {
+        assert(Date.now() < deadline, 'pending second edit did not survive reload');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await q.reload();
+      await button(q, 'Unpin Ada field kit').waitFor();
+      await button(q, 'Expand Ada field kit').waitFor();
+      write = saved(p);
+      await fold(p, 'Expand Ada field kit');
+      assert.equal((await write).status(), 200);
 
       // Same tab, fresh cookie, stale JS. A click must not use Bob's account.
       const b = await login(context, red, 'bob');
@@ -240,27 +272,40 @@ async function migration(browser) {
     const key = 'console:agent-layout:person:' + bob;
     const groups = [
       { id: 'group:1-2-3-4', name: 'Existing local group', members: [desk] },
-      { id: 'group:old', name: 'Unsupported local group', members: ['machine:44444444-3333-4333-8333-000000000002'] },
+      { id: 'group:old', name: 'Unsupported local group', members: ['machine:55555555-3333-4333-8333-000000000002'] },
     ];
     const headers = { 'X-Console-Session': id };
     const load = async () => (await context.request.get(blue + endpoint, { headers })).json();
-    await p.addInitScript(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), { key, value: { ...blank, groups } });
+    await p.addInitScript(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), { key, value: { ...blank, order: ['machine:bad'], groups } });
     await open(p, blue);
     await button(p, 'Arrange Existing local group').waitFor();
     assert.deepEqual(await load(), { revision: '0', layout: null });
     let write = saved(p);
     await fold(p, 'Collapse Existing local group');
-    assert.equal((await write).status(), 400);
+    assert.equal((await write).status(), 200);
+    const first = await load();
+    assert.deepEqual(first.layout.groups, [groups[0]]);
+    assert(!first.layout.order.includes('machine:bad'));
+    assert.deepEqual(first.layout.folded, [groups[0].id]);
+
+    // A valid ID can still be submitted with an invalid PostgreSQL text value.
+    async function rename(name) {
+      await click(p, 'Rename Group');
+      await p.getByRole('textbox', { name: 'Name' }).fill(name);
+      const response = saved(p);
+      await click(p, 'Save');
+      return response;
+    }
+    await click(p, 'Arrange Existing local group');
+    assert.equal((await rename('Bad\0 name')).status(), 400);
     const notice = p.getByRole('alert').filter({ hasText: /invalid entries/ });
     await notice.waitFor();
-    assert.deepEqual(await load(), { revision: '0', layout: null });
-    await click(p, 'Arrange Unsupported local group');
-    write = saved(p);
-    await click(p, 'Ungroup');
-    assert.equal((await write).status(), 200);
+    assert.deepEqual(await load(), first);
+    await p.locator('.machine-group .item-more').click();
+    assert.equal((await rename('Corrected local group')).status(), 200);
     await notice.waitFor({ state: 'hidden' });
-    assert.deepEqual((await load()).layout.folded, [groups[0].id]);
-    console.log('PASS: local layout import requires an edit and recovers after correcting rejected data');
+    assert.equal((await load()).layout.groups[0].name, 'Corrected local group');
+    console.log('PASS: local import sanitizes hidden invalid IDs; corrected invalid edits can save');
   });
 }
 

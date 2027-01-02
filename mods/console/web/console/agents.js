@@ -64,13 +64,13 @@ export async function mount(ctx) {
   // Only stable principal IDs and personal layout preferences belong in storage.
   // Retain temporarily absent machines, but never render them from storage.
   const order = [];
-  const machineKey = id => typeof id === "string" && id.startsWith("machine:");
+  const machineKey = id => typeof id === "string" && /^machine:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
   const strings = value => Array.isArray(value) ? value.filter(id => typeof id === "string") : [];
   const normalize = () => order.sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a)));
   function restoreLayout(saved) {
     for (const group of Array.isArray(saved?.groups) ? saved.groups : []) {
-      if (typeof group?.id !== "string" || !group.id.startsWith("group:") || groups.has(group.id)) continue;
-      if (typeof group.name !== "string" || !group.name.trim()) continue;
+      if (typeof group?.id !== "string" || !/^group:[0-9]{1,10}(-[0-9]{1,10}){3}$/.test(group.id) || groups.has(group.id)) continue;
+      if (typeof group.name !== "string" || !group.name.trim() || group.name.includes("\0")) continue;
       const members = [...new Set(strings(group.members))].filter(id => machineKey(id) && !parent.has(id));
       if (!members.length) continue;
       groups.set(group.id, { id: group.id, name: group.name.slice(0, 48), members });

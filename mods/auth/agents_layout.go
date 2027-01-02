@@ -39,9 +39,10 @@ func (cfg Config) agentsLayout(ctx modkit.Context, w http.ResponseWriter, r *htt
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 	var in struct {
 		Revision string       `json:"revision"`
+		Change   string       `json:"change"`
 		Layout   agentsLayout `json:"layout"`
 	}
-	if !decode(r, &in) || !in.Layout.valid() {
+	if !decode(r, &in) || !layoutChangeID.MatchString(in.Change) || !in.Layout.valid() {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -50,7 +51,7 @@ func (cfg Config) agentsLayout(ctx modkit.Context, w http.ResponseWriter, r *htt
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	rows, err := storage.Query[args](ctx, "saveAgentsLayout", args{"person": c.PersonID, "revision": revision, "layout": in.Layout})
+	rows, err := storage.Query[args](ctx, "saveAgentsLayout", args{"person": c.PersonID, "revision": revision, "change": in.Change, "layout": in.Layout})
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -75,8 +76,11 @@ type layoutGroup struct {
 	Members []string `json:"members"`
 }
 
+const layoutUUID = `[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}`
+
 var (
-	layoutMachineID = regexp.MustCompile(`^machine:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
+	layoutMachineID = regexp.MustCompile(`^machine:` + layoutUUID + `$`)
+	layoutChangeID  = regexp.MustCompile(`^` + layoutUUID + `$`)
 	layoutGroupID   = regexp.MustCompile(`^group:[0-9]{1,10}(-[0-9]{1,10}){3}$`)
 )
 
