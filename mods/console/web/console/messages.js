@@ -9,6 +9,11 @@ const button = (glyph, label, action) => el("button", {
   type: "button", class: "icon-btn", title: label, "aria-label": label, ...action,
 }, icon(glyph));
 const fileSize = size => size < 1024 ? size + " B" : Math.ceil(size / 1024) + " KiB";
+const typedRecipient = id => /^(person|machine|agent|key):[\w][\w.-]{0,127}$/.test(id);
+const mailboxPage = () => location.hash.slice(1).split(/[/?]/)[0];
+// The shell replaces the screen on Back/Forward. Carry drafts across that
+// same-mailbox remount only, keyed by the shell’s authenticated session.
+const historyDrafts = new WeakMap();
 async function upload(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
@@ -38,7 +43,10 @@ export async function mount(ctx) {
   const prefix = agents ? "agent-chat-" : "chat-";
   const get = id => root.querySelector("#" + prefix + id);
   const original = Array.from(root.childNodes, n => n.cloneNode(true));
-  const contacts = new Map(), mail = new Map(), hires = new Map(), drafts = new Map();
+  const contacts = new Map(), mail = new Map(), hires = new Map();
+  const saved = historyDrafts.get(session);
+  const drafts = saved?.page === page ? saved.drafts : new Map();
+  historyDrafts.delete(session);
   const peer = m => m.from === me ? m.to : m.from;
   const unread = m => m.to === me && !m.read_at;
   const isAgent = id => id.startsWith("agent:");
@@ -54,6 +62,9 @@ export async function mount(ctx) {
   let visible = [], turns = [], generation = 0;
   signal.addEventListener("abort", () => {
     clearInterval(timer);
+    if (mailboxPage() === page && drafts.size) {
+      historyDrafts.set(session, { page, drafts: new Map([...drafts].map(([id, draft]) => [id, { ...draft, busy: false }])) });
+    }
     root.classList.remove("reading", "none", "list-closed", "with-side");
     root.replaceChildren(...original);
   }, { once: true });
@@ -206,7 +217,7 @@ export async function mount(ctx) {
     if (current) ids.add(current);
     for (const id of picking ? contacts.keys() : hires.keys()) if (id !== me) ids.add(id);
     const address = search.value.trim();
-    if (picking && /^(person|machine|agent|key):[\w][\w.-]{0,127}$/.test(address)) ids.add(address);
+    if (picking && typedRecipient(address)) ids.add(address);
     for (const id of ids) {
       if (agents && !isAgent(id)) continue;
       if (!matches([name(id), id, contacts.get(id)?.email].join(" "), q)) continue;
@@ -403,8 +414,8 @@ export async function mount(ctx) {
     }
   }
   function setAddress(id, hit) {
-    // The shell remounts on hashchange. Keep this mount (and unsent drafts)
-    // for in-page clicks; browser Back/Forward still uses the shell's route.
+    // The link is copyable and participates in browser history without
+    // remounting the mailbox for each in-page click.
     const address = href(id, hit);
     if (location.hash !== address) window.history.pushState(null, "", address);
   }
@@ -426,13 +437,13 @@ export async function mount(ctx) {
       const row = [...get("rows").querySelectorAll("[data-open]")].find(node => node.dataset.open === previous);
       (row || search).focus({ preventScroll: true });
     }
-    if (parent) box.focus();
     if (hires.has(current)) await loadTurns(true);
     if (signal.aborted || token !== generation) return;
     if (hit && !jump(hit)) {
       missing = true;
       return open("", undefined, { explicit: false });
     }
+    if (parent) box.focus();
     await markRead();
   }
   let restoreReader = false;
@@ -588,23 +599,24 @@ export async function mount(ctx) {
     }
   });
 
-  // Legacy route shape, with native peer/message IDs. Don’t guess at an
-  // old opaque conversation ID or redirect it to a different mailbox peer.
-  const messages = history();
-  let id, hit;
-  try {
-    const parts = location.hash.slice(1).split("/");
-    [, id, hit] = parts.map(decodeURIComponent);
-    const known = id === "all" || (id && (!agents || isAgent(id)) &&
-      (hires.has(id) || contacts.has(id) || messages.some(m => peer(m) === id)));
-    missing = parts.length > 1 && (!known || parts.length > 3 || (parts.length === 3 &&
-      !messages.some(m => m.id === hit && peer(m) === id) && !(hit && hires.has(id))));
-  } catch { missing = true; }
-  const newest = messages.length ? peer(messages.at(-1)) : hires.keys().next().value || "";
-  if (missing) await open("", undefined, { explicit: false });
-  else if (id) await open(id, hit);
-  else await open(phone.matches ? "" : newest, undefined, { explicit: false });
-  if (signal.aborted) return;
+  function openAddress() {
+    // Legacy route shape, with native IDs. An unmatched opaque ID must not
+    // silently open a different conversation.
+    const messages = history(), parts = location.hash.slice(1).split("/");
+    let id, hit;
+    missing = false;
+    try {
+      [, id, hit] = parts.map(decodeURIComponent);
+      const known = id === "all" || (id && (!agents || isAgent(id)) &&
+        (hires.has(id) || contacts.has(id) || messages.some(m => peer(m) === id) || (canSend && typedRecipient(id))));
+      missing = parts.length > 1 && (!known || parts.length > 3 || (parts.length === 3 &&
+        !messages.some(m => m.id === hit && peer(m) === id) && !(hit && hires.has(id))));
+    } catch { missing = true; }
+    if (missing) return open("", undefined, { explicit: false });
+    if (id) return open(id, hit);
+    const newest = messages.length ? peer(messages.at(-1)) : hires.keys().next().value || "";
+    return open(phone.matches ? "" : newest, undefined, { explicit: false });
+  }
   async function poll() {
     if (polling || document.hidden || signal.aborted) return;
     polling = true;
@@ -618,4 +630,5 @@ export async function mount(ctx) {
   }
   timer = setInterval(() => poll().catch(report), 6000);
   on(document, "visibilitychange", poll);
+  await openAddress();
 }
