@@ -46,7 +46,7 @@ export async function mount(ctx) {
   const contacts = new Map(), mail = new Map(), hires = new Map();
   const saved = historyDrafts.get(session);
   const drafts = saved?.page === page ? saved.drafts : new Map();
-  historyDrafts.delete(session);
+  historyDrafts.set(session, { page, drafts });
   const peer = m => m.from === me ? m.to : m.from;
   const unread = m => m.to === me && !m.read_at;
   const isAgent = id => id.startsWith("agent:");
@@ -62,9 +62,8 @@ export async function mount(ctx) {
   let visible = [], turns = [], generation = 0;
   signal.addEventListener("abort", () => {
     clearInterval(timer);
-    if (mailboxPage() === page && drafts.size) {
-      historyDrafts.set(session, { page, drafts: new Map([...drafts].map(([id, draft]) => [id, { ...draft, busy: false }])) });
-    }
+    if (mailboxPage() !== page) historyDrafts.delete(session);
+    else for (const [id, draft] of drafts) if (draft.busy) drafts.set(id, { ...draft, busy: false });
     root.classList.remove("reading", "none", "list-closed", "with-side");
     root.replaceChildren(...original);
   }, { once: true });
@@ -158,7 +157,8 @@ export async function mount(ctx) {
   const form = el("form", { class: "chat-composer" }, tray, picker, attach, box, status, submit);
   reply.append(form);
   get("jump-text").textContent = "Latest";
-  get("day").replaceChildren(span("chat-day-name"));
+  const dayLabel = span("chat-day-name"), peerLabel = span("chat-peer-name");
+  get("day").replaceChildren(peerLabel, dayLabel);
   get("day").removeAttribute("aria-hidden");
   const detailsToggle = get("details-toggle");
 
@@ -301,7 +301,8 @@ export async function mount(ctx) {
   function drawDay() {
     const top = scroll.getBoundingClientRect().top;
     const active = days.findLast(marker => marker.getBoundingClientRect().top <= top) || days[0];
-    get("day").firstElementChild.textContent = active?.textContent || (current ? name(current) : "All Messages");
+    peerLabel.hidden = !active || !current;
+    dayLabel.textContent = active?.textContent || (current ? name(current) : "All Messages");
   }
   function latest() { scroll.scrollTop = scroll.scrollHeight; get("jump").hidden = true; drawDay(); }
   function jump(id) {
@@ -319,6 +320,7 @@ export async function mount(ctx) {
     const hire = hires.get(current);
     visible = missing ? [] : hire ? turns : history().filter(m => !current || peer(m) === current);
     get("day").hidden = false;
+    peerLabel.textContent = current ? name(current) : "";
     detailsToggle.hidden = !current || picking;
     const nodes = [];
     days = [];
@@ -371,7 +373,7 @@ export async function mount(ctx) {
     fit();
   }
 
-  let turnRequest = 0, completed = 0;
+  let turnRequest = 0, completed = 0, loadingInitialTurns;
   async function loadTurns(initial) {
     const key = current, token = generation, hire = hires.get(key), request = ++turnRequest;
     const after = initial ? 0 : completed;
@@ -437,7 +439,11 @@ export async function mount(ctx) {
       const row = [...get("rows").querySelectorAll("[data-open]")].find(node => node.dataset.open === previous);
       (row || search).focus({ preventScroll: true });
     }
-    if (hires.has(current)) await loadTurns(true);
+    if (hires.has(current)) {
+      loadingInitialTurns = token;
+      try { await loadTurns(true); }
+      finally { if (loadingInitialTurns === token) loadingInitialTurns = undefined; }
+    }
     if (signal.aborted || token !== generation) return;
     if (hit && !jump(hit)) {
       missing = true;
@@ -495,7 +501,8 @@ export async function mount(ctx) {
       if (current === id) {
         composer();
         box.focus();
-        if (hire) await loadTurns(true); else render(true);
+        if (!hire) render(true);
+        else if (loadingInitialTurns !== generation) await loadTurns(true);
       } else list();
     } finally {
       draft.busy = false;
@@ -635,8 +642,9 @@ export async function mount(ctx) {
       const changed = await fetchMail();
       if (signal.aborted) return;
       if (changed) render();
-      if (hires.has(current)) await loadTurns(false);
-      else if (current && visible.some(m => unread(mail.get(m.id)))) await markRead();
+      if (hires.has(current)) {
+        if (loadingInitialTurns !== generation) await loadTurns(false);
+      } else if (current && visible.some(m => unread(mail.get(m.id)))) await markRead();
     } finally { polling = false; }
   }
   timer = setInterval(() => poll().catch(report), 6000);
