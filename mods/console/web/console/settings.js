@@ -1,4 +1,5 @@
 import { el } from '../shared/dom.js'
+import { profile } from './settings/profile.js'
 
 const box = (cls, ...children) => el('div', { class: cls }, ...children)
 const note = text => el('p', { class: 'org-card-sub' }, text)
@@ -97,79 +98,6 @@ function keysPage(ctx, rows) {
         note('Each key has its own identity and permissions. It doesn’t inherit your account’s roles.'),
         note('Only key IDs are shown here. You can’t create or reveal a secret in the console.'),
         note('If a key is exposed, revoke it. Revocation can’t be undone.'))))
-}
-
-function profile(ctx, person) {
-  const avatar = el('span', { class: 'avatar xl', 'aria-hidden': 'true' })
-  const name = el('strong', { class: 'photo-now-text clip' })
-  const summary = box('photo-now', avatar, name)
-  const panel = card(summary)
-  const display = p => {
-    name.textContent = name.title = p.name
-    avatar.textContent = p.name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase()
-  }
-  display(person)
-  if (!ctx.has('people.update')) {
-    panel.append(note('Your display name and photo come from your sign-in provider.'))
-    return panel
-  }
-
-  const field = (id, type, value, limit) => el('input', {
-    class: 'input', id, type, value, maxlength: limit, autocomplete: 'off', spellcheck: 'false'
-  })
-  const input = field('settings-handle', 'text', person.name, 256)
-  input.required = true
-  const photo = field('settings-photo-url', 'url', person.avatar_url || '', 2048)
-  photo.placeholder = 'https://…'
-  photo.pattern = 'https?://.+'
-  const save = el('button', { type: 'submit', class: 'btn primary sm' }, 'Save Changes')
-  const status = el('span', { class: 'org-card-sub', role: 'status' })
-  const clear = button(ctx, 'Remove', () => {
-    photo.value = ''
-    changed()
-    photo.focus()
-  })
-  const form = el('form', { class: 'file-form' },
-    el('label', { for: input.id }, 'Display Name'), input,
-    el('label', { for: photo.id }, 'Photo URL'), box('settings-handle', photo, clear),
-    note('Your sign-in provider may update these details when you sign in again.'),
-    box('org-card-actions', status, save))
-  function changes() {
-    const patch = {}
-    if (input.value.trim() !== person.name) patch.name = input.value.trim()
-    if (photo.value.trim() !== (person.avatar_url || '')) patch.avatar_url = photo.value.trim()
-    return patch
-  }
-  function changed() {
-    status.textContent = ''
-    clear.hidden = !photo.value
-    save.disabled = !input.value.trim() || !Object.keys(changes()).length
-  }
-  changed()
-  on(ctx, form, 'input', changed)
-  on(ctx, form, 'submit', async event => {
-    event.preventDefault()
-    if (save.disabled) return
-    const patch = changes()
-    input.disabled = photo.disabled = clear.disabled = save.disabled = true
-    status.textContent = 'Saving…'
-    let saved = false
-    try {
-      const updated = await ctx.invoke('people.update', { id: person.id, ...patch })
-      if (ctx.signal.aborted) return
-      person = updated
-      input.value = person.name
-      photo.value = person.avatar_url || ''
-      display(person)
-      saved = true
-    } finally {
-      input.disabled = photo.disabled = clear.disabled = false
-      changed()
-      if (saved) status.textContent = 'Saved'
-    }
-  })
-  panel.append(form)
-  return panel
 }
 
 function personalPage(ctx, person, rows) {
