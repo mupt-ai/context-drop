@@ -350,6 +350,7 @@ export async function mount(ctx) {
       date = next;
     }
     if (!visible.length) nodes.push(note(current ? "No messages yet." : "Choose a conversation."));
+    thread.classList.toggle("multiple-days", days.length > 1);
     thread.replaceChildren(...nodes);
     details();
     if (follow) latest(); else scroll.scrollTop = top;
@@ -557,7 +558,8 @@ export async function mount(ctx) {
   });
   on(form, "submit", send);
   on(scroll, "click", event => {
-    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return activatePreview();
+    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+        !event.target.closest("button,a")) return activatePreview();
   });
   on(box, "input", () => {
     drafts.get(current).text = box.value;

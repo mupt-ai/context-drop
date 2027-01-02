@@ -129,6 +129,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 
 .day { height: 1px; flex-shrink: 0; }
 .day > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.multiple-days .day { height: auto; padding-top: 12px; text-align: center; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.multiple-days .day > span { position: static; width: auto; height: auto; clip-path: none; }
 /* The day being read is named in the middle of the band over the conversation. A new name is laid
    over the old one while they change, so nothing moves. */
 .chat-day { display: grid; justify-items: center; min-width: 0; }
